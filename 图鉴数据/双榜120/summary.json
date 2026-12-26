@@ -1,0 +1,30 @@
+{
+  "total_records": 120,
+  "eligible": 119,
+  "excluded_zero": [
+    4661
+  ],
+  "skills": 2369,
+  "souls": 155,
+  "numeric_skills": 2364,
+  "missing_regular": [],
+  "missing_quick": [
+    4468
+  ],
+  "trait_allocation": {
+    "防护": 40,
+    "中性": 37,
+    "续航": 23,
+    "抗控": 19
+  },
+  "mapped_attacks": 237,
+  "date": "2026-12-25",
+  "distinct_skills": 1955,
+  "source_skills": {
+    "bwiki": 2369
+  },
+  "source_souls": {
+    "bwiki": 155
+  },
+  "unverified_bonus": []
+}

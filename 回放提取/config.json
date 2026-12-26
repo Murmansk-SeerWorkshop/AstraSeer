@@ -1,0 +1,11 @@
+{
+  "turn":null,
+  "log":null,
+  "me":null,
+  "opp":null,
+  "myhp":null,
+  "hp":null,
+  "me_aliases":[],
+  "opp_aliases":[],
+  "loadouts":{}
+}

@@ -1,0 +1,534 @@
+[
+  {
+    "game": "0609-01",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 243,
+      "frame": 41
+    },
+    "start": {
+      "part": 1,
+      "second": 294,
+      "frame": 50
+    },
+    "end": {
+      "part": 1,
+      "second": 694,
+      "frame": 118
+    },
+    "clipped_end": false,
+    "observed_max": 37,
+    "timeline_max": 37,
+    "confirmed": 36,
+    "snapshots": 23,
+    "pairs": 14,
+    "banners": 0
+  },
+  {
+    "game": "0609-02",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 729,
+      "frame": 124
+    },
+    "start": {
+      "part": 1,
+      "second": 769,
+      "frame": 131
+    },
+    "end": {
+      "part": 1,
+      "second": 977,
+      "frame": 166
+    },
+    "clipped_end": false,
+    "observed_max": 22,
+    "timeline_max": 22,
+    "confirmed": 22,
+    "snapshots": 16,
+    "pairs": 10,
+    "banners": 0
+  },
+  {
+    "game": "0609-03",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 988,
+      "frame": 168
+    },
+    "start": {
+      "part": 1,
+      "second": 1060,
+      "frame": 180
+    },
+    "end": {
+      "part": 1,
+      "second": 1444,
+      "frame": 244
+    },
+    "clipped_end": false,
+    "observed_max": 43,
+    "timeline_max": 43,
+    "confirmed": 41,
+    "snapshots": 22,
+    "pairs": 11,
+    "banners": 0
+  },
+  {
+    "game": "0609-04",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 1475,
+      "frame": 249
+    },
+    "start": {
+      "part": 1,
+      "second": 1510,
+      "frame": 255
+    },
+    "end": {
+      "part": 1,
+      "second": 1966,
+      "frame": 331
+    },
+    "clipped_end": false,
+    "observed_max": 49,
+    "timeline_max": 49,
+    "confirmed": 48,
+    "snapshots": 31,
+    "pairs": 20,
+    "banners": 0
+  },
+  {
+    "game": "0609-05",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 1991,
+      "frame": 335
+    },
+    "start": {
+      "part": 1,
+      "second": 2038,
+      "frame": 343
+    },
+    "end": {
+      "part": 1,
+      "second": 2435,
+      "frame": 409
+    },
+    "clipped_end": false,
+    "observed_max": 40,
+    "timeline_max": 40,
+    "confirmed": 39,
+    "snapshots": 17,
+    "pairs": 5,
+    "banners": 0
+  },
+  {
+    "game": "0609-06",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 2482,
+      "frame": 417
+    },
+    "start": {
+      "part": 1,
+      "second": 2511,
+      "frame": 422
+    },
+    "end": {
+      "part": 1,
+      "second": 2994,
+      "frame": 503
+    },
+    "clipped_end": false,
+    "observed_max": 47,
+    "timeline_max": 47,
+    "confirmed": 46,
+    "snapshots": 28,
+    "pairs": 14,
+    "banners": 0
+  },
+  {
+    "game": "0609-07",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 3057,
+      "frame": 514
+    },
+    "start": {
+      "part": 1,
+      "second": 3092,
+      "frame": 520
+    },
+    "end": {
+      "part": 1,
+      "second": 3547,
+      "frame": 596
+    },
+    "clipped_end": false,
+    "observed_max": 47,
+    "timeline_max": 47,
+    "confirmed": 46,
+    "snapshots": 31,
+    "pairs": 19,
+    "banners": 0
+  },
+  {
+    "game": "0609-08",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 3578,
+      "frame": 601
+    },
+    "start": {
+      "part": 1,
+      "second": 3633,
+      "frame": 610
+    },
+    "end": {
+      "part": 1,
+      "second": 3830,
+      "frame": 643
+    },
+    "clipped_end": false,
+    "observed_max": 21,
+    "timeline_max": 21,
+    "confirmed": 21,
+    "snapshots": 9,
+    "pairs": 4,
+    "banners": 0
+  },
+  {
+    "game": "0609-09",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 3865,
+      "frame": 649
+    },
+    "start": {
+      "part": 1,
+      "second": 3913,
+      "frame": 657
+    },
+    "end": {
+      "part": 1,
+      "second": 4271,
+      "frame": 717
+    },
+    "clipped_end": false,
+    "observed_max": 38,
+    "timeline_max": 38,
+    "confirmed": 36,
+    "snapshots": 24,
+    "pairs": 15,
+    "banners": 0
+  },
+  {
+    "game": "0609-10",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 4289,
+      "frame": 720
+    },
+    "start": {
+      "part": 1,
+      "second": 4343,
+      "frame": 729
+    },
+    "end": {
+      "part": 1,
+      "second": 4755,
+      "frame": 798
+    },
+    "clipped_end": false,
+    "observed_max": 38,
+    "timeline_max": 38,
+    "confirmed": 37,
+    "snapshots": 27,
+    "pairs": 20,
+    "banners": 0
+  },
+  {
+    "game": "0609-11",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 4766,
+      "frame": 800
+    },
+    "start": {
+      "part": 1,
+      "second": 4825,
+      "frame": 810
+    },
+    "end": {
+      "part": 1,
+      "second": 5318,
+      "frame": 893
+    },
+    "clipped_end": false,
+    "observed_max": 49,
+    "timeline_max": 49,
+    "confirmed": 48,
+    "snapshots": 37,
+    "pairs": 28,
+    "banners": 0
+  },
+  {
+    "game": "0609-12",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 5445,
+      "frame": 914
+    },
+    "start": {
+      "part": 1,
+      "second": 5510,
+      "frame": 925
+    },
+    "end": {
+      "part": 1,
+      "second": 5794,
+      "frame": 973
+    },
+    "clipped_end": false,
+    "observed_max": 26,
+    "timeline_max": 26,
+    "confirmed": 25,
+    "snapshots": 12,
+    "pairs": 5,
+    "banners": 0
+  },
+  {
+    "game": "0609-13",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 5817,
+      "frame": 977
+    },
+    "start": {
+      "part": 1,
+      "second": 5876,
+      "frame": 987
+    },
+    "end": {
+      "part": 1,
+      "second": 5982,
+      "frame": 1005
+    },
+    "clipped_end": false,
+    "observed_max": 14,
+    "timeline_max": 14,
+    "confirmed": 14,
+    "snapshots": 8,
+    "pairs": 5,
+    "banners": 0
+  },
+  {
+    "game": "0609-14",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 5994,
+      "frame": 1007
+    },
+    "start": {
+      "part": 1,
+      "second": 6052,
+      "frame": 1017
+    },
+    "end": {
+      "part": 1,
+      "second": 6327,
+      "frame": 1063
+    },
+    "clipped_end": false,
+    "observed_max": 49,
+    "timeline_max": 49,
+    "confirmed": 39,
+    "snapshots": 20,
+    "pairs": 10,
+    "banners": 0
+  },
+  {
+    "game": "0609-15",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 6358,
+      "frame": 1068
+    },
+    "start": {
+      "part": 1,
+      "second": 6414,
+      "frame": 1078
+    },
+    "end": {
+      "part": 1,
+      "second": 6849,
+      "frame": 1151
+    },
+    "clipped_end": false,
+    "observed_max": 49,
+    "timeline_max": 49,
+    "confirmed": 45,
+    "snapshots": 28,
+    "pairs": 18,
+    "banners": 0
+  },
+  {
+    "game": "0609-16",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 6860,
+      "frame": 1153
+    },
+    "start": {
+      "part": 1,
+      "second": 6927,
+      "frame": 1164
+    },
+    "end": {
+      "part": 1,
+      "second": 7284,
+      "frame": 1224
+    },
+    "clipped_end": false,
+    "observed_max": 32,
+    "timeline_max": 32,
+    "confirmed": 31,
+    "snapshots": 25,
+    "pairs": 19,
+    "banners": 0
+  },
+  {
+    "game": "0609-17",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 7344,
+      "frame": 1234
+    },
+    "start": {
+      "part": 1,
+      "second": 7351,
+      "frame": 1235
+    },
+    "end": {
+      "part": 1,
+      "second": 7548,
+      "frame": 1268
+    },
+    "clipped_end": false,
+    "observed_max": 18,
+    "timeline_max": 18,
+    "confirmed": 18,
+    "snapshots": 11,
+    "pairs": 6,
+    "banners": 0
+  },
+  {
+    "game": "0609-18",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 7595,
+      "frame": 1276
+    },
+    "start": {
+      "part": 1,
+      "second": 7628,
+      "frame": 1282
+    },
+    "end": {
+      "part": 1,
+      "second": 7717,
+      "frame": 1297
+    },
+    "clipped_end": false,
+    "observed_max": 11,
+    "timeline_max": 11,
+    "confirmed": 11,
+    "snapshots": 4,
+    "pairs": 1,
+    "banners": 0
+  },
+  {
+    "game": "0609-19",
+    "date": "2026-06-09",
+    "bvid": "BV1ewEj6DEUa",
+    "split": "external",
+    "draft": {
+      "part": 1,
+      "second": 7741,
+      "frame": 1301
+    },
+    "start": {
+      "part": 1,
+      "second": 7795,
+      "frame": 1310
+    },
+    "end": {
+      "part": 1,
+      "second": 8259,
+      "frame": 1387
+    },
+    "clipped_end": false,
+    "observed_max": 49,
+    "timeline_max": 49,
+    "confirmed": 48,
+    "snapshots": 32,
+    "pairs": 19,
+    "banners": 0
+  }
+]

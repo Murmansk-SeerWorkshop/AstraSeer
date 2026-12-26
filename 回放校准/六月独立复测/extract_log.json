@@ -1,0 +1,28 @@
+{
+  "ignored_segments": [],
+  "candidate_games": 19,
+  "review_counts": {
+    "skill_strip": 0,
+    "paired_skill_strip": 0,
+    "panels": 127,
+    "unverified_strips": 82,
+    "portrait_change": 150,
+    "former_seen_again": 87,
+    "panel_match": 22,
+    "panel_match_and_return": 16
+  },
+  "primary_frames": 1100,
+  "samples": 1403,
+  "input_sources": [
+    "BV1ewEj6DEUa_1"
+  ],
+  "with_existing_marks": [],
+  "engine": "preview-layout-1",
+  "recognition": {
+    "font_count": 3,
+    "auto_strips": 20,
+    "projection_timelines": [
+      "BV1ewEj6DEUa_1"
+    ]
+  }
+}

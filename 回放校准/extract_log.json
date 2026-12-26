@@ -1,0 +1,45 @@
+{
+  "ignored_segments": [
+    [
+      "BV16jgw6iEhj_1",
+      678,
+      685,
+      "no_draft"
+    ]
+  ],
+  "candidate_games": 91,
+  "review_counts": {
+    "skill_strip": 87,
+    "paired_skill_strip": 50,
+    "panels": 484,
+    "unverified_strips": 136,
+    "portrait_change": 497,
+    "former_seen_again": 280,
+    "panel_match": 57,
+    "panel_match_and_return": 34
+  },
+  "primary_frames": 4786,
+  "samples": 7515,
+  "input_sources": [
+    "BV1JFnG6WEBw_1",
+    "BV1JFnG6WEBw_2",
+    "BV1EMh26GEn3_1",
+    "BV1si8b6KEvr_1",
+    "BV1si8b6KEvr_2",
+    "BV16jgw6iEhj_1"
+  ],
+  "with_existing_marks": [
+    "BV1JFnG6WEBw_1",
+    "BV1JFnG6WEBw_2",
+    "BV1EMh26GEn3_1",
+    "BV1si8b6KEvr_1",
+    "BV1si8b6KEvr_2",
+    "BV16jgw6iEhj_1"
+  ],
+  "engine": "preview-layout-1",
+  "recognition": {
+    "font_count": 0,
+    "auto_strips": 0,
+    "projection_timelines": []
+  }
+}

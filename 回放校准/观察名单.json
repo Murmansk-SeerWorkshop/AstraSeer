@@ -1,0 +1,686 @@
+{
+  "simulated": {
+    "n": 73217,
+    "changes": 29.107994045098817,
+    "hp": 85.56393323954819,
+    "dual": 4.109701298878676,
+    "rise": 24.222136595703688,
+    "fall": 27.795973412965996,
+    "large": 10.785088141797514,
+    "loss": 7.7275214333879205,
+    "gain": 4.836480107889414,
+    "median_turns": 38.0,
+    "limit_pct": 25.95,
+    "tail_pct": 28.95
+  },
+  "games": 2000,
+  "seed": 601000,
+  "observed_count": 44,
+  "gap": {
+    "fit": 0.9400276570057646,
+    "holdout": 2.804925565743863,
+    "external": 1.9912618883640776
+  },
+  "candidates": [
+    {
+      "id": 4000,
+      "name": "薇尔诗",
+      "side_games": 31,
+      "left": 9,
+      "right": 22,
+      "example": {
+        "game": "0925-02",
+        "turn": 14,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 838
+      }
+    },
+    {
+      "id": 4354,
+      "name": "狂沙之主·萨特",
+      "side_games": 26,
+      "left": 18,
+      "right": 8,
+      "example": {
+        "game": "0925-13",
+        "turn": 25,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 6462
+      }
+    },
+    {
+      "id": 4930,
+      "name": "帝皇铠甲",
+      "side_games": 25,
+      "left": 10,
+      "right": 15,
+      "example": {
+        "game": "0925-01",
+        "turn": 16,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 617
+      }
+    },
+    {
+      "id": 4933,
+      "name": "修罗铠甲",
+      "side_games": 25,
+      "left": 17,
+      "right": 8,
+      "example": {
+        "game": "0925-07",
+        "turn": 1,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 3090
+      }
+    },
+    {
+      "id": 4797,
+      "name": "极渊DS-001",
+      "side_games": 24,
+      "left": 11,
+      "right": 13,
+      "example": {
+        "game": "0925-03",
+        "turn": 14,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 1248
+      }
+    },
+    {
+      "id": 3586,
+      "name": "战之狂热·英卡洛斯",
+      "side_games": 23,
+      "left": 15,
+      "right": 8,
+      "example": {
+        "game": "0925-07",
+        "turn": 40,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 3478
+      }
+    },
+    {
+      "id": 4766,
+      "name": "灭战神决·盖亚",
+      "side_games": 22,
+      "left": 10,
+      "right": 12,
+      "example": {
+        "game": "0925-01",
+        "turn": 15,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 611
+      }
+    },
+    {
+      "id": 4903,
+      "name": "帝录天锋",
+      "side_games": 21,
+      "left": 6,
+      "right": 15,
+      "example": {
+        "game": "0823-01",
+        "turn": 9,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 1,
+        "second": 433
+      }
+    },
+    {
+      "id": 3886,
+      "name": "冰魄·柯尔德",
+      "side_games": 19,
+      "left": 11,
+      "right": 8,
+      "example": {
+        "game": "0925-04",
+        "turn": 10,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 1677
+      }
+    },
+    {
+      "id": 3524,
+      "name": "乔列尼德",
+      "side_games": 18,
+      "left": 7,
+      "right": 11,
+      "example": {
+        "game": "0925-02",
+        "turn": 4,
+        "side": "L",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 736
+      }
+    },
+    {
+      "id": 3788,
+      "name": "混元天尊",
+      "side_games": 17,
+      "left": 6,
+      "right": 11,
+      "example": {
+        "game": "0925-16",
+        "turn": 1,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 7873
+      }
+    },
+    {
+      "id": 4950,
+      "name": "帝皇之戎",
+      "side_games": 11,
+      "left": 9,
+      "right": 2,
+      "example": {
+        "game": "0925-01",
+        "turn": 5,
+        "side": "L",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 528
+      }
+    },
+    {
+      "id": 3954,
+      "name": "枫眠",
+      "side_games": 10,
+      "left": 9,
+      "right": 1,
+      "example": {
+        "game": "0823-09",
+        "turn": 8,
+        "side": "L",
+        "bvid": "BV1si8b6KEvr",
+        "part": 1,
+        "second": 3556
+      }
+    },
+    {
+      "id": 4947,
+      "name": "不灭战魂·盖亚",
+      "side_games": 10,
+      "left": 10,
+      "right": 0,
+      "example": {
+        "game": "0925-01",
+        "turn": 2,
+        "side": "L",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 487
+      }
+    },
+    {
+      "id": 3407,
+      "name": "格劳恩斯",
+      "side_games": 9,
+      "left": 6,
+      "right": 3,
+      "example": {
+        "game": "0823-10",
+        "turn": 4,
+        "side": "L",
+        "bvid": "BV1si8b6KEvr",
+        "part": 1,
+        "second": 3704
+      }
+    },
+    {
+      "id": 3491,
+      "name": "梦天睡神·修普诺斯",
+      "side_games": 9,
+      "left": 5,
+      "right": 4,
+      "example": {
+        "game": "0925-05",
+        "turn": 8,
+        "side": "L",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 2480
+      }
+    },
+    {
+      "id": 3516,
+      "name": "混沌地王莱茵哈特",
+      "side_games": 8,
+      "left": 7,
+      "right": 1,
+      "example": {
+        "game": "0823-04",
+        "turn": 11,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 1,
+        "second": 1459
+      }
+    },
+    {
+      "id": 4358,
+      "name": "杰特洛",
+      "side_games": 8,
+      "left": 2,
+      "right": 6,
+      "example": {
+        "game": "0823-01",
+        "turn": 14,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 1,
+        "second": 491
+      }
+    },
+    {
+      "id": 4995,
+      "name": "镇世神岳·玄武",
+      "side_games": 7,
+      "left": 5,
+      "right": 2,
+      "example": {
+        "game": "0925-01",
+        "turn": 2,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 487
+      }
+    },
+    {
+      "id": 3711,
+      "name": "圣光莫妮卡",
+      "side_games": 6,
+      "left": 5,
+      "right": 1,
+      "example": {
+        "game": "0925-03",
+        "turn": 9,
+        "side": "L",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 1202
+      }
+    },
+    {
+      "id": 4515,
+      "name": "霍光",
+      "side_games": 6,
+      "left": 5,
+      "right": 1,
+      "example": {
+        "game": "0823-26",
+        "turn": 28,
+        "side": "L",
+        "bvid": "BV1si8b6KEvr",
+        "part": 2,
+        "second": 4180
+      }
+    },
+    {
+      "id": 4633,
+      "name": "腐坏幽魔·克劳里菲",
+      "side_games": 6,
+      "left": 5,
+      "right": 1,
+      "example": {
+        "game": "0823-27",
+        "turn": 15,
+        "side": "L",
+        "bvid": "BV1si8b6KEvr",
+        "part": 2,
+        "second": 4373
+      }
+    },
+    {
+      "id": 4676,
+      "name": "神觉·米斯蒂克",
+      "side_games": 6,
+      "left": 4,
+      "right": 2,
+      "example": {
+        "game": "0925-13",
+        "turn": 5,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 6235
+      }
+    },
+    {
+      "id": 4762,
+      "name": "湮灭之主·咤克斯",
+      "side_games": 6,
+      "left": 4,
+      "right": 2,
+      "example": {
+        "game": "0925-04",
+        "turn": 4,
+        "side": "L",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 1606
+      }
+    },
+    {
+      "id": 4921,
+      "name": "天堂极龙兽",
+      "side_games": 6,
+      "left": 0,
+      "right": 6,
+      "example": {
+        "game": "0925-06",
+        "turn": 5,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 2958
+      }
+    },
+    {
+      "id": 4004,
+      "name": "圣光格劳瑞",
+      "side_games": 5,
+      "left": 0,
+      "right": 5,
+      "example": {
+        "game": "0823-05",
+        "turn": 18,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 1,
+        "second": 1896
+      }
+    },
+    {
+      "id": 4800,
+      "name": "无极圣武",
+      "side_games": 5,
+      "left": 3,
+      "right": 2,
+      "example": {
+        "game": "0925-04",
+        "turn": 9,
+        "side": "L",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 1671
+      }
+    },
+    {
+      "id": 4853,
+      "name": "梅赫维特",
+      "side_games": 5,
+      "left": 0,
+      "right": 5,
+      "example": {
+        "game": "0925-14",
+        "turn": 7,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 6868
+      }
+    },
+    {
+      "id": 4872,
+      "name": "妙时天女",
+      "side_games": 5,
+      "left": 0,
+      "right": 5,
+      "example": {
+        "game": "0925-08",
+        "turn": 10,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 4100
+      }
+    },
+    {
+      "id": 4421,
+      "name": "赤胆游龙·赵云",
+      "side_games": 4,
+      "left": 3,
+      "right": 1,
+      "example": {
+        "game": "0823-01",
+        "turn": 1,
+        "side": "L",
+        "bvid": "BV1si8b6KEvr",
+        "part": 1,
+        "second": 349
+      }
+    },
+    {
+      "id": 4554,
+      "name": "圣谕邪魇",
+      "side_games": 4,
+      "left": 2,
+      "right": 2,
+      "example": {
+        "game": "0823-08",
+        "turn": 1,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 1,
+        "second": 2711
+      }
+    },
+    {
+      "id": 4599,
+      "name": "灵巢之主·索杰德尔",
+      "side_games": 4,
+      "left": 2,
+      "right": 2,
+      "example": {
+        "game": "0823-29",
+        "turn": 12,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 2,
+        "second": 5028
+      }
+    },
+    {
+      "id": 3740,
+      "name": "怒涛·沧岚",
+      "side_games": 3,
+      "left": 0,
+      "right": 3,
+      "example": {
+        "game": "0925-04",
+        "turn": 36,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 2001
+      }
+    },
+    {
+      "id": 4125,
+      "name": "洪荒·列奥尼达",
+      "side_games": 3,
+      "left": 0,
+      "right": 3,
+      "example": {
+        "game": "0925-10",
+        "turn": 1,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 5101
+      }
+    },
+    {
+      "id": 4808,
+      "name": "讳迹·米修莉",
+      "side_games": 3,
+      "left": 0,
+      "right": 3,
+      "example": {
+        "game": "0925-08",
+        "turn": 9,
+        "side": "R",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 4094
+      }
+    },
+    {
+      "id": 4126,
+      "name": "乌拉诺斯",
+      "side_games": 2,
+      "left": 2,
+      "right": 0,
+      "example": {
+        "game": "0814-10",
+        "turn": 4,
+        "side": "L",
+        "bvid": "BV16jgw6iEhj",
+        "part": 1,
+        "second": 5318
+      }
+    },
+    {
+      "id": 4510,
+      "name": "卫岳",
+      "side_games": 2,
+      "left": 0,
+      "right": 2,
+      "example": {
+        "game": "0823-26",
+        "turn": 7,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 2,
+        "second": 3970
+      }
+    },
+    {
+      "id": 4532,
+      "name": "堕息·迹",
+      "side_games": 2,
+      "left": 0,
+      "right": 2,
+      "example": {
+        "game": "0823-24",
+        "turn": 6,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 2,
+        "second": 3028
+      }
+    },
+    {
+      "id": 4717,
+      "name": "原始黑洞·尤纳斯",
+      "side_games": 2,
+      "left": 2,
+      "right": 0,
+      "example": {
+        "game": "0925-09",
+        "turn": 11,
+        "side": "L",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 4623
+      }
+    },
+    {
+      "id": 4761,
+      "name": "琉梦",
+      "side_games": 2,
+      "left": 2,
+      "right": 0,
+      "example": {
+        "game": "0814-08",
+        "turn": 7,
+        "side": "L",
+        "bvid": "BV16jgw6iEhj",
+        "part": 1,
+        "second": 4572
+      }
+    },
+    {
+      "id": 4946,
+      "name": "万霆神律·雷伊",
+      "side_games": 2,
+      "left": 2,
+      "right": 0,
+      "example": {
+        "game": "0925-05",
+        "turn": 2,
+        "side": "L",
+        "bvid": "BV1EMh26GEn3",
+        "part": 1,
+        "second": 2420
+      }
+    },
+    {
+      "id": 3425,
+      "name": "圣灵守护奥斯卡",
+      "side_games": 1,
+      "left": 0,
+      "right": 1,
+      "example": {
+        "game": "0823-32",
+        "turn": 6,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 2,
+        "second": 5993
+      }
+    },
+    {
+      "id": 4500,
+      "name": "武心婵",
+      "side_games": 1,
+      "left": 0,
+      "right": 1,
+      "example": {
+        "game": "0823-19",
+        "turn": 49,
+        "side": "R",
+        "bvid": "BV1si8b6KEvr",
+        "part": 2,
+        "second": 1303
+      }
+    },
+    {
+      "id": 4586,
+      "name": "空元行者",
+      "side_games": 1,
+      "left": 1,
+      "right": 0,
+      "example": {
+        "game": "0814-01",
+        "turn": 14,
+        "side": "L",
+        "bvid": "BV16jgw6iEhj",
+        "part": 1,
+        "second": 1061
+      }
+    }
+  ]
+}

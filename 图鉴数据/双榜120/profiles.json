@@ -1,0 +1,4929 @@
+{
+  "title": "岚屿演练场 · 独立数值练习",
+  "team_size": 3,
+  "turn_limit": 40,
+  "strong": 1.55,
+  "weak": 0.7,
+  "beats": {
+    "晴": "苔",
+    "苔": "雨",
+    "雨": "晴"
+  },
+  "moves": {
+    "空手": {
+      "power": 17
+    },
+    "苔弦击·4766": {
+      "source_skill_id": 37911,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4766": {
+      "source_skill_id": 37909,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "蓄势": {
+      "boost": 1,
+      "heal": 0.15,
+      "pp": 3
+    },
+    "回春": {
+      "heal": 0.38,
+      "immune": 2,
+      "pp": 3
+    },
+    "晴弦击·4950": {
+      "source_skill_id": 38554,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4950": {
+      "source_skill_id": 38558,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "积光": {
+      "boost": 1,
+      "immune": 2,
+      "pp": 3
+    },
+    "苔弦击·3788": {
+      "source_skill_id": 32912,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3788": {
+      "source_skill_id": 32907,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.99
+    },
+    "热涌·刃": {
+      "power": 29,
+      "element": "晴",
+      "drain": 0.5,
+      "pp": 5,
+      "channel": "physical"
+    },
+    "晴弦击·3432": {
+      "source_skill_id": 31091,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3432": {
+      "source_skill_id": 31086,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4946": {
+      "source_skill_id": 38538,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4946": {
+      "source_skill_id": 30947,
+      "channel": "physical",
+      "element": "苔",
+      "power": 32,
+      "pp": 5,
+      "priority": 2,
+      "accuracy": 0.95
+    },
+    "雨弦击·3586": {
+      "source_skill_id": 31897,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3586": {
+      "source_skill_id": 31894,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.95
+    },
+    "薄雾": {
+      "shield": 0.55,
+      "priority": 2,
+      "heal": 0.16,
+      "pp": 3
+    },
+    "雨弦击·3673": {
+      "source_skill_id": 32341,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3673": {
+      "source_skill_id": 32336,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·3711": {
+      "source_skill_id": 32519,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3711": {
+      "source_skill_id": 38317,
+      "channel": "special",
+      "element": "晴",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4930": {
+      "source_skill_id": 38485,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4930": {
+      "source_skill_id": 38483,
+      "channel": "physical",
+      "element": "雨",
+      "power": 29,
+      "pp": 5,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4500": {
+      "source_skill_id": 36635,
+      "channel": "special",
+      "element": "晴",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4500": {
+      "source_skill_id": 36632,
+      "channel": "special",
+      "element": "晴",
+      "power": 32,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "藤结·波": {
+      "power": 15,
+      "element": "苔",
+      "control": 1,
+      "accuracy": 0.78,
+      "pp": 3,
+      "channel": "special"
+    },
+    "苔弦击·3056": {
+      "source_skill_id": 19369,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3056": {
+      "source_skill_id": 19366,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4797": {
+      "source_skill_id": 38020,
+      "channel": "physical",
+      "element": "晴",
+      "power": 96,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4797": {
+      "source_skill_id": 38018,
+      "channel": "physical",
+      "element": "晴",
+      "power": 32,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "苔弦击·4676": {
+      "source_skill_id": 37511,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4676": {
+      "source_skill_id": 37510,
+      "channel": "special",
+      "element": "苔",
+      "power": 38,
+      "pp": 5,
+      "priority": 2,
+      "accuracy": 1.0
+    },
+    "苔弦击·3311": {
+      "source_skill_id": 30469,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3311": {
+      "source_skill_id": 16684,
+      "channel": "physical",
+      "element": "苔",
+      "power": 29,
+      "pp": 15,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "拦风·刃": {
+      "power": 23,
+      "purge": true,
+      "priority": 1,
+      "pp": 4,
+      "channel": "physical"
+    },
+    "苔弦击·3524": {
+      "source_skill_id": 31570,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3524": {
+      "source_skill_id": 38074,
+      "channel": "physical",
+      "element": "苔",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4903": {
+      "source_skill_id": 38393,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 6,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4903": {
+      "source_skill_id": 38391,
+      "channel": "special",
+      "element": "雨",
+      "power": 32,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·3613": {
+      "source_skill_id": 32045,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3613": {
+      "source_skill_id": 32044,
+      "channel": "special",
+      "element": "雨",
+      "power": 30,
+      "pp": 5,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "热涌·波": {
+      "power": 29,
+      "element": "晴",
+      "drain": 0.5,
+      "pp": 5,
+      "channel": "special"
+    },
+    "晴弦击·3414": {
+      "source_skill_id": 15043,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3414": {
+      "source_skill_id": 15041,
+      "channel": "special",
+      "element": "晴",
+      "power": 29,
+      "pp": 20,
+      "priority": 1,
+      "accuracy": 1.0
+    },
+    "苔弦击·4643": {
+      "source_skill_id": 37353,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4643": {
+      "source_skill_id": 37349,
+      "channel": "special",
+      "element": "苔",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "雨弦击·4510": {
+      "source_skill_id": 36613,
+      "channel": "physical",
+      "element": "雨",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4510": {
+      "source_skill_id": 15755,
+      "channel": "physical",
+      "element": "雨",
+      "power": 22,
+      "pp": 20,
+      "priority": 1,
+      "accuracy": 1.0
+    },
+    "藤结·刃": {
+      "power": 15,
+      "element": "苔",
+      "control": 1,
+      "accuracy": 0.78,
+      "pp": 3,
+      "channel": "physical"
+    },
+    "晴弦击·13311": {
+      "source_skill_id": 38626,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·13311": {
+      "source_skill_id": 16684,
+      "channel": "physical",
+      "element": "晴",
+      "power": 29,
+      "pp": 15,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·3896": {
+      "source_skill_id": 33462,
+      "channel": "physical",
+      "element": "苔",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "苔疾闪·3896": {
+      "source_skill_id": 37872,
+      "channel": "physical",
+      "element": "苔",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·3886": {
+      "source_skill_id": 33404,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3886": {
+      "source_skill_id": 33401,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "雨弦击·3541": {
+      "source_skill_id": 31664,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3541": {
+      "source_skill_id": 31538,
+      "channel": "special",
+      "element": "雨",
+      "power": 48,
+      "pp": 5,
+      "priority": 1,
+      "accuracy": 0.94
+    },
+    "苔弦击·4586": {
+      "source_skill_id": 37005,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4586": {
+      "source_skill_id": 36998,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.99
+    },
+    "苔弦击·3425": {
+      "source_skill_id": 31057,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3425": {
+      "source_skill_id": 37198,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 1,
+      "accuracy": 1.0
+    },
+    "雨弦击·3577": {
+      "source_skill_id": 31847,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3577": {
+      "source_skill_id": 10364,
+      "channel": "physical",
+      "element": "雨",
+      "power": 26,
+      "pp": 30,
+      "priority": 2,
+      "accuracy": 1.0
+    },
+    "晴弦击·3291": {
+      "source_skill_id": 30381,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3291": {
+      "source_skill_id": 30376,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.96
+    },
+    "晴弦击·4911": {
+      "source_skill_id": 38419,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4911": {
+      "source_skill_id": 38417,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "晴弦击·4995": {
+      "source_skill_id": 38550,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4995": {
+      "source_skill_id": 38548,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4853": {
+      "source_skill_id": 38173,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4853": {
+      "source_skill_id": 38171,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·3516": {
+      "source_skill_id": 31529,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3516": {
+      "source_skill_id": 38008,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4872": {
+      "source_skill_id": 38275,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 9,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4872": {
+      "source_skill_id": 38273,
+      "channel": "special",
+      "element": "晴",
+      "power": 29,
+      "pp": 9,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4358": {
+      "source_skill_id": 35814,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4358": {
+      "source_skill_id": 35809,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.96
+    },
+    "晴弦击·4605": {
+      "source_skill_id": 37133,
+      "channel": "special",
+      "element": "晴",
+      "power": 64,
+      "pp": 1,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "晴疾闪·4605": {
+      "source_skill_id": 37132,
+      "channel": "special",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.98
+    },
+    "拦风·波": {
+      "power": 23,
+      "purge": true,
+      "priority": 1,
+      "pp": 4,
+      "channel": "special"
+    },
+    "晴弦击·4125": {
+      "source_skill_id": 34593,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4125": {
+      "source_skill_id": 30749,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·3847": {
+      "source_skill_id": 33208,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3847": {
+      "source_skill_id": 30810,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·3986": {
+      "source_skill_id": 33894,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3986": {
+      "source_skill_id": 33889,
+      "channel": "special",
+      "element": "苔",
+      "power": 6,
+      "pp": 20,
+      "priority": 4,
+      "accuracy": 0.98
+    },
+    "雨弦击·4354": {
+      "source_skill_id": 35793,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4354": {
+      "source_skill_id": 35792,
+      "channel": "special",
+      "element": "雨",
+      "power": 48,
+      "pp": 5,
+      "priority": 1,
+      "accuracy": 1.0
+    },
+    "晴弦击·4599": {
+      "source_skill_id": 37088,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4599": {
+      "source_skill_id": 37083,
+      "channel": "special",
+      "element": "晴",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4732": {
+      "source_skill_id": 37815,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4732": {
+      "source_skill_id": 37812,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4355": {
+      "source_skill_id": 35797,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4355": {
+      "source_skill_id": 35796,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 5,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4421": {
+      "source_skill_id": 36132,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4421": {
+      "source_skill_id": 36130,
+      "channel": "physical",
+      "element": "苔",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4808": {
+      "source_skill_id": 38055,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4808": {
+      "source_skill_id": 38053,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "晴弦击·3954": {
+      "source_skill_id": 33756,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3954": {
+      "source_skill_id": 33751,
+      "channel": "special",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.95
+    },
+    "雨弦击·4000": {
+      "source_skill_id": 38423,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4000": {
+      "source_skill_id": 38420,
+      "channel": "special",
+      "element": "雨",
+      "power": 32,
+      "pp": 5,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·3407": {
+      "source_skill_id": 30955,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3407": {
+      "source_skill_id": 30950,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4933": {
+      "source_skill_id": 38494,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4933": {
+      "source_skill_id": 38492,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 5,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4947": {
+      "source_skill_id": 38541,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4947": {
+      "source_skill_id": 31350,
+      "channel": "physical",
+      "element": "晴",
+      "power": 48,
+      "pp": 5,
+      "priority": 1,
+      "accuracy": 1.0
+    },
+    "晴弦击·4761": {
+      "source_skill_id": 15465,
+      "channel": "special",
+      "element": "晴",
+      "power": 42,
+      "pp": 10,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "晴疾闪·4761": {
+      "source_skill_id": 37930,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4364": {
+      "source_skill_id": 35846,
+      "channel": "special",
+      "element": "苔",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4364": {
+      "source_skill_id": 35842,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4648": {
+      "source_skill_id": 37387,
+      "channel": "physical",
+      "element": "雨",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 0.97
+    },
+    "雨疾闪·4648": {
+      "source_skill_id": 37383,
+      "channel": "physical",
+      "element": "雨",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "雨弦击·4126": {
+      "source_skill_id": 34596,
+      "channel": "special",
+      "element": "雨",
+      "power": 64,
+      "pp": 10,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "雨疾闪·4126": {
+      "source_skill_id": 34594,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.95
+    },
+    "雨弦击·4840": {
+      "source_skill_id": 38163,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4840": {
+      "source_skill_id": 38161,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·3491": {
+      "source_skill_id": 31405,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3491": {
+      "source_skill_id": 18383,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4712": {
+      "source_skill_id": 37743,
+      "channel": "special",
+      "element": "苔",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 0.97
+    },
+    "苔疾闪·4712": {
+      "source_skill_id": 37741,
+      "channel": "special",
+      "element": "苔",
+      "power": 42,
+      "pp": 10,
+      "priority": 2,
+      "accuracy": 0.95
+    },
+    "晴弦击·3741": {
+      "source_skill_id": 32673,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3741": {
+      "source_skill_id": 19309,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4633": {
+      "source_skill_id": 37304,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4633": {
+      "source_skill_id": 37300,
+      "channel": "special",
+      "element": "雨",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.98
+    },
+    "晴弦击·4554": {
+      "source_skill_id": 36857,
+      "channel": "physical",
+      "element": "晴",
+      "power": 58,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4554": {
+      "source_skill_id": 36851,
+      "channel": "physical",
+      "element": "晴",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4622": {
+      "source_skill_id": 37222,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4622": {
+      "source_skill_id": 37218,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4762": {
+      "source_skill_id": 37913,
+      "channel": "special",
+      "element": "雨",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4762": {
+      "source_skill_id": 16805,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 10,
+      "priority": 2,
+      "accuracy": 1.0
+    },
+    "苔弦击·3740": {
+      "source_skill_id": 32669,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3740": {
+      "source_skill_id": 32666,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·5000": {
+      "source_skill_id": 11000,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·5000": {
+      "source_skill_id": 18006,
+      "channel": "special",
+      "element": "苔",
+      "power": 48,
+      "pp": 5,
+      "priority": 1,
+      "accuracy": 0.95
+    },
+    "雨弦击·4717": {
+      "source_skill_id": 37752,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4717": {
+      "source_skill_id": 37749,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·3739": {
+      "source_skill_id": 32665,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3739": {
+      "source_skill_id": 32662,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.96
+    },
+    "苔弦击·3512": {
+      "source_skill_id": 31504,
+      "channel": "special",
+      "element": "苔",
+      "power": 42,
+      "pp": 10,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "苔疾闪·3512": {
+      "source_skill_id": 31502,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4800": {
+      "source_skill_id": 38088,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4800": {
+      "source_skill_id": 38086,
+      "channel": "physical",
+      "element": "晴",
+      "power": 32,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4942": {
+      "source_skill_id": 38524,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4942": {
+      "source_skill_id": 38522,
+      "channel": "special",
+      "element": "雨",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4706": {
+      "source_skill_id": 37647,
+      "channel": "special",
+      "element": "苔",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4706": {
+      "source_skill_id": 37834,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.99
+    },
+    "雨弦击·4186": {
+      "source_skill_id": 34900,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4186": {
+      "source_skill_id": 38147,
+      "channel": "special",
+      "element": "雨",
+      "power": 29,
+      "pp": 9,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4765": {
+      "source_skill_id": 37918,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4765": {
+      "source_skill_id": 37906,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "晴弦击·4677": {
+      "source_skill_id": 37555,
+      "channel": "special",
+      "element": "晴",
+      "power": 64,
+      "pp": 20,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "晴疾闪·4677": {
+      "source_skill_id": 37512,
+      "channel": "special",
+      "element": "晴",
+      "power": 29,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4004": {
+      "source_skill_id": 33994,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4004": {
+      "source_skill_id": 33991,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4644": {
+      "source_skill_id": 37358,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4644": {
+      "source_skill_id": 37354,
+      "channel": "physical",
+      "element": "晴",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4902": {
+      "source_skill_id": 38390,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 10,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4902": {
+      "source_skill_id": 38388,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "苔弦击·3941": {
+      "source_skill_id": 33698,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3941": {
+      "source_skill_id": 37239,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4377": {
+      "source_skill_id": 35915,
+      "channel": "special",
+      "element": "晴",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4377": {
+      "source_skill_id": 35911,
+      "channel": "special",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.98
+    },
+    "苔弦击·3683": {
+      "source_skill_id": 32396,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3683": {
+      "source_skill_id": 30868,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4971": {
+      "source_skill_id": 12488,
+      "channel": "special",
+      "element": "晴",
+      "power": 42,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "晴疾闪·4971": {
+      "source_skill_id": 38663,
+      "channel": "special",
+      "element": "晴",
+      "power": 48,
+      "pp": 5,
+      "priority": 1,
+      "accuracy": 1.0
+    },
+    "晴弦击·4329": {
+      "source_skill_id": 35665,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4329": {
+      "source_skill_id": 35664,
+      "channel": "special",
+      "element": "晴",
+      "power": 29,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "雨弦击·3550": {
+      "source_skill_id": 31582,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3550": {
+      "source_skill_id": 31577,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "雨弦击·4861": {
+      "source_skill_id": 38228,
+      "channel": "special",
+      "element": "雨",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4861": {
+      "source_skill_id": 38225,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·3637": {
+      "source_skill_id": 32178,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3637": {
+      "source_skill_id": 32175,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.95
+    },
+    "苔弦击·2987": {
+      "source_skill_id": 19103,
+      "channel": "physical",
+      "element": "苔",
+      "power": 54,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·2987": {
+      "source_skill_id": 19100,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4288": {
+      "source_skill_id": 35441,
+      "channel": "physical",
+      "element": "雨",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 0.97
+    },
+    "雨疾闪·4288": {
+      "source_skill_id": 16399,
+      "channel": "physical",
+      "element": "雨",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·3467": {
+      "source_skill_id": 31273,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3467": {
+      "source_skill_id": 31268,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.94
+    },
+    "晴弦击·3507": {
+      "source_skill_id": 31481,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3507": {
+      "source_skill_id": 19857,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4275": {
+      "source_skill_id": 35378,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4275": {
+      "source_skill_id": 35375,
+      "channel": "special",
+      "element": "晴",
+      "power": 5,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.98
+    },
+    "苔弦击·4163": {
+      "source_skill_id": 34779,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4163": {
+      "source_skill_id": 34774,
+      "channel": "physical",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "晴弦击·4515": {
+      "source_skill_id": 13969,
+      "channel": "physical",
+      "element": "晴",
+      "power": 32,
+      "pp": 15,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4515": {
+      "source_skill_id": 36655,
+      "channel": "physical",
+      "element": "晴",
+      "power": 38,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4468": {
+      "source_skill_id": 36392,
+      "channel": "special",
+      "element": "雨",
+      "power": 54,
+      "pp": 1,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨弦击·4921": {
+      "source_skill_id": 38452,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4921": {
+      "source_skill_id": 38450,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·4258": {
+      "source_skill_id": 35288,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4258": {
+      "source_skill_id": 35189,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.95
+    },
+    "雨弦击·3724": {
+      "source_skill_id": 32590,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3724": {
+      "source_skill_id": 32587,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "晴弦击·4422": {
+      "source_skill_id": 36146,
+      "channel": "physical",
+      "element": "晴",
+      "power": 48,
+      "pp": 7,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "晴疾闪·4422": {
+      "source_skill_id": 36141,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 7,
+      "priority": 3,
+      "accuracy": 0.95
+    },
+    "晴弦击·3237": {
+      "source_skill_id": 30134,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3237": {
+      "source_skill_id": 16959,
+      "channel": "physical",
+      "element": "晴",
+      "power": 29,
+      "pp": 20,
+      "priority": 2,
+      "accuracy": 1.0
+    },
+    "苔弦击·4532": {
+      "source_skill_id": 36570,
+      "channel": "special",
+      "element": "苔",
+      "power": 42,
+      "pp": 10,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "苔疾闪·4532": {
+      "source_skill_id": 36746,
+      "channel": "special",
+      "element": "苔",
+      "power": 32,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·3940": {
+      "source_skill_id": 33694,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3940": {
+      "source_skill_id": 33693,
+      "channel": "physical",
+      "element": "雨",
+      "power": 38,
+      "pp": 5,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "苔弦击·4697": {
+      "source_skill_id": 37684,
+      "channel": "special",
+      "element": "苔",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 0.97
+    },
+    "苔疾闪·4697": {
+      "source_skill_id": 37683,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "苔弦击·4502": {
+      "source_skill_id": 36570,
+      "channel": "special",
+      "element": "苔",
+      "power": 42,
+      "pp": 10,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "苔疾闪·4502": {
+      "source_skill_id": 36569,
+      "channel": "special",
+      "element": "苔",
+      "power": 26,
+      "pp": 10,
+      "priority": 3,
+      "accuracy": 0.95
+    },
+    "苔弦击·3437": {
+      "source_skill_id": 31117,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3437": {
+      "source_skill_id": 30929,
+      "channel": "physical",
+      "element": "苔",
+      "power": 45,
+      "pp": 5,
+      "priority": 2,
+      "accuracy": 0.95
+    },
+    "苔弦击·4649": {
+      "source_skill_id": 37382,
+      "channel": "physical",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4649": {
+      "source_skill_id": 37388,
+      "channel": "physical",
+      "element": "苔",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "雨弦击·4636": {
+      "source_skill_id": 37322,
+      "channel": "special",
+      "element": "雨",
+      "power": 42,
+      "pp": 10,
+      "priority": 0,
+      "accuracy": 0.95
+    },
+    "雨疾闪·4636": {
+      "source_skill_id": 37324,
+      "channel": "special",
+      "element": "雨",
+      "power": 48,
+      "pp": 5,
+      "priority": 1,
+      "accuracy": 1.0
+    },
+    "雨弦击·3022": {
+      "source_skill_id": 19230,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3022": {
+      "source_skill_id": 19248,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 15,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·4344": {
+      "source_skill_id": 35742,
+      "channel": "physical",
+      "element": "晴",
+      "power": 48,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 0.96
+    },
+    "晴疾闪·4344": {
+      "source_skill_id": 35740,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.96
+    },
+    "晴弦击·2724": {
+      "source_skill_id": 12008,
+      "channel": "physical",
+      "element": "晴",
+      "power": 38,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·2724": {
+      "source_skill_id": 17226,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 2,
+      "accuracy": 1.0
+    },
+    "晴弦击·4647": {
+      "source_skill_id": 37380,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4647": {
+      "source_skill_id": 37375,
+      "channel": "special",
+      "element": "晴",
+      "power": 29,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "雨弦击·4618": {
+      "source_skill_id": 37203,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4618": {
+      "source_skill_id": 37199,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.97
+    },
+    "雨弦击·4600": {
+      "source_skill_id": 37094,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4600": {
+      "source_skill_id": 37090,
+      "channel": "special",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "晴弦击·3378": {
+      "source_skill_id": 30791,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·3378": {
+      "source_skill_id": 30789,
+      "channel": "special",
+      "element": "晴",
+      "power": 32,
+      "pp": 5,
+      "priority": 2,
+      "accuracy": 1.0
+    },
+    "雨弦击·4444": {
+      "source_skill_id": 38383,
+      "channel": "physical",
+      "element": "雨",
+      "power": 48,
+      "pp": 4,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4444": {
+      "source_skill_id": 38384,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 4,
+      "priority": 1,
+      "accuracy": 1.0
+    },
+    "雨弦击·3994": {
+      "source_skill_id": 33953,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3994": {
+      "source_skill_id": 33950,
+      "channel": "physical",
+      "element": "雨",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.96
+    },
+    "晴弦击·4749": {
+      "source_skill_id": 37883,
+      "channel": "physical",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4749": {
+      "source_skill_id": 37881,
+      "channel": "physical",
+      "element": "晴",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.95
+    },
+    "雨弦击·4219": {
+      "source_skill_id": 35072,
+      "channel": "special",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·4219": {
+      "source_skill_id": 37620,
+      "channel": "special",
+      "element": "雨",
+      "power": 29,
+      "pp": 5,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·3532": {
+      "source_skill_id": 31616,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3532": {
+      "source_skill_id": 18197,
+      "channel": "physical",
+      "element": "雨",
+      "power": 48,
+      "pp": 5,
+      "priority": 1,
+      "accuracy": 0.95
+    },
+    "苔弦击·4187": {
+      "source_skill_id": 34906,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·4187": {
+      "source_skill_id": 34901,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 0.95
+    },
+    "晴弦击·4866": {
+      "source_skill_id": 38252,
+      "channel": "special",
+      "element": "晴",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "晴疾闪·4866": {
+      "source_skill_id": 38251,
+      "channel": "special",
+      "element": "晴",
+      "power": 32,
+      "pp": 15,
+      "priority": 1,
+      "accuracy": 1.0
+    },
+    "苔弦击·3389": {
+      "source_skill_id": 30855,
+      "channel": "special",
+      "element": "苔",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "苔疾闪·3389": {
+      "source_skill_id": 30852,
+      "channel": "special",
+      "element": "苔",
+      "power": 27,
+      "pp": 20,
+      "priority": 3,
+      "accuracy": 1.0
+    },
+    "雨弦击·3406": {
+      "source_skill_id": 30949,
+      "channel": "physical",
+      "element": "雨",
+      "power": 51,
+      "pp": 5,
+      "priority": 0,
+      "accuracy": 1.0
+    },
+    "雨疾闪·3406": {
+      "source_skill_id": 30947,
+      "channel": "physical",
+      "element": "雨",
+      "power": 32,
+      "pp": 5,
+      "priority": 2,
+      "accuracy": 0.95
+    }
+  },
+  "units": [
+    {
+      "atk": 150,
+      "def": 118,
+      "spa": 70,
+      "spd": 118,
+      "speed": 132,
+      "hp": 172,
+      "name": "苔原鹿·4766",
+      "source_id": 4766,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·4766",
+        "苔疾闪·4766",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 120,
+      "spa": 70,
+      "spd": 120,
+      "speed": 140,
+      "hp": 180,
+      "name": "铃砂狐·4950",
+      "source_id": 4950,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4950",
+        "晴疾闪·4950",
+        "积光",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 150,
+      "def": 125,
+      "spa": 80,
+      "spd": 125,
+      "speed": 140,
+      "hp": 180,
+      "name": "青栖鸦·3788",
+      "source_id": 3788,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·3788",
+        "苔疾闪·3788",
+        "热涌·刃",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 111,
+      "spa": 75,
+      "spd": 114,
+      "speed": 128,
+      "hp": 157,
+      "name": "灯翼蛾·3432",
+      "source_id": 3432,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·3432",
+        "晴疾闪·3432",
+        "蓄势",
+        "热涌·刃"
+      ]
+    },
+    {
+      "atk": 154,
+      "def": 120,
+      "spa": 80,
+      "spd": 120,
+      "speed": 140,
+      "hp": 176,
+      "name": "苔原鹿·4946",
+      "source_id": 4946,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·4946",
+        "苔疾闪·4946",
+        "回春",
+        "积光"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 125,
+      "spa": 70,
+      "spd": 125,
+      "speed": 120,
+      "hp": 180,
+      "name": "浮灯鱼·3586",
+      "source_id": 3586,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·3586",
+        "雨疾闪·3586",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 115,
+      "spa": 140,
+      "spd": 115,
+      "speed": 135,
+      "hp": 170,
+      "name": "潮石兽·3673",
+      "source_id": 3673,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·3673",
+        "雨疾闪·3673",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 115,
+      "spa": 135,
+      "spd": 113,
+      "speed": 130,
+      "hp": 167,
+      "name": "赤栎熊·3711",
+      "source_id": 3711,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·3711",
+        "晴疾闪·3711",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 151,
+      "def": 115,
+      "spa": 70,
+      "spd": 115,
+      "speed": 137,
+      "hp": 172,
+      "name": "浮灯鱼·4930",
+      "source_id": 4930,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4930",
+        "雨疾闪·4930",
+        "薄雾",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 115,
+      "spa": 140,
+      "spd": 115,
+      "speed": 135,
+      "hp": 175,
+      "name": "灯翼蛾·4500",
+      "source_id": 4500,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4500",
+        "晴疾闪·4500",
+        "薄雾",
+        "藤结·波"
+      ]
+    },
+    {
+      "atk": 136,
+      "def": 105,
+      "spa": 70,
+      "spd": 105,
+      "speed": 120,
+      "hp": 144,
+      "name": "青栖鸦·3056",
+      "source_id": 3056,
+      "element": "苔",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "苔弦击·3056",
+        "苔疾闪·3056",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 146,
+      "def": 110,
+      "spa": 70,
+      "spd": 110,
+      "speed": 132,
+      "hp": 182,
+      "name": "炽鬃狮·4797",
+      "source_id": 4797,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4797",
+        "晴疾闪·4797",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 113,
+      "spa": 148,
+      "spd": 113,
+      "speed": 136,
+      "hp": 180,
+      "name": "青栖鸦·4676",
+      "source_id": 4676,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·4676",
+        "苔疾闪·4676",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 136,
+      "def": 115,
+      "spa": 70,
+      "spd": 115,
+      "speed": 130,
+      "hp": 160,
+      "name": "翠翅蜂·3311",
+      "source_id": 3311,
+      "element": "苔",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "苔弦击·3311",
+        "苔疾闪·3311",
+        "蓄势",
+        "拦风·刃"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 112,
+      "spa": 75,
+      "spd": 112,
+      "speed": 128,
+      "hp": 158,
+      "name": "青栖鸦·3524",
+      "source_id": 3524,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "护盾"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·3524",
+        "苔疾闪·3524",
+        "积光",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 112,
+      "spa": 143,
+      "spd": 112,
+      "speed": 136,
+      "hp": 172,
+      "name": "冰湾獭·4903",
+      "source_id": 4903,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4903",
+        "雨疾闪·4903",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 110,
+      "spa": 130,
+      "spd": 110,
+      "speed": 125,
+      "hp": 170,
+      "name": "潮石兽·3613",
+      "source_id": 3613,
+      "element": "雨",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "雨弦击·3613",
+        "雨疾闪·3613",
+        "回春",
+        "热涌·波"
+      ]
+    },
+    {
+      "atk": 75,
+      "def": 121,
+      "spa": 140,
+      "spd": 120,
+      "speed": 131,
+      "hp": 163,
+      "name": "铃砂狐·3414",
+      "source_id": 3414,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·3414",
+        "晴疾闪·3414",
+        "回春",
+        "积光"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 115,
+      "spa": 152,
+      "spd": 115,
+      "speed": 139,
+      "hp": 169,
+      "name": "翠翅蜂·4643",
+      "source_id": 4643,
+      "element": "苔",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "苔弦击·4643",
+        "苔疾闪·4643",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 145,
+      "def": 70,
+      "spa": 145,
+      "spd": 70,
+      "speed": 130,
+      "hp": 185,
+      "name": "浮灯鱼·4510",
+      "source_id": 4510,
+      "element": "雨",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "雨弦击·4510",
+        "雨疾闪·4510",
+        "蓄势",
+        "藤结·刃"
+      ]
+    },
+    {
+      "atk": 160,
+      "def": 120,
+      "spa": 80,
+      "spd": 120,
+      "speed": 140,
+      "hp": 180,
+      "name": "赤栎熊·13311",
+      "source_id": 13311,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·13311",
+        "晴疾闪·13311",
+        "回春",
+        "拦风·刃"
+      ]
+    },
+    {
+      "atk": 136,
+      "def": 114,
+      "spa": 70,
+      "spd": 114,
+      "speed": 134,
+      "hp": 172,
+      "name": "青栖鸦·3896",
+      "source_id": 3896,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·3896",
+        "苔疾闪·3896",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 140,
+      "def": 114,
+      "spa": 70,
+      "spd": 112,
+      "speed": 135,
+      "hp": 169,
+      "name": "浮灯鱼·3886",
+      "source_id": 3886,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·3886",
+        "雨疾闪·3886",
+        "积光",
+        "拦风·刃"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 116,
+      "spa": 135,
+      "spd": 114,
+      "speed": 130,
+      "hp": 165,
+      "name": "潮石兽·3541",
+      "source_id": 3541,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·3541",
+        "雨疾闪·3541",
+        "回春",
+        "积光"
+      ]
+    },
+    {
+      "atk": 75,
+      "def": 120,
+      "spa": 160,
+      "spd": 120,
+      "speed": 140,
+      "hp": 185,
+      "name": "苔原鹿·4586",
+      "source_id": 4586,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·4586",
+        "苔疾闪·4586",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 135,
+      "def": 114,
+      "spa": 70,
+      "spd": 115,
+      "speed": 126,
+      "hp": 155,
+      "name": "榛果狸·3425",
+      "source_id": 3425,
+      "element": "苔",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "苔弦击·3425",
+        "苔疾闪·3425",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 145,
+      "def": 115,
+      "spa": 70,
+      "spd": 115,
+      "speed": 140,
+      "hp": 165,
+      "name": "潮石兽·3577",
+      "source_id": 3577,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·3577",
+        "雨疾闪·3577",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 135,
+      "def": 115,
+      "spa": 70,
+      "spd": 112,
+      "speed": 128,
+      "hp": 170,
+      "name": "赤栎熊·3291",
+      "source_id": 3291,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·3291",
+        "晴疾闪·3291",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 147,
+      "def": 118,
+      "spa": 70,
+      "spd": 118,
+      "speed": 139,
+      "hp": 168,
+      "name": "赤栎熊·4911",
+      "source_id": 4911,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4911",
+        "晴疾闪·4911",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 100,
+      "def": 120,
+      "spa": 95,
+      "spd": 120,
+      "speed": 90,
+      "hp": 125,
+      "name": "赤栎熊·4995",
+      "source_id": 4995,
+      "element": "晴",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "晴弦击·4995",
+        "晴疾闪·4995",
+        "薄雾",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 130,
+      "spa": 155,
+      "spd": 130,
+      "speed": 140,
+      "hp": 185,
+      "name": "榛果狸·4853",
+      "source_id": 4853,
+      "element": "苔",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "苔弦击·4853",
+        "苔疾闪·4853",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 112,
+      "spa": 70,
+      "spd": 109,
+      "speed": 128,
+      "hp": 166,
+      "name": "灯翼蛾·3516",
+      "source_id": 3516,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤",
+        "护盾"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·3516",
+        "晴疾闪·3516",
+        "积光",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 119,
+      "spa": 144,
+      "spd": 119,
+      "speed": 139,
+      "hp": 169,
+      "name": "灯翼蛾·4872",
+      "source_id": 4872,
+      "element": "晴",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "晴弦击·4872",
+        "晴疾闪·4872",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 113,
+      "spa": 137,
+      "spd": 113,
+      "speed": 136,
+      "hp": 171,
+      "name": "苔原鹿·4358",
+      "source_id": 4358,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·4358",
+        "苔疾闪·4358",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 113,
+      "spa": 140,
+      "spd": 113,
+      "speed": 137,
+      "hp": 167,
+      "name": "炽鬃狮·4605",
+      "source_id": 4605,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·4605",
+        "晴疾闪·4605",
+        "薄雾",
+        "拦风·波"
+      ]
+    },
+    {
+      "atk": 138,
+      "def": 116,
+      "spa": 70,
+      "spd": 116,
+      "speed": 134,
+      "hp": 171,
+      "name": "炽鬃狮·4125",
+      "source_id": 4125,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "护盾"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·4125",
+        "晴疾闪·4125",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 135,
+      "def": 115,
+      "spa": 70,
+      "spd": 111,
+      "speed": 134,
+      "hp": 175,
+      "name": "冰湾獭·3847",
+      "source_id": 3847,
+      "element": "雨",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "雨弦击·3847",
+        "雨疾闪·3847",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 75,
+      "def": 130,
+      "spa": 150,
+      "spd": 130,
+      "speed": 140,
+      "hp": 175,
+      "name": "苔原鹿·3986",
+      "source_id": 3986,
+      "element": "苔",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "苔弦击·3986",
+        "苔疾闪·3986",
+        "薄雾",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 112,
+      "spa": 140,
+      "spd": 112,
+      "speed": 135,
+      "hp": 181,
+      "name": "浮灯鱼·4354",
+      "source_id": 4354,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·4354",
+        "雨疾闪·4354",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 111,
+      "spa": 148,
+      "spd": 111,
+      "speed": 140,
+      "hp": 180,
+      "name": "赤栎熊·4599",
+      "source_id": 4599,
+      "element": "晴",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "晴弦击·4599",
+        "晴疾闪·4599",
+        "回春",
+        "热涌·波"
+      ]
+    },
+    {
+      "atk": 148,
+      "def": 115,
+      "spa": 70,
+      "spd": 115,
+      "speed": 137,
+      "hp": 165,
+      "name": "云汐雀·4732",
+      "source_id": 4732,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·4732",
+        "雨疾闪·4732",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 110,
+      "spa": 140,
+      "spd": 110,
+      "speed": 135,
+      "hp": 175,
+      "name": "翠翅蜂·4355",
+      "source_id": 4355,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·4355",
+        "苔疾闪·4355",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 150,
+      "def": 112,
+      "spa": 70,
+      "spd": 112,
+      "speed": 138,
+      "hp": 168,
+      "name": "榛果狸·4421",
+      "source_id": 4421,
+      "element": "苔",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "苔弦击·4421",
+        "苔疾闪·4421",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 150,
+      "def": 114,
+      "spa": 70,
+      "spd": 114,
+      "speed": 137,
+      "hp": 160,
+      "name": "青栖鸦·4808",
+      "source_id": 4808,
+      "element": "苔",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "苔弦击·4808",
+        "苔疾闪·4808",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 107,
+      "spa": 136,
+      "spd": 104,
+      "speed": 133,
+      "hp": 170,
+      "name": "铃砂狐·3954",
+      "source_id": 3954,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·3954",
+        "晴疾闪·3954",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 80,
+      "def": 125,
+      "spa": 150,
+      "spd": 125,
+      "speed": 140,
+      "hp": 180,
+      "name": "云汐雀·4000",
+      "source_id": 4000,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4000",
+        "雨疾闪·4000",
+        "回春",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 113,
+      "spa": 75,
+      "spd": 113,
+      "speed": 128,
+      "hp": 156,
+      "name": "翠翅蜂·3407",
+      "source_id": 3407,
+      "element": "苔",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "苔弦击·3407",
+        "苔疾闪·3407",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 111,
+      "def": 116,
+      "spa": 111,
+      "spd": 116,
+      "speed": 138,
+      "hp": 168,
+      "name": "潮石兽·4933",
+      "source_id": 4933,
+      "element": "雨",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "雨弦击·4933",
+        "雨疾闪·4933",
+        "回春",
+        "热涌·刃"
+      ]
+    },
+    {
+      "atk": 160,
+      "def": 121,
+      "spa": 80,
+      "spd": 121,
+      "speed": 130,
+      "hp": 178,
+      "name": "赤栎熊·4947",
+      "source_id": 4947,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·4947",
+        "晴疾闪·4947",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 118,
+      "spa": 137,
+      "spd": 118,
+      "speed": 131,
+      "hp": 166,
+      "name": "炽鬃狮·4761",
+      "source_id": 4761,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·4761",
+        "晴疾闪·4761",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 112,
+      "spa": 147,
+      "spd": 112,
+      "speed": 137,
+      "hp": 172,
+      "name": "青栖鸦·4364",
+      "source_id": 4364,
+      "element": "苔",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "苔弦击·4364",
+        "苔疾闪·4364",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 142,
+      "def": 114,
+      "spa": 70,
+      "spd": 114,
+      "speed": 135,
+      "hp": 170,
+      "name": "云汐雀·4648",
+      "source_id": 4648,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4648",
+        "雨疾闪·4648",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 113,
+      "spa": 143,
+      "spd": 113,
+      "speed": 136,
+      "hp": 170,
+      "name": "浮灯鱼·4126",
+      "source_id": 4126,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4126",
+        "雨疾闪·4126",
+        "积光",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 113,
+      "spa": 138,
+      "spd": 113,
+      "speed": 136,
+      "hp": 175,
+      "name": "云汐雀·4840",
+      "source_id": 4840,
+      "element": "雨",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "雨弦击·4840",
+        "雨疾闪·4840",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 106,
+      "spa": 125,
+      "spd": 107,
+      "speed": 127,
+      "hp": 160,
+      "name": "翠翅蜂·3491",
+      "source_id": 3491,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·3491",
+        "苔疾闪·3491",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 114,
+      "spa": 140,
+      "spd": 114,
+      "speed": 137,
+      "hp": 165,
+      "name": "青栖鸦·4712",
+      "source_id": 4712,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·4712",
+        "苔疾闪·4712",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 108,
+      "spa": 70,
+      "spd": 108,
+      "speed": 129,
+      "hp": 185,
+      "name": "炽鬃狮·3741",
+      "source_id": 3741,
+      "element": "晴",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "晴弦击·3741",
+        "晴疾闪·3741",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 112,
+      "spa": 140,
+      "spd": 112,
+      "speed": 138,
+      "hp": 168,
+      "name": "潮石兽·4633",
+      "source_id": 4633,
+      "element": "雨",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "雨弦击·4633",
+        "雨疾闪·4633",
+        "回春",
+        "积光"
+      ]
+    },
+    {
+      "atk": 150,
+      "def": 112,
+      "spa": 70,
+      "spd": 112,
+      "speed": 140,
+      "hp": 176,
+      "name": "铃砂狐·4554",
+      "source_id": 4554,
+      "element": "晴",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "晴弦击·4554",
+        "晴疾闪·4554",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 151,
+      "def": 110,
+      "spa": 70,
+      "spd": 110,
+      "speed": 130,
+      "hp": 169,
+      "name": "苔原鹿·4622",
+      "source_id": 4622,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·4622",
+        "苔疾闪·4622",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 116,
+      "spa": 142,
+      "spd": 116,
+      "speed": 138,
+      "hp": 178,
+      "name": "浮灯鱼·4762",
+      "source_id": 4762,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "护盾"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·4762",
+        "雨疾闪·4762",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 111,
+      "spa": 136,
+      "spd": 110,
+      "speed": 133,
+      "hp": 170,
+      "name": "青栖鸦·3740",
+      "source_id": 3740,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤",
+        "护盾"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·3740",
+        "苔疾闪·3740",
+        "积光",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 110,
+      "def": 120,
+      "spa": 150,
+      "spd": 120,
+      "speed": 140,
+      "hp": 180,
+      "name": "青栖鸦·5000",
+      "source_id": 5000,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·5000",
+        "苔疾闪·5000",
+        "回春",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 115,
+      "spa": 160,
+      "spd": 115,
+      "speed": 130,
+      "hp": 170,
+      "name": "潮石兽·4717",
+      "source_id": 4717,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4717",
+        "雨疾闪·4717",
+        "积光",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 113,
+      "spa": 132,
+      "spd": 113,
+      "speed": 129,
+      "hp": 175,
+      "name": "冰湾獭·3739",
+      "source_id": 3739,
+      "element": "雨",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "雨弦击·3739",
+        "雨疾闪·3739",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 104,
+      "spa": 125,
+      "spd": 103,
+      "speed": 126,
+      "hp": 171,
+      "name": "青栖鸦·3512",
+      "source_id": 3512,
+      "element": "苔",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "苔弦击·3512",
+        "苔疾闪·3512",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 125,
+      "def": 110,
+      "spa": 80,
+      "spd": 110,
+      "speed": 125,
+      "hp": 150,
+      "name": "灯翼蛾·4800",
+      "source_id": 4800,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4800",
+        "晴疾闪·4800",
+        "薄雾",
+        "积光"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 115,
+      "spa": 142,
+      "spd": 115,
+      "speed": 136,
+      "hp": 172,
+      "name": "浮灯鱼·4942",
+      "source_id": 4942,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·4942",
+        "雨疾闪·4942",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 130,
+      "spa": 160,
+      "spd": 130,
+      "speed": 140,
+      "hp": 180,
+      "name": "苔原鹿·4706",
+      "source_id": 4706,
+      "element": "苔",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "苔弦击·4706",
+        "苔疾闪·4706",
+        "薄雾",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 116,
+      "spa": 138,
+      "spd": 116,
+      "speed": 135,
+      "hp": 175,
+      "name": "浮灯鱼·4186",
+      "source_id": 4186,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤",
+        "护盾"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·4186",
+        "雨疾闪·4186",
+        "蓄势",
+        "热涌·波"
+      ]
+    },
+    {
+      "atk": 147,
+      "def": 118,
+      "spa": 70,
+      "spd": 118,
+      "speed": 140,
+      "hp": 167,
+      "name": "潮石兽·4765",
+      "source_id": 4765,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4765",
+        "雨疾闪·4765",
+        "回春",
+        "积光"
+      ]
+    },
+    {
+      "atk": 100,
+      "def": 120,
+      "spa": 100,
+      "spd": 120,
+      "speed": 140,
+      "hp": 180,
+      "name": "炽鬃狮·4677",
+      "source_id": 4677,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4677",
+        "晴疾闪·4677",
+        "回春",
+        "积光"
+      ]
+    },
+    {
+      "atk": 142,
+      "def": 114,
+      "spa": 70,
+      "spd": 114,
+      "speed": 135,
+      "hp": 170,
+      "name": "青栖鸦·4004",
+      "source_id": 4004,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·4004",
+        "苔疾闪·4004",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 142,
+      "def": 116,
+      "spa": 70,
+      "spd": 116,
+      "speed": 139,
+      "hp": 177,
+      "name": "灯翼蛾·4644",
+      "source_id": 4644,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·4644",
+        "晴疾闪·4644",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 141,
+      "def": 112,
+      "spa": 70,
+      "spd": 112,
+      "speed": 133,
+      "hp": 172,
+      "name": "铃砂狐·4902",
+      "source_id": 4902,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4902",
+        "晴疾闪·4902",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 114,
+      "spa": 138,
+      "spd": 111,
+      "speed": 135,
+      "hp": 172,
+      "name": "榛果狸·3941",
+      "source_id": 3941,
+      "element": "苔",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "苔弦击·3941",
+        "苔疾闪·3941",
+        "积光",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 115,
+      "spa": 140,
+      "spd": 115,
+      "speed": 135,
+      "hp": 170,
+      "name": "炽鬃狮·4377",
+      "source_id": 4377,
+      "element": "晴",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "晴弦击·4377",
+        "晴疾闪·4377",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 135,
+      "def": 114,
+      "spa": 70,
+      "spd": 114,
+      "speed": 130,
+      "hp": 165,
+      "name": "翠翅蜂·3683",
+      "source_id": 3683,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·3683",
+        "苔疾闪·3683",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 113,
+      "spa": 142,
+      "spd": 113,
+      "speed": 138,
+      "hp": 169,
+      "name": "赤栎熊·4971",
+      "source_id": 4971,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·4971",
+        "晴疾闪·4971",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 114,
+      "spa": 140,
+      "spd": 114,
+      "speed": 137,
+      "hp": 175,
+      "name": "炽鬃狮·4329",
+      "source_id": 4329,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·4329",
+        "晴疾闪·4329",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 150,
+      "def": 120,
+      "spa": 75,
+      "spd": 120,
+      "speed": 140,
+      "hp": 175,
+      "name": "浮灯鱼·3550",
+      "source_id": 3550,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·3550",
+        "雨疾闪·3550",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 110,
+      "spa": 143,
+      "spd": 110,
+      "speed": 137,
+      "hp": 170,
+      "name": "潮石兽·4861",
+      "source_id": 4861,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4861",
+        "雨疾闪·4861",
+        "回春",
+        "积光"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 114,
+      "spa": 70,
+      "spd": 114,
+      "speed": 119,
+      "hp": 168,
+      "name": "潮石兽·3637",
+      "source_id": 3637,
+      "element": "雨",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "雨弦击·3637",
+        "雨疾闪·3637",
+        "回春",
+        "积光"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 113,
+      "spa": 80,
+      "spd": 113,
+      "speed": 119,
+      "hp": 145,
+      "name": "翠翅蜂·2987",
+      "source_id": 2987,
+      "element": "苔",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "苔弦击·2987",
+        "苔疾闪·2987",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 135,
+      "def": 120,
+      "spa": 70,
+      "spd": 120,
+      "speed": 120,
+      "hp": 185,
+      "name": "云汐雀·4288",
+      "source_id": 4288,
+      "element": "雨",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "雨弦击·4288",
+        "雨疾闪·4288",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 132,
+      "def": 110,
+      "spa": 70,
+      "spd": 110,
+      "speed": 129,
+      "hp": 164,
+      "name": "翠翅蜂·3467",
+      "source_id": 3467,
+      "element": "苔",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "苔弦击·3467",
+        "苔疾闪·3467",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 131,
+      "def": 109,
+      "spa": 70,
+      "spd": 108,
+      "speed": 127,
+      "hp": 150,
+      "name": "赤栎熊·3507",
+      "source_id": 3507,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·3507",
+        "晴疾闪·3507",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 115,
+      "spa": 140,
+      "spd": 115,
+      "speed": 136,
+      "hp": 174,
+      "name": "赤栎熊·4275",
+      "source_id": 4275,
+      "element": "晴",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "晴弦击·4275",
+        "晴疾闪·4275",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 134,
+      "def": 118,
+      "spa": 70,
+      "spd": 118,
+      "speed": 130,
+      "hp": 175,
+      "name": "翠翅蜂·4163",
+      "source_id": 4163,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·4163",
+        "苔疾闪·4163",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 148,
+      "def": 112,
+      "spa": 70,
+      "spd": 112,
+      "speed": 138,
+      "hp": 170,
+      "name": "赤栎熊·4515",
+      "source_id": 4515,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4515",
+        "晴疾闪·4515",
+        "积光",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 110,
+      "spa": 150,
+      "spd": 110,
+      "speed": 140,
+      "hp": 170,
+      "name": "云汐雀·4468",
+      "source_id": 4468,
+      "element": "雨",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "雨弦击·4468",
+        "回春",
+        "热涌·波",
+        "积光"
+      ]
+    },
+    {
+      "atk": 110,
+      "def": 100,
+      "spa": 110,
+      "spd": 100,
+      "speed": 100,
+      "hp": 190,
+      "name": "潮石兽·4921",
+      "source_id": 4921,
+      "element": "雨",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "雨弦击·4921",
+        "雨疾闪·4921",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 111,
+      "spa": 145,
+      "spd": 111,
+      "speed": 136,
+      "hp": 172,
+      "name": "浮灯鱼·4258",
+      "source_id": 4258,
+      "element": "雨",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "雨弦击·4258",
+        "雨疾闪·4258",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 135,
+      "def": 113,
+      "spa": 70,
+      "spd": 110,
+      "speed": 132,
+      "hp": 172,
+      "name": "云汐雀·3724",
+      "source_id": 3724,
+      "element": "雨",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "雨弦击·3724",
+        "雨疾闪·3724",
+        "积光",
+        "回春"
+      ]
+    },
+    {
+      "atk": 134,
+      "def": 120,
+      "spa": 70,
+      "spd": 120,
+      "speed": 134,
+      "hp": 172,
+      "name": "铃砂狐·4422",
+      "source_id": 4422,
+      "element": "晴",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "晴弦击·4422",
+        "晴疾闪·4422",
+        "薄雾",
+        "回春"
+      ]
+    },
+    {
+      "atk": 128,
+      "def": 107,
+      "spa": 70,
+      "spd": 107,
+      "speed": 126,
+      "hp": 152,
+      "name": "炽鬃狮·3237",
+      "source_id": 3237,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·3237",
+        "晴疾闪·3237",
+        "回春",
+        "积光"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 112,
+      "spa": 148,
+      "spd": 112,
+      "speed": 138,
+      "hp": 170,
+      "name": "青栖鸦·4532",
+      "source_id": 4532,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·4532",
+        "苔疾闪·4532",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 145,
+      "def": 110,
+      "spa": 70,
+      "spd": 110,
+      "speed": 135,
+      "hp": 165,
+      "name": "云汐雀·3940",
+      "source_id": 3940,
+      "element": "雨",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "雨弦击·3940",
+        "雨疾闪·3940",
+        "积光",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 113,
+      "spa": 137,
+      "spd": 113,
+      "speed": 138,
+      "hp": 169,
+      "name": "榛果狸·4697",
+      "source_id": 4697,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·4697",
+        "苔疾闪·4697",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 110,
+      "spa": 142,
+      "spd": 110,
+      "speed": 133,
+      "hp": 170,
+      "name": "苔原鹿·4502",
+      "source_id": 4502,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·4502",
+        "苔疾闪·4502",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 109,
+      "spa": 70,
+      "spd": 109,
+      "speed": 126,
+      "hp": 161,
+      "name": "榛果狸·3437",
+      "source_id": 3437,
+      "element": "苔",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "苔弦击·3437",
+        "苔疾闪·3437",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 142,
+      "def": 114,
+      "spa": 70,
+      "spd": 114,
+      "speed": 138,
+      "hp": 162,
+      "name": "榛果狸·4649",
+      "source_id": 4649,
+      "element": "苔",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "苔弦击·4649",
+        "苔疾闪·4649",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 112,
+      "spa": 144,
+      "spd": 112,
+      "speed": 133,
+      "hp": 174,
+      "name": "云汐雀·4636",
+      "source_id": 4636,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·4636",
+        "雨疾闪·4636",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 106,
+      "spa": 75,
+      "spd": 106,
+      "speed": 120,
+      "hp": 163,
+      "name": "浮灯鱼·3022",
+      "source_id": 3022,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·3022",
+        "雨疾闪·3022",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 141,
+      "def": 106,
+      "spa": 70,
+      "spd": 106,
+      "speed": 130,
+      "hp": 172,
+      "name": "灯翼蛾·4344",
+      "source_id": 4344,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4344",
+        "晴疾闪·4344",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 117,
+      "def": 98,
+      "spa": 70,
+      "spd": 98,
+      "speed": 113,
+      "hp": 132,
+      "name": "灯翼蛾·2724",
+      "source_id": 2724,
+      "element": "晴",
+      "trait": "抗控",
+      "trait_tags": [
+        "免疫异常"
+      ],
+      "passive": {
+        "enter_immune": 1
+      },
+      "moves": [
+        "晴弦击·2724",
+        "晴疾闪·2724",
+        "蓄势",
+        "薄雾"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 120,
+      "spa": 135,
+      "spd": 120,
+      "speed": 120,
+      "hp": 180,
+      "name": "赤栎熊·4647",
+      "source_id": 4647,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·4647",
+        "晴疾闪·4647",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 112,
+      "spa": 139,
+      "spd": 112,
+      "speed": 137,
+      "hp": 175,
+      "name": "浮灯鱼·4618",
+      "source_id": 4618,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·4618",
+        "雨疾闪·4618",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 120,
+      "spa": 130,
+      "spd": 120,
+      "speed": 130,
+      "hp": 190,
+      "name": "云汐雀·4600",
+      "source_id": 4600,
+      "element": "雨",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "雨弦击·4600",
+        "雨疾闪·4600",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 75,
+      "def": 109,
+      "spa": 130,
+      "spd": 110,
+      "speed": 126,
+      "hp": 165,
+      "name": "铃砂狐·3378",
+      "source_id": 3378,
+      "element": "晴",
+      "trait": "续航",
+      "trait_tags": [
+        "恢复"
+      ],
+      "passive": {
+        "end_heal": 0.035
+      },
+      "moves": [
+        "晴弦击·3378",
+        "晴疾闪·3378",
+        "蓄势",
+        "积光"
+      ]
+    },
+    {
+      "atk": 148,
+      "def": 115,
+      "spa": 70,
+      "spd": 115,
+      "speed": 137,
+      "hp": 175,
+      "name": "云汐雀·4444",
+      "source_id": 4444,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4444",
+        "雨疾闪·4444",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 146,
+      "def": 113,
+      "spa": 70,
+      "spd": 113,
+      "speed": 134,
+      "hp": 169,
+      "name": "浮灯鱼·3994",
+      "source_id": 3994,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·3994",
+        "雨疾闪·3994",
+        "积光",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 145,
+      "def": 115,
+      "spa": 70,
+      "spd": 115,
+      "speed": 135,
+      "hp": 170,
+      "name": "炽鬃狮·4749",
+      "source_id": 4749,
+      "element": "晴",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "晴弦击·4749",
+        "晴疾闪·4749",
+        "蓄势",
+        "热涌·刃"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 115,
+      "spa": 144,
+      "spd": 115,
+      "speed": 136,
+      "hp": 170,
+      "name": "冰湾獭·4219",
+      "source_id": 4219,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·4219",
+        "雨疾闪·4219",
+        "蓄势",
+        "回春"
+      ]
+    },
+    {
+      "atk": 130,
+      "def": 116,
+      "spa": 70,
+      "spd": 116,
+      "speed": 126,
+      "hp": 172,
+      "name": "云汐雀·3532",
+      "source_id": 3532,
+      "element": "雨",
+      "trait": "防护",
+      "trait_tags": [
+        "免伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "雨弦击·3532",
+        "雨疾闪·3532",
+        "蓄势",
+        "热涌·刃"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 114,
+      "spa": 136,
+      "spd": 112,
+      "speed": 134,
+      "hp": 169,
+      "name": "翠翅蜂·4187",
+      "source_id": 4187,
+      "element": "苔",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "苔弦击·4187",
+        "苔疾闪·4187",
+        "回春",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 114,
+      "spa": 140,
+      "spd": 114,
+      "speed": 135,
+      "hp": 167,
+      "name": "铃砂狐·4866",
+      "source_id": 4866,
+      "element": "晴",
+      "trait": "防护",
+      "trait_tags": [
+        "减伤"
+      ],
+      "passive": {
+        "entry_guard": 0.22
+      },
+      "moves": [
+        "晴弦击·4866",
+        "晴疾闪·4866",
+        "回春",
+        "热涌·波"
+      ]
+    },
+    {
+      "atk": 70,
+      "def": 103,
+      "spa": 128,
+      "spd": 107,
+      "speed": 124,
+      "hp": 148,
+      "name": "榛果狸·3389",
+      "source_id": 3389,
+      "element": "苔",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "苔弦击·3389",
+        "苔疾闪·3389",
+        "热涌·波",
+        "蓄势"
+      ]
+    },
+    {
+      "atk": 132,
+      "def": 110,
+      "spa": 70,
+      "spd": 110,
+      "speed": 131,
+      "hp": 157,
+      "name": "浮灯鱼·3406",
+      "source_id": 3406,
+      "element": "雨",
+      "trait": "中性",
+      "trait_tags": [],
+      "passive": {},
+      "moves": [
+        "雨弦击·3406",
+        "雨疾闪·3406",
+        "回春",
+        "蓄势"
+      ]
+    }
+  ],
+  "stat_profile": "numeric-v2"
+}

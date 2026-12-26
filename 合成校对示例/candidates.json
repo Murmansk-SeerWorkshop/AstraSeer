@@ -1,0 +1,47 @@
+[
+  {
+    "turn": 1,
+    "pre": 0,
+    "post": 2,
+    "me": "灯翼蛾",
+    "opp": "潮石兽",
+    "myhp": 100,
+    "hp": 100,
+    "action": "skill",
+    "target": "飞芒",
+    "foe_action": "skill",
+    "foe_target": "薄雾",
+    "notes": " 请从预设技能中删除 PP 耗尽或当前不可用的项。",
+    "skills": "日弧，飞芒，积光，热涌"
+  },
+  {
+    "turn": 2,
+    "pre": 4,
+    "post": 6,
+    "me": "灯翼蛾",
+    "opp": "潮石兽",
+    "myhp": 70,
+    "hp": 90,
+    "action": "switch",
+    "target": "苔原鹿",
+    "foe_action": "skill",
+    "foe_target": "悬瀑",
+    "notes": " 请从预设技能中删除 PP 耗尽或当前不可用的项。",
+    "skills": "日弧，飞芒，积光，热涌"
+  },
+  {
+    "turn": 3,
+    "pre": 8,
+    "post": 10,
+    "me": "苔原鹿",
+    "opp": "潮石兽",
+    "myhp": 65,
+    "hp": 80,
+    "action": "skill",
+    "target": "叠叶",
+    "foe_action": "unknown",
+    "foe_target": "",
+    "notes": "发现可能的强制或非决策事件，核实后再标注 请从预设技能中删除 PP 耗尽或当前不可用的项。",
+    "skills": "叠叶，藤结，回春，针雨"
+  }
+]

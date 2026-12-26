@@ -1,0 +1,1154 @@
+[
+  {
+    "sample": 1,
+    "game": "1018-05",
+    "turn": 33,
+    "part": 1,
+    "start_s": 2932,
+    "next_s": 2938,
+    "visual_pct": [
+      58,
+      100,
+      6,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      59,
+      100,
+      6,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 33,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 2,
+    "game": "0823-04",
+    "turn": 3,
+    "part": 1,
+    "start_s": 1369,
+    "next_s": 1387,
+    "visual_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 3,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 3,
+    "game": "0925-08",
+    "turn": 10,
+    "part": 1,
+    "start_s": 4100,
+    "next_s": 4111,
+    "visual_pct": [
+      100,
+      100,
+      52,
+      78
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      79,
+      53,
+      79
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 10,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 4,
+    "game": "1018-08",
+    "turn": 5,
+    "part": 1,
+    "start_s": 4344,
+    "next_s": 4350,
+    "visual_pct": [
+      100,
+      14,
+      100,
+      100
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      100,
+      14,
+      100,
+      100
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 5,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 5,
+    "game": "1018-09",
+    "turn": 1,
+    "part": 1,
+    "start_s": 4646,
+    "next_s": 4658,
+    "visual_pct": [
+      100,
+      100,
+      70,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      100,
+      71,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 1,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 6,
+    "game": "0823-35",
+    "turn": 2,
+    "part": 2,
+    "start_s": 7034,
+    "next_s": 7046,
+    "visual_pct": [
+      67,
+      90,
+      62,
+      90
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      67,
+      90,
+      62,
+      91
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 2,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 7,
+    "game": "1018-17",
+    "turn": 2,
+    "part": 2,
+    "start_s": 931,
+    "next_s": 943,
+    "visual_pct": [
+      100,
+      74,
+      100,
+      100
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      100,
+      74,
+      100,
+      100
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 2,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 8,
+    "game": "0823-12",
+    "turn": 32,
+    "part": 1,
+    "start_s": 4659,
+    "next_s": 4665,
+    "visual_pct": [
+      100,
+      74,
+      100,
+      80
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      100,
+      74,
+      100,
+      81
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 32,
+    "visual_turn_unsure": true
+  },
+  {
+    "sample": 9,
+    "game": "1018-14",
+    "turn": 20,
+    "part": 1,
+    "start_s": 7043,
+    "next_s": 7055,
+    "visual_pct": [
+      100,
+      69,
+      100,
+      52
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      100,
+      71,
+      100,
+      53
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 20,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 10,
+    "game": "1018-12",
+    "turn": 9,
+    "part": 1,
+    "start_s": 6434,
+    "next_s": 6440,
+    "visual_pct": [
+      100,
+      83,
+      48,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      83,
+      50,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 9,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 11,
+    "game": "1018-18",
+    "turn": 33,
+    "part": 2,
+    "start_s": 1552,
+    "next_s": 1564,
+    "visual_pct": [
+      84,
+      79,
+      100,
+      51
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      86,
+      79,
+      100,
+      52
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 33,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 12,
+    "game": "0925-14",
+    "turn": 7,
+    "part": 1,
+    "start_s": 6868,
+    "next_s": 6874,
+    "visual_pct": [
+      100,
+      93,
+      100,
+      47
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      100,
+      94,
+      100,
+      48
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 7,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 13,
+    "game": "0925-15",
+    "turn": 9,
+    "part": 1,
+    "start_s": 7390,
+    "next_s": 7396,
+    "visual_pct": [
+      93,
+      79,
+      81,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      94,
+      79,
+      82,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 9,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 14,
+    "game": "1018-23",
+    "turn": 10,
+    "part": 2,
+    "start_s": 4070,
+    "next_s": 4088,
+    "visual_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 10,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 15,
+    "game": "0823-36",
+    "turn": 2,
+    "part": 2,
+    "start_s": 7319,
+    "next_s": 7325,
+    "visual_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 2,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 16,
+    "game": "1018-02",
+    "turn": 27,
+    "part": 1,
+    "start_s": 970,
+    "next_s": 982,
+    "visual_pct": [
+      59,
+      100,
+      48,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      59,
+      100,
+      49,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 27,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 17,
+    "game": "0823-31",
+    "turn": 4,
+    "part": 2,
+    "start_s": 5583,
+    "next_s": 5589,
+    "visual_pct": [
+      94,
+      100,
+      100,
+      100
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      94,
+      100,
+      100,
+      100
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 4,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 18,
+    "game": "0925-09",
+    "turn": 43,
+    "part": 1,
+    "start_s": 4955,
+    "next_s": 4961,
+    "visual_pct": [
+      90,
+      100,
+      51,
+      100
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      91,
+      100,
+      52,
+      100
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 43,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 19,
+    "game": "1018-22",
+    "turn": 23,
+    "part": 2,
+    "start_s": 3631,
+    "next_s": 3637,
+    "visual_pct": [
+      79,
+      88,
+      100,
+      90
+    ],
+    "visual_changed": "LR",
+    "estimated_pct": [
+      80,
+      88,
+      100,
+      90
+    ],
+    "estimated_changed": "LR",
+    "visual_turn": 23,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 20,
+    "game": "1018-06",
+    "turn": 28,
+    "part": 1,
+    "start_s": 3355,
+    "next_s": 3361,
+    "visual_pct": [
+      100,
+      72,
+      100,
+      20
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      100,
+      73,
+      100,
+      19
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 24,
+    "visual_turn_unsure": true
+  },
+  {
+    "sample": 21,
+    "game": "1018-11",
+    "turn": 7,
+    "part": 1,
+    "start_s": 5992,
+    "next_s": 5998,
+    "visual_pct": [
+      100,
+      100,
+      67,
+      100
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      100,
+      100,
+      69,
+      100
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 7,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 22,
+    "game": "0823-07",
+    "turn": 2,
+    "part": 1,
+    "start_s": 2378,
+    "next_s": 2384,
+    "visual_pct": [
+      100,
+      96,
+      100,
+      100
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      100,
+      96,
+      100,
+      100
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 2,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 23,
+    "game": "1018-03",
+    "turn": 11,
+    "part": 1,
+    "start_s": 1796,
+    "next_s": 1808,
+    "visual_pct": [
+      100,
+      59,
+      100,
+      48
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      100,
+      59,
+      100,
+      49
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 11,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 24,
+    "game": "0814-12",
+    "turn": 5,
+    "part": 1,
+    "start_s": 5931,
+    "next_s": 5943,
+    "visual_pct": [
+      88,
+      100,
+      55,
+      94
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      87,
+      100,
+      56,
+      94
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 5,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 25,
+    "game": "1018-16",
+    "turn": 16,
+    "part": 2,
+    "start_s": 539,
+    "next_s": 551,
+    "visual_pct": [
+      100,
+      90,
+      93,
+      84
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      100,
+      90,
+      94,
+      84
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 16,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 26,
+    "game": "1018-13",
+    "turn": 7,
+    "part": 1,
+    "start_s": 6786,
+    "next_s": 6792,
+    "visual_pct": [
+      82,
+      36,
+      93,
+      59
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      82,
+      36,
+      93,
+      59
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 7,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 27,
+    "game": "0823-32",
+    "turn": 8,
+    "part": 2,
+    "start_s": 6005,
+    "next_s": 6011,
+    "visual_pct": [
+      70,
+      75,
+      100,
+      100
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      71,
+      74,
+      100,
+      100
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 8,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 28,
+    "game": "0823-10",
+    "turn": 6,
+    "part": 1,
+    "start_s": 3722,
+    "next_s": 3728,
+    "visual_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 6,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 29,
+    "game": "1018-19",
+    "turn": 2,
+    "part": 2,
+    "start_s": 1749,
+    "next_s": 1755,
+    "visual_pct": [
+      67,
+      100,
+      67,
+      19
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      69,
+      100,
+      69,
+      19
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 2,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 30,
+    "game": "0925-13",
+    "turn": 32,
+    "part": 1,
+    "start_s": 6546,
+    "next_s": 6564,
+    "visual_pct": [
+      100,
+      100,
+      55,
+      46
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      100,
+      100,
+      56,
+      48
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 32,
+    "visual_turn_unsure": true
+  },
+  {
+    "sample": 31,
+    "game": "0925-01",
+    "turn": 15,
+    "part": 1,
+    "start_s": 611,
+    "next_s": 617,
+    "visual_pct": [
+      51,
+      100,
+      51,
+      100
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      51,
+      100,
+      51,
+      100
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 15,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 32,
+    "game": "0823-23",
+    "turn": 3,
+    "part": 2,
+    "start_s": 2819,
+    "next_s": 2831,
+    "visual_pct": [
+      100,
+      100,
+      45,
+      75
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      100,
+      100,
+      46,
+      75
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 3,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 33,
+    "game": "0823-17",
+    "turn": 47,
+    "part": 2,
+    "start_s": 147,
+    "next_s": 159,
+    "visual_pct": [
+      84,
+      47,
+      93,
+      96
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      84,
+      48,
+      94,
+      96
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 47,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 34,
+    "game": "1018-15",
+    "turn": 19,
+    "part": 2,
+    "start_s": 138,
+    "next_s": 144,
+    "visual_pct": [
+      95,
+      78,
+      54,
+      77
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      79,
+      56,
+      79
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 19,
+    "visual_turn_unsure": true
+  },
+  {
+    "sample": 35,
+    "game": "1018-01",
+    "turn": 5,
+    "part": 1,
+    "start_s": 502,
+    "next_s": 514,
+    "visual_pct": [
+      100,
+      100,
+      68,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      100,
+      69,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 5,
+    "visual_turn_unsure": true
+  },
+  {
+    "sample": 36,
+    "game": "1018-07",
+    "turn": 13,
+    "part": 1,
+    "start_s": 4216,
+    "next_s": 4227,
+    "visual_pct": [
+      54,
+      100,
+      100,
+      85
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      54,
+      100,
+      100,
+      86
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 13,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 37,
+    "game": "0823-13",
+    "turn": 5,
+    "part": 1,
+    "start_s": 4945,
+    "next_s": 4951,
+    "visual_pct": [
+      100,
+      79,
+      100,
+      79
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      79,
+      100,
+      79
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 5,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 38,
+    "game": "1018-21",
+    "turn": 1,
+    "part": 2,
+    "start_s": 3203,
+    "next_s": 3209,
+    "visual_pct": [
+      100,
+      100,
+      100,
+      68
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      100,
+      100,
+      100,
+      68
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 1,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 39,
+    "game": "0823-33",
+    "turn": 1,
+    "part": 2,
+    "start_s": 6472,
+    "next_s": 6478,
+    "visual_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "visual_changed": "LR",
+    "estimated_pct": [
+      100,
+      100,
+      100,
+      100
+    ],
+    "estimated_changed": "LR",
+    "visual_turn": 1,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 40,
+    "game": "0925-06",
+    "turn": 11,
+    "part": 1,
+    "start_s": 3017,
+    "next_s": 3029,
+    "visual_pct": [
+      100,
+      75,
+      100,
+      21
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      100,
+      76,
+      100,
+      21
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 11,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 41,
+    "game": "0823-27",
+    "turn": 6,
+    "part": 2,
+    "start_s": 4283,
+    "next_s": 4295,
+    "visual_pct": [
+      97,
+      100,
+      100,
+      78
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      97,
+      100,
+      100,
+      80
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 6,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 42,
+    "game": "0925-16",
+    "turn": 20,
+    "part": 1,
+    "start_s": 8067,
+    "next_s": 8079,
+    "visual_pct": [
+      100,
+      100,
+      84,
+      100
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      100,
+      100,
+      85,
+      100
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 26,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 43,
+    "game": "0814-01",
+    "turn": 15,
+    "part": 1,
+    "start_s": 1078,
+    "next_s": 1084,
+    "visual_pct": [
+      31,
+      100,
+      95,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      31,
+      100,
+      95,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 15,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 44,
+    "game": "1018-04",
+    "turn": 9,
+    "part": 1,
+    "start_s": 2014,
+    "next_s": 2020,
+    "visual_pct": [
+      24,
+      100,
+      64,
+      89
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      25,
+      100,
+      65,
+      91
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 9,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 45,
+    "game": "1018-25",
+    "turn": 13,
+    "part": 2,
+    "start_s": 5291,
+    "next_s": 5303,
+    "visual_pct": [
+      100,
+      42,
+      100,
+      17
+    ],
+    "visual_changed": "R",
+    "estimated_pct": [
+      100,
+      43,
+      100,
+      16
+    ],
+    "estimated_changed": "R",
+    "visual_turn": 13,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 46,
+    "game": "1018-26",
+    "turn": 32,
+    "part": 2,
+    "start_s": 5958,
+    "next_s": 5975,
+    "visual_pct": [
+      45,
+      100,
+      25,
+      71
+    ],
+    "visual_changed": "-",
+    "estimated_pct": [
+      46,
+      100,
+      26,
+      73
+    ],
+    "estimated_changed": "-",
+    "visual_turn": 32,
+    "visual_turn_unsure": true
+  },
+  {
+    "sample": 47,
+    "game": "0823-30",
+    "turn": 1,
+    "part": 2,
+    "start_s": 5459,
+    "next_s": 5465,
+    "visual_pct": [
+      100,
+      100,
+      48,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      100,
+      49,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 1,
+    "visual_turn_unsure": false
+  },
+  {
+    "sample": 48,
+    "game": "1018-20",
+    "turn": 8,
+    "part": 2,
+    "start_s": 2581,
+    "next_s": 2587,
+    "visual_pct": [
+      100,
+      81,
+      77,
+      100
+    ],
+    "visual_changed": "L",
+    "estimated_pct": [
+      100,
+      81,
+      79,
+      100
+    ],
+    "estimated_changed": "L",
+    "visual_turn": 8,
+    "visual_turn_unsure": false
+  }
+]

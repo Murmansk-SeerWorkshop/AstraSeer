@@ -1,0 +1,2654 @@
+[
+  {
+    "id": 4732,
+    "name": "闪光皮神",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:4732",
+    "revision": 359185,
+    "source": "https://www.233leyuan.com/post-detail/2050818532600623104",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 148,
+      "防御": 115,
+      "特攻": 70,
+      "特防": 115,
+      "速度": 137,
+      "体力": 165
+    },
+    "bonus": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "total": 750,
+    "skills": [
+      {
+        "id": 10001,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 35,
+        "power": 35,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20002,
+        "kind": "属性攻击",
+        "level": 5,
+        "pp": 40,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 10008,
+        "kind": "物理攻击",
+        "level": 9,
+        "pp": 30,
+        "power": 40,
+        "priority": 1,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10009,
+        "kind": "物理攻击",
+        "level": 13,
+        "pp": 35,
+        "power": 60,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20015,
+        "kind": "属性攻击",
+        "level": 17,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 10057,
+        "kind": "物理攻击",
+        "level": 21,
+        "pp": 40,
+        "power": 40,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10036,
+        "kind": "物理攻击",
+        "level": 25,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20016,
+        "kind": "属性攻击",
+        "level": 29,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 10037,
+        "kind": "物理攻击",
+        "level": 33,
+        "pp": 20,
+        "power": 60,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 10038,
+        "kind": "物理攻击",
+        "level": 37,
+        "pp": 20,
+        "power": 90,
+        "priority": 0,
+        "accuracy": 85,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10033,
+        "kind": "物理攻击",
+        "level": 41,
+        "pp": 5,
+        "power": 120,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20017,
+        "kind": "属性攻击",
+        "level": 45,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10039,
+        "kind": "物理攻击",
+        "level": 49,
+        "pp": 15,
+        "power": 120,
+        "priority": 0,
+        "accuracy": 85,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 37812,
+        "kind": "物理攻击",
+        "level": 53,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28976,
+        "kind": "属性攻击",
+        "level": 57,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 28977,
+        "kind": "属性攻击",
+        "level": 61,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 37813,
+        "kind": "物理攻击",
+        "level": 71,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 37815,
+        "kind": "物理攻击",
+        "level": 76,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 1930,
+        "tags": [
+          "减伤",
+          "PVE",
+          "恢复"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 3577,
+    "name": "光之惩戒·英卡洛斯",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:3577",
+    "revision": 361470,
+    "source": "https://www.233leyuan.com/post-detail/2050818532600623104",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 145,
+      "防御": 115,
+      "特攻": 70,
+      "特防": 115,
+      "速度": 140,
+      "体力": 165
+    },
+    "bonus": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "total": 750,
+    "skills": [
+      {
+        "id": 10361,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 40,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20156,
+        "kind": "属性攻击",
+        "level": 7,
+        "pp": 40,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10363,
+        "kind": "特殊攻击",
+        "level": 12,
+        "pp": 40,
+        "power": 55,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10362,
+        "kind": "物理攻击",
+        "level": 17,
+        "pp": 35,
+        "power": 65,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "2/16"
+      },
+      {
+        "id": 10364,
+        "kind": "物理攻击",
+        "level": 21,
+        "pp": 30,
+        "power": 80,
+        "priority": 2,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10366,
+        "kind": "特殊攻击",
+        "level": 26,
+        "pp": 35,
+        "power": 75,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20157,
+        "kind": "属性攻击",
+        "level": 32,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10356,
+        "kind": "物理攻击",
+        "level": 38,
+        "pp": 15,
+        "power": 100,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "2/16"
+      },
+      {
+        "id": 20158,
+        "kind": "属性攻击",
+        "level": 43,
+        "pp": 30,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10370,
+        "kind": "特殊攻击",
+        "level": 48,
+        "pp": 15,
+        "power": 100,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10367,
+        "kind": "物理攻击",
+        "level": 53,
+        "pp": 5,
+        "power": 125,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20159,
+        "kind": "属性攻击",
+        "level": 58,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 10371,
+        "kind": "特殊攻击",
+        "level": 63,
+        "pp": 5,
+        "power": 120,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10368,
+        "kind": "物理攻击",
+        "level": 68,
+        "pp": 10,
+        "power": 135,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 20160,
+        "kind": "属性攻击",
+        "level": 73,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10372,
+        "kind": "特殊攻击",
+        "level": 78,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10369,
+        "kind": "物理攻击",
+        "level": 85,
+        "pp": 5,
+        "power": 155,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 26026,
+        "kind": "属性攻击",
+        "level": 86,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 31836,
+        "kind": "物理攻击",
+        "level": 87,
+        "pp": 10,
+        "power": 130,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 26027,
+        "kind": "属性攻击",
+        "level": 88,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 31837,
+        "kind": "物理攻击",
+        "level": 89,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 31844,
+        "kind": "物理攻击",
+        "level": 90,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 90,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 26031,
+        "kind": "属性攻击",
+        "level": 91,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 31845,
+        "kind": "特殊攻击",
+        "level": 92,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 80,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 26032,
+        "kind": "属性攻击",
+        "level": 93,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 31846,
+        "kind": "物理攻击",
+        "level": 94,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 90,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 31847,
+        "kind": "物理攻击",
+        "level": 95,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 881,
+        "tags": [
+          "强攻",
+          "封属",
+          "额外伤害"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 4661,
+    "name": "无为觉者",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:4661",
+    "revision": 359325,
+    "source": "https://www.233leyuan.com/post-detail/2050818532600623104",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "bonus": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "total": 0,
+    "skills": [
+      {
+        "id": 37450,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 40,
+        "power": 40,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28776,
+        "kind": "属性攻击",
+        "level": 5,
+        "pp": 40,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 37451,
+        "kind": "特殊攻击",
+        "level": 9,
+        "pp": 40,
+        "power": 40,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28777,
+        "kind": "属性攻击",
+        "level": 13,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 37452,
+        "kind": "物理攻击",
+        "level": 17,
+        "pp": 10,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 37453,
+        "kind": "特殊攻击",
+        "level": 21,
+        "pp": 10,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28778,
+        "kind": "属性攻击",
+        "level": 25,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 37454,
+        "kind": "物理攻击",
+        "level": 29,
+        "pp": 10,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 37455,
+        "kind": "特殊攻击",
+        "level": 33,
+        "pp": 10,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28779,
+        "kind": "属性攻击",
+        "level": 37,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 37456,
+        "kind": "物理攻击",
+        "level": 41,
+        "pp": 10,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 37457,
+        "kind": "特殊攻击",
+        "level": 45,
+        "pp": 10,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 37458,
+        "kind": "物理攻击",
+        "level": 49,
+        "pp": 1,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28780,
+        "kind": "属性攻击",
+        "level": 53,
+        "pp": 2,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 28781,
+        "kind": "属性攻击",
+        "level": 57,
+        "pp": 4,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 37459,
+        "kind": "特殊攻击",
+        "level": 61,
+        "pp": 8,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 37460,
+        "kind": "物理攻击",
+        "level": 76,
+        "pp": 0,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 0,
+        "sure": false,
+        "crit": "0/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 1862,
+        "tags": [
+          "强攻",
+          "免疫异常"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 4125,
+    "name": "洪荒·列奥尼达",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:4125",
+    "revision": 360393,
+    "source": "https://www.233leyuan.com/post-detail/2055068998078873600",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 138,
+      "防御": 116,
+      "特攻": 70,
+      "特防": 116,
+      "速度": 134,
+      "体力": 171
+    },
+    "bonus": {
+      "攻击": 7,
+      "防御": 9,
+      "特攻": 10,
+      "特防": 9,
+      "速度": 4,
+      "体力": 6
+    },
+    "total": 790,
+    "skills": [
+      {
+        "id": 14102,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 40,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20496,
+        "kind": "属性攻击",
+        "level": 5,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 14103,
+        "kind": "物理攻击",
+        "level": 9,
+        "pp": 25,
+        "power": 60,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 14108,
+        "kind": "特殊攻击",
+        "level": 13,
+        "pp": 20,
+        "power": 70,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 22560,
+        "kind": "属性攻击",
+        "level": 17,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 30749,
+        "kind": "物理攻击",
+        "level": 21,
+        "pp": 10,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 14733,
+        "kind": "特殊攻击",
+        "level": 25,
+        "pp": 20,
+        "power": 100,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 22561,
+        "kind": "属性攻击",
+        "level": 29,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 30750,
+        "kind": "特殊攻击",
+        "level": 33,
+        "pp": 10,
+        "power": 120,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 30740,
+        "kind": "特殊攻击",
+        "level": 37,
+        "pp": 10,
+        "power": 120,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 25481,
+        "kind": "属性攻击",
+        "level": 41,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 30751,
+        "kind": "物理攻击",
+        "level": 45,
+        "pp": 10,
+        "power": 130,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 25482,
+        "kind": "属性攻击",
+        "level": 49,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 30752,
+        "kind": "特殊攻击",
+        "level": 53,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 25483,
+        "kind": "属性攻击",
+        "level": 57,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 30753,
+        "kind": "物理攻击",
+        "level": 61,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 34590,
+        "kind": "物理攻击",
+        "level": 71,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 27344,
+        "kind": "属性攻击",
+        "level": 72,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 34591,
+        "kind": "特殊攻击",
+        "level": 73,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 27345,
+        "kind": "属性攻击",
+        "level": 74,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 34592,
+        "kind": "物理攻击",
+        "level": 75,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 38247,
+        "kind": "物理攻击",
+        "level": 0,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 29253,
+        "kind": "属性攻击",
+        "level": 0,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 38248,
+        "kind": "物理攻击",
+        "level": 0,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 34593,
+        "kind": "物理攻击",
+        "level": 76,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 38249,
+        "kind": "物理攻击",
+        "level": 0,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 1356,
+        "tags": [
+          "强攻",
+          "护盾",
+          "恢复"
+        ]
+      },
+      {
+        "id": 2051,
+        "tags": [
+          "强攻",
+          "护盾",
+          "干扰"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 4766,
+    "name": "灭战神决·盖亚",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:4766",
+    "revision": 359116,
+    "source": "https://www.233leyuan.com/post-detail/2055068998078873600",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 150,
+      "防御": 118,
+      "特攻": 70,
+      "特防": 118,
+      "速度": 132,
+      "体力": 172
+    },
+    "bonus": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "total": 760,
+    "skills": [
+      {
+        "id": 10127,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 40,
+        "power": 40,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20117,
+        "kind": "属性攻击",
+        "level": 5,
+        "pp": 40,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10716,
+        "kind": "特殊攻击",
+        "level": 9,
+        "pp": 25,
+        "power": 20,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20307,
+        "kind": "属性攻击",
+        "level": 13,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10710,
+        "kind": "物理攻击",
+        "level": 17,
+        "pp": 25,
+        "power": 60,
+        "priority": 1,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20308,
+        "kind": "属性攻击",
+        "level": 21,
+        "pp": 15,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10711,
+        "kind": "物理攻击",
+        "level": 25,
+        "pp": 20,
+        "power": 80,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "2/16"
+      },
+      {
+        "id": 10717,
+        "kind": "特殊攻击",
+        "level": 29,
+        "pp": 20,
+        "power": 60,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10712,
+        "kind": "物理攻击",
+        "level": 33,
+        "pp": 15,
+        "power": 100,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 20309,
+        "kind": "属性攻击",
+        "level": 37,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10718,
+        "kind": "特殊攻击",
+        "level": 41,
+        "pp": 15,
+        "power": 80,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10713,
+        "kind": "物理攻击",
+        "level": 45,
+        "pp": 10,
+        "power": 40,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20310,
+        "kind": "属性攻击",
+        "level": 49,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10719,
+        "kind": "特殊攻击",
+        "level": 53,
+        "pp": 10,
+        "power": 110,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 29051,
+        "kind": "属性攻击",
+        "level": 57,
+        "pp": 5,
+        "power": 0,
+        "priority": 1,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 37919,
+        "kind": "物理攻击",
+        "level": 61,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 97,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 37920,
+        "kind": "特殊攻击",
+        "level": 71,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 97,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 29052,
+        "kind": "属性攻击",
+        "level": 72,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 37921,
+        "kind": "物理攻击",
+        "level": 73,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 37909,
+        "kind": "物理攻击",
+        "level": 74,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 97,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 29045,
+        "kind": "属性攻击",
+        "level": 75,
+        "pp": 5,
+        "power": 0,
+        "priority": 1,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 29046,
+        "kind": "属性攻击",
+        "level": 76,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 37910,
+        "kind": "物理攻击",
+        "level": 77,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 37911,
+        "kind": "物理攻击",
+        "level": 76,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 1967,
+        "tags": [
+          "免伤",
+          "恢复"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 3056,
+    "name": "圣甲·盖亚",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:3056",
+    "revision": 362500,
+    "source": "https://www.233leyuan.com/post-detail/2055068998078873600",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 136,
+      "防御": 105,
+      "特攻": 70,
+      "特防": 105,
+      "速度": 120,
+      "体力": 144
+    },
+    "bonus": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "total": 680,
+    "skills": [
+      {
+        "id": 10127,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 40,
+        "power": 40,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20117,
+        "kind": "属性攻击",
+        "level": 5,
+        "pp": 40,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10380,
+        "kind": "物理攻击",
+        "level": 9,
+        "pp": 35,
+        "power": 55,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10716,
+        "kind": "特殊攻击",
+        "level": 13,
+        "pp": 25,
+        "power": 20,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20307,
+        "kind": "属性攻击",
+        "level": 17,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 15965,
+        "kind": "物理攻击",
+        "level": 21,
+        "pp": 20,
+        "power": 85,
+        "priority": 2,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10717,
+        "kind": "特殊攻击",
+        "level": 25,
+        "pp": 20,
+        "power": 60,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20380,
+        "kind": "属性攻击",
+        "level": 29,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10712,
+        "kind": "物理攻击",
+        "level": 33,
+        "pp": 15,
+        "power": 100,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 15966,
+        "kind": "特殊攻击",
+        "level": 37,
+        "pp": 15,
+        "power": 30,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 23285,
+        "kind": "属性攻击",
+        "level": 41,
+        "pp": 1,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 15967,
+        "kind": "物理攻击",
+        "level": 45,
+        "pp": 10,
+        "power": 130,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 23286,
+        "kind": "属性攻击",
+        "level": 49,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 15968,
+        "kind": "特殊攻击",
+        "level": 53,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 23287,
+        "kind": "属性攻击",
+        "level": 57,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 15969,
+        "kind": "物理攻击",
+        "level": 61,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 19366,
+        "kind": "物理攻击",
+        "level": 71,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 24779,
+        "kind": "属性攻击",
+        "level": 72,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 19367,
+        "kind": "特殊攻击",
+        "level": 73,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 24780,
+        "kind": "属性攻击",
+        "level": 74,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 19368,
+        "kind": "物理攻击",
+        "level": 75,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 19369,
+        "kind": "物理攻击",
+        "level": 76,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 410,
+        "tags": [
+          "恢复"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 4126,
+    "name": "乌拉诺斯",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:4126",
+    "revision": 360390,
+    "source": "https://www.233leyuan.com/post-detail/2055068998078873600",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 70,
+      "防御": 113,
+      "特攻": 143,
+      "特防": 113,
+      "速度": 136,
+      "体力": 170
+    },
+    "bonus": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "total": 745,
+    "skills": [
+      {
+        "id": 10006,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 35,
+        "power": 40,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20196,
+        "kind": "属性攻击",
+        "level": 5,
+        "pp": 30,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10047,
+        "kind": "物理攻击",
+        "level": 9,
+        "pp": 35,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10268,
+        "kind": "特殊攻击",
+        "level": 13,
+        "pp": 35,
+        "power": 60,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20393,
+        "kind": "属性攻击",
+        "level": 17,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 34594,
+        "kind": "特殊攻击",
+        "level": 21,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 11202,
+        "kind": "特殊攻击",
+        "level": 25,
+        "pp": 15,
+        "power": 90,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 21996,
+        "kind": "属性攻击",
+        "level": 29,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 13167,
+        "kind": "物理攻击",
+        "level": 33,
+        "pp": 15,
+        "power": 100,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "2/16"
+      },
+      {
+        "id": 34595,
+        "kind": "物理攻击",
+        "level": 37,
+        "pp": 10,
+        "power": 120,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 27346,
+        "kind": "属性攻击",
+        "level": 41,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 34596,
+        "kind": "特殊攻击",
+        "level": 45,
+        "pp": 10,
+        "power": 200,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 27347,
+        "kind": "属性攻击",
+        "level": 49,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 34597,
+        "kind": "物理攻击",
+        "level": 53,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 27348,
+        "kind": "属性攻击",
+        "level": 57,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 34598,
+        "kind": "特殊攻击",
+        "level": 61,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 34599,
+        "kind": "特殊攻击",
+        "level": 76,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 1357,
+        "tags": [
+          "辅助",
+          "先制",
+          "额外伤害"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 4808,
+    "name": "讳迹·米修莉",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:4808",
+    "revision": 359033,
+    "source": "https://www.233leyuan.com/post-detail/2055068998078873600",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 150,
+      "防御": 114,
+      "特攻": 70,
+      "特防": 114,
+      "速度": 137,
+      "体力": 160
+    },
+    "bonus": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "total": 745,
+    "skills": [
+      {
+        "id": 10001,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 35,
+        "power": 35,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20030,
+        "kind": "属性攻击",
+        "level": 5,
+        "pp": 35,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 10287,
+        "kind": "物理攻击",
+        "level": 9,
+        "pp": 35,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 11104,
+        "kind": "特殊攻击",
+        "level": 13,
+        "pp": 25,
+        "power": 70,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20118,
+        "kind": "属性攻击",
+        "level": 17,
+        "pp": 30,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 32453,
+        "kind": "物理攻击",
+        "level": 21,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 10148,
+        "kind": "特殊攻击",
+        "level": 25,
+        "pp": 25,
+        "power": 80,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 20631,
+        "kind": "属性攻击",
+        "level": 29,
+        "pp": 15,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 14384,
+        "kind": "物理攻击",
+        "level": 33,
+        "pp": 10,
+        "power": 110,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 32454,
+        "kind": "特殊攻击",
+        "level": 37,
+        "pp": 10,
+        "power": 120,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 26329,
+        "kind": "属性攻击",
+        "level": 41,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 32455,
+        "kind": "物理攻击",
+        "level": 45,
+        "pp": 10,
+        "power": 130,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 26330,
+        "kind": "属性攻击",
+        "level": 49,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 32456,
+        "kind": "特殊攻击",
+        "level": 53,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 26331,
+        "kind": "属性攻击",
+        "level": 57,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 32457,
+        "kind": "物理攻击",
+        "level": 61,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 13749,
+        "kind": "物理攻击",
+        "level": 72,
+        "pp": 40,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 38053,
+        "kind": "物理攻击",
+        "level": 73,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 97,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 29127,
+        "kind": "属性攻击",
+        "level": 74,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 29128,
+        "kind": "属性攻击",
+        "level": 75,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 38054,
+        "kind": "物理攻击",
+        "level": 76,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 97,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 38055,
+        "kind": "物理攻击",
+        "level": 76,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 1999,
+        "tags": [
+          "先制",
+          "强攻",
+          "恢复",
+          "额外伤害"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 4468,
+    "name": "始皇帝·嬴政",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:4468",
+    "revision": 359709,
+    "source": "https://www.233leyuan.com/post-detail/2056609566886440960",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 70,
+      "防御": 110,
+      "特攻": 150,
+      "特防": 110,
+      "速度": 140,
+      "体力": 170
+    },
+    "bonus": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "total": 750,
+    "skills": [
+      {
+        "id": 36383,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 40,
+        "power": 50,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28206,
+        "kind": "属性攻击",
+        "level": 5,
+        "pp": 30,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 28207,
+        "kind": "属性攻击",
+        "level": 9,
+        "pp": 30,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 36384,
+        "kind": "特殊攻击",
+        "level": 13,
+        "pp": 30,
+        "power": 60,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 36385,
+        "kind": "物理攻击",
+        "level": 17,
+        "pp": 30,
+        "power": 60,
+        "priority": -1,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 36386,
+        "kind": "特殊攻击",
+        "level": 21,
+        "pp": 20,
+        "power": 85,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28208,
+        "kind": "属性攻击",
+        "level": 25,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 36387,
+        "kind": "物理攻击",
+        "level": 29,
+        "pp": 15,
+        "power": 100,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 36388,
+        "kind": "特殊攻击",
+        "level": 33,
+        "pp": 15,
+        "power": 100,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28209,
+        "kind": "属性攻击",
+        "level": 37,
+        "pp": 15,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 28210,
+        "kind": "属性攻击",
+        "level": 41,
+        "pp": 15,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": null
+      },
+      {
+        "id": 36389,
+        "kind": "特殊攻击",
+        "level": 45,
+        "pp": 10,
+        "power": 130,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28211,
+        "kind": "属性攻击",
+        "level": 49,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 36390,
+        "kind": "物理攻击",
+        "level": 53,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28212,
+        "kind": "属性攻击",
+        "level": 57,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 36391,
+        "kind": "特殊攻击",
+        "level": 61,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 36392,
+        "kind": "特殊攻击",
+        "level": 76,
+        "pp": 1,
+        "power": 170,
+        "priority": 0,
+        "accuracy": 100,
+        "sure": true,
+        "crit": "1/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 1678,
+        "tags": [
+          "强攻",
+          "额外伤害",
+          "免疫异常"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 4586,
+    "name": "空元行者",
+    "url": "https://wiki.biligame.com/seer/%E7%B2%BE%E7%81%B5:4586",
+    "revision": 388975,
+    "source": "https://www.233leyuan.com/post-detail/2056609566886440960",
+    "period": "2026-05",
+    "stats": {
+      "攻击": 75,
+      "防御": 120,
+      "特攻": 160,
+      "特防": 120,
+      "速度": 140,
+      "体力": 185
+    },
+    "bonus": {
+      "攻击": 0,
+      "防御": 0,
+      "特攻": 0,
+      "特防": 0,
+      "速度": 0,
+      "体力": 0
+    },
+    "total": 800,
+    "skills": [
+      {
+        "id": 36995,
+        "kind": "物理攻击",
+        "level": 1,
+        "pp": 40,
+        "power": 55,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28530,
+        "kind": "属性攻击",
+        "level": 5,
+        "pp": 40,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 36996,
+        "kind": "特殊攻击",
+        "level": 9,
+        "pp": 40,
+        "power": 60,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 36997,
+        "kind": "物理攻击",
+        "level": 13,
+        "pp": 20,
+        "power": 60,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28531,
+        "kind": "属性攻击",
+        "level": 17,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 36998,
+        "kind": "特殊攻击",
+        "level": 21,
+        "pp": 20,
+        "power": 85,
+        "priority": 3,
+        "accuracy": 99,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 36999,
+        "kind": "物理攻击",
+        "level": 25,
+        "pp": 10,
+        "power": 100,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28532,
+        "kind": "属性攻击",
+        "level": 29,
+        "pp": 20,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 37000,
+        "kind": "特殊攻击",
+        "level": 33,
+        "pp": 20,
+        "power": 110,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 37001,
+        "kind": "物理攻击",
+        "level": 37,
+        "pp": 10,
+        "power": 120,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28533,
+        "kind": "属性攻击",
+        "level": 41,
+        "pp": 10,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 37002,
+        "kind": "特殊攻击",
+        "level": 45,
+        "pp": 10,
+        "power": 130,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28534,
+        "kind": "属性攻击",
+        "level": 49,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 37003,
+        "kind": "物理攻击",
+        "level": 53,
+        "pp": 5,
+        "power": 140,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": false,
+        "crit": "1/16"
+      },
+      {
+        "id": 28535,
+        "kind": "属性攻击",
+        "level": 57,
+        "pp": 5,
+        "power": 0,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": null
+      },
+      {
+        "id": 37004,
+        "kind": "特殊攻击",
+        "level": 61,
+        "pp": 5,
+        "power": 150,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      },
+      {
+        "id": 37005,
+        "kind": "特殊攻击",
+        "level": 76,
+        "pp": 5,
+        "power": 160,
+        "priority": 0,
+        "accuracy": 95,
+        "sure": true,
+        "crit": "1/16"
+      }
+    ],
+    "souls": [
+      {
+        "id": 1791,
+        "tags": [
+          "强攻",
+          "减伤",
+          "免疫异常"
+        ]
+      }
+    ]
+  }
+]

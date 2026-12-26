@@ -1,0 +1,147 @@
+"""Offline regression checks for detection, data origins and local serving."""
+import io
+import json
+import struct
+import threading
+from types import SimpleNamespace
+import unittest
+
+from liveboard import reader, server
+
+
+def word(text, x, y):
+    return {'text': text, 'x': (x - 5) / 1120, 'y': (y - 5) / 760, 'w': 10 / 1120, 'h': 10 / 760}
+
+
+def fixture():
+    # Tokens and centres only. No screen pixels, browser profile or player ID.
+    return [
+        word('LV.100', 85, 40), word('狂沙之主・萨特', 267, 40), word('878/1121', 880, 40),
+        word('Lv.300冰・柯尔徳!', 433, 130), word('100.0%', 849, 132),
+        word('第36回合', 128, 234), word('百州禁', 146, 388), word('天驳', 144, 337),
+        word('5/5', 778, 351), word('枯骨遗沙锁', 210, 469), word('5/5', 835, 469),
+        word('日月合璧', 210, 553), word('次数20/20', 811, 552),
+        word('万碛干山', 209, 636), word('5/5', 830, 634),
+        word('濛若沙尘', 210, 715), word('5/5', 830, 716)]
+
+
+class ScreenRead(unittest.TestCase):
+    def test_montage(self):
+        got = reader.decode(list(reversed(fixture())))
+        self.assertTrue(got['usable'])
+        self.assertEqual((got['observed'], got['total'], got['turn']), (15, 15, 36))
+        self.assertEqual((got['me']['id'], got['me']['hp'], got['me']['max']), (4354, 878, 1121))
+        self.assertEqual((got['enemy']['id'], got['enemy']['pct'], got['enemy']['digits']), (3886, 100, 1))
+        self.assertEqual(got['status'], 'unknown')
+        self.assertNotIn('max', got['enemy'])
+        self.assertNotIn('win_rate', got)
+        self.assertEqual([s['pp'] for s in got['skills']], [5, 5, 20, 5, 5])
+        self.assertEqual([s['name'] for s in got['skills']],
+                         ['天驳百洲禁', '枯骨遗沙镇', '日月合璧', '万碛千山', '濛若沙尘'])
+        self.assertEqual(got['skills'][0]['source'], 'matched')
+        self.assertEqual(got['skills'][2]['priority'], 3)
+        self.assertEqual(got['skills'][0]['raw_name'], '天驳百州禁')
+
+    def test_do_not_fill_pp_from_wiki(self):
+        got = reader.decode([v for v in fixture() if '次数' not in v['text']])
+        self.assertTrue(got['usable'])
+        self.assertEqual(got['observed'], 14)
+        self.assertIsNone(got['skills'][2]['pp'])
+        self.assertIsNone(got['skills'][2]['max_pp'])
+
+    def test_ranges_and_format(self):
+        self.assertEqual(reader.fraction('0 / ５', 99), (0, 5))
+        self.assertEqual(reader.fraction('０ ／ １１２１', 99999), (0, 1121))
+        for raw in ('11/10', '0/0', '20/20/2', '125/500', '120/20', '-1/5', '5/5 4/5'):
+            self.assertEqual(reader.fraction(raw, 99), (None, None))
+        self.assertEqual(reader.percent('剩余０.０％'), (0., 1))
+        self.assertEqual(reader.percent('78,34%'), (78.34, 2))
+        for raw in ('-1%', '100.1%', '198%', '80', '9999%', '0.003%', '15%20%'):
+            self.assertIsNone(reader.percent(raw)[0], raw)
+        for raw in ('第0回合', '1024回合', '36/49', '5', '敌方 100%'):
+            self.assertIsNone(reader.read_turn(raw))
+        self.assertEqual(reader.read_turn('第 8 回合'), 8)
+
+    def test_weak_match_is_explicit(self):
+        result = reader.read_skill(1, '枯胥遗沙锁', '4/5', '狂沙之主·萨特')
+        self.assertEqual(result['source'], 'candidate')
+        self.assertEqual(result['raw_name'], '枯胥遗沙锁')
+        self.assertIsNone(reader.read_skill(3, '', '5/5', '狂沙之主·萨特')['name'])
+        self.assertIsNone(reader.match('盖亚', ['灭战神决·盖亚', '圣甲·盖亚']))
+
+    def test_no_signal(self):
+        for sample in ([], [word('第3回合', 130, 230)], [word('敌方 100%', 742, 130)],
+                       [word('11.6%', 806, 300), word('36/49', 130, 230)]):
+            self.assertFalse(reader.decode(sample)['usable'])
+
+    def test_outside_book_and_zero(self):
+        result = reader.decode([word('Lv.100 新的对手', 200, 132), word('0.0%', 780, 132),
+                                 word('第17回合', 125, 228), word('0/5', 803, 469)])
+        self.assertTrue(result['usable'])
+        self.assertEqual(result['enemy']['name'], '新的对手')
+        self.assertEqual(result['enemy']['source'], 'unverified')
+        self.assertEqual(result['enemy']['pct'], 0)
+        self.assertEqual(result['skills'][1]['pp'], 0)
+
+    def test_optional_tsv(self):
+        text = 'level\tleft\ttop\twidth\theight\ttext\n5\t10\t200\t200\t50\t第17回合\n'
+        self.assertEqual(reader.decode(server.parse_tsv(text))['turn'], 17)
+
+
+class LocalOnly(unittest.TestCase):
+    """Exercise the handler without opening a socket or the user's screen."""
+    def setUp(self):
+        self.engine = SimpleNamespace(label='test', command=['test'], error='', lock=threading.Lock(),
+                                      recognize=lambda _: fixture())
+        self.app = SimpleNamespace(authority='127.0.0.1:49991', engine=self.engine, key='test-only')
+        self.png = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + struct.pack('>II',1120,760) + bytes(9)
+
+    def request(self, path, body=None, host=None, origin=None, key='test-only', content_type='image/png'):
+        host = host or self.app.authority
+        headers = f"Host: {host}\r\n"
+        method = 'GET' if body is None else 'POST'
+        if body is not None:
+            origin = origin or 'http://' + self.app.authority
+            headers += f"Origin: {origin}\r\nX-Hud-Key: {key}\r\nContent-Type: {content_type}\r\n"
+            headers += f"Content-Length: {len(body)}\r\n"
+        raw = f"{method} {path} HTTP/1.0\r\n{headers}\r\n".encode() + (body or b'')
+        output = io.BytesIO()
+        request = SimpleNamespace(makefile=lambda *a: io.BytesIO(raw), settimeout=lambda n: None,
+                                  sendall=output.write)
+        server.Handler(request, ('127.0.0.1', 56789), self.app)
+        head, data = output.getvalue().split(b'\r\n\r\n', 1)
+        self.assertIn(b'Cache-Control: no-store', head)
+        return int(head.split(b' ')[1]), data
+
+    def test_only_listed_files(self):
+        for asset in server.ASSETS:
+            code, page = self.request(asset)
+            self.assertEqual(code, 200)
+            self.assertGreater(len(page), 80)
+        self.assertEqual(self.request('/api/info')[0], 200)
+        for path in ('/../start.py', '/.git/config', '/reader.py', '/api/read'):
+            self.assertEqual(self.request(path)[0], 404)
+        self.assertEqual(self.request('/', host='example.test')[0], 403)
+
+    def test_montage_and_origin(self):
+        path = '/api/read'
+        self.assertEqual(self.request(path, self.png, key='')[0], 403)
+        self.assertEqual(self.request(path, self.png, origin='https://example.test')[0], 403)
+        self.assertEqual(self.request(path, self.png, content_type='image/jpeg')[0], 415)
+        self.assertEqual(self.request(path, bytes(50))[0], 400)
+        self.assertEqual(self.request(path, b'')[0], 413)
+        self.assertFalse(server.is_montage(self.png[:16] + bytes(20)))
+        with self.engine.lock:
+            self.assertEqual(self.request(path, self.png)[0], 429)
+        status, data = self.request(path, self.png)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)['turn'], 36)
+
+    def test_unavailable_ocr(self):
+        self.engine.command = None
+        self.assertEqual(self.request('/api/read', self.png)[0], 503)
+
+
+if __name__ == '__main__':
+    unittest.main()
+

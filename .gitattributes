@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.csv -text
+*.npz binary
+*.xlsx binary
+*.mp4 binary

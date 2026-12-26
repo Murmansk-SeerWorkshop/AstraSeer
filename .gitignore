@@ -1,0 +1,28 @@
+# 仅保留随项目分发的样本、配置和权重
+/运行记录/
+/*-复盘/
+/资料缓存/
+*.mp4
+*.m4s
+*.mov
+*.mkv
+*.flv
+*.webm
+!/合成校对示例/ocr-fixture.mp4
+*.log
+
+# 本机依赖、缓存和其他私有配置
+.replayenv/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

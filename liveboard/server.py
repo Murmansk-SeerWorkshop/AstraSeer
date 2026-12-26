@@ -1,0 +1,197 @@
+"""Loopback-only local HUD server. Static assets are explicitly allowlisted."""
+import argparse
+import csv
+import io
+import json
+import secrets
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+if __package__:
+    from . import reader
+else:
+    import reader
+
+HERE = Path(__file__).resolve().parent
+ASSETS = {'/': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js',
+          '/model.js': 'model.js', '/vision.js': 'vision.js', '/mark.svg': 'mark.svg'}
+MIME = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml'}
+MAX_BYTES = 4 * 1024 * 1024
+
+
+def is_montage(data):
+    return (33 <= len(data) <= MAX_BYTES
+            and data[:16] == b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR'
+            and struct.unpack('>II', data[16:24]) == (reader.WIDTH, reader.HEIGHT))
+
+
+class Engine:
+    def __init__(self, scratch):
+        self.lock = threading.Lock()
+        self.ready = False
+        self.command = None
+        self.label = ''
+        self.error = ''
+        if sys.platform == 'darwin' and shutil.which('clang'):
+            exe = Path(scratch) / 'hud-vision'
+            command = ['clang', '-O2', '-fobjc-arc', '-framework', 'Foundation', '-framework',
+                       'Vision', str(HERE / 'vision.m'), '-o', str(exe)]
+            try:
+                subprocess.run(command, check=True, capture_output=True, timeout=60)
+                self.command = [str(exe)]
+                self.label = 'Apple Vision'
+                return
+            except (OSError, subprocess.SubprocessError):
+                self.error = '无法编译 Vision，请检查 Xcode 命令行工具。'
+        if shutil.which('tesseract'):
+            try:
+                langs = subprocess.check_output(['tesseract', '--list-langs'], timeout=8,
+                                                 stderr=subprocess.STDOUT).decode('utf8', 'replace').splitlines()
+                if {'chi_sim', 'eng'} <= set(langs):
+                    self.command = ['tesseract', 'stdin', 'stdout', '-l', 'chi_sim+eng', '--psm', '11', 'tsv']
+                    self.label = 'Tesseract'
+                    self.error = ''
+                    return
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if not self.error:
+            self.error = ('需要 Apple 命令行开发工具或含简体中文及英文的 Tesseract。'
+                          if sys.platform == 'darwin' else '未检测到带 chi_sim、eng 语言包的 Tesseract。')
+
+    def recognize(self, data):
+        proc = subprocess.run(self.command, input=data, capture_output=True, timeout=12 if self.ready else 60, check=True)
+        self.ready = True
+        if self.label == 'Apple Vision':
+            return json.loads(proc.stdout)
+        return parse_tsv(proc.stdout.decode('utf8'))
+
+
+def parse_tsv(text):
+    lines = []
+    for row in csv.DictReader(io.StringIO(text), delimiter='\t', quoting=csv.QUOTE_NONE):
+        if row.get('text') and row.get('level') == '5':
+            lines.append({'x': int(row['left']) / reader.WIDTH, 'y': int(row['top']) / reader.HEIGHT,
+                          'w': int(row['width']) / reader.WIDTH, 'h': int(row['height']) / reader.HEIGHT,
+                          'text': row['text']})
+    return lines
+
+
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(65)
+
+    def log_message(self, fmt, *args):
+        # Avoid logging OCR payloads or local file names.
+        pass
+
+    def reply(self, code, data, kind='application/json'):
+        if isinstance(data, dict):
+            data = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf8')
+        self.send_response(code)
+        self.send_header('Content-Type', kind + '; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Permissions-Policy', 'camera=(), microphone=(), display-capture=(self)')
+        self.send_header('Content-Security-Policy',
+                         "default-src 'none'; connect-src 'self'; img-src 'self' data: blob:; "
+                         "script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; "
+                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (ConnectionError, TimeoutError):
+            pass
+
+    def host_ok(self):
+        return self.headers.get('Host') == self.server.authority
+
+    def do_GET(self):
+        if not self.host_ok():
+            return self.reply(403, {'error': '仅支持本机访问。'})
+        if self.path == '/api/info':
+            return self.reply(200, {'engine': self.server.engine.label, 'error': self.server.engine.error,
+                                    'key': self.server.key, 'roster': list(reader.roster())})
+        if self.path not in ASSETS:
+            return self.reply(404, {'error': '无此资源。'})
+        asset = HERE / 'web' / ASSETS[self.path]
+        return self.reply(200, asset.read_bytes(), MIME[asset.suffix])
+
+    def do_POST(self):
+        if (not self.host_ok() or self.path != '/api/read' or
+                self.headers.get('Origin') != 'http://' + self.server.authority or
+                self.headers.get('X-Hud-Key') != self.server.key):
+            return self.reply(403, {'error': '请在本机看板中操作。'})
+        try:
+            size = int(self.headers.get('Content-Length', ''))
+        except ValueError:
+            size = 0
+        if not 33 <= size <= MAX_BYTES:
+            return self.reply(413, {'error': '图块长度不合法。'})
+        if self.headers.get_content_type() != 'image/png':
+            return self.reply(415, {'error': '仅接收本地 PNG 识别区域。'})
+        engine = self.server.engine
+        if not engine.command:
+            return self.reply(503, {'error': engine.error})
+        if not engine.lock.acquire(blocking=False):
+            return self.reply(429, {'error': '识别器正忙，请关闭多余的看板或稍后再试。'})
+        try:
+            data = self.rfile.read(size)
+            if len(data) != size or not is_montage(data):
+                return self.reply(400, {'error': '请使用看板生成的识别区域。'})
+            start = time.monotonic()
+            try:
+                parsed = reader.decode(engine.recognize(data))
+            except subprocess.TimeoutExpired:
+                return self.reply(504, {'error': '本机 OCR 在限定时间内没有响应，请重新识别。'})
+            except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as exc:
+                print('本机 OCR 异常', type(exc).__name__, getattr(exc, 'returncode', ''), flush=True)
+                return self.reply(422, {'error': '本机 OCR 运行失败，请检查系统语言支持或重新启动看板。'})
+            parsed['ms'] = round((time.monotonic() - start) * 1000)
+            self.reply(200, parsed)
+        finally:
+            engine.lock.release()
+
+
+def make_server(engine, port=0):
+    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server.authority = '127.0.0.1:' + str(server.server_port)
+    server.engine = engine
+    server.key = secrets.token_urlsafe(24)
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description='在本机浏览器中启动战局看板')
+    parser.add_argument('--port', type=int, default=0, help='默认自动选择空闲端口')
+    parser.add_argument('--no-open', action='store_true', help='只打印网址')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='liveboard-') as scratch:
+        engine = Engine(scratch)
+        reader.roster()
+        with make_server(engine, args.port) as server:
+            url = 'http://' + server.authority + '/'
+            print('战局看板 ·', engine.label or engine.error, flush=True)
+            print('浏览器打开', url, flush=True)
+            print('选择窗口后才会读取画面。关闭页面结束共享，终端按 Ctrl+C 停止服务。', flush=True)
+            if not args.no_open:
+                webbrowser.open(url)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                print('\n已停止本地识别服务。')
+
+
+if __name__ == '__main__':
+    main()

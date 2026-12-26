@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file: data: blob:;">
+<title>巅峰之战 · 回放校对</title>
+<style>
+*{box-sizing:border-box}
+:root{--gray:#526970;--ink:#112e38;--line:#d6e1e3;--teal:#00695e;--ice:#e1f6ed}
+body{background:#f2f6f6;margin:0;color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+main{width:min(1370px,96%);margin:20px auto}
+header,nav,section>div,footer,.row,.bar{display:flex;align-items:center;gap:9px}
+header,footer,.spread{justify-content:space-between;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:22px}h2{font-size:16px}p,small,#saved{color:var(--gray);font-size:13px}
+#game{overflow-wrap:anywhere}header>div:first-child{max-width:100%}
+button,input,select,textarea{font:inherit;color:inherit;border:1px solid #bdcfd3;border-radius:8px;background:white;padding:7px 10px;min-width:0}
+input,select,textarea{width:100%;background:#f9fbfc}input[type=range]{padding:0;accent-color:var(--teal)}
+button{cursor:pointer;font-weight:600;flex-shrink:0}
+button:hover{background:#eaf1f0}button:disabled{opacity:.52;cursor:default}
+button.accent{background:var(--teal);color:white;border-color:var(--teal)}
+button.active{background:var(--ice);border-color:var(--teal);color:var(--teal)}
+:focus-visible{outline:3px solid #38b8b6;outline-offset:1px}
+nav{margin:15px 0;flex-wrap:wrap}
+nav select{background:white;max-width:220px;flex:1;min-width:142px;font-weight:600}
+#count{margin-left:auto;color:var(--teal)}
+#addNum{width:80px}
+article{display:grid;grid-template-columns:minmax(0,1.33fr) minmax(390px,1fr);gap:16px;align-items:start}
+section{border:1px solid var(--line);border-radius:16px;background:white;padding:17px;min-width:0}
+section>div+div,section>p+div{margin-top:10px}
+#picture{width:100%;display:block;object-fit:contain;background:#102d37;border-radius:9px;aspect-ratio:16/9;cursor:zoom-in}
+#time{font-variant-numeric:tabular-nums}
+#ocr{font-size:14px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;margin:6px 0 0;background:#f4f7f7;padding:10px;border-radius:8px}
+#ocrTitle{font-size:13px;color:var(--gray);font-weight:600;margin-top:12px}
+#notes{background:#fff3dc;color:#744306;border-radius:7px;padding:7px 10px;margin-bottom:12px;overflow-wrap:anywhere}
+#notes:empty{display:none}
+.rule{border-top:1px solid var(--line);padding-top:14px;margin:14px 0 5px}
+label{display:block;font-size:13px;font-weight:550;min-width:0;flex:1}
+label input,label select{display:block;margin-top:3px;font-weight:400;font-size:14px}
+.hp{max-width:105px}
+.type{max-width:130px}
+#state{background:var(--ice);color:var(--teal);border-radius:7px;font-size:13px;padding:3px 9px}
+#warning{color:#954721;font-size:13px;margin-top:10px}
+#buttons{display:flex;flex-wrap:wrap}
+footer{margin:14px 0;font-size:13px;color:var(--gray)}
+dialog{border:0;border-radius:12px;padding:8px}
+dialog::backdrop{background:#00131bce}
+dialog img{display:block;max-width:88vw;max-height:83vh;cursor:zoom-out}
+[hidden]{display:none!important}
+@media(max-width:930px){
+article{grid-template-columns:1fr}main{margin-top:10px;width:94%}h1{font-size:20px}
+section{padding:12px}nav,section>div{gap:6px}button{padding:7px 8px}
+input,select,label input,label select{font-size:16px}#count{margin-left:0}
+#tabs{flex-wrap:wrap}#tabs button{font-size:13px}
+#prev,#next{padding:7px 5px}#ocr{max-height:100px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><h1>巅峰之战 · 回放校对</h1><p id="game"></p></div>
+<div class="row"><span id="saved"></span><button id="export" class="accent" disabled>导出训练 JSONL</button></div>
+</header>
+<nav>
+<select id="turns" aria-label="选择回合"></select><button id="pending">下一条待核对</button>
+<div class="row"><input type="number" id="addNum" min="1" placeholder="回合号" aria-label="新增回合号"><button id="add">补录回合</button></div>
+<b id="count"></b>
+</nav>
+<article>
+<section>
+<div class="spread" id="tabs"><div class="row"><button id="pre">出手前</button><button id="post">结算后</button></div><button id="clear">清除此帧</button></div>
+<div><img id="picture" alt="选择一帧查看截图，点击可放大"></div>
+<div class="bar"><button id="prev">上一帧</button><input type="range" id="seek" aria-label="浏览录像帧" min="0" value="0"><button id="next">下一帧</button></div>
+<div class="spread"><b id="time"></b><button id="use" class="accent">设为出手前</button></div>
+<div id="ocrTitle">当前帧识别文字 · 浏览后点「设为」才会更换证据帧</div>
+<pre id="ocr"></pre>
+</section>
+<section id="details">
+<p id="notes"></p>
+<div class="spread"><h2>出手前可见的信息</h2><span id="state"></span></div>
+<p>核对出手前画面，尤其注意是否已换人。换帧后请手动更新信息。体力用百分比，未知留空。</p>
+<div><label>我方在场精灵<input id="me"></label><label class="hp">体力 %<input id="myhp" inputmode="decimal"></label></div>
+<div><label>对方在场精灵<input id="opp"></label><label class="hp">体力 %<input id="hp" inputmode="decimal"></label></div>
+<div><label>可用技能<input id="skills" placeholder="列出全部可用技能，用逗号分隔"></label></div>
+<div><label>可主动换入的精灵<input id="team" placeholder="仅填存活且可换入的队友，用逗号分隔"></label></div>
+<div><label>已知状态<input id="effects" placeholder="例：我方免控剩 1 回合，对方速度 +1"></label></div>
+<h2 class="rule">本回合实际操作</h2>
+<p>仅记录主动选择。被迫换人、阵亡补位或我方意图不明时请跳过。对方意图不明时选「未知」。</p>
+<div><label class="type">我方动作<select id="action"><option value="unknown">未知</option><option value="skill">使用技能</option><option value="switch">主动切换</option></select></label>
+<label>技能名或换入精灵<input id="target" list="choices"></label><datalist id="choices"></datalist></div>
+<div><label class="type">对方动作<select id="foe_action"><option value="unknown">未知</option><option value="skill">使用技能</option><option value="switch">主动切换</option></select></label>
+<label>技能名或换入精灵<input id="foe_target"></label></div>
+<p id="warning" role="status"></p>
+<div id="buttons"><button class="accent" id="confirm">核对通过</button><button id="skip">跳过此条</button><button id="reset">改为待核对</button></div>
+</section>
+</article>
+<footer>仅导出「已核对」的样本。修改字段或证据帧后须重新核对。识别提示和本回合结果不写入局面。<span>本地处理 · 请及时导出</span></footer>
+<dialog id="zoom"><img alt="点击关闭大图"></dialog>
+</main>
+<script>
+'use strict';
+const data={"game": "ocr-fixture", "frames": [{"time": 0.0, "img": "frames/000001.jpg", "text": "合成文字样本•仅用于测试识别流程\n第1回合\n我方 灯翼蛾 体力100/100\n对方 潮石兽 体力 100/100\n等待选择"}, {"time": 0.5, "img": "frames/000002.jpg", "text": "合成文字样本•仅用于测试识别流程\n第1回合\n我方 灯翼蛾 体力 100/100\n对方 潮石兽 体力 100/100\n等待选择"}, {"time": 1.0, "img": "frames/000003.jpg", "text": "合成文字样本•仅用于测试识别流程\n第1回合\n我方 灯翼蛾 体力 100/100\n对方 潮石兽 体力 100/100\n【飞芒】\n我方使用了技能\n【薄雾】\n对方使用了技能"}, {"time": 1.5, "img": "frames/000004.jpg", "text": "合成文字样本•仅用于测试识别流程\n第1回合\n我方 灯翼蛾 体力 100/100\n对方 潮石兽 体力 100/100\n【飞芒】\n我方使用了技能\n【薄雾】\n对方使用了技能"}, {"time": 2.0, "img": "frames/000005.jpg", "text": "合成文字样本•仅用于测试识别流程\n第2 回合\n对方 潮石兽 体力 90/100\n我方 灯翼蛾 体力 70/100\n等待选择"}, {"time": 2.5, "img": "frames/000006.jpg", "text": "合成文字样本•仅用于测试识别流程\n第2 回合\n对方 潮石兽 体力 90/100\n我方 灯翼蛾 体力 70/100\n等待选择"}, {"time": 3.0, "img": "frames/000007.jpg", "text": "合成文字样本•仅用于测试识别流程\n第2回合\n对方 潮石兽 体力 90/100\n我方 灯翼蛾 体力 70/100\n我方切换为【苔原鹿】\n对方使用了技能【悬瀑】"}, {"time": 3.5, "img": "frames/000008.jpg", "text": "合成文字样本•仅用于测试识别流程\n第2回合\n对方 潮石兽 体力 90/100\n我方 灯翼蛾 体力 70/100\n我方切换为【苔原鹿】\n对方使用了技能【悬瀑】"}, {"time": 4.0, "img": "frames/000009.jpg", "text": "合成文字样本•仅用于测试识别流程\n第3 回合\n对方 潮石兽 体力 80/100\n我方 苔原鹿 体力65/100\n等待选择"}, {"time": 4.5, "img": "frames/000010.jpg", "text": "合成文字样本•仅用于测试识别流程\n第3 回合\n对方 潮石兽 体力 80/100\n我方 苔原鹿 体力65/100\n等待选择"}, {"time": 5.0, "img": "frames/000011.jpg", "text": "合成文字样本•仅用于测试识别流程\n第3回合\n对方 潮石兽 体力 80/100\n我方 苔原鹿 体力65/100\n我方使用了技能【叠叶】\n对方被迫切换为【灯翼蛾】"}, {"time": 5.5, "img": "frames/000012.jpg", "text": "合成文字样本•仅用于测试识别流程\n第3回合\n对方 潮石兽 体力 80/100\n我方 苔原鹿 体力65/100\n我方使用了技能【叠叶】\n对方被迫切换为【灯翼蛾】"}], "turns": [{"turn": 1, "pre": 0, "post": 2, "me": "灯翼蛾", "opp": "潮石兽", "myhp": 100, "hp": 100, "action": "skill", "target": "飞芒", "foe_action": "skill", "foe_target": "薄雾", "notes": " 请从预设技能中删除 PP 耗尽或当前不可用的项。", "skills": "日弧，飞芒，积光，热涌"}, {"turn": 2, "pre": 4, "post": 6, "me": "灯翼蛾", "opp": "潮石兽", "myhp": 70, "hp": 90, "action": "switch", "target": "苔原鹿", "foe_action": "skill", "foe_target": "悬瀑", "notes": " 请从预设技能中删除 PP 耗尽或当前不可用的项。", "skills": "日弧，飞芒，积光，热涌"}, {"turn": 3, "pre": 8, "post": 10, "me": "苔原鹿", "opp": "潮石兽", "myhp": 65, "hp": 80, "action": "skill", "target": "叠叶", "foe_action": "unknown", "foe_target": "", "notes": "发现可能的强制或非决策事件，核实后再标注 请从预设技能中删除 PP 耗尽或当前不可用的项。", "skills": "叠叶，藤结，回春，针雨"}]};
+const $=id=>document.getElementById(id);
+const frames=data.frames,valid=i=>Number.isInteger(i)&&!!frames[i];
+const statusText={pending:'待核对',ok:'已核对',skip:'已跳过'};
+const fields=['me','opp','hp','myhp','effects','skills','team','action','target','foe_action','foe_target'];
+const trim=s=>String(s??'').trim();
+const names=s=>[...new Set(trim(s).split(/[,，、\n]/).map(trim).filter(Boolean))];
+const legal=t=>[...names(t.skills).map(target=>({kind:'skill',target})),...names(t.team).map(target=>({kind:'switch',target}))];
+const hp=v=>trim(v)===''?null:Number(trim(v));
+const validHP=v=>hp(v)===null||(/^\d+(\.\d+)?$/.test(trim(v))&&hp(v)>=0&&hp(v)<=100);
+function reason(t){
+  if(!valid(t.pre))return '请选择出手前的画面。';
+  if(t.post!=null&&(!valid(t.post)||frames[t.post].time<=frames[t.pre].time))return '结算画面应晚于出手前画面。如无结算画面，请清除该帧。';
+  if(!trim(t.me)||!trim(t.opp))return '请补充出手前双方在场精灵的名称。';
+  if(!validHP(t.hp)||!validHP(t.myhp))return '体力应在 0 至 100 之间，未知留空。';
+  if(names(t.team).includes(trim(t.me)))return '换入候选中包含当前在场精灵，请检查。';
+  if(!['skill','switch'].includes(t.action)||!trim(t.target))return '请核实我方实际选择，不能确定时跳过此条。';
+  if(!legal(t).some(a=>a.kind===t.action&&a.target===trim(t.target)))return '我方动作须在相应的可选列表中。请检查动作和候选名。';
+  if(t.foe_action!=='unknown'&&!trim(t.foe_target))return '请补充对方操作名称，或将其设为未知。';
+  return '';
+}
+function sample(t){
+  return {game_id:data.game,source:"replay",turn:t.turn,
+    state:{me:trim(t.me),opp:trim(t.opp),myhp:hp(t.myhp),hp:hp(t.hp),visible_effects:trim(t.effects)},
+    legal_actions:legal(t),action:{kind:t.action,target:trim(t.target)},
+    opp_action:t.foe_action==='unknown'?null:{kind:t.foe_action,target:trim(t.foe_target)},
+    evidence:{pre_sec:frames[t.pre].time,post_sec:valid(t.post)?frames[t.post].time:null}};
+}
+function blank(turn){return {turn,pre:null,post:null,action:'unknown',foe_action:'unknown',status:'pending'};}
+let turns=data.turns.map(t=>({...blank(t.turn),...t,status:'pending'})),current,mode,frame=0,key;
+function save(){
+  if(!key)return;
+  try{localStorage.setItem(key,JSON.stringify(turns));$('saved').textContent='草稿已存本机';}
+  catch{$('saved').textContent='草稿未保存';}
+}
+const usable=t=>t.status==='ok'&&!reason(t);
+function update(){
+  $('turns').replaceChildren(...turns.map(t=>new Option('第 '+t.turn+' 回合 · '+statusText[t.status],t.turn)));
+  $('turns').value=current.turn;
+  const n=turns.filter(usable).length;
+  $('count').textContent='可导出 '+n+' / '+turns.length+' 条';
+  $('export').disabled=!n;
+  $('state').textContent=statusText[current.status];
+  $('warning').textContent=current.status==='skip'?'已排除，修改后可重新核对。':reason(current);
+  $('confirm').disabled=!!reason(current);
+  $('pending').disabled=!turns.some(t=>t.status==='pending');
+  $('foe_target').disabled=current.foe_action==='unknown';
+  const opts=legal(current).filter(a=>a.kind===current.action);
+  $('choices').replaceChildren(...opts.map(a=>new Option(a.target,a.target)));
+}
+function show(i){
+  frame=Math.min(frames.length-1,Math.max(0,i));
+  const f=frames[frame];
+  $('seek').value=frame;
+  $('prev').disabled=frame<=0;$('next').disabled=frame>=frames.length-1;
+  if(f){$('picture').src=f.img;$('time').textContent=(frame+1)+' / '+frames.length+' · '+f.time.toFixed(2)+' 秒';}
+  $('ocr').textContent=f?.text||'未识别到文字';$('ocr').scrollTop=0;
+  $('use').disabled=!f;
+  $('use').textContent=(current[mode]===frame?'已选为':'设为')+(mode==='pre'?'出手前':'结算后');
+  $('clear').disabled=!valid(current[mode]);
+  for(const k of ['pre','post']){
+    $(k).classList.toggle('active',k===mode);
+    $(k).textContent=(k==='pre'?'出手前 ':'结算后 ')+(valid(current[k])?frames[current[k]].time.toFixed(1)+'s':'—');
+  }
+}
+function tab(k){
+  mode=k;
+  show(valid(current[k])?current[k]:frame);
+}
+function select(t){
+  current=t;
+  for(const k of fields)$(k).value=t[k]??'';
+  $('notes').textContent=t.notes||'';
+  update();tab('pre');
+}
+function setStatus(s){current.status=s;update();save();}
+for(const k of fields)$(k).oninput=()=>{
+  current[k]=$(k).value;
+  if(k==='action'||k==='foe_action'){
+    const dep=k==='action'?'target':'foe_target';
+    $(dep).value=current[dep]='';
+  }
+  setStatus('pending');
+};
+$('turns').onchange=()=>select(turns.find(t=>t.turn===+$('turns').value));
+$('pending').onclick=()=>{
+  const i=turns.indexOf(current)+1;
+  const next=[...turns.slice(i),...turns.slice(0,i)].find(t=>t.status==='pending');
+  if(next)select(next);
+};
+$('add').onclick=()=>{
+  const id=+$('addNum').value;
+  if(!Number.isSafeInteger(id)||id<1||turns.some(t=>t.turn===id))return alert('请填写尚未录入的正整数回合号。');
+  const t=blank(id);turns.push(t);turns.sort((a,b)=>a.turn-b.turn);
+  select(t);save();$('addNum').value='';
+};
+$('pre').onclick=()=>tab('pre');$('post').onclick=()=>tab('post');
+$('prev').onclick=()=>show(frame-1);$('next').onclick=()=>show(frame+1);
+$('seek').oninput=()=>show(+$('seek').value);
+function assign(i){current[mode]=i;setStatus('pending');show(frame);}
+$('clear').onclick=()=>assign(null);$('use').onclick=()=>assign(frame);
+$('picture').onclick=()=>{$('zoom').querySelector('img').src=$('picture').src;$('zoom').showModal();};
+$('zoom').onclick=()=>$('zoom').close();
+$('confirm').onclick=()=>{if(!reason(current))setStatus('ok');};
+$('skip').onclick=()=>setStatus('skip');$('reset').onclick=()=>setStatus('pending');
+$('export').onclick=()=>{
+  const out=turns.filter(usable).map(t=>JSON.stringify(sample(t)));
+  if(!out.length)return;
+  const a=document.createElement('a');
+  a.download='actions-'+String(data.game).replace(/[^\w\u4e00-\u9fff.-]/g,'_')+'.jsonl';
+  a.href=URL.createObjectURL(new Blob([out.join('\n')+'\n'],{type:'application/x-ndjson;charset=utf-8'}));
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+async function init(){
+  $('game').textContent='对局 '+data.game+' · 共 '+frames.length+' 帧';
+  $('seek').max=Math.max(0,frames.length-1);
+  try{
+    const bytes=new TextEncoder().encode(location.pathname+JSON.stringify(data));
+    const digest=await crypto.subtle.digest('SHA-256',bytes);
+    key='replay-v1-'+Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
+    const draft=JSON.parse(localStorage.getItem(key));
+    if(Array.isArray(draft)&&draft.length){turns=draft;$('saved').textContent='已恢复草稿';}
+  }catch{$('saved').textContent='草稿仅本次有效';}
+  if(!turns.length)turns.push({...blank(1),notes:'未自动识别回合，请手动选择证据画面，按实际回合号补录。'});
+  select(turns[0]);
+}
+init();
+</script>
+</body>
+</html>
