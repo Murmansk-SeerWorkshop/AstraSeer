@@ -1,5 +1,6 @@
 """Loopback-only local HUD server. Static assets are explicitly allowlisted."""
 import argparse
+from contextlib import contextmanager
 import csv
 import io
 import json
@@ -16,15 +17,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 if __package__:
-    from . import reader
+    from . import reader, windows
 else:
-    import reader
+    import reader, windows
 
 HERE = Path(__file__).resolve().parent
 ASSETS = {'/': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js',
           '/model.js': 'model.js', '/vision.js': 'vision.js', '/mark.svg': 'mark.svg'}
 MIME = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml'}
 MAX_BYTES = 4 * 1024 * 1024
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
 def is_montage(data):
@@ -51,10 +53,21 @@ class Engine:
                 return
             except (OSError, subprocess.SubprocessError):
                 self.error = '无法编译 Vision，请检查 Xcode 命令行工具。'
+        if sys.platform == 'win32':
+            helper = (HERE if getattr(sys, 'frozen', False) else HERE.parent / 'build' / 'ocr') / 'WindowsOCR.exe'
+            if helper.is_file():
+                try:
+                    subprocess.run([str(helper), '--check'], check=True, capture_output=True,
+                                   creationflags=NO_WINDOW, timeout=8)
+                    self.command = [str(helper)]
+                    self.label = 'Windows OCR'
+                    return
+                except (OSError, subprocess.SubprocessError):
+                    self.error = '请安装 Windows 简体中文 OCR 语言包，或使用带 chi_sim、eng 的 Tesseract。'
         if shutil.which('tesseract'):
             try:
                 langs = subprocess.check_output(['tesseract', '--list-langs'], timeout=8,
-                                                 stderr=subprocess.STDOUT).decode('utf8', 'replace').splitlines()
+                                                 creationflags=NO_WINDOW, stderr=subprocess.STDOUT).decode('utf8', 'replace').splitlines()
                 if {'chi_sim', 'eng'} <= set(langs):
                     self.command = ['tesseract', 'stdin', 'stdout', '-l', 'chi_sim+eng', '--psm', '11', 'tsv']
                     self.label = 'Tesseract'
@@ -67,9 +80,10 @@ class Engine:
                           if sys.platform == 'darwin' else '未检测到带 chi_sim、eng 语言包的 Tesseract。')
 
     def recognize(self, data):
-        proc = subprocess.run(self.command, input=data, capture_output=True, timeout=12 if self.ready else 60, check=True)
+        proc = subprocess.run(self.command, input=data, capture_output=True, creationflags=NO_WINDOW,
+                              timeout=12 if self.ready else 60, check=True)
         self.ready = True
-        if self.label == 'Apple Vision':
+        if self.label in ('Apple Vision', 'Windows OCR'):
             return json.loads(proc.stdout)
         return parse_tsv(proc.stdout.decode('utf8'))
 
@@ -120,9 +134,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.host_ok():
             return self.reply(403, {'error': '仅支持本机访问。'})
+        if self.path == '/api/window':
+            return self.reply(200, windows.detect())
         if self.path == '/api/info':
             return self.reply(200, {'engine': self.server.engine.label, 'error': self.server.engine.error,
-                                    'key': self.server.key, 'roster': list(reader.roster())})
+                                    'gameWindow': windows.detect(), 'key': self.server.key, 'roster': list(reader.roster())})
         if self.path not in ASSETS:
             return self.reply(404, {'error': '无此资源。'})
         asset = HERE / 'web' / ASSETS[self.path]
@@ -172,25 +188,39 @@ def make_server(engine, port=0):
     return server
 
 
+@contextmanager
+def board(port=0, open_browser=True):
+    game = windows.detect()
+    if game['state'] == 'ok':
+        print(f"检测到 {game['count']} 个赛尔号候选窗口，其中 {game['minimized']} 个已最小化。"
+              if game['count'] else '暂未检测到赛尔号窗口。打开游戏后，看板欢迎页会自动重试。', flush=True)
+    elif game['state'] == 'launcher':
+        print('已检测到赛尔号登录器，等待游戏窗口。', flush=True)
+    elif game['state'] == 'error':
+        print('窗口检测暂不可用，仍可在看板手动选择。', flush=True)
+    with tempfile.TemporaryDirectory(prefix='liveboard-') as scratch:
+        engine = Engine(scratch)
+        reader.roster()
+        with make_server(engine, port) as server:
+            url = 'http://' + server.authority + '/'
+            print('战局看板 ·', engine.label or engine.error, flush=True)
+            print('浏览器打开', url, flush=True)
+            print('选择窗口后才会读取画面。关闭页面结束共享，终端按 Ctrl+C 停止服务。', flush=True)
+            if open_browser:
+                webbrowser.open(url)
+            yield server
+
+
 def main():
     parser = argparse.ArgumentParser(description='在本机浏览器中启动战局看板')
     parser.add_argument('--port', type=int, default=0, help='默认自动选择空闲端口')
     parser.add_argument('--no-open', action='store_true', help='只打印网址')
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix='liveboard-') as scratch:
-        engine = Engine(scratch)
-        reader.roster()
-        with make_server(engine, args.port) as server:
-            url = 'http://' + server.authority + '/'
-            print('战局看板 ·', engine.label or engine.error, flush=True)
-            print('浏览器打开', url, flush=True)
-            print('选择窗口后才会读取画面。关闭页面结束共享，终端按 Ctrl+C 停止服务。', flush=True)
-            if not args.no_open:
-                webbrowser.open(url)
-            try:
-                server.serve_forever()
-            except KeyboardInterrupt:
-                print('\n已停止本地识别服务。')
+    with board(args.port, not args.no_open) as server:
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print('\n已停止本地识别服务。')
 
 
 if __name__ == '__main__':

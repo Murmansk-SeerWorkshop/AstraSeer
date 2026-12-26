@@ -1,7 +1,10 @@
 """分离画面证据、未来可见信息与玩家实际意图。所有 cue 都不等于动作标签。"""
 import numpy as np
 from collections import Counter
-import records
+if __package__:
+    from . import records
+else:
+    import records
 
 def evidence(games,turns,pairs,banners,sources,w,windows):
     index={(r['game'],r['turn']):r for r in turns}

@@ -1,10 +1,40 @@
 # seer-pvp-ai
 
+当前 Windows 试用包、未打包的源码改动、识别误差和后续复测步骤见[开发交接日志](开发日志.md)。本机最近一次交付的试用包在 `dist\全屏看板版`。
+
 离线文字对战、模型训练和回放分析工具。项目使用简化规则，回放中的候选身份和动作需要核对。可用战局看板观察共享的游戏窗口，或离线分析截图和录屏。
 
-## 实时读屏
+## Windows 单文件版
 
-双击「战局看板.command」，也可以从项目根目录运行下列命令，或进入原来的启动菜单选择 **20**。
+双击 `dist\赛尔号战局看板.exe` 打开全屏桌面应用，可将这一个文件复制到可写的目录运行。无需安装 Python。先将赛尔号设为窗口模式，再点击「接入游戏」。左上角可以直接操作原游戏窗口，右侧显示体力走势、技能 PP 和回合记录。按 F11 切换全屏。「断开」、最小化看板或正常退出会尝试恢复游戏窗口原来的位置和大小。
+
+接入后，顶部显示实际游戏画面尺寸。看板自动跟踪游戏窗口的位置和分辨率。单独最小化游戏后，还原即可继续识别。已手动暂停时，点「继续」恢复识别。详见[看板说明](liveboard/README.md)。
+
+精灵身份来自双方血条上方的名称，头像随画面更新，换皮肤不会多占一个同名阵容位置。可从「更多」校对名称、打开离线训练或使用原来的网页版。默认桌面版不启动本机网页服务。命令行参数 `--menu` 打开离线菜单，`--web` 打开网页版，`--no-open` 仅启动网页服务。离线训练输出、对局记录和核对页保存在 EXE 旁的「运行记录」目录。菜单 13 可从 EXE 旁的「规则实验」目录读取自定义规则与模板。
+
+### 巅峰文字模拟器和实战对照
+
+有两个构建并存时，`dist\实战对照版\赛尔号战局看板.exe` 是含本轮更新的版本，根目录的 EXE 保留给已开始的窗口测试。从「更多 → 巅峰文字模拟器」设置队伍、配招、魂印和面板，双方都可以手动选招。菜单 21 进入命令行对战，22 自动对战并保存回放。
+
+「实战对照」可查看归山老犬公开视频中左方出现的技能和播放位置。局面相似的历史片段仅供对照，界面上的 ★ 仍来自离线推演。运行 `python -B -m pvp --audit` 查看留出复测和实机局部核对。详见[范围、证据和已知偏差](pvp/README.md)。
+
+### 在 Windows x64 上构建
+
+构建使用 64 位 CPython 3.12、Windows 自带的 .NET Framework 编译器和 WinMetadata。建议在独立 Python 环境中构建，避免 Conda 自带的 ICU 与 Qt 冲突。在项目根目录用 PowerShell 运行以下命令。首次构建需安装依赖，之后只需运行最后一行。
+
+```powershell
+python -m venv build\desktop-venv
+.\build\desktop-venv\Scripts\python.exe -m pip install "pyinstaller>=6.12,<7" "PySide6-Essentials>=6.8,<6.11" -r .\回放校准\提取工具\requirements.txt
+.\build_windows.ps1
+```
+
+构建脚本将 Windows OCR 辅助程序、看板、离线菜单和内置数据打包到 `dist\赛尔号战局看板.exe`。Git 忽略构建产物。桌面识别依赖 Windows 简体中文 OCR 语言包，网页版还可使用 Tesseract。详见[窗口检测与识别条件](liveboard/README.md)。
+
+若要保留正在试用的 EXE，运行 `.\build_windows.ps1 -DistPath 'dist\实战对照版'` 将新构建输出到独立目录。
+
+## 网页版实时读屏
+
+macOS 可双击「战局看板.command」，也可以从项目根目录运行下列命令，或进入原来的启动菜单选择 **20**。
 
 ```bash
 python3 -B liveboard/server.py
@@ -20,9 +50,9 @@ python3 -B liveboard/server.py
 python3 start.py
 ```
 
-macOS 也可以双击 `启动.command`。Windows 可使用 `py -3 start.py`。菜单 5 运行测试，15 开始六对六练习，17 查看回放校准结果，输入 q 退出。
+macOS 也可以双击 `启动.command`。Windows 从源码启动时建议先在 PowerShell 中执行 `$env:PYTHONUTF8="1"`，再运行 `python -B start.py`。菜单 5 运行测试，15 开始六对六练习，17 查看回放校准结果，输入 q 退出。
 
-本地录屏识别需要 macOS、FFmpeg 和 Apple 命令行开发工具。公开预览提取的额外依赖见 [requirements.txt](回放校准/提取工具/requirements.txt)。
+菜单 4 的批量录屏提取需要 macOS、FFmpeg 和 Apple 命令行开发工具。Windows 可在看板中导入录屏。菜单 19 通过 curl 联网读取公开预览，从源码启动时还需要 [requirements.txt](回放校准/提取工具/requirements.txt) 中的依赖。
 
 ## 项目资料
 

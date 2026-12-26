@@ -1,0 +1,203 @@
+"""Synthetic scores exercise the limits of inferring HP from rounded percentages."""
+import json
+import unittest
+from unittest.mock import patch
+
+from liveboard import health
+from liveboard.session import Session
+from test_session import frame
+
+
+def shot(pct, turn=1, loss=None, name='天奔流·东辉', digits=1):
+    data = frame(turn)
+    data['enemy'].update(name=name, pct=pct, digits=digits, source='ocr')
+    if loss is not None:
+        data['damage'] = loss
+    return data
+
+
+class Inference(unittest.TestCase):
+    def test_integer_endpoint_solver_matches_exhaustive_small_health(self):
+        for before,after,digits,loss in [(100,75,0,30),(91.7,66.7,1,30),
+                                          (75,50.83,2,29),(65,41,0,31)]:
+            sample = dict(before=before,after=after,from_digits=digits,to_digits=digits,loss=loss)
+            actual = health.possible(sample)
+            for mode in ('floor','round'):
+                def display(h,m):
+                    scale=10**digits
+                    return (200*h*scale+(m if mode=='round' else 0))//(2*m)/scale
+                valid = {m for m in range(1,221)
+                         if any(display(h,m)==before and display(h-loss,m)==after
+                                for h in range(loss,m+1))}
+                self.assertEqual({m for k,m in actual if m<=220 and k==mode},valid)
+
+    def test_ill_formed_samples_and_knockouts_are_not_fitted(self):
+        sample = dict(before=100,after=75,from_digits=1,to_digits=1,loss=250)
+        for change in (dict(after=0),dict(before=70),dict(loss=0),dict(loss=True),dict(loss=7.8),
+                       dict(loss=100000),dict(to_digits=-1),dict(before=float('nan')),dict(after=None)):
+            self.assertFalse(health.possible(dict(sample,**change)))
+
+
+class HealthLog(unittest.TestCase):
+    def setUp(self):
+        self.session=Session()
+        self.pics=(None,None)
+
+    def pair(self,*a,**kw):
+        row = shot(*a,**kw)
+        self.session.push(row,self.pics)
+        self.session.push(row,self.pics)
+        return self.session.last
+
+    def test_same_pet_only_infer_after_two_reads_and_keep_real_observations(self):
+        self.assertNotIn('estimate',self.pair(100)['enemy'])
+        self.session.push(shot(75,loss=250),self.pics)
+        self.assertEqual(len(self.session.rows),1)
+        self.session.push(shot(75,loss=250),self.pics)
+        last=self.session.last
+        self.assertEqual((last['enemy_drop']['source'],last['enemy_drop']['loss']),('ocr',250))
+        est=last['enemy']['estimate']
+        self.assertLessEqual(est['min'],1000)
+        self.assertGreaterEqual(est['max'],1000)
+        self.assertEqual((est['current'],est['capacity']),(750,1000))
+        self.assertNotIn('hp',last['enemy'])
+        self.assertEqual(last['enemy']['pct'],75)
+        self.pair(75,loss=250)
+        self.assertEqual(len(self.session.rows),2)
+        self.assertEqual(self.session.slots['enemy'][0]['estimate'],est)
+        self.assertNotIn('estimate',self.pair(63,2,name='萨特')['enemy'])
+        again=self.pair(63,3)['enemy']['estimate']
+        self.assertEqual(again['current'],630)
+        self.assertEqual(again['samples'],1)
+        json.dumps(self.session.rows,allow_nan=False)
+
+    def test_damage_visible_before_or_after_bar_updates(self):
+        for early in (True,False):
+            self.session.clear()
+            self.pair(100)
+            if early:
+                self.pair(100,loss=180)
+                self.pair(82)
+            else:
+                self.pair(82)
+                self.pair(82,loss=180)
+            row=self.session.last
+            self.assertEqual(row['enemy_drop']['loss'],180)
+            self.assertEqual(row['enemy']['estimate']['current'],820)
+            self.assertEqual(len(self.session.rows),2)
+            self.assertNotIn('estimate',self.pair(0,2,loss=180)['enemy'])
+
+    def test_overlapping_popup_mixed_damage_healing_switch_and_turn_gap(self):
+        for scenario in ('stack','switch','gap','heal','interrupt','stale','single','ambiguous'):
+            self.session.clear()
+            with patch('liveboard.health.monotonic',return_value=0.) as timer:
+                self.pair(100)
+                if scenario=='single':
+                    self.session.push(shot(100,loss=250),self.pics)
+                else:
+                    self.pair(100,loss=250)
+                if scenario=='stack':
+                    self.pair(100,loss=170)
+                elif scenario=='switch':
+                    self.pair(100,name='另一只')
+                elif scenario=='heal':
+                    self.pair(99)
+                    self.pair(100,loss=250)
+                elif scenario=='interrupt':
+                    self.session.interrupt()
+                elif scenario=='stale':
+                    timer.return_value=9.
+                elif scenario=='ambiguous':
+                    self.session.push(dict(shot(100),damage_ambiguous=True),self.pics)
+                row=self.pair(75,4 if scenario=='gap' else 1)
+                self.assertNotIn('estimate',row['enemy'],scenario)
+                self.assertFalse(row.get('enemy_drop',{}).get('loss'),scenario)
+
+    def test_manual_net_loss_two_samples_conflict_recovery_and_reset(self):
+        self.pair(100)
+        first=self.pair(75,2)
+        self.assertFalse(first['enemy_drop'].get('loss'))
+        self.assertTrue(self.session.set_loss(first,250))
+        self.assertEqual(first['enemy_drop']['source'],'manual')
+        second=self.pair(50,3)
+        self.assertFalse(self.session.set_loss(second,350))
+        self.assertNotIn('estimate',second['enemy'])
+        self.assertEqual(second['enemy_drop']['state'],'conflict')
+        self.assertTrue(self.session.set_loss(second,250))
+        self.assertEqual(second['enemy']['estimate']['samples'],2)
+        self.assertTrue(self.session.set_loss(first,None))
+        self.assertEqual(second['enemy']['estimate']['samples'],1)
+        self.assertTrue(self.session.set_loss(second,None))
+        self.assertNotIn('estimate',second['enemy'])
+        self.assertFalse(self.session.set_loss(first,-1))
+        self.assertFalse(self.session.set_loss(first,0))
+        self.session.clear()
+        self.assertFalse(self.session.set_loss(first,250))
+        self.assertNotIn('estimate',self.pair(50)['enemy'])
+
+    def test_same_popup_cannot_pay_for_two_drops(self):
+        self.pair(100)
+        self.pair(75,loss=250)
+        step=self.pair(50,2,loss=250)
+        self.assertFalse(step['enemy_drop'].get('loss'))
+        self.assertEqual(step['enemy']['estimate']['samples'],1)
+        self.pair(50,2)
+        self.pair(25,3,loss=250)
+        self.assertEqual(self.session.last['enemy']['estimate']['samples'],2)
+
+    def test_no_crossing_interrupt_and_late_damage_does_not_span_a_new_drop(self):
+        self.pair(100)
+        self.session.interrupt()
+        self.pair(75,loss=250)
+        self.pair(75,loss=250)
+        self.assertNotIn('estimate',self.session.last['enemy'])
+        self.pair(75)
+        self.pair(50,2)
+        self.pair(25,2,loss=250)
+        self.assertNotIn('estimate',self.session.last['enemy'])
+
+    def test_ambiguous_frames_can_recover_after_a_clean_read(self):
+        with patch('liveboard.health.monotonic',return_value=0.) as timer:
+            self.pair(100)
+            self.session.push(dict(shot(100),damage_ambiguous=True),self.pics)
+            self.pair(75,loss=250)
+            self.assertNotIn('estimate',self.session.last['enemy'])
+            self.pair(75)
+            timer.return_value=1.
+            self.pair(75)
+            timer.return_value=2.
+            self.pair(75)
+            self.pair(50,2,loss=250)
+            self.assertEqual(self.session.last['enemy']['estimate']['current'],500)
+
+    def test_one_tenth_display_change_does_not_invent_a_health_cap(self):
+        self.pair(100)
+        self.pair(99.9,loss=1)
+        self.assertNotIn('estimate',self.session.last['enemy'])
+        self.pair(99.9)
+        self.pair(74.9,2,loss=250)
+        self.assertIn('estimate',self.session.last['enemy'])
+
+    def test_status_upgrade_enables_calibration_and_persists_raw_text(self):
+        data = shot(100)
+        data['enemy'].update(source='matched',raw_name='丢奔流')
+        for _ in range(2):
+            self.session.push(data,self.pics)
+        self.pair(100)
+        self.assertEqual(self.session.last['enemy']['source'],'ocr')
+        self.assertEqual(self.session.rows[0]['enemy']['raw_name'],'丢奔流')
+        self.pair(75,loss=250)
+        self.assertIn('estimate',self.session.last['enemy'])
+
+    def test_image_pairs_need_user_check_and_mismatched_ids_never_join(self):
+        for row in (shot(100),shot(75,loss=250)):
+            self.session.push(row,self.pics,'image')
+        self.assertNotIn('estimate',self.session.last['enemy'])
+        self.assertTrue(self.session.set_loss(self.session.last,250))
+        self.assertNotIn('enemy_drop',self.pair(55,2,loss=200,name='替补'))
+        self.assertNotIn('enemy_drop',self.pair(35,6,loss=200,name='替补'))
+        self.assertNotIn('enemy_drop',self.pair(0,7,loss=300,name='替补'))
+
+
+if __name__ == '__main__':
+    unittest.main()

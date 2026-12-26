@@ -5,6 +5,7 @@ import struct
 import threading
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from liveboard import reader, server
 
@@ -52,11 +53,15 @@ class ScreenRead(unittest.TestCase):
     def test_ranges_and_format(self):
         self.assertEqual(reader.fraction('0 / ５', 99), (0, 5))
         self.assertEqual(reader.fraction('０ ／ １１２１', 99999), (0, 1121))
-        for raw in ('11/10', '0/0', '20/20/2', '125/500', '120/20', '-1/5', '5/5 4/5'):
+        for raw in ('11/10', '0/0', '20/20/2', '125/500', '120/20', '-1/5', '5/5 4/5',
+                    '4&1/5', '7?2/10', '2/5字9'):
             self.assertEqual(reader.fraction(raw, 99), (None, None))
         self.assertEqual(reader.percent('剩余０.０％'), (0., 1))
         self.assertEqual(reader.percent('78,34%'), (78.34, 2))
-        for raw in ('-1%', '100.1%', '198%', '80', '9999%', '0.003%', '15%20%'):
+        self.assertEqual(reader.percent('100·0%'), (100., 1))
+        self.assertEqual(reader.percent('37·2%'), (37.2, 1))
+        for raw in ('-1%', '100.1%', '198%', '80', '9999%', '0.003%', '15%20%',
+                    '5&8%', '4?0%', '58·x8%', '5字8%', '3%7', '6−3%'):
             self.assertIsNone(reader.percent(raw)[0], raw)
         for raw in ('第0回合', '1024回合', '36/49', '5', '敌方 100%'):
             self.assertIsNone(reader.read_turn(raw))
@@ -136,6 +141,16 @@ class LocalOnly(unittest.TestCase):
         status, data = self.request(path, self.png)
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(data)['turn'], 36)
+
+    @patch('liveboard.server.windows.detect')
+    def test_windows_at_start_and_when_refreshed(self, detect):
+        empty = dict(state='ok', count=0, minimized=0)
+        found = dict(state='ok', count=2, minimized=1)
+        detect.side_effect = [empty, found]
+        self.assertEqual(json.loads(self.request('/api/info')[1])['gameWindow'], empty)
+        self.assertEqual(json.loads(self.request('/api/window')[1]), found)
+        self.assertEqual(self.request('/api/window', host='example.test')[0], 403)
+        self.assertEqual(detect.call_count, 2)
 
     def test_unavailable_ocr(self):
         self.engine.command = None

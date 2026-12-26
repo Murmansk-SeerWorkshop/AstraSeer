@@ -1,0 +1,229 @@
+"""Per-battle state. A group member owns its HP and PP, the field slot owns effects."""
+from collections import Counter
+from dataclasses import dataclass
+from .catalog import STAGES, loadout, profile, scaled, stats
+
+CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
+ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
+            '致命诅咒', '烈焰诅咒', '虚弱诅咒'}
+RESTRICT = {'瘫痪', '凝滞', '魇昧'}
+WEAK = {'中毒','冻伤','烧伤','流血','混乱','衰弱','寄生','束缚','失神','失明','易燃','沉默',
+        '臣服','凝滞','沸涌','魇昧'}
+
+
+@dataclass
+class Body:
+    role: str
+    hp: int
+    pp: dict
+
+    def info(self):
+        return dict(主位=self.role, hp=self.hp, pp=dict(self.pp))
+
+
+@dataclass
+class Effect:
+    start: int
+    stop: int
+    value: float
+    removable: bool
+
+
+class Unit:
+    def __init__(self, uid, side, slot, *, moves=None, panel=None, resist=None,
+                 soul=None, traits=None, advanced=None, **training):
+        row = profile(uid)
+        self.side, self.slot, self.uid = side, slot, uid
+        self.name, self.element = row['name'], row['element']
+        self.soul = soul if soul is not None else row['souls'][-1]['id']
+        if self.soul not in {s['id'] for s in row['souls']}:
+            raise ValueError(f'{self.name} 没有该魂印。')
+        self.advanced = self.soul == row['souls'][-1]['id'] if advanced is None else advanced
+        self.skills = {s.id: s for s in loadout(uid, moves, advanced=self.advanced)}
+        self.base = stats(uid, advanced=self.advanced, **training)
+        if uid == 4661:
+            self.base = dict.fromkeys(self.base, sum(self.base.values())//2)
+        self.rival = None
+        if isinstance(traits, list):
+            traits = dict.fromkeys(traits, 0)
+        self.traits = traits or {}
+        if not isinstance(self.traits, dict) or any(k not in ('顽强','回神','瞬杀') or
+                type(v) is not int or not 0 <= v <= 5 for k, v in self.traits.items()):
+            raise ValueError('可指定瞬杀、回神、顽强及 0 到 5 的特性星级。')
+        if panel is not None:
+            if (not isinstance(panel, dict) or not panel.keys() <= self.base.keys()
+                    or any(type(v) is not int or v <= 0 for v in panel.values())):
+                raise ValueError('面板数值必须是正整数，支持 hp、atk、def、spa、spd、spe。')
+            self.base.update(panel)
+        self.resist = Counter(resist or {})
+        if any(type(x) is not int or not 0 <= x <= 100 for x in self.resist.values()):
+            raise ValueError('抗性为 0 到 100 的百分数。')
+        self.maxhp = self.base['hp']
+        self.body = self._body('')
+        self.reserve = None
+        if uid == 4950:
+            self.body.role = '钺' if slot == 0 else '御'
+            self.reserve = self._body('御' if slot == 0 else '钺')
+        self.turn = 1
+        self.entries = self.field_turns = 0
+        self.memory = Counter()  # Numeric counters that survive switching.
+        self.uses = Counter()
+        self.marks = {}
+        self.out = False
+        self.reset_field()
+        self.reset_turn()
+
+    def _body(self, role):
+        return Body(role, self.maxhp, {s.id: s.pp for s in self.skills.values()})
+
+    def reset_field(self):
+        self.stages = dict.fromkeys(STAGES, 0)
+        self.effects = {}
+        self.charges = Counter()
+        self.status = {}
+        self.shield = self.cover = self.stay = 0
+        self.last_move = self.streak = 0
+
+    def reset_turn(self):
+        self.acted = False
+        self.temp = Counter()
+        self.attempts = []
+
+    @property
+    def lead(self):
+        return self.body.role
+
+    @property
+    def hp(self):
+        return self.body.hp
+
+    @hp.setter
+    def hp(self, new):
+        self.body.hp = min(self.maxhp, max(int(new), 0))
+
+    def limit_hp(self, cap):
+        """Both bodies share the panel cap even when only the leader is visible."""
+        self.maxhp = max(1,cap)
+        self.hp = min(self.hp,self.maxhp)
+        if self.reserve:
+            self.reserve.hp = min(self.reserve.hp,self.maxhp)
+
+    @property
+    def pp(self):
+        return self.body.pp
+
+    def sacrifice(self):
+        self.temp['主动退场'] = 1
+        self.hp = 0
+
+    def spend_pp(self, mid):
+        if self.uid == 4661:
+            self.pp[mid] = self.skills[mid].pp - self.pp[mid]
+            return
+        cost = self.value('耗竭') or (2 if self.value('耗竭双倍') else 1)
+        self.pp[mid] = max(0, self.pp[mid]-max(1, cost))
+
+    @property
+    def up(self):
+        return sum(n > 0 for n in self.stages.values())
+
+    @property
+    def down(self):
+        return sum(n < 0 for n in self.stages.values())
+
+    @property
+    def low(self):
+        return self.hp * 2 < self.maxhp
+
+    def give(self, key, turns, value=1, *, later=False, removable=True):
+        """Half-open interval. A next-turn effect is not live on the casting turn."""
+        start = self.turn + int(later)
+        old = self.effects.get(key)
+        if old and old.stop >= start and old.value == value and old.removable == removable:
+            old.start = min(start, old.start)
+            old.stop = max(old.stop, start+turns)
+        else:
+            self.effects[key] = Effect(start, start+turns, value, removable)
+
+    def value(self, key):
+        entry = self.effects.get(key)
+        return entry.value if entry and entry.start <= self.turn < entry.stop else 0
+
+    def spend(self, key):
+        if self.charges[key] <= 0:
+            return False
+        self.charges[key] -= 1
+        if not self.charges[key]:
+            del self.charges[key]
+        return True
+
+    def stat(self, key, *, ignore_boost=False):
+        if self.uid == 4510 and key in ('def', 'spd'):
+            return min(self.stat(k, ignore_boost=ignore_boost) for k in ('atk', 'spa'))
+        n = self.base[key]
+        if (key == 'atk' and self.lead == '钺') or (key == 'spe' and self.lead == '御'):
+            n += 100
+        stage = self.stage(key)
+        if ignore_boost or self.value('强化失效'):
+            stage = min(0, stage)
+        return scaled(n, stage)
+
+    def stage(self, key):
+        n = self.stages[key]
+        if self.memory['逆命之威'] and n < 0:
+            n = max(-n, self.memory['逆命之威'])
+        if key == 'acc' and self.rival and self.rival.uid == 4676:
+            n = max(-6, n-self.memory['蚩庸之锁'])
+        if self.soul == 2150 and self.rival and self.memory['弥沦之镜']:
+            other = self.rival.stages[key]
+            if n < other:
+                n = max(other, self.memory['弥沦之镜'])
+        return n
+
+    def info(self):
+        return dict(id=self.uid, name=self.name, element=self.element, soul=self.soul, slot=self.slot,
+                    panel=dict(self.base), traits=self.traits.copy(), advanced=self.advanced,
+                    lead=self.lead, hp=self.hp, maxhp=self.maxhp, pp=dict(self.pp),
+                    reserve=self.reserve.info() if self.reserve else None, stages=dict(self.stages),
+                    shield=self.shield, cover=self.cover, entries=self.entries, stay=self.stay,
+                    field_turns=self.field_turns, marks=dict(self.marks), charges=dict(self.charges),
+                    counters=dict(self.memory), uses=dict(self.uses), resistance=dict(self.resist),
+                    status={k: v-self.turn for k, v in self.status.items()},
+                    effects={k: dict(in_turns=max(v.start-self.turn, 0), left=v.stop-self.turn,
+                                     amount=v.value, removable=v.removable)
+                             for k, v in self.effects.items() if v.stop > self.turn})
+
+
+@dataclass
+class Cast:
+    user: Unit
+    target: Unit
+    move: object
+    first: bool
+    crit: bool = False
+    checked_crit: bool = False
+    missed: bool = False
+    invalid: bool = False
+    pierce: bool = False
+    broke_guard: bool = False
+    blocked: bool = False
+    damage: int = 0
+    hits: int = 1
+    raw: int = 0
+    limited: bool = False
+    bypass: bool = False
+    ignore_shield: bool = False
+    ignore_reduction: float = 0
+    power: int = 0
+    multiplier: float = 1
+    factor: float = 1
+    floor: int = 0
+    cost: int = 0
+    bonus: bool = False
+    rage_chance: float = 0
+    rage_power: bool = False
+    reflect: bool = False
+
+    @property
+    def id(self):
+        return self.move.id

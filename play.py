@@ -2,6 +2,7 @@
 import argparse
 import json
 import secrets
+import sys
 import random
 from contextlib import nullcontext
 from pathlib import Path
@@ -93,7 +94,10 @@ def play(args, weights, log):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="本地回合制训练场，默认由玩家操作我方。")
+    if sys.argv[1:2] == ['--pvp']:
+        from pvp.cli import main as play_pvp
+        return play_pvp(sys.argv[2:])
+    parser = argparse.ArgumentParser(description="本地回合制训练场，默认由玩家操作我方。使用 --pvp 进入巅峰文字模拟器。")
     parser.add_argument("--auto", action="store_true", help="观看模型控制双方自博弈")
     parser.add_argument("--seed", type=int, default=None, help="正整数随机种子，默认每次随机")
     parser.add_argument("--log", type=Path, help="逐回合写入新的 JSONL 文件，保留已有文件")

@@ -59,6 +59,50 @@ function status(text,tone="",detail=""){
   if(h)h.textContent=text;
   syncFloat();
 }
+// Only display candidate counts. The browser's picker remains the sole way to share.
+function watchGameWindow(initial){
+  if(!initial||initial.state==="unsupported")return;
+  function show({state,count,minimized}){
+    let title,hint;
+    if(state==="launcher"){
+      title="已检测到赛尔号登录器";
+      hint="请启动游戏，进入游戏后看板会自动检测";
+    }else if(state!=="ok"){
+      title="暂时无法检测游戏窗口";
+      hint="看板会自动重试，也可以手动选择窗口";
+    }else if(!count){
+      title="暂未检测到赛尔号窗口";
+      hint="打开游戏后会自动检测，也可以手动选择窗口";
+    }else if(minimized===count){
+      title=count===1?"赛尔号窗口已最小化":count+" 个赛尔号窗口均已最小化";
+      hint="请先还原游戏窗口，再选择窗口共享";
+    }else if(count>1){
+      title="检测到 "+count+" 个赛尔号窗口";
+      hint=(minimized?minimized+" 个已最小化，":"")+"请选择正在对战的窗口";
+    }else{
+      title="已检测到赛尔号窗口";
+      hint="选择游戏窗口并确认共享后，才会读取画面";
+    }
+    $("welcome").classList.toggle("found",state==="ok"&&count>minimized);
+    if($("windowTitle").textContent!==title)$("windowTitle").textContent=title;
+    if($("windowHint").textContent!==hint)$("windowHint").textContent=hint;
+  }
+  let pending=false;
+  async function refresh(){
+    if(pending||mode!=="idle"||document.hidden||dialog.open)return;
+    pending=true;
+    const abort=new AbortController(),limit=setTimeout(()=>abort.abort(),5000);
+    try{
+      const res=await fetch("/api/window",{signal:abort.signal});
+      if(!res.ok)throw Error();
+      show(await res.json());
+    }catch(_){show({state:"error"});}
+    finally{clearTimeout(limit);pending=false;}
+  }
+  show(initial);
+  setInterval(refresh,3000);
+  document.addEventListener("visibilitychange",refresh);
+}
 function buttons(){
   $("mode").className="mode "+(isMoving()&&!frozen?"live":mode==="idle"?"":"still");
   $("mode").querySelector("span").textContent=frozen&&isMoving()?"已暂停":modes[mode];
@@ -736,6 +780,7 @@ async function init(){
     const response=await fetch("/api/info");
     if(!response.ok)throw Error();
     info=await response.json();
+    watchGameWindow(info.gameWindow);
     $("species").innerHTML=info.roster.map(n=>`<option value="${esc(n)}"></option>`).join("");
     $("engine").textContent=info.engine?info.engine+" · 本机处理":"手动模式";
     status(info.engine?"本机识别已就绪":info.error,info.engine?"ok":"warn");

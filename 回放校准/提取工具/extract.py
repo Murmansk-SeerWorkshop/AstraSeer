@@ -9,7 +9,10 @@ try:
     from PIL import Image
 except ImportError:
     sys.exit('提取需要 NumPy 和 Pillow。浏览内置结果和对战无需安装这些依赖。')
-import vision,records,cues,names
+if __package__:
+    from . import vision,records,cues,names
+else:
+    import vision,records,cues,names
 
 HERE=Path(__file__).resolve().parent
 def read(f):

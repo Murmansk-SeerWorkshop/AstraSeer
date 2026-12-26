@@ -5,7 +5,12 @@ from glob import glob
 import json
 import numpy as np
 from PIL import Image,ImageDraw,ImageFont
-from vision import norm
+if __package__:
+    from .vision import norm
+    from . import records
+else:
+    from vision import norm
+    import records
 
 HERE=Path(__file__).resolve().parent
 FACTS=HERE.parent.parent/'图鉴数据/双榜120/facts.json'
@@ -26,6 +31,10 @@ def identity(f,q):
 
 def fonts(extra=None):
     if extra:return [(str(extra),0)]
+    import os
+    if os.name=='nt':
+        folder=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'
+        return [(str(folder/name),0) for name in ('msyh.ttc','simhei.ttf') if (folder/name).is_file()]
     f=[('/System/Library/Fonts/STHeiti Medium.ttc',1),('/System/Library/Fonts/Hiragino Sans GB.ttc',2)]
     f.extend((name,11) for name in sorted(glob('/System/Library/AssetsV2/com_apple_MobileAsset_Font8/*/AssetData/PingFang.ttc'))[:1])
     output=[]
@@ -86,7 +95,6 @@ def glyph_matcher(fontlist):
     return score
 
 def annotate(content,sources,data,windows,marks,font=None,skip=False):
-    import records
     roles={};batches=[]
     for p,z in data.items():
         if marks[p] or skip:continue

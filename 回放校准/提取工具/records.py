@@ -15,9 +15,9 @@ def raw_role(p,i,s):
     return identity[p].get('ids',{}).get(str(i),[None,None])[s]
 
 def write(path,body):
- (out/path).write_text(json.dumps(body,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
+ (out/path).write_text(json.dumps(body,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf8')
 def lines(path,body):
- (out/path).write_text(''.join(json.dumps(x,ensure_ascii=False,allow_nan=False,separators=(',',':'))+'\n' for x in body))
+ (out/path).write_text(''.join(json.dumps(x,ensure_ascii=False,allow_nan=False,separators=(',',':'))+'\n' for x in body),encoding='utf8')
 def red(p,i,s):
     w=q[p]
     edge,agree,lo,hi,top,bottom,_=w['hp'][i,s]

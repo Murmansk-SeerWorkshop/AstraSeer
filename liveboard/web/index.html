@@ -42,11 +42,13 @@
           </div>
           <div class="start-message">
             <div class="reticle"><i data-icon="scan"></i></div>
-            <h2>把游戏窗口接入看板</h2>
-            <p>分享游戏画面，或拖入截图、本地录屏</p>
-            <div><button data-do="share" class="gold"><i data-icon="share"></i>选择游戏窗口</button>
+            <div id="windowGuide" role="status" aria-atomic="true">
+              <h2 id="windowTitle">把游戏窗口接入看板</h2>
+              <p id="windowHint">分享游戏画面，或拖入截图、本地录屏</p>
+            </div>
+            <div class="start-actions"><button data-do="share" class="gold"><i data-icon="share"></i>选择游戏窗口</button>
             <button data-do="file"><i data-icon="import"></i>导入文件</button></div>
-            <small>也可以直接粘贴截图</small>
+            <small>也可以粘贴截图或拖入本地录屏</small>
           </div>
         </div>
         <div id="drop" hidden>松开导入画面</div>

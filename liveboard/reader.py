@@ -68,18 +68,20 @@ def as_number(text):
 
 def fraction(text, limit):
     text = as_number(text)
-    # Reject extra components rather than turning '8/10/1' into a valid reading.
-    hits = re.findall(r'(?<![\d/.-])(\d{1,5})/(\d{1,5})(?![\d/.])', text)
-    if len(hits) != 1:
+    # Never salvage only the tail of an unreadable number, e.g. 9?4/1013.
+    hit = re.fullmatch(r'(?:(?:次数|体力|血量|HP|PP):?)?(\d{1,5})/(\d{1,5})', text)
+    if not hit:
         return None, None
-    a, b = map(int, hits[0])
+    a, b = map(int, hit.groups())
     return (a, b) if 0 <= a <= b <= limit and b else (None, None)
 
 
 def percent(text):
-    hits = re.findall(r'(?<![\d.,\-])(\d{1,3}(?:[.,]\d{1,2})?)%', as_number(text))
-    if len(hits) == 1:
-        v = hits[0].replace(',', '.')
+    # Windows Chinese OCR can render a decimal point as a middle dot.
+    digits = as_number(text).replace('·', '.')
+    hit = re.fullmatch(r'(?:(?:敌方|对方|剩余|体力|血量|HP):?)*(\d{1,3}(?:[.,]\d{1,2})?)%', digits)
+    if hit:
+        v = hit[1].replace(',', '.')
         if float(v) <= 100:
             return float(v), len(v.split('.', 1)[1]) if '.' in v else 0
     return None, None
@@ -96,8 +98,14 @@ def read_pet(raw):
     observed = plain_name(raw)
     book = roster()
     name = match(observed, book)
+    if not name:
+        # A damaged Lv.100 prefix may leave a stray character or two.
+        suffix = re.fullmatch(r'(?:.{0,2}1)?[0Oo口]{2}[·一-]?(.+)',observed)
+        if suffix and suffix[1] in book:
+            name = suffix[1]
     known = book.get(name, {})
-    if not re.search(r'[\u3400-\u9fff]', observed) or len(observed) > 20:
+    if (not re.search(r'[\u3400-\u9fff]', observed) or len(observed) > 12
+            or re.search(r'(?i)首个|史上|直播|bilibili',observed)):
         observed = ''
     return {'name': name or observed or None, 'id': known.get('id'),
             'element': known.get('element'), 'raw_name': raw or None,
@@ -134,12 +142,14 @@ def read_skill(slot, raw, raw_pp, owner):
                       'matched' if name else 'unverified' if text else 'missing'}
 
 
-def decode(lines):
-    tokens = []
+def decode(lines, *, check_percent=False):
+    tokens, checks = [], []
     for line in lines:
         x = (line['x'] + .5 * line['w']) * WIDTH
         y = (line['y'] + .5 * line['h']) * HEIGHT
-        if 0 <= x <= WIDTH and 0 <= y <= HEIGHT:
+        if check_percent and 255 < x <= 644 and abs(y-232) <= 46:
+            checks.append((x,compact(line['text'])))
+        elif 0 <= x <= WIDTH and 0 <= y <= HEIGHT:
             tokens.append((x, y, compact(line['text'])))
 
     def field(mid, right=False, tolerance=39):
@@ -155,6 +165,15 @@ def decode(lines):
     me['hp'], me['max'] = fraction(raw['health'], 99999)
     me['pct'] = round(me['hp'] * 100 / me['max'], 3) if me['max'] else None
     enemy['pct'], enemy['digits'] = percent(raw['percent'])
+    if check_percent:
+        raw['percent_check'] = ''.join(t for x,t in sorted(checks))[:100]
+        value, digits = percent(raw['percent_check'])
+        if enemy['pct'] is None:
+            enemy.update(pct=value,digits=digits)
+        elif value is not None and enemy['pct'] != value:
+            enemy.update(pct=None,digits=None,percent_conflict=True)
+        elif value is not None:
+            enemy['digits'] = max(digits,enemy['digits'])
     skills = [read_skill(slot, field(y, False, 65 if slot == 5 else 39),
                          field(y, True), me['name']) for slot, y in zip(SLOTS, SKILL_ROWS)]
     fields = [turn, me['name'], me['hp'], enemy['name'], enemy['pct']]

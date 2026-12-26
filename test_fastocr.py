@@ -1,0 +1,270 @@
+"""Synthetic frames only. No game or desktop capture is required."""
+import io
+import json
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+try:
+    from PIL import Image
+except ImportError:
+    raise unittest.SkipTest('Pillow is needed for native frame tests')
+
+from liveboard import fastocr
+
+
+def popup(frame, text='-250', color='#f34432', x=1220, y=441):
+    from PIL import ImageDraw, ImageFont
+    from pathlib import Path
+    font = 'C:/Windows/Fonts/arialbd.ttf'
+    if not Path(font).is_file():
+        raise unittest.SkipTest('Synthetic font not installed')
+    paint = ImageDraw.Draw(frame)
+    paint.text((x,y),text,fill=color,font=ImageFont.truetype(font,52),
+               stroke_width=2,stroke_fill='#fff3bb')
+
+
+def sign_demo(num='412', prefix=False, white=False, sign='-'):
+    from PIL import ImageDraw, ImageFont
+    rgb = Image.new('RGB',(392,174),'#523277')
+    draw = ImageDraw.Draw(rgb)
+    try:
+        font = ImageFont.truetype('arialbd.ttf',62)
+    except OSError:
+        raise unittest.SkipTest('Synthetic font not installed')
+    x = 198-20*len(num)+65*prefix
+    dark = '#fffef9' if white else '#9a240d'
+    rim = '#20102b' if white else '#ffca80'
+    if sign:
+        draw.rectangle((x-14,85,x+14,99),rim)
+        draw.rectangle((x-11,89,x+11,95),dark)
+        if sign == '+':
+            draw.rectangle((x-3,80,x+3,104),dark)
+    if prefix:
+        draw.rectangle((x-130,69,x-25,109),'#e78113')
+    for k,c in enumerate(num):
+        a,b,r,d = font.getbbox(c)
+        left = x+35+k*40
+        draw.text((left-(a+r)//2,89-(b+d)//2),c,fill=dark,stroke_width=3,stroke_fill=rim,font=font)
+    return rgb
+
+
+class NativeHUD(unittest.TestCase):
+    def setUp(self):
+        self.ocr = fastocr.FastOCR()
+        self.addCleanup(self.ocr.close)
+        self.frame = Image.new('RGB', (1680, 945), 'black')
+
+    def test_pillarbox_and_letterbox(self):
+        for dx, dy in [(112, 0), (0, 69)]:
+            frame = Image.new('RGB', (1680 + 2 * dx, 945 + 2 * dy), 'black')
+            frame.paste('red', (23 + dx, 13 + dy, 150 + dx, 140 + dy))
+            frame.paste('blue', (1533 + dx, 13 + dy, 1660 + dx, 140 + dy))
+            frame.paste('white', (780 + dx, 72 + dy, 900 + dx, 122 + dy))
+            tiles, (me, enemy) = fastocr._regions(frame)
+            self.assertEqual(me.getpixel((0, 0)), (255, 0, 0))
+            self.assertEqual(enemy.getpixel((126, 126)), (0, 0, 255))
+            raw = fastocr._pack(tiles)
+            self.assertEqual(len(raw), 1120 * 760)
+            self.assertEqual(raw[232 * 1120 + 100], 255)
+            self.assertEqual(raw[355 * 1120 + 100], 0)
+
+    def test_cache_uses_all_hud_tiles_but_refreshes_portraits(self):
+        with patch.object(self.ocr, '_recognize', return_value=[]) as read:
+            first, _ = self.ocr.read(self.frame)
+            first['me']['name'] = 'edited'
+            self.frame.putpixel((850, 445), (255, 0, 0))
+            self.frame.putpixel((23, 13), (255, 0, 0))
+            second, (me, _) = self.ocr.read(self.frame)
+            self.assertTrue(self.ocr.cache_hit)
+            self.assertIsNone(second['me']['name'])
+            self.assertEqual(me.getpixel((0, 0)), (255, 0, 0))
+            self.assertEqual(read.call_count, 1)
+            for x, y, *_ in fastocr._TILES:
+                self.frame.putpixel((x, y), (230, 230, 230))
+                self.ocr.read(self.frame)
+                self.assertFalse(self.ocr.cache_hit)
+            self.ocr.read(self.frame, force=True)
+            self.assertEqual(read.call_count, 2 + len(fastocr._TILES))
+
+    def test_only_enemy_damage_invalidates_cache_and_never_fills_pp(self):
+        with patch.object(self.ocr, '_recognize', return_value=[
+                dict(text='一250',x=.72,y=.27,w=.1,h=.055)]) as engine:
+            first,_ = self.ocr.read(self.frame)
+            self.assertFalse(first.get('damage'))
+            popup(self.frame,x=340)
+            self.ocr.read(self.frame)
+            self.assertTrue(self.ocr.cache_hit)
+            popup(self.frame)
+            got,_ = self.ocr.read(self.frame)
+            self.assertFalse(self.ocr.cache_hit)
+            self.assertEqual(got['damage'],250)
+            self.assertIsNone(got['skills'][0]['pp'])
+            self.ocr.read(self.frame)
+            self.assertTrue(self.ocr.cache_hit)
+            self.assertEqual(engine.call_count,2)
+
+    def test_mixed_loss_or_heal_block_inference(self):
+        for text,color in [('-221','#fa63ca'),('+125','#69ff00')]:
+            frame = self.frame.copy()
+            popup(frame)
+            popup(frame,text,color,y=385)
+            with patch.object(self.ocr,'_recognize',return_value=[]):
+                got,_=self.ocr.read(frame,force=True)
+                self.assertTrue(got.get('damage_ambiguous'))
+                self.assertFalse(got.get('damage'))
+
+    def test_isolated_white_and_captioned_outlined_damage(self):
+        for value,prefix,white in [('185',False,True),('250',False,False),('305',True,False)]:
+            frame = self.frame.copy()
+            frame.paste(sign_demo(value,prefix,white),(1088,379))
+            with patch.object(self.ocr,'_recognize',return_value=[]):
+                got,_ = self.ocr.read(frame)
+            self.assertEqual(got.get('damage'),int(value),value)
+            self.assertEqual(got.get('damage_method'),'glyph')
+            self.assertFalse(got['raw'].get('damage'))
+            self.assertIsNone(got['skills'][0]['pp'])
+
+    def test_damage_readers_in_disagreement_are_never_averaged(self):
+        from liveboard import popup as numbers
+        with patch.object(numbers,'detect',return_value=(Image.new('L',(75,48)),False,170)), \
+                patch.object(self.ocr,'_recognize',return_value=[
+                    dict(text='110',x=.72,y=.27,w=.1,h=.055)]):
+            got,_ = self.ocr.read(self.frame)
+        self.assertTrue(got.get('damage_ambiguous'))
+        self.assertFalse(got.get('damage'))
+        self.assertEqual(got['raw']['damage'],'110')
+
+    def test_missing_minus_or_intersecting_heal_does_not_count(self):
+        from PIL import ImageDraw
+        for sign in ('','+','-'):
+            frame = self.frame.copy()
+            patch_image = sign_demo('185',white=True,sign=sign)
+            if sign == '-':
+                ImageDraw.Draw(patch_image).rectangle((120,15,280,42),'#43f700')
+            frame.paste(patch_image,(1088,379))
+            with patch.object(self.ocr,'_recognize',return_value=[]):
+                got,_ = self.ocr.read(frame,force=True)
+            self.assertFalse(got.get('damage'))
+            if sign == '-':
+                self.assertTrue(got.get('damage_ambiguous'))
+
+    def test_percent_reread_repairs_incomplete_text_but_rejects_disagreement(self):
+        def part(text,x,y):
+            return dict(text=text,x=x/1120,y=y/760,w=.06,h=.04)
+        for raw,backup,value in [('5&8%','58.8%',58.8),('58.8%','58·8%',58.8),
+                                 ('8.0%','58.8%',None),('8%','',8.),('','58·8%',58.8),
+                                 ('5&8%','5&8%',None)]:
+            words=[part(raw,710,109),part(backup,335,213),part('第17回合',40,213)]
+            with patch.object(self.ocr,'_recognize',return_value=words) as read:
+                got,_=self.ocr.read(self.frame,force=True)
+                self.assertEqual(read.call_count,1)
+            self.assertEqual(got['turn'],17)
+            self.assertEqual(got['raw']['turn'],'第17回合')
+            self.assertEqual(got['raw']['percent'],raw)
+            self.assertEqual(got['raw']['percent_check'],backup)
+            self.assertEqual(got['enemy']['pct'],value)
+            if value is None:
+                self.assertIsNone(got['enemy']['digits'])
+
+    def test_real_windows_ocr_damage_only_enemy_side_and_at_different_sizes(self):
+        if not self.ocr.helper.is_file() or sys.platform != 'win32':
+            self.skipTest('Build WindowsOCR.exe first')
+        for value,color in [(250,'#f34432'), (192,'#fa63ca'),(425,'#a12b11')]:
+            frame = self.frame.copy()
+            popup(frame,'-'+str(value),color)
+            for wh in [(1680,945),(1280,720),(960,540)]:
+                got,_ = self.ocr.read(frame.resize(wh))
+                self.assertEqual(got.get('damage'),value,(value,wh,got.get('raw')))
+        for text,color in [('+300','#43ef16'),('300','#f34432'),('3/5','#f34432')]:
+            frame = self.frame.copy()
+            popup(frame,text,color)
+            self.assertFalse(self.ocr.read(frame)[0].get('damage'))
+
+    def test_lower_skill_layout_and_contrast_on_colored_bars(self):
+        from PIL import ImageDraw, ImageFont
+        if not self.ocr.helper.is_file() or sys.platform != 'win32':
+            self.skipTest('Build WindowsOCR.exe first')
+        draw = ImageDraw.Draw(self.frame)
+        def put(x,y,value,size):
+            draw.text((x,y),value,fill='#d0d0d0',font=ImageFont.truetype('C:/Windows/Fonts/msyh.ttc',size))
+        draw.rectangle((190,34,670,65),fill='#ca491c')
+        draw.rectangle((1050,34,1500,65),fill='#ca491c')
+        put(490,31,'940/1013',25)
+        put(1060,31,'100.0%',26)
+        put(788,73,'第38回合',22)
+        put(210,0,'帝皇之戎',27)
+        put(1300,0,'艾夏拉',27)
+        for i,x in enumerate((405,674,944,1215)):
+            draw.rectangle((x-85,757,x+105,857),fill='#184271')
+            put(x-36,776,'神泣',25)
+            put(x+39,823,str(i+1)+'/5',24)
+        got,_ = self.ocr.read(self.frame)
+        self.assertEqual((got['turn'],got['enemy']['pct'],got['me']['hp'],got['me']['max']),
+                         (38,100.,940,1013))
+        self.assertEqual([s['pp'] for s in got['skills'][1:]],[1,2,3,4])
+        from liveboard.session import Session
+        session = Session()
+        for _ in range(2):
+            session.push(*self.ocr.read(self.frame))
+        self.assertEqual(session.last['enemy']['name'],'艾夏拉')
+        draw.rectangle((1050,34,1500,65),fill='#ca491c')
+        put(1060,31,'75.0%',26)
+        popup(self.frame)
+        for _ in range(2):
+            session.push(*self.ocr.read(self.frame))
+        self.assertEqual(len(session.rows),2)
+        self.assertEqual(session.last['enemy']['estimate']['current'],750)
+        self.assertEqual(session.last['enemy_drop']['source'],'ocr')
+        self.assertEqual(len(session.teams['enemy']),1)
+        # The standard size alone can turn a compressed decimal into '5&8%'.
+        draw.rectangle((1050,34,1500,65),fill='#ca491c')
+        put(1060,31,'58.8%',26)
+        self.assertEqual(self.ocr.read(self.frame)[0]['enemy']['pct'],58.8)
+
+    @patch.object(fastocr.Path, 'is_file', return_value=True)
+    @patch.object(fastocr.subprocess, 'Popen')
+    def test_restarts_worker_on_broken_pipe(self, launch, _):
+        with patch.object(fastocr, '_exchange', side_effect=[BrokenPipeError(), []]):
+            result, _ = self.ocr.read(self.frame)
+            self.assertFalse(result['usable'])
+            self.assertEqual(launch.call_count, 2)
+
+    @patch.object(fastocr.Path, 'is_file', return_value=True)
+    @patch.object(fastocr.subprocess, 'Popen')
+    def test_timeout_discards_failed_request(self, launch, _):
+        launch.return_value.poll.return_value = None
+        with patch.object(fastocr, '_exchange', side_effect=[fastocr.WorkerTimeout(), []]):
+            with self.assertRaisesRegex(RuntimeError, '超时'):
+                self.ocr.read(self.frame)
+            launch.return_value.kill.assert_called_once()
+            self.ocr.read(self.frame)
+            self.assertFalse(self.ocr.cache_hit)
+            self.assertEqual(launch.call_count, 2)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows OCR only')
+    def test_stream_worker_and_single_frame_compatibility(self):
+        if not self.ocr.helper.is_file():
+            self.skipTest('Build WindowsOCR.exe first')
+        check = subprocess.run([self.ocr.helper, '--check'], timeout=5,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+        if check.returncode:
+            self.skipTest('Windows Simplified Chinese OCR unavailable')
+        png = io.BytesIO()
+        Image.new('RGB', (1120, 760), 'black').save(png, format='PNG')
+        raw = subprocess.check_output([self.ocr.helper], input=png.getvalue(), timeout=5,
+                                      creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(json.loads(raw), [])
+        one, _ = self.ocr.read(self.frame)
+        proc = self.ocr._proc
+        two, _ = self.ocr.read(self.frame, force=True)
+        self.assertIs(self.ocr._proc, proc)
+        self.assertEqual(one, two)
+        self.assertFalse(one['usable'])
+        self.ocr.close()
+        self.assertEqual(proc.returncode, 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,174 @@
+"""Shared rule checks, including every selectable move (even non-default alternatives)."""
+import unittest
+from pvp import Battle
+from pvp.catalog import data, DEFAULT, skill
+from pvp.state import Cast
+
+
+def equipped(uid, sid):
+    item = skill(uid, sid)
+    regular = [m for m in DEFAULT[uid][:4] if m != sid]
+    moves = regular+[sid] if item.fifth else [sid]+regular[:3]
+    return dict(uid=uid, moves=moves, panel={'hp': 5000})
+
+
+def fight(uid, sid):
+    b = Battle([equipped(uid, sid)], [{'uid': 3432, 'soul': 748, 'panel': {'hp': 9000}}], seed=9)
+    return b, b.front(0), b.front(1)
+
+
+class AlternativeMoves(unittest.TestCase):
+    def test_each_slot_can_be_selected_and_resolved_in_a_real_turn(self):
+        for uid,row in data().items():
+            for m in row['skills']:
+                sid = m['id']
+                with self.subTest(actor=uid, move=sid):
+                    bench = 4354 if uid == 4950 else 4950
+                    b = Battle([equipped(uid,sid),bench],
+                               [dict(uid=4422,panel={'hp':40000})],seed=sid)
+                    if sid == 28328:
+                        b.front(0).memory['第五解封'] = 1
+                    self.assertIn(sid,b.actions(0))
+                    b.step(sid,28091)
+                    self.assertEqual(b.teams[0][0].uses[sid],1)
+
+    def test_all_loadable_effects_have_handlers(self):
+        for uid, row in data().items():
+            for entry in row['skills']:
+                sid = entry['id']
+                with self.subTest(uid=uid, sid=sid, skill=entry['name']):
+                    b, u, v = fight(uid, sid)
+                    c = Cast(u, v, u.skills[sid], True, power=u.skills[sid].power)
+                    b.resolve_hit(c)
+                    b.verdict(c)
+                    self.assertTrue(0 <= u.hp <= u.maxhp and 0 <= v.hp <= v.maxhp)
+
+    def test_lower_level_buffs_and_negative_stages(self):
+        for uid, sid, key, n in [(4766, 20117, 'atk', 1), (3586, 20157, 'spe', 2),
+                                 (3432, 20644, 'spd', -1), (3788, 20521, 'def', 2),
+                                 (3291, 20689, 'acc', -2), (4946, 20004, 'def', -1)]:
+            b, u, v = fight(uid, sid)
+            b.execute(u, sid, True)
+            self.assertEqual((u if n > 0 else v).stages[key], n)
+
+    def test_max_hp_penalty_and_multihit_one_command(self):
+        b, u, v = fight(4766, 10718)
+        b.execute(u, 10718, True)
+        self.assertEqual(v.maxhp, 8990)
+        b, u, v = fight(4766, 10713)
+        c = b.execute(u, 10713, True)
+        self.assertIn(c.hits, (2, 3))
+        self.assertEqual(u.uses[10713], 1)
+        self.assertEqual(v.hp, 9000-c.damage-1500)
+
+    def test_alternative_crit_power_and_conditional_recovery(self):
+        b, u, v = fight(3586, 10367)
+        self.assertTrue(b.execute(u, 10367, True).crit)
+        b, u, v = fight(3291, 30378)
+        u.hp = 200
+        self.assertEqual(b.execute(u, 30378, False).power, u.skills[30378].power*3)
+        b, u, v = fight(3432, 11838)
+        v.hp = 2000
+        self.assertEqual(b.execute(u, 11838, False).power, 160)
+        b, u, v = fight(3788, 22962)
+        u.hp = 10
+        b.execute(u, 22962, True)
+        self.assertEqual(u.hp, 1676)
+        self.assertTrue(u.value('弹控'))
+
+    def test_selected_moves_carry_their_own_conditions(self):
+        b, u, v = fight(4946, 20085)
+        b.execute(u, 20085, True)
+        self.assertIn('麻痹', v.status)
+        b, u, v = fight(4766, 20310)
+        b.execute(u, 20310, True)
+        self.assertEqual(u.charges['免攻'], 1)
+        self.assertTrue(b.execute(v, 31091, False).invalid)
+        self.assertEqual(u.charges['免攻'], 0)
+
+
+class Conditions(unittest.TestCase):
+    def setUp(self):
+        self.b, self.u, self.v = fight(4946, 10006)
+
+    def test_dot_on_opponent_action_not_application_and_parasite(self):
+        b, u, v = self.b, self.u, self.v
+        u.hp = 1000
+        for key in ('烧伤', '冻伤', '中毒', '流血', '寄生'):
+            b.inflict(u, v, key)
+        self.assertEqual(v.hp, 9000)
+        b.action_start(u, 10006)
+        self.assertEqual((v.hp, u.hp), (4420, 2125))
+        b.inflict(u, v, '流血')
+        self.assertEqual(v.status['流血'], 3)
+
+    def test_evolution_only_on_expiry(self):
+        b, u, v = self.b, self.u, self.v
+        for key in ('冰封', '焚烬', '感染', '神游', '空定'):
+            b.inflict(u, v, key)
+        b.cleanse(v, ['神游'])
+        b.finish_conditions()
+        self.assertTrue({'冻伤', '烧伤', '中毒', '沉默'} <= v.status.keys())
+        self.assertNotIn('失神', v.status)
+        self.assertEqual(v.status['沉默'], 4)
+        self.assertEqual([v.stages[k] for k in ['spe','acc','atk','spa']], [-1]*4)
+
+    def test_ice_execution_field_excludes_removed_freeze(self):
+        b, u, v = self.b, self.u, self.v
+        b.party[1]['融冬'] = 4
+        b.inflict(u, v, '冰封')
+        b.finish_conditions()
+        self.assertEqual(v.hp, 0)
+
+    def test_sleep_wakes_after_real_hit_and_silence_denies_fifth(self):
+        b, u, v = self.b, self.u, self.v
+        b.inflict(u, v, '睡眠')
+        u.give('封攻', 1)
+        b.execute(u, 10006, True)
+        self.assertIn('睡眠', v.status)
+        u.effects.clear()
+        b.execute(u, 10006, True)
+        self.assertNotIn('睡眠', v.status)
+        b.inflict(u, v, '沉默')
+        self.assertTrue(b.execute(v, 31091, False).invalid)
+        before = v.hp
+        b.finish_conditions()
+        self.assertEqual(v.hp, before-v.maxhp//8)
+
+    def test_blind_even_on_sure_hit_and_confusion_affects_ordinary(self):
+        b, u, v = self.b, self.u, self.v
+        b.inflict(u, u, '失明')
+        c = b.execute(u, 38538, True)
+        self.assertTrue(c.invalid)
+        self.assertEqual((c.damage, v.hp), (0, 9000))
+        b.cleanse(u)
+        b.inflict(u, u, '混乱')
+        self.assertTrue(b.execute(u, 10006, True).missed)
+
+    def test_true_damage_bonus_and_divine_attachments(self):
+        b, u, v = self.b, self.u, self.v
+        b.inflict(u, u, '雷解', 2)
+        b.inflict(u, u, '星哲', 2)
+        b.inflict(u, u, '星赐', 2)
+        u.pp[10006] = 1
+        u.hp = 500
+        c = b.execute(u, 10006, True)
+        self.assertEqual(v.hp, 9000-c.damage-c.damage*6//10)
+        self.assertEqual(b.damage(u, v, 100, '固定'), 130)
+        b.finish_conditions()
+        self.assertEqual((u.hp, u.pp[10006]), (1750, 2))
+
+    def test_bound_overclock_and_congeal(self):
+        b, u, v = self.b, self.u, self.v
+        b.inflict(u, u, '超频')
+        u.pp[10006] = 0
+        self.assertIn(10006, b.actions(0))
+        b.action_start(u, 10006)
+        self.assertEqual(u.pp[10006], 35)
+        b.inflict(v, u, '束缚')
+        self.assertEqual(b.priority(0, 10006), 0)
+        b.inflict(u, v, '凝滞')
+        self.assertFalse(b.inflict(u, v, '石化'))
+        b.finish_conditions()
+        self.assertEqual(u.hp, 4375)
+        self.assertIn('瘫痪', u.status)
