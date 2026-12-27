@@ -126,6 +126,9 @@ _USE_KEYS = {1165: '对手攻击封属性命中', 716: '对手攻击清PP', 663:
              2060: '对手用属性附异常或回血', 1717: '对手用属性降低攻击伤害'}
 _DAMAGE_5 = {
     **owners.PAGE_DAMAGE,
+    2178: {37382: (75,), 37391: (75,)},
+    2179: {37381: (75,)},
+    2180: {37380: (75,)},
     1808: {36998: (100,), 38452: (100,)},
     2073: {38228: (50,), 38390: (50,)},
     1686: {37083: (100, 50), 38054: (60, 40)},
@@ -1376,6 +1379,10 @@ def damage_bonus(b, c):
             increase += len(v.status)*args[0]/100
         elif eid == 2094 and owners.poet(u):
             increase += u.memory['空妄诗章']*args[0]/100
+        elif eid in (2178, 2179, 2180):
+            key = ('星芳之缠', '星火之灼', '星海之浸')[eid-2178]
+            if v.value(key):
+                increase += args[0]*(2 if u.hp < v.hp else 1)/100
         elif eid == 1686 and c.first:
             increase += args[0]/100
     return increase

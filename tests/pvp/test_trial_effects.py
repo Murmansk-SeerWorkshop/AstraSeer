@@ -3886,3 +3886,38 @@ class TrialSongsV5(unittest.TestCase):
             self.assertEqual('烧伤' in v.status, burning and not exposed)
             self.assertEqual('焚烬' in v.status, exposed and burning)
             self.assertFalse(u.attempts or u.status)
+
+
+class TrialStarBonusesV5(unittest.TestCase):
+    rows = ((4647, 37380, 2180, '星海之浸'), (4648, 37381, 2179, '星火之灼'),
+            (4649, 37382, 2178, '星芳之缠'), (4649, 37391, 2178, '星芳之缠'))
+
+    def test_check_opposite_mark_and_strict_hp_before_attack_once(self):
+        for uid, sid, eid, key in self.rows:
+            for case in ('体低', '相等', '体高', '过期', '无标记', '命中失效', '无效', '旧规则'):
+                with self.subTest(sid=sid, case=case):
+                    b, c = TrialEngineClausesV5.cast(uid, sid, 4 if case == '旧规则' else 5)
+                    u, v = c.user, c.target
+                    v.hp = 800
+                    u.hp = {'体低': 799, '体高': 801}.get(case, 800)
+                    if case != '无标记':
+                        v.give(key, 1, removable=False)
+                    v.turn += int(case == '过期')
+                    c.hit_muted, c.invalid = case == '命中失效', case == '无效'
+                    before = b.snapshot(), b.rng.getstate(), c.multiplier
+                    expected = {'体低': 1.5, '体高': .75, '相等': .75}.get(case, 0)
+                    for _ in range(2):
+                        self.assertEqual(trial.damage_bonus(b, c), expected)
+                    self.assertEqual((b.snapshot(), b.rng.getstate(), c.multiplier), before)
+
+    def test_missing_or_changed_source_and_actual_arguments(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for uid, sid, eid, key in self.rows:
+            index = references()['skills'][str(sid)].index([eid, [75]])
+            for version in (5, 4, 3, 2, 1, 5):
+                self.assertEqual(trial.covered(sid, rules_version=version)[index], version == 5)
+            with patch.dict(references()['skills'], {str(sid): [[eid, [50]]], '38206': [[eid, [75]]]}):
+                trial._plan.cache_clear()
+                for source in (sid, 38206):
+                    self.assertEqual(trial.covered(source, rules_version=5), (False,))
+            trial._plan.cache_clear()

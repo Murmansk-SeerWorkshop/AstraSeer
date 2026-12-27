@@ -58,6 +58,8 @@ _CANG = '有护盾时所有技能先制 +1'
 _AFTER_PENDING = '攻击后结算顺序暂定，零攻击伤害时的响应及'
 _V5 = {
     **_V4,
+    1848: replace(_V4[1848], active='登场克制对手或使用攻击后附星海之浸，必暴，首次抵挡致死伤害并消强消回合、回复和增加双盾',
+                  missing='星海之浸的双系消除、逐段判定与保命和禁疗交互待核'),
     1583: replace(_V4[1583], active=_JETRO+'。回合开始比较体速、双攻和双防，未触发的项数依次解锁回血、先制和消回合',
                   missing='受击减伤，能力比较取值和触发顺序待核'),
     1905: replace(_V4[1905], active=_JETRO+'。回合开始比较三组能力，按未触发项数回血和增加先制，三项均未触发则消回合并吸取 PP',
@@ -79,8 +81,8 @@ _V5 = {
                   '归零强袭按攻击伤害的 80% 分别附加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻',
                   _AFTER_PENDING+'归零诡雷、归零屏障'),
     1849: Partial(4649, 2237, (3, 3, 3, 3),
-                  '物攻后恢复自身最大体力的 1/3，特攻后附加自身最大体力 1/3 的百分比伤害',
-                  _AFTER_PENDING+'星火之灼、双攻取较高值'),
+                  '开局双攻取原值较高者，登场克制对手或用攻击后附星火之灼，物攻后回血、特攻后附加自身上限 1/3 的百分比伤害',
+                  _AFTER_PENDING+'星火之灼双系消除和逐段判定待核'),
     1690: Partial(4163, 2077, (1, 100, 3, 30, 70, 70, 1, 1),
                   '登场双防 +1，战阶结束无强化则解异常。攻击后有盾时先吸取并尝试石化，失败则全属性 +1，再按正段数附加固伤',
                   _AFTER_PENDING+'消强反制'),
@@ -122,11 +124,119 @@ def _record(b, u, label, **values):
                       args=list(mark.expected), **values)
 
 
-def original_enter(b, u, v):
-    args = _original_args(b, u, 1014, 1932, 821, 1690)
+_STARS = {1848: ('星海之浸', '草'), 1849: ('星火之灼', '水')}
+
+
+def original_initialize(b, u, v):
+    # Only mutate the battle-local panel. Selecting the larger unmodified
+    # offense must not pool the two stage counters or alter a shared kit.
+    if (b.rules_version < 5 or u.soul != 1849 or b.phase != '开局'
+            or u.entries or u not in b.teams[u.side] or not (mark := _mark(b, u))):
+        return
+    _verified(u.soul, mark.eid, mark.expected)
+    if u.base['atk'] != u.base['spa']:
+        u.base['atk'] = u.base['spa'] = max(u.base['atk'], u.base['spa'])
+        _record(b, u, '双攻取原始较高值')
+
+
+def _same_stay(b, c):
+    u, v = c.user, c.target
+    return (not c.bonus and b.front(u.side) is u and b.enemy(u) is v
+            and u.entries == c.user_entry and v.entries == getattr(c, 'target_entry', v.entries))
+
+
+def original_star_hit(b, u, v, c):
+    """Glossaries 269 and 270. The recipient may be a standard pet."""
+    if (b.rules_version < 5 or not b.experimental or b.done or not u.hp or not v.hp
+            or c.target is not u or c.user is not v or not _same_stay(b, c)
+            or c.invalid or c.missed or not c.move.attack or c.id not in v.skills
+            or c.damage <= 0 or getattr(c, '_trial_stars_checked', False)):
+        return
+    # A fresh mark applied by the later "used" phase must not proc on this cast.
+    c._trial_stars_checked = True
+    for soul, (key, element) in _STARS.items():
+        if not u.value(key):
+            continue
+        mark = _V5[soul]
+        owner = next((p for p in b.teams[v.side] if p.trial_only and not p.memory['消逝']
+                      and (p.uid, p.soul, p.soul_eid) == (mark.owner, soul, mark.eid)), None)
+        if not owner:
+            continue
+        _verified(soul, mark.eid, mark.expected)
+        old = u.effects[key]
+        matching = v.element == element
+        b.damage(v, u, c.damage//2, '百分比', reason=key)
+        if not u.hp or not v.hp or not _same_stay(b, c):
+            return
+        if matching and u.effects.get(key) is old:
+            u.effects.pop(key)
+            b.damage(v, u, c.damage, '真实', reason=key+'解除')
+            _record(b, owner, element+'系攻击解除'+key)
+            if not u.hp or not v.hp or not _same_stay(b, c):
+                return
+
+
+def _monkey_attack(b, c, args):
+    if getattr(c, '_trial_1849_used', False):
+        return
+    c._trial_1849_used = True
+    u, v = c.user, c.target
+    if c.move.special:
+        if not v.hp:
+            return
+        b.damage(u, v, u.maxhp//args[3], '百分比')
+        label = '特殊攻击附伤'
+    else:
+        b.heal(u, u.maxhp//args[2], skill=False)
+        label = '物理攻击回血'
+    _record(b, u, label, attack_damage=c.damage)
+
+
+def original_used(b, c):
+    # Glossaries 432 and 476. Attack use is not conditional on hitting.
+    u, v = c.user, c.target
+    if not c.move.attack or c.id not in u.skills or not _same_stay(b, c):
+        return
+    args = _original_args(b, u, 1848, 1849)
     if not args:
         return
-    if u.soul in (1014, 1932):
+    if u.soul == 1849:
+        _monkey_attack(b, c, args)
+    if u.hp and v.hp and _same_stay(b, c):
+        key = _STARS[u.soul][0]
+        v.give(key, args[1], removable=False)
+        _record(b, u, '使用攻击后附加'+key)
+
+
+def original_lethal_damage(b, u, v, kind, amount, c):
+    # The catalogue uses level 100. Mark the once-per-battle expenditure
+    # before any purge response can recursively cause another lethal hit.
+    if (not _original_args(b, u, 1848) or amount < u.hp or u.memory['星海保命']
+            or v is not b.enemy(u)):
+        return
+    u.memory['星海保命'] = 1
+    if v.hp:
+        b.clear_stages(v)
+        b.purge(v)
+    if u.hp:
+        b.heal(u, u.maxhp, skill=False)
+        b.pp(u, 99)
+        u.shield += u.hp
+        u.cover += u.hp
+        _record(b, u, '首次抵挡致死伤害并回复与增加双盾')
+    return 0
+
+
+def original_enter(b, u, v):
+    args = _original_args(b, u, 1014, 1932, 821, 1690, 1848, 1849)
+    if not args:
+        return
+    if u.soul in _STARS:
+        if v.hp and v is b.enemy(u) and effectiveness(u.element, v.element) > 1:
+            key = _STARS[u.soul][0]
+            v.give(key, args[0], removable=False)
+            _record(b, u, '天敌登场附加'+key)
+    elif u.soul in (1014, 1932):
         # The upgraded soul's opaque [1, 1, 1] does not encode the shield value.
         shield = args[0] if u.soul == 1014 else 400
         u.shield += shield
@@ -353,12 +463,9 @@ def after_attack(b, c):
             v.give(seal, 1, later=True)
             label += '与下回合' + seal
     elif u.uid == 4649:
-        if c.move.special:
-            b.damage(u, v, u.maxhp//args[3], '百分比')
-            label = '特殊攻击附伤'
-        else:
-            b.heal(u, u.maxhp//args[2], skill=False)
-            label = '物理攻击回血'
+        if _same_stay(b, c):
+            _monkey_attack(b, c, args)
+        return
     elif u.uid == 4163:
         shielded = bool(u.shield and v.hp)
         if shielded:
