@@ -87,6 +87,26 @@ class Limits(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Sampler(**bad)
 
+    def test_all_five_standard_review_builds_stay_out_of_every_split(self):
+        review = Sampler(standard_only=True, review=True, templates=False)
+        expected = {3414: ('title_review', {2177}), 4510: ('special_review', {2446, 2324, 1162}),
+                    4661: ('special_review', {2396})}
+        for uid, (tier, shares) in expected.items():
+            groups = review.group_ids(uid)
+            builds = [review.build(uid, gid) for gid in groups]
+            self.assertEqual({b['reference_share_id'] for b in builds}, shares)
+            for build in builds:
+                self.assertEqual(build['source'], 'game_bag_share')
+                self.assertEqual(build['tier'], tier)
+                with self.assertRaises(ValueError):
+                    member(build)
+            for split in ('all', *SPLITS):
+                pool = Sampler(standard_only=True, split=split)
+                self.assertEqual(pool.group_ids(uid), ())
+                for gid in groups:
+                    with self.assertRaises(MissingBuild):
+                        pool.build(uid, gid)
+
     def test_snapshot_is_mapped_once_with_correct_resistance_keys(self):
         x = Sampler(43).sample(4950)
         spec = member(x)
