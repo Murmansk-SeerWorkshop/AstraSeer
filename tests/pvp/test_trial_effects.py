@@ -4145,3 +4145,144 @@ class TrialSongShieldsV5(unittest.TestCase):
             trial.hit(b, c)
             self.assertEqual(c.user.charges['阵亡后继增伤抗'], 15*int(case == '击败'))
             self.assertEqual(c.user.charges['下次攻击增伤'], 50*int(case == '击败'))
+
+
+class TrialMomoV5(unittest.TestCase):
+    @staticmethod
+    def cast(uid=4950, version=5):
+        b = Battle([dict(uid=uid, panel={'hp': 1500})], [4808], experimental=True, audit=True,
+                   rules_version=4)
+        b.rules_version = version
+        u, v = b.front(0), b.front(1)
+        u.hp = 300
+        return b, Cast(u, v, trial.momo_move(), True)
+
+    def test_conversion_reuses_the_natural_skill_and_its_exact_hit_clause(self):
+        from pvp.catalog import skill
+        from pvp.terms import trigger_tag
+        self.assertEqual(trigger_tag(450), 'iconHit')
+        self.assertEqual(references()['skills']['13749'], [[450, [88, 331]]])
+        m = trial.momo_move()
+        self.assertEqual(m, skill(4808, 13749, experimental=True))
+        self.assertEqual((m.name, m.element, m.attack, m.special, m.pp, m.power, m.priority, m.fifth),
+                         ('摸摸', '普通', True, False, 40, 0, 0, False))
+        self.assertEqual((m.accuracy, m.sure, m.crit), (1, False, .0625))
+
+    def test_one_roll_on_a_real_hit_for_either_pool_without_editing_the_original_slots(self):
+        for uid in (4950, 4586):
+            for points in (88, 331):
+                b, c = self.cast(uid)
+                u = c.user
+                before = dict(u.pp), dict(u.skills)
+                with patch.object(b.rng, 'randint', return_value=points) as roll:
+                    self.assertTrue(trial.momo_hit(b, c))
+                    self.assertFalse(trial.momo_hit(b, c))
+                    roll.assert_called_once_with(88, 331)
+                self.assertEqual((u.pp, u.skills), before)
+                self.assertEqual(u.hp, 300+points)
+                rows = [e for e in b.ledger.report(b)['rules']
+                        if e.get('seerapi') == [dict(effect_id=450, args=[88, 331])]]
+                self.assertEqual([e['rolled'] for e in rows], [points])
+
+    def test_no_recovery_or_rng_on_old_interrupted_or_muted_actions(self):
+        for case in ('旧规则', '未命中', '技能无效', '额外', '已退场', '旧出场', '命中受限', '原招', '已阵亡'):
+            b, c = self.cast(version=4 if case == '旧规则' else 5)
+            u = c.user
+            c.missed = case == '未命中'
+            c.invalid = case == '技能无效'
+            c.bonus = case == '额外'
+            c.hit_muted = case == '命中受限'
+            if case == '已退场':
+                c.target_entry = c.target.entries
+                c.target.entries += 1
+            if case == '旧出场':
+                u.entries += 1
+            if case == '原招':
+                c.move = next(iter(u.skills.values()))
+            if case == '已阵亡':
+                u.hp = 0
+            before = b.snapshot(), b.rng.getstate()
+            self.assertFalse(trial.momo_hit(b, c))
+            self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+
+    def test_ordinary_healing_restrictions_and_bypass_still_apply_to_the_transformed_hit(self):
+        for blocked in (True, False):
+            b, c = self.cast()
+            c.hit_muted = c.bypass = True
+            if blocked:
+                c.user.give('禁疗', 1)
+            with patch.object(b.rng, 'randint', return_value=200):
+                self.assertTrue(trial.momo_hit(b, c))
+            self.assertEqual(c.user.hp, 300 if blocked else 500)
+
+    def test_a_changed_tag_or_raw_range_cannot_silently_reuse_the_transform(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for args, tag in (([87, 331], 'iconHit'), ([88, 331], 'iconInherent')):
+            b, c = self.cast()
+            with patch.dict(references()['skills'], {'13749': [[450, args]]}), \
+                    patch.object(trial, 'trigger_tag', return_value=tag):
+                trial._plan.cache_clear()
+                before = b.snapshot(), b.rng.getstate()
+                self.assertFalse(trial.momo_hit(b, c))
+                self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+            trial._plan.cache_clear()
+
+
+class TrialMishuliHitsV5(unittest.TestCase):
+    def test_2316_uses_the_shared_conditional_attack_immunity_window(self):
+        for version in (4, 5):
+            for later in (True, False):
+                b, c = TrialPhaseCandidates.cast(4808, 38053, version=version)
+                u, v = c.user, c.target
+                v.acted = later
+                trial.hit(b, c)
+                if version < 5:
+                    self.assertNotIn('五圣', u.effects)
+                    continue
+                effect = u.effects['五圣']
+                self.assertEqual((effect.start, effect.stop), (1+later, 4+later))
+                self.assertTrue(effect.removable)
+                b.purge(u)
+                self.assertFalse(u.value('五圣'))
+
+    def test_2327_requires_boosts_and_tries_bleeding_only_if_not_full_after_drain(self):
+        for case in ('正常', '无强化', '已满', '禁疗', '护罩', '旧版', '命中失效'):
+            b, c = TrialPhaseCandidates.cast(dict(uid=4808, panel={'hp': 1200}), 38055,
+                                            [dict(uid=2724, panel={'hp': 900})], 4 if case == '旧版' else 5)
+            u, v = c.user, c.target
+            u.hp = 900 if case == '已满' else 500
+            if case != '无强化':
+                v.stages['spe'] = 2
+            if case == '禁疗':
+                u.give('禁疗', 1)
+            if case == '护罩':
+                v.cover = 300
+            c.hit_muted = case == '命中失效'
+            trigger = case not in ('旧版', '无强化', '命中失效')
+            before = u.hp
+            # 978 comes later in the same skill and may steal the stage.
+            # Observe only the ignore-and-drain clause here.
+            with patch.dict(references()['skills'], {'38055': [[2327, [3, 16]]]}):
+                trial._plan.cache_clear()
+                trial.hit(b, c)
+            trial._plan.cache_clear()
+            self.assertEqual(v.hp, 900-300*int(trigger and case != '护罩'))
+            self.assertEqual(u.hp, before+300*int(trigger and case not in ('护罩', '禁疗')))
+            self.assertEqual('流血' in v.status, trigger and case != '已满')
+            self.assertEqual(v.stages['spe'], 0 if case == '无强化' else 2)
+
+    def test_2316_and_2327_are_hit_clauses_with_exact_skill_bindings(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for sid, eid, args in ((38053, 2316, [3]), (38055, 2327, [3, 16])):
+            index = references()['skills'][str(sid)].index([eid, args])
+            for version in (4, 5, 1, 2, 3):
+                self.assertEqual(trial.covered(sid, rules_version=version)[index], version == 5)
+                self.assertEqual(trial.has(sid, eid, rules_version=version), version == 5 and eid == 2327)
+            for values, tag in (([4, 22], 'iconHit'), (args, 'iconInherent')):
+                with patch.dict(references()['skills'], {str(sid): [[eid, values]], '38054': [[eid, args]]}), \
+                        patch.object(trial, 'trigger_tag', return_value=tag):
+                    trial._plan.cache_clear()
+                    for mid in (sid, 38054):
+                        self.assertFalse(trial.covered(mid, rules_version=5)[0])
+                        self.assertFalse(trial.has(mid, eid, rules_version=5))
+                trial._plan.cache_clear()

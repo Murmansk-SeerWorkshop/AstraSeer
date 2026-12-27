@@ -13,7 +13,7 @@ from .trial_hooks import dispatch as events
 from . import (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
                trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
                trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l, trial_extra_timing)
-from .catalog import DEFAULT, STAGES, effectiveness, parts
+from .catalog import DEFAULT, STAGES, effectiveness, parts, skill
 from .peak_terms import stage_change
 from .state import CONTROL, CURRENT_RULES
 from .terms import combat, references, status_name, trial_table, trigger_tag
@@ -113,6 +113,8 @@ _OWNER_HITS_5 = {
     **owners.SONG_HITS,
     **owners.BLADE_HITS,
     **owners.WATER_HITS,
+    2316: {38053: (3,)},
+    2327: {38055: (3, 16)},
     2355: {29211: (4, 10, 3), 38228: (3, 23, 2)},
     2059: {28441: (2, 200), 28659: (2, 200), 29269: (2, 99)},
     2391: {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)},
@@ -919,7 +921,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             elif rules5 and (a == _RETIRE_5.get(eid, {}).get(sid)
                              or a == _OWNER_HITS_5.get(eid, {}).get(sid)
                              or a == _HIT_PENALTIES_5.get(eid, {}).get(sid)):
-                if eid == 2355:
+                if eid in (2327, 2355):
                     status_name(a[1])
                 elif eid == 2383:
                     prep.append((eid, a))
@@ -1010,6 +1012,8 @@ def has(sid, eid, *, rules_version=CURRENT_RULES):
     if type(sid) is not int or type(eid) is not int:
         return False
     plan = _plan(sid, rules_version)
+    if eid == 2327:
+        return (eid, (3, 16)) in plan.hits
     return eid in plan.inherent or (eid in (1481, 1959, 2498)
                                      and any(code == eid for code, _ in plan.before_damage))
 
@@ -1691,6 +1695,19 @@ def _cast_effect(b, c, eid, a):
         return owners.blade_hit(b, c, eid, a)
     if eid in owners.WATER_HITS:
         return owners.water_hit(b, c, eid, a)
+    if eid == 2316:
+        # Same conditional immunity as 38484. The engine checks either
+        # side's lowered stages at the opponent's attack, not when granted.
+        u.give('五圣', a[0], later=v.acted)
+        return True
+    if eid == 2327:
+        # 38074 uses the same timing but its own divisor and status. Test
+        # any positive stage before the following 978 can steal it.
+        if not v.up or not v.hp:
+            return False
+        loss = b.drain(u, v, v.maxhp//a[0])
+        bleed = u.hp < u.maxhp and v.hp and b.inflict(u, v, status_name(a[1]))
+        return bool(loss or bleed)
     if eid == 2355:
         # The same attack may already have scheduled 2068 for this turn.
         u.give('对手消回合附异常', a[0], c.id)
@@ -1942,6 +1959,28 @@ def _cast_effect(b, c, eid, a):
             return False
         return True
     return False
+
+
+def momo_move():
+    """Glossary 297. Return the existing immutable 13749 without changing a slot."""
+    return skill(4808, 13749, experimental=True)
+
+
+def momo_hit(b, c):
+    """Resolve 450 once for a transformed move, including on a standard user."""
+    u, v = c.user, c.target
+    if (b.rules_version < 5 or not b.experimental or c.move != momo_move()
+            or not u.hp or c.bonus or c.invalid or c.missed or (c.hit_muted and not c.bypass)
+            or u is not b.front(u.side) or v is not b.enemy(u) or u.entries != c.user_entry
+            or v.entries != getattr(c, 'target_entry', v.entries) or getattr(c, '_trial_momo_hit', False)
+            or references()['skills'].get('13749') != [[450, [88, 331]]]
+            or trigger_tag(450) != 'iconHit' or covered(13749, rules_version=b.rules_version) != (True,)):
+        return False
+    # Reuse its ordinary hit clause, which rolls once, applies skill healing
+    # restrictions and records rolled and recovered amounts independently.
+    c._trial_momo_hit = True
+    hit(b, c)
+    return True
 
 
 def hit(b, c):
