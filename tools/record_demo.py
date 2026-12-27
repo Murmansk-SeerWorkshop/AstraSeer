@@ -13,7 +13,7 @@ import warnings
 
 from pvp import catalog, items
 from pvp.rl.actions import ACTION_COUNT, INVENTORY_MODES, ITEM_START, SKILL_SLOTS
-from pvp.rl.artifacts import canonical, digest, write_json
+from pvp.rl.artifacts import canonical, digest, fingerprint, write_json
 from pvp.rl.demonstrations import read_games, validate_game
 from pvp.rl.env import Arena
 from pvp.session import lineup
@@ -341,7 +341,7 @@ def main(argv=None):
         return 0
     row = dict(game_id=args.game_id or digest([arena.setup, steps]), source_id=args.source_id,
                pool='standard', split=args.split, confirmed=True, rules_version=arena.setup['rules_version'],
-               setup=arena.setup, group_ids=arena.group_ids, steps=steps,
+               fingerprint=fingerprint(), setup=arena.setup, group_ids=arena.group_ids, steps=steps,
                sides=list(humans), winner=arena.battle.winner)
     try:
         path = _publish(row, args.output)

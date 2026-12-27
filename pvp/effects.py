@@ -488,7 +488,10 @@ class Effects:
                 amount *= 2
             if kind == '攻击' and dst.spend('古龙减伤'):
                 dst.temp['心盾'] = 1
-            amount = max(0, amount - dst.value('抵减') - dst.charges.pop('抵减', 0))
+            # Helper 176. Flat reductions precede percentage reductions.
+            outgoing = (src.value('攻击伤害减少') if self.rules_version >= 5 and self.experimental
+                        and kind == '攻击' else 0)
+            amount = max(0, amount - outgoing - dst.value('抵减') - dst.charges.pop('抵减', 0))
             if dst.temp['心盾']:
                 amount //= 2
             if kind in ('固定', '百分比'):

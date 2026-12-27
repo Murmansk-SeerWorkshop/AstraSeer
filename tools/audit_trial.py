@@ -126,7 +126,7 @@ def version_review(trial, owners, fifths, moves, version):
     if CURRENT_RULES < version:
         lines += ['', '| 精灵 | 候选魂印 | EID | 待联调分支 | 未实现 |', '|---|---|---|---|---|']
         for sid, mark in after.items():
-            if sid not in before:
+            if before.get(sid) != mark:
                 lines.append(f"| {trial[mark.owner]['name']} | [{sid}](https://api.seerapi.com/v1/soulmark/{sid}) "
                              f"| {mark.eid} | {mark.active} | {mark.missing} |")
     return lines

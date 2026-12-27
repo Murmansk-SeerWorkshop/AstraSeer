@@ -33,6 +33,7 @@ CORE_TESTS = (
     "tests.pvp.test_pvp_peak_c",
     "tests.pvp.test_trial",
     "tests.pvp.test_trial_effects",
+    "tests.pvp.test_trial_hooks",
     "tests.pvp.test_trial_extra_a",
     "tests.pvp.test_trial_extra_a_early",
     "tests.pvp.test_trial_extra_a_later",

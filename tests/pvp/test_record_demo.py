@@ -57,6 +57,7 @@ class Recorder(unittest.TestCase):
         self.assertEqual(code, 0, text)
         game, = read_games(self.path)
         self.assertEqual(game.sides, (0,))
+        self.assertEqual(json.loads(self.path.read_text(encoding='utf-8'))['fingerprint'], demo.fingerprint())
         self.assertEqual(game.split, 'train')
         self.assertEqual(game.winner, 0)
         self.assertEqual(game.steps, (dict(turn=1, decision='出招', left=38567, right=38018),))

@@ -177,7 +177,7 @@ def ppo(net, optim, data, *, epochs, batch, device, clip=.2, entropy=.012,
                 forced_steps=int(valid.sum()-active.sum()), batches=len(stats), kl_stop=stopped)
 
 
-def imitation_batch(episodes, device):
+def imitation_batch(episodes, device, *, with_returns=False):
     """Pad each human perspective to the longest in this minibatch."""
     lengths = [len(e.actions) for e in episodes]
     shape = max(lengths), len(episodes)
@@ -185,13 +185,20 @@ def imitation_batch(episodes, device):
     x[..., -ACTION_COUNT] = 1
     actions = np.zeros(shape, dtype=np.int64)
     valid = np.zeros(shape, dtype=bool)
+    returns = np.zeros(shape, dtype=np.float32) if with_returns else None
     scores = np.zeros(len(episodes), dtype=np.int64)
     for i, episode in enumerate(episodes):
         stop = lengths[i]
         x[:stop, i], actions[:stop, i], scores[i] = episode.arrays()
         valid[:stop, i] = True
+        if with_returns:
+            # The shaped rewards telescope to gamma**remaining * score - Phi(t).
+            discounts = GAMMA ** np.arange(stop-1, -1, -1)
+            returns[:stop, i] = scores[i] * discounts - episode.potentials
     tensors = tuple(torch.as_tensor(a, device=device) for a in (x, actions, valid, scores))
     _check_batch(*tensors)
+    if with_returns:
+        return *tensors, torch.as_tensor(returns, device=device)
     return tensors
 
 
@@ -203,15 +210,13 @@ def imitate_epoch(net, optim, games, *, batch, device, outcome_weight=.25, spars
     total, count, correct, stats = 0., 0, 0, []
     for block in torch.randperm(len(games)).split(batch):
         episodes = [e for index in block.tolist() for e in games[index].episodes]
-        x, actions, valid, scores = imitation_batch(episodes, device)
+        x, actions, valid, scores, target = imitation_batch(episodes, device, with_returns=True)
         active = valid & (x[..., -ACTION_COUNT:].sum(-1) > 1)
         if not active.any():
             continue
         logits, value, auxiliary, nll, accuracy = _heads(net, x, scores, valid, sparse_weight)
         selected, labels = logits[active], actions[active]
         actor = F.cross_entropy(selected, labels)
-        remaining = valid.sum(0)[None] - 1 - torch.arange(len(valid), device=device)[:, None]
-        target = scores[None] * (GAMMA ** remaining.clamp_min(0).float())
         critic = ((value[valid] - target[valid])**2).mean()
         loss = actor + .5*critic + outcome_weight*auxiliary
         norm = _update(net, optim, loss)
