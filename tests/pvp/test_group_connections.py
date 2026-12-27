@@ -12,6 +12,41 @@ def pair(uid, foe=3389, *, allies=(), enemies=(), version=5):
     return b, b.front(0), b.front(1)
 
 
+class TrialRebirthAndCharm(unittest.TestCase):
+    def test_1017_first_death_roll_covers_direct_and_true_loss(self):
+        for kind in ('真实', '归零'):
+            for seed in (1, 2):
+                b, u, v = pair(3739, 2724)
+                b.rng.seed(seed)
+                if kind == '归零':
+                    b.ko(v, u)
+                else:
+                    b.damage(v, u, u.maxhp + 400, kind)
+                self.assertEqual(u.memory['玛洛迪斯重生判定'], 1)
+                self.assertEqual(u.hp, u.maxhp if seed == 1 else 0)
+                self.assertEqual(bool(v.value('封属')), seed == 2)
+                rng = b.rng.getstate()
+                b.ko(v, u)
+                self.assertEqual(u.hp, 0)
+                self.assertEqual(b.rng.getstate(), rng)
+                self.assertFalse(any(row['residual'] for row in b.ledger.report(b)['net']))
+
+    def test_1999_verdict_redirects_the_next_actual_use_of_a_bleeding_target(self):
+        for version in (4, 5):
+            b, u, v = pair(4808, 4422, version=version)
+            v.status['流血'] = b.turn + 2
+            c = b.execute(u, 38053, True)
+            b.verdict(c)
+            self.assertGreater(v.hp, 0)
+            self.assertEqual(v.memory['入魅'], int(version == 5))
+            before = dict(v.pp)
+            follow = b.execute(v, 28090, False)
+            self.assertEqual((follow.id, follow.pp_slot), (13749 if version == 5 else 28090, 28090))
+            self.assertEqual(v.pp, {**before, 28090: before[28090]-1})
+            self.assertFalse(v.memory['入魅'])
+            self.assertFalse(any(row['residual'] for row in b.ledger.report(b)['net']))
+
+
 class OpeningAndParty(unittest.TestCase):
     def test_bench_panel_changes_once_before_either_entry(self):
         for version in (4, 5):

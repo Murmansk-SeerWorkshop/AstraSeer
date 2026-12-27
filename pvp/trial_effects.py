@@ -179,6 +179,7 @@ _HEAL_REDUCTION_5 = {33206: (3, 50), 36386: (1, 100), 37094: (3, 100), 37557: (3
 _ENTRY_5 = {
     2012: {36655: (), 38550: ()},
     2013: {36656: ()},
+    2326: {38055: ()},
     67: {10778: (3,), 30791: (2,), 34598: (3,), 36389: (3,)},
     840: {30955: (3,), 33208: (3,), 34900: (3,), 37295: (2,)},
 }
@@ -1141,13 +1142,16 @@ def verdict(b, c, ko):
         elif eid == 1128 and ko:
             b.party[c.target.side]['下一攻击无效'] = args[0]
             result = True
-        elif (eid in (2012, 2013) and ko and not v.hp and not v.reserve and not v.temp['主动退场']
+        elif (eid in (2012, 2013, 2326) and ko and not v.hp and not v.reserve and not v.temp['主动退场']
               and not c.bonus and c.id in u.skills and u.entries == c.user_entry
               and v is b.enemy(u) and v.entries == getattr(c, 'target_entry', v.entries)):
-            # 38550 belongs to 4995. Both owners seal a single calendar
-            # turn, never an unlimited next attack or attribute use.
-            key = '攻击失效回合' if eid == 2012 else '属性失效回合'
-            b.party[v.side][key] = b.turn+1
+            if eid == 2326:
+                b.party[v.side]['后继入魅'] = 1
+            else:
+                # 38550 belongs to 4995. Both owners seal a single calendar
+                # turn, never an unlimited next attack or attribute use.
+                key = '攻击失效回合' if eid == 2012 else '属性失效回合'
+                b.party[v.side][key] = b.turn+1
             result = True
         elif eid == 1960 and ko:
             u.give('锁强化', args[0], later=True)

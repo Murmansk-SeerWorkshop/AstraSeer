@@ -108,7 +108,7 @@ def before_survival(b, src, dst, kind, loss, cast):
         invoke(b, src, 'dealt_damage', kind, loss, cast)
     if kind == '属性' and dst.hp and src is b.enemy(dst):
         invoke(b, dst, 'element_loss', loss)
-    if not dst.hp and dst.soul in soul_group_b.MARKS:
+    if not dst.hp and (dst.soul == 1017 or dst.soul in soul_group_b.MARKS):
         invoke(b, dst, 'survive_damage', kind, loss, cast, allow_dead=True)
 
 

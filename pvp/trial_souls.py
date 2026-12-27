@@ -66,10 +66,16 @@ _V5 = {
                  missing='与其他无效效果的优先级和切换保留待核'),
     1030: replace(_V4[1030], active=_V4[1030].active+'。50% 使对手属性技能无效，未触发则下次必定无效，携带 37198 时必定无效',
                   missing='与其他无效效果的优先级和切换保留待核'),
+    881: replace(_V4[881], active='光之惩戒形态全技能先制 +1，免弱化，攻击克制系数至少 2。攻击结束时按 280 分界附伤封属或吸取必暴。首次致死当回合保留 1 点体力，战阶结束解异常并令下三次攻击增伤 150%',
+                 missing='零伤攻击结束、战阶中断、增伤消耗与切换时点待核'),
+    1017: replace(_V4[1017], active=_V4[1017].active+'。首次死亡时 50% 重生并消除对手强化和回合效果，未重生则令对手属性技能无效三回合',
+                  missing='苍茫树海、重生血量和封属起算时点待核'),
     1930: replace(_V4[1930], active=_V4[1930].active+'。每只其他存活队友使攻击承伤额外减少 5%。开局 7 片神羽，回合结束按片数回血，结束后可为低血队友增加体力，耗尽后攻击令对手睡眠',
                   missing='皮皮一系不在池内，额外减伤叠加、神羽支援时点和零伤触发待核'),
     1810: replace(_V4[1810], active=_V4[1810].active+'。回合开始无弱化时，比对手血低则当回合固定和百分比承伤减 60%，血高则此类输出加 30%',
                   missing='视强化为弱化，固定和百分比减伤叠加次序待核'),
+    1579: replace(_V4[1579], active=_V4[1579].active+'。无强化闪避攻击，诫罚消除并获得双盾，视强化和免弱情况降双防或消强后双攻归零。低半血宽恕回血并解除疲惫、害怕。各每回合一次，可于对手用攻击或命中时提前结算',
+                  missing='闪避与必中、双盾反制顺序和双攻归零时点待核'),
     1848: replace(_V4[1848], active='登场克制对手或使用攻击后附星海之浸，必暴，首次抵挡致死伤害并消强消回合、回复和增加双盾',
                   missing='星海之浸的双系消除、逐段判定与保命和禁疗交互待核'),
     1583: replace(_V4[1583], active=_JETRO+_JETRO_REDUCTION+'。回合开始比较体速、双攻和双防，未触发的项数依次解锁回血、先制和消回合',
@@ -77,8 +83,8 @@ _V5 = {
     1905: replace(_V4[1905], active=_JETRO+_JETRO_REDUCTION+'。回合开始比较三组能力，按未触发项数回血和增加先制，三项均未触发则消回合并吸取 PP',
                   missing='减伤取整、能力比较取值与对应技能槽吸取 PP 待核'),
     1999: Partial(4808, 2425, (1, 0),
-                  '本次在场首回合攻击先制 +3，攻击后吸取对手最大体力的 50%，每回合分别减 1 和 10 个百分点，最多减 3 次',
-                  _AFTER_PENDING+'递减回血、消回合与流血、回合初体力比较、入魅与必中'),
+                  '在场攻击先制 +3，攻击后吸取对方上限 50%，前三次每回合结束后递减并回复 240，使用攻击时可消回合并附流血。回合初按体力比较获得先制和回 PP 或增伤，未击败附加入魅或下回合必中',
+                  _AFTER_PENDING+'对手技能数对先制的影响、入魅转换和消耗时点待核'),
     1014: Partial(3740, 1316, (400, 1, 250, 1, 25, 25, 100, 1),
                   '登场加盾 400，'+_CANG+'，使用攻击技能每次增伤 25% 最高 100%，战阶结束按承伤免下次攻击伤害或回血并附等量固伤',
                   '本招增伤与免伤是否抵挡整招待核'),
@@ -88,8 +94,8 @@ _V5 = {
     821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1),
                  '首次登场前两回合免疫异常、全技能先制 +2、保留 1 点体力并反弹致死攻击，阵亡后继两回合攻击和固定减伤 50%',
                  '致死分段、反弹数值与后继减伤叠加顺序待核'),
-    1727: Partial(4515, 2116, (1, 0), '攻击必暴，击败后升级北冥狂刃三回合，攻击后附加上次击败时的攻击伤害为真伤。强击增加暴伤，无罔提高克制下限，威破响应主动切换',
-                  '下场计时、上次击败当回合伤害统计和切入异常持续时间待核'),
+    1727: Partial(4515, 2116, (1, 0), '攻击必暴，击败后升级北冥狂刃三回合，攻击后附加上次击败回合实际造成的攻击伤害为真伤。强击增加暴伤，无罔提高克制下限，威破响应主动切换',
+                  '下场计时、同回合多个击败与切入异常持续时间待核'),
     1482: Partial(4258, 1845, (80, 300, 1, 1, 1, 1),
                   '归零强袭按攻击伤害的 80% 分别附加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻',
                   _AFTER_PENDING+'归零诡雷、归零屏障'),
@@ -128,16 +134,21 @@ _ORIGINAL_PHASES = {
     'extra_damage_bonus': (1810,),
     'boosts_cleared': (1690,),
     'extra_attack_reduction': (1930,),
-    'opponent_use': (740, 1030),
-    'use': (1014, 1932),
-    'used': (1727, 1848, 1849, 1930, 1932),
+    'immune': (881,),
+    'action_end': (881,),
+    'survive_damage': (1017,),
+    'opponent_use': (740, 1030, 1579),
+    'on_attack': (1579,),
+    'after_turn': (1999,),
+    'use': (1014, 1932, 1999),
+    'used': (1727, 1848, 1849, 1930, 1932, 1999),
     'enemy_entry': (1727,),
-    'verdict': (1727,),
-    'damage_bonus': (1014, 1727, 1932),
+    'verdict': (1727, 1999),
+    'damage_bonus': (881, 1014, 1727, 1932, 1999),
     'before_extra_damage': (1932,),
     'shield_broken': (1932,),
     'skip_pp_cost': (1932,),
-    'lethal_damage': (821, 1848),
+    'lethal_damage': (821, 881, 1848),
     'defeated': (821,),
     'leave': (1014, 1932),
 }
@@ -251,6 +262,17 @@ def original_initialize(b, u, v):
         _record(b, u, '双攻取原始较高值')
 
 
+def _valid_slot(b, c):
+    """Momo uses its real attack type but spends the original equipped slot."""
+    mid = getattr(c, 'original_id', None)
+    if mid is None:
+        return c.id in c.user.skills
+    if b.rules_version < 5 or c.id != 13749 or mid not in c.user.skills:
+        return False
+    from .trial_effects import momo_move
+    return c.move == momo_move()
+
+
 def _same_stay(b, c):
     u, v = c.user, c.target
     return (not c.bonus and b.front(u.side) is u and b.enemy(u) is v
@@ -261,7 +283,7 @@ def original_star_hit(b, u, v, c):
     """Glossaries 269 and 270. The recipient may be a standard pet."""
     if (b.rules_version < 5 or not b.experimental or b.done or not u.hp or not v.hp
             or c.target is not u or c.user is not v or not _same_stay(b, c)
-            or c.invalid or c.missed or not c.move.attack or c.id not in v.skills
+            or c.invalid or c.missed or not c.move.attack or not _valid_slot(b, c)
             or c.damage <= 0 or getattr(c, '_trial_stars_checked', False)):
         return
     # A fresh mark applied by the later "used" phase must not proc on this cast.
@@ -307,13 +329,18 @@ def _monkey_attack(b, c, args):
 def original_use(b, u, v, c):
     """Glossary 476. Count an actual attack use before its hit is decided."""
     if (c.user is not u or c.target is not v or not _same_stay(b, c) or not c.move.attack
-            or c.id not in u.skills or getattr(c, '_trial_canglan_use', False)):
+            or not _valid_slot(b, c) or getattr(c, '_trial_soul_use', False)):
         return
-    args = _original_args(b, u, 1014, 1932)
+    args = _original_args(b, u, 1014, 1932, 1999)
     if not args:
         return
-    c._trial_canglan_use = True
-    if u.soul == 1014:
+    c._trial_soul_use = True
+    if u.soul == 1999:
+        if _mishuli_decay(u) < 3 and v.hp and b.purge(v):
+            if u.hp and v.hp and _same_stay(b, c):
+                b.inflict(u, v, '流血')
+            _record(b, u, '使用攻击消回合后尝试流血')
+    elif u.soul == 1014:
         step, cap = args[4], args[6]
         previous = u.charges['沧岚在场增伤']
         if previous < cap:
@@ -323,11 +350,63 @@ def original_use(b, u, v, c):
         _record(b, u, '护盾状态使用攻击技能获得永恒之水')
 
 
+def original_immune(b, u, v, kind):
+    # Glossary 436. The attack type floor is resolved by the engine.
+    return bool(kind == '弱化' and v is b.enemy(u) and _original_args(b, u, 881))
+
+
+def _light_attack(b, c, args):
+    """Arm just one action-end response for this attack and its original foe."""
+    if getattr(c, '_trial_light_used', False):
+        return
+    c._trial_light_used = True
+    u, v = c.user, c.target
+    if u.spend('圣光祝福增伤'):
+        _record(b, u, '圣光祝福消耗一次攻击增伤', remaining=u.charges['圣光祝福增伤'])
+    # Glossaries 437 and 598. A failed attack still has an attack-end phase.
+    damage = 0 if c.invalid or c.missed else c.damage
+    if damage != args[2]:
+        u.temp['光之惩戒攻击'] = damage
+        u.temp['光之惩戒己方出场'] = u.entries
+        u.temp['光之惩戒对方出场'] = v.entries
+        u.temp['光之惩戒目标'] = v.slot
+
+
+def original_action_end(b, u, v):
+    if '光之惩戒攻击' not in u.temp or not (args := _original_args(b, u, 881)):
+        return
+    damage = u.temp.pop('光之惩戒攻击')
+    before = (u.temp.pop('光之惩戒己方出场'), u.temp.pop('光之惩戒对方出场'), u.temp.pop('光之惩戒目标'))
+    if v is not b.enemy(u) or before != (u.entries, v.entries, v.slot):
+        return
+    if damage > args[2]:
+        if not v.hp:
+            return
+        b.damage(u, v, v.maxhp//args[3], '百分比', reason='光之惩戒')
+        if v.hp:
+            v.give('封属', 1, later=True)
+        label = '攻击结束附伤与下回合封属'
+    else:
+        if v.hp:
+            b.drain(u, v, v.maxhp//args[5], skill=False)
+        if u.hp:
+            u.give('必暴', 1, later=True)
+        label = '攻击结束吸取与下回合必暴'
+    _record(b, u, label, attack_damage=damage)
+
+
 def original_damage_bonus(b, u, v, c):
     """An additive, read-only query. Never roll a critical hit from here."""
     if (not c.move.attack or c.invalid or c.missed or c.user is not u or c.target is not v
-            or not _same_stay(b, c) or c.id not in u.skills or not _original_args(b, u, 1014, 1932, 1727)):
+            or not _same_stay(b, c) or not _valid_slot(b, c)):
         return 0
+    args = _original_args(b, u, 881, 1014, 1932, 1727, 1999)
+    if not args:
+        return 0
+    if u.soul == 881:
+        return args[6]/100 if u.charges['圣光祝福增伤'] > 0 else 0
+    if u.soul == 1999:
+        return u.value('米修莉攻击增伤')/100
     if u.soul == 1727:
         if c.crit and not u.memory['霍光形态']:
             return 1.0 if owners.empowered_blade(b, u) else .5
@@ -362,10 +441,75 @@ def original_before_extra_damage(b, u, v, kind, amount):
     return amount
 
 
+def _punish(b, u, v, args):
+    # Glossary 439. Both barrier transfers can raise their own notifications.
+    if u.up or not v.hp or u.temp['诫罚之刻'] or v is not b.enemy(u):
+        return
+    u.temp['诫罚之刻'] = 1
+    entries = u.entries, v.entries
+
+    def active():
+        return (u.hp and v.hp and u is b.front(u.side) and v is b.enemy(u)
+                and (u.entries, v.entries) == entries)
+
+    shield = b.clear_shield(v)
+    if not active():
+        return
+    u.shield += shield
+    if hasattr(b, 'clear_cover'):
+        cover = b.clear_cover(v)
+    else:
+        # The rule-four engine lacks the cover notification.
+        cover, v.cover = v.cover, 0
+    if not active():
+        return
+    u.cover += cover
+    zeroed = False
+    if v.up:
+        # Snapshot immunity before a scale could be consumed. A stage at -6
+        # can also reject a reduction and must not cause a dispel.
+        immune = b.immune(v, '弱化')
+        lowered = b.change(v, -args[2], ('def', 'spd'))
+        if not lowered and immune and active() and b.clear_stages(v) and active():
+            v.give('诫罚双攻归零', args[3], later=v.acted)
+            zeroed = True
+    _record(b, u, '诫罚之刻', shield=shield, cover=cover, zeroed=zeroed)
+
+
+def _forgive(b, u, args):
+    # Glossary 440. Any ailment doubles recovery, only these two are cleared.
+    if not u.hp or u is not b.front(u.side) or u.hp*args[1] >= u.maxhp or u.temp['宽恕之刻']:
+        return
+    u.temp['宽恕之刻'] = 1
+    doubled = bool(u.status)
+    amount = u.maxhp*(2 if doubled else 1)//3
+    gain = b.heal(u, amount, skill=False)
+    if doubled and u.hp and u is b.front(u.side):
+        b.cleanse(u, ('疲惫', '害怕'))
+    _record(b, u, '宽恕之刻', recovered=gain, doubled=doubled)
+
+
+def original_on_attack(b, u, v, c):
+    """Glossary 466. A landed zero-damage attack is still a hit."""
+    if (c.user is not v or c.target is not u or not c.move.attack or c.invalid or c.missed
+            or not _same_stay(b, c) or not _valid_slot(b, c) or getattr(c, 'interrupted', False)):
+        return
+    if args := _original_args(b, u, 1579):
+        _forgive(b, u, args)
+
+
 def original_opponent_use(b, u, v, c):
-    """740 guarantees one round. 1030 guarantees one attribute use."""
-    if (c.user is not v or c.target is not u or c.move.attack or not _same_stay(b, c)
-            or not v.hp or c.id not in v.skills or getattr(c, '_trial_oscar_checked', False)):
+    """Sample the attack and attribute conditions at actual use."""
+    if (c.user is not v or c.target is not u or not _same_stay(b, c)
+            or not v.hp or not _valid_slot(b, c)):
+        return
+    if c.move.attack:
+        if (args := _original_args(b, u, 1579)) and not u.up:
+            # This flag is cast-local. The engine checks sure-hit separately.
+            c.soul_evasion = args[0] == 100
+            _punish(b, u, v, args)
+        return
+    if getattr(c, '_trial_oscar_checked', False):
         return
     args = _original_args(b, u, 740, 1030)
     if not args:
@@ -439,10 +583,13 @@ def original_leave(b, u, v, reason):
 def original_used(b, c):
     # Glossaries 432 and 476. Attack use is not conditional on hitting.
     u, v = c.user, c.target
-    if not c.move.attack or c.id not in u.skills or not _same_stay(b, c):
+    if not c.move.attack or not _valid_slot(b, c) or not _same_stay(b, c):
         return
-    args = _original_args(b, u, 1727, 1848, 1849, 1930, 1932)
+    args = _original_args(b, u, 1727, 1848, 1849, 1930, 1932, 1999)
     if not args:
+        return
+    if u.soul == 1999:
+        _mishuli_attack(b, c)
         return
     if u.soul == 1727:
         # This cast's own KO verdict is later. Only the previous KO can
@@ -473,13 +620,25 @@ def original_used(b, c):
 
 
 def original_verdict(b, c, ko):
-    """Glossary 218. Snapshot real attack HP loss, never raw or extra damage."""
+    """The engine has resolved survival, sacrifice and any replacement body."""
     u, v = c.user, c.target
-    if (not ko or v.hp or v.reserve or v.temp['主动退场'] or c.invalid or c.missed
-            or not _same_stay(b, c) or c.id not in u.skills or not _original_args(b, u, 1727)):
+    if (c.invalid or c.missed or not _same_stay(b, c) or not _valid_slot(b, c)
+            or not _original_args(b, u, 1727, 1999)):
+        return
+    if u.soul == 1999:
+        if not ko and v.hp:
+            if '流血' in v.status:
+                v.memory['入魅'] = 1
+                _record(b, u, '未击败流血对手附加入魅')
+            else:
+                u.give('必中', 1, later=True)
+                _record(b, u, '未击败对手下回合必中')
+        return
+    # Glossary 218. Snapshot real attack HP loss, never raw or extra damage.
+    if not ko or v.hp or v.reserve or v.temp['主动退场']:
         return
     u.memory['北冥狂刃截止'] = b.turn+3
-    u.memory['北冥狂刃伤害'] = c.damage if c.move.attack else 0
+    u.memory['北冥狂刃伤害'] = u.temp.get('造成攻击伤害', c.damage if c.move.attack else 0)
     _record(b, u, '击败后升级北冥狂刃', attack_damage=u.memory['北冥狂刃伤害'])
 
 
@@ -508,9 +667,43 @@ def original_defeated(b, u, v):
     _record(b, u, '后继攻击与固定减伤', turns=args[4], percent=args[5])
 
 
+def original_survive_damage(b, u, v, kind, loss, c):
+    """M1017 is a death roll, after HP loss and before final defeat."""
+    mark = _V5[1017]
+    if (b.rules_version < 5 or not u.trial_only or u.hp or u.reserve or loss <= 0
+            or u is not b.front(u.side) or v is not b.enemy(u) or u.temp['主动退场']
+            or u.temp['不触发遗愿'] or u.memory['消逝'] or u.memory['玛洛迪斯重生判定']
+            or (u.uid, u.soul, u.soul_eid) != (mark.owner, 1017, mark.eid)):
+        return
+    args = _verified(u.soul, mark.eid, mark.expected)
+    # Spend the one roll before dispels can trigger another lethal packet.
+    u.memory['玛洛迪斯重生判定'] = 1
+    if b.chance(args[0]/100):
+        # As in 3311, rebirth itself restores all HP. No PP or status clause.
+        b.set_hp(u, u.maxhp, '复活', reason='玛洛迪斯重生')
+        _record(b, u, '玛洛迪斯重生')
+        if v.hp:
+            b.clear_stages(v)
+            b.purge(v)
+        return
+    if v.hp:
+        later = bool(v.acted or v.temp['行动开始'] or v.temp['使用技能'] or (c and c.user is v))
+        v.give('封属', args[2], later=later)
+        _record(b, u, '玛洛迪斯未重生，令对手属性技能无效', turns=args[2], later=later)
+
+
 def original_lethal_damage(b, u, v, kind, amount, c):
-    args = _original_args(b, u, 821, 1848)
+    args = _original_args(b, u, 821, 881, 1848)
     if not args or amount < u.hp or v is not b.enemy(u):
+        return
+    if u.soul == 881:
+        # Glossary 102. All lethal packets in the first lethal turn retain
+        # one HP. Only one battle-end grant, even after repeated hits at 1 HP.
+        if not u.memory['圣光祝福回合']:
+            u.memory['圣光祝福回合'] = u.temp['圣光祝福待结算'] = b.turn
+            _record(b, u, '首次受到致死伤害触发圣光祝福')
+        if u.memory['圣光祝福回合'] == b.turn:
+            return max(0, u.hp-args[7])
         return
     if u.soul == 821:
         if u.entries != 1 or u.stay > args[1]:
@@ -584,10 +777,20 @@ def _jetro_start(b, u, v, args):
 
 
 def original_start(b, u, v):
-    args = _original_args(b, u, 1583, 1905, 1810)
+    args = _original_args(b, u, 1583, 1905, 1810, 1999)
     if not args or not v.hp or v is not b.enemy(u):
         return
-    if u.soul != 1810:
+    if u.soul == 1999:
+        # The opponent's equipped set is sampled once, including the fifth.
+        # Provisionally only the adjacent PP/damage bonus scales with count.
+        if u.hp != v.hp:
+            attacks = sum(move.attack for move in v.skills.values())
+            low = u.hp < v.hp
+            key = '米修莉属性回气' if low else '米修莉攻击增伤'
+            value = 1+len(v.skills)-attacks if low else 20*(1+attacks)
+            u.give(key, 1, value, removable=False)
+            _record(b, u, key, value=value)
+    elif u.soul != 1810:
         _jetro_start(b, u, v, args)
     elif not u.down and u.hp != v.hp:
         # Sample at turn start. Later stage/HP changes cannot flip sides.
@@ -620,11 +823,19 @@ def _canglan_finish(b, u, v, args):
 
 
 def original_finish(b, u, v):
-    args = _original_args(b, u, 1014, 1932, 1583, 1905, 1690)
+    args = _original_args(b, u, 881, 1014, 1932, 1579, 1583, 1905, 1690)
     if not args:
         return
-    if u.soul in (1014, 1932):
+    if u.soul == 881:
+        if u.temp.pop('圣光祝福待结算', None) == b.turn:
+            b.cleanse(u)
+            u.charges['圣光祝福增伤'] = args[5]
+            _record(b, u, '圣光祝福解除异常并获得攻击增伤', count=args[5], percent=args[6])
+    elif u.soul in (1014, 1932):
         _canglan_finish(b, u, v, args)
+    elif u.soul == 1579:
+        _punish(b, u, v, args)
+        _forgive(b, u, args)
     elif u.soul == 1690:
         if not u.up and b.cleanse(u):
             _record(b, u, '无能力提升时解除异常')
@@ -678,6 +889,27 @@ def _mishuli_decay(u):
     return min(3, max(0, u.stay - 1))
 
 
+def _mishuli_attack(b, c):
+    u, v = c.user, c.target
+    if not v.hp or not _same_stay(b, c) or getattr(c, '_trial_mishuli_used', False):
+        return
+    c._trial_mishuli_used = True
+    ratio = 50 - 10*_mishuli_decay(u)
+    loss = b.drain(u, v, v.maxhp*ratio//100, skill=False)
+    _record(b, u, f'吸取对手最大体力的 {ratio}%', loss=loss)
+
+
+def original_after_turn(b, u, v):
+    if not _original_args(b, u, 1999):
+        return
+    if _mishuli_decay(u) < 3:
+        gain = b.heal(u, 240, skill=False)
+        _record(b, u, '递减在场先制与吸取比例并回血', recovered=gain)
+    if amount := u.value('米修莉属性回气'):
+        b.pp(u, amount)
+        _record(b, u, '属性技能比较后恢复所有技能 PP', amount=amount)
+
+
 def priority_bonus(b, u, mid):
     """Pure query. Priority is also requested when displaying available moves."""
     if hook := get_hook(b, u, 'priority_bonus'):
@@ -692,11 +924,16 @@ def priority_bonus(b, u, mid):
         return args[1]  # Soul 881, glossary 436: all moves, including status.
     if u.uid == 4355:
         return args[2] if u.hp*args[1] < u.maxhp else 0
-    if u.uid == 4677:
-        # 1879 describes +1 explicitly, its [1, 0] is not a parameter schema.
-        return int(u.skills[mid].attack and u.skills[mid].special)
-    if u.uid == 4808:
-        return 3 - _mishuli_decay(u) if u.skills[mid].attack else 0
+    if u.uid in (4677, 4808):
+        # Glossary 297. A transformed skill retains its PP slot, not its type.
+        resolve = getattr(b, 'effective_move', None) if b.rules_version >= 5 else None
+        move = resolve(u, mid) if resolve else u.skills[mid]
+        if u.uid == 4677:
+            # 1879 describes +1 explicitly, its [1, 0] is not a parameter schema.
+            return int(move.attack and move.special)
+        if move.attack:
+            return 3 - _mishuli_decay(u) + int(bool(u.value('米修莉攻击增伤')))
+        return int(bool(u.value('米修莉属性回气')))
     if u.uid == 3740:
         return int(owners.effective_shield(b, u) > 0)
     if u.uid == 3512:
@@ -752,9 +989,22 @@ def prepare(b, c):
 
 
 def after_attack(b, c):
-    """Model positive attack damage only. Zero-damage cases await live review."""
+    """Use the triggering clause to distinguish use, hit and positive damage."""
     u, v = c.user, c.target
-    if not c.move.attack or c.invalid or c.missed or c.damage <= 0:
+    if not c.move.attack:
+        return
+    if b.rules_version >= 5 and u.uid in (3577, 3739):
+        args = _original_args(b, u, 881, 1017)
+        if not args or not _valid_slot(b, c) or not _same_stay(b, c):
+            return
+        if u.soul == 881:
+            _light_attack(b, c, args)
+            return
+        if c.invalid or c.missed or c.damage <= 0:
+            u.give('必暴', 1, later=True)
+            _record(b, u, '攻击伤害为零，下回合必暴', attack_damage=0)
+            return
+    if c.invalid or c.missed or c.damage <= 0:
         return
     if hook := get_hook(b, u, 'after_attack'):
         if b._current_attack(c, u, v):
@@ -803,9 +1053,8 @@ def after_attack(b, c):
         b.heal(u, c.damage*ratio//100, skill=False)
         label = f'按攻击伤害的 {ratio}% 回血'
     elif u.uid == 4808:
-        ratio = 50 - 10*_mishuli_decay(u)
-        b.drain(u, v, v.maxhp*ratio//100, skill=False)
-        label = f'吸取对手最大体力的 {ratio}%'
+        _mishuli_attack(b, c)
+        return
     elif u.uid == 4258:
         # Glossary 138 bases both effects on the attack, not on the extra damage dealt.
         ratio, threshold = args[:2]

@@ -574,7 +574,9 @@ class Effects:
             if self.ledger is not None:
                 event = self.ledger.begin(self, src, dst, '归零', dst.hp)
             self.note(src, '令对方体力归零')
-            dst.hp = 0
+            loss, dst.hp = dst.hp, 0
+            if dst.soul == 1017 and self.experimental and self.rules_version >= 5:
+                trial.invoke(self, dst, 'survive_damage', '归零', loss, None, allow_dead=True)
             self.blessing(dst)
             if self.ledger is not None:
                 self.ledger.end(event, dst, loss=event['before'])
