@@ -3,24 +3,24 @@ import sys
 
 sys.path.insert(0, SPECPATH)
 from windows_app import TOOLS
-from start import TESTS
+from tests import CORE_TESTS, DESKTOP_TESTS
 
 # Include project resources only. Never bundle personal logs or recordings.
-resources = [('rules.json', '.'), ('weights.json', '.'), ('liveboard/web', 'liveboard/web'),
-             ('图鉴数据/名单.csv', '图鉴数据'), ('图鉴数据/seed.json', '图鉴数据'),
-             ('规则实验/练习模板.json', '规则实验'), ('规则实验/自定义规则.txt', '规则实验'),
-             ('回放校准/提取工具/review_marks.json', '回放校准/提取工具'),
-             ('回放校准/提取工具/*.npz', '回放校准/提取工具'),
-             ('回放校准/逐回合核对.html', '回放校准'), ('回放校准/viewer.html.in', '回放校准')]
-for directory in ('图鉴数据/首批样本', '图鉴数据/双榜120', '规则实验/默认练习'):
+resources = [('legacy/rules.json', 'legacy'), ('legacy/weights.json', 'legacy'), ('liveboard/web', 'liveboard/web'),
+             ('data/roster/名单.csv', 'data/roster'), ('data/roster/seed.json', 'data/roster'),
+             ('data/rules/练习模板.json', 'data/rules'), ('data/rules/自定义规则.txt', 'data/rules'),
+             ('replays/preview/review_marks.json', 'replays/preview'),
+             ('replays/preview/*.npz', 'replays/preview'),
+             ('replays/逐回合核对.html', 'replays'), ('replays/viewer.html.in', 'replays')]
+for directory in ('data/roster/sample10', 'data/roster/ranked120', 'data/rules/default'):
     resources.append((directory, directory))
-for directory in ('回放校准', '回放校准/六月独立复测'):
+for directory in ('replays', 'replays/holdout'):
     for ext in ('json', 'jsonl'):
         resources.append((f'{directory}/*.{ext}', directory))
 
 a = Analysis(['windows_app.py'], datas=resources,
              binaries=[('build/ocr/WindowsOCR.exe', 'liveboard')],
-             hiddenimports=[*TOOLS.values(), *TESTS, 'test_fastocr', 'test_desktop'])
+             hiddenimports=[*TOOLS.values(), *CORE_TESTS, *DESKTOP_TESTS])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, [('X utf8', None, 'OPTION')],
           name='赛尔号战局看板', icon='build/board.ico', console=True, hide_console='hide-early', upx=False)

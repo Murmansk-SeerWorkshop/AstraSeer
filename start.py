@@ -2,24 +2,18 @@
 from pathlib import Path
 import sys, subprocess, shlex
 from datetime import datetime
+from tests import CORE_TESTS, DESKTOP_TESTS
 
 ROOT=Path(__file__).resolve().parent
 FROZEN=getattr(sys,'frozen',False)
 # A single-file EXE unpacks its resources into a temporary directory.
 HOME=Path(sys.executable).resolve().parent if FROZEN else ROOT
 RECORDS=HOME/'运行记录'
-TESTS=('test_arena','test_profiles','test_roster','test_rule_text','test_effect_battles',
-       'test_pvp','test_pvp_kits','test_pvp_shared','test_pvp_play','test_pvp_field',
-       'test_pvp_imitation','test_pvp_evidence','test_pvp_opponents','test_pvp_timing',
-       'test_pvp_ledger','test_pvp_primitives','test_pvp_replacement','test_pvp_trace','test_pvp_terms',
-       'test_pvp_seerapi','test_pvp_skill_terms','test_pvp_soul_terms',
-       'test_pvp_peak','test_pvp_peak_a','test_pvp_peak_b','test_pvp_peak_c',
-       'test_trial','test_trial_effects','test_trial_session','test_trial_desktop',
-       'test_event_pack','test_replays','test_liveboard','test_windows','test_dock','test_session','test_health')
-if FROZEN:
-    TESTS+=('test_fastocr','test_desktop')
+TESTS = CORE_TESTS + (DESKTOP_TESTS if FROZEN else ())
 
 def run(*args):
+    if not FROZEN and args[0].endswith('.py'):
+        args = ('-m', args[0][:-3].replace('/', '.'), *args[1:])
     flag='--tool' if FROZEN else '-B'
     return subprocess.run([sys.executable,flag,*map(str,args)],cwd=ROOT).returncode
 
@@ -59,7 +53,7 @@ def preview_import(stamp):
     if out.exists():
         print('输出目录已存在，未覆盖。')
         return
-    tool='回放校准/提取工具/extract.py'
+    tool='replays/preview/extract.py'
     args=['--fetch',found[1],'-o',str(out)]
     if FROZEN:
         code=run(tool,*args)
@@ -70,12 +64,12 @@ def preview_import(stamp):
             print('首次使用可在本目录准备独立环境')
             print('python -m venv .replayenv')
             pip=('.replayenv/Scripts/python.exe' if sys.platform=='win32' else '.replayenv/bin/python3')
-            print(pip,'-m pip install -r 回放校准/提取工具/requirements.txt')
+            print(pip,'-m pip install -r replays/preview/requirements.txt')
             return
         print('使用本机 Python 环境',exe,flush=True)
         code=subprocess.run([str(exe),'-B',tool,*args],cwd=ROOT).returncode
     if code:return
-    if not run('回放校准/make_view.py','--data',out):
+    if not run('replays/make_view.py','--data',out):
         print('请先查看',out/'逐回合核对.html')
 
 def current_profile():
@@ -83,13 +77,13 @@ def current_profile():
         for target in sorted(RECORDS.glob('*/双榜120'),reverse=True):
             if (target/'训练完成.txt').exists() and (target/'weights.json').exists():
                 return target
-    return ROOT/'图鉴数据'/'双榜120'
+    return ROOT/'data/roster'/'ranked120'
 
 def current_effects():
     for target in sorted(RECORDS.glob('*/事件实验'),reverse=True):
         if all((target/name).exists() for name in ('训练完成.txt','profiles.json','weights.json','audit.json')):
             return target
-    return ROOT/'规则实验'/'默认练习'
+    return ROOT/'data/rules'/'default'
 
 def main():
     while True:
@@ -124,11 +118,11 @@ q   退出
         stamp=datetime.now().strftime('%Y%m%d-%H%M%S-%f')
         if choice in ('q','quit','exit'):break
         if choice=='1':
-            run('play.py')
+            run('legacy/play.py')
         elif choice=='2':
             out=RECORDS/stamp
             out.mkdir(parents=True)
-            if not run('play.py','--auto','--log',out/'逐回合.jsonl'):
+            if not run('legacy/play.py','--auto','--log',out/'逐回合.jsonl'):
                 print('模拟对局保存在',out)
         elif choice=='3':
             n=input("训练局数（默认 2500）> ").strip() or '2500'
@@ -138,12 +132,12 @@ q   退出
             out=RECORDS/stamp
             log=input("是否导出所有训练回合？2500 局约占 100 MB，输入 y 导出，默认不导出 > ").strip().lower()
             print('正在训练，请稍候。')
-            args=['learn.py','--games',n,'--seed',42,'--eval-pairs',100,'--out',out/'weights.json']
+            args=['legacy/learn.py','--games',n,'--seed',42,'--eval-pairs',100,'--out',out/'weights.json']
             if log=='y':args.extend(['--logs',out/'模拟训练数据.jsonl'])
             if not run(*args):
                 print('新模型保存在',out)
                 if input("立刻试用新模型？输入 y 开始 > ").strip().lower()=='y':
-                    run('play.py','--weights',out/'weights.json')
+                    run('legacy/play.py','--weights',out/'weights.json')
         elif choice=='4':
             if sys.platform!='darwin':
                 print('此工具依赖 macOS 的 Apple Vision。在 Windows 上可用菜单 20 导入录屏。')
@@ -158,13 +152,13 @@ q   退出
                 print('未找到该文件。')
                 continue
             out=RECORDS/stamp
-            run('回放提取/extract.py',path.resolve(),'-o',out,'--game',path.stem+'-'+stamp)
+            run('replays/extractor/extract.py',path.resolve(),'-o',out,'--game',path.stem+'-'+stamp)
         elif choice=='5':
             run('-m','unittest','-v',*TESTS)
         elif choice in ('6','7'):
             data=current_profile()
             print("当前实验目录",data,flush=True)
-            args=['play.py','--profile-dir',data]
+            args=['legacy/play.py','--profile-dir',data]
             if choice=='6':
                 ids=input('输入三个样本编号，用空格隔开。回车随机组队 > ').replace('，',' ').replace(',',' ').split()
                 if ids:args.extend(['--team',*ids])
@@ -176,7 +170,7 @@ q   退出
         elif choice=='8':
             out=RECORDS/stamp/'双榜120'
             print('校验 120 份资料并生成新配置。原有模型会保留。')
-            args=['图鉴数据/import_roster.py','--data',current_profile()/'facts.json','--out',out]
+            args=['data/roster/import_roster.py','--data',current_profile()/'facts.json','--out',out]
             folder=input('若有按编号保存的 Wiki 网页，可输入文件夹。回车直接使用本地资料 > ').strip()
             if folder:
                 path=Path(folder).expanduser()
@@ -187,7 +181,7 @@ q   退出
                     print('未找到文件夹。');continue
                 args.extend(['--pages',path.resolve()])
             if not run(*args):
-                if not run('learn.py','--rules',out/'profiles.json','--out',out/'weights.json','--games',2500,'--eval-pairs',100):
+                if not run('legacy/learn.py','--rules',out/'profiles.json','--out',out/'weights.json','--games',2500,'--eval-pairs',100):
                     (out/'训练完成.txt').write_text('2500 局，种子 42',encoding='utf8')
                     print('已更新。菜单 6 和 7 将使用',out)
                 else:print('训练失败，继续使用之前的模型。')
@@ -208,10 +202,10 @@ q   退出
                     for m in r['skills']:
                         print(' ',m['id'],m['name'],m['kind'],'威力',m['power'],'PP',m['pp'],'先制',m['priority'])
             if not found:print('未找到匹配项。')
-        elif choice=='10':run('play.py','--profile-dir',ROOT/'图鉴数据'/'首批样本')
+        elif choice=='10':run('legacy/play.py','--profile-dir',ROOT/'data/roster'/'sample10')
         elif choice in ('11','12'):
             folder=current_effects()
-            args=['play.py','--profile-dir',folder]
+            args=['legacy/play.py','--profile-dir',folder]
             print('当前事件实验',folder)
             if choice=='11':
                 ids=input('样本编号，如 4766 4950 3788，直接回车随机组队 > ').replace('，',' ').replace(',',' ').split()
@@ -223,15 +217,18 @@ q   退出
             if not run(*args) and choice=='12':print('已保存',out/'事件对局.jsonl')
         elif choice=='13':
             out=RECORDS/stamp/'事件实验'
-            print('读取 规则实验/练习模板.json 和 规则实验/自定义规则.txt。')
+            print('读取 data/rules/练习模板.json 和 data/rules/自定义规则.txt。')
             custom=[]
             if FROZEN:
                 for key,file in [('--custom','自定义规则.txt'),('--template','练习模板.json')]:
-                    path=HOME/'规则实验'/file
-                    if path.is_file():custom.extend([key,path])
-            if not run('build_events.py','--data',current_profile()/'facts.json','--out',out,*custom):
+                    for folder in ('data/rules', '规则实验'):
+                        path=HOME/folder/file
+                        if path.is_file():
+                            custom.extend([key,path])
+                            break
+            if not run('legacy/build_events.py','--data',current_profile()/'facts.json','--out',out,*custom):
                 print('规则通过。正在训练 2500 局，请稍候。',flush=True)
-                if not run('learn.py','--rules',out/'profiles.json','--out',out/'weights.json','--games',2500,'--seed',42,'--eval-pairs',100):
+                if not run('legacy/learn.py','--rules',out/'profiles.json','--out',out/'weights.json','--games',2500,'--seed',42,'--eval-pairs',100):
                     (out/'训练完成.txt').write_text('2500 局，种子 42',encoding='utf8')
                     print('菜单 11、12、14 已切换到',out)
                 else:print('未启用新配置。')
@@ -246,7 +243,7 @@ q   退出
                 for x in [row['passive']]+row['skills']:
                     print(x['slot'],x.get('name',''),x['method'],' / '.join(x['lines']) or '没有附加事件')
         elif choice in ('15','16'):
-            args=['play.py','--calibrated']
+            args=['legacy/play.py','--calibrated']
             if choice=='15':
                 ids=input('输入六个不同的样本编号，空格分隔。回车随机组队 > ').replace('，',' ').replace(',',' ').split()
                 if ids:args+=['--team',*ids]
@@ -256,17 +253,17 @@ q   退出
                 args+=['--auto','--log',out/'校准模拟.jsonl']
             if not run(*args) and choice=='16':print('已保存',out/'校准模拟.jsonl')
         elif choice=='17':
-            run('回放校准/fit.py')
-            print('逐回合核对页可双击打开',report_path(ROOT/'回放校准/逐回合核对.html',stamp))
+            run('replays/fit.py')
+            print('逐回合核对页可双击打开',report_path(ROOT/'replays/逐回合核对.html',stamp))
         elif choice=='18':
-            args=['play.py','--observed-pool']
+            args=['legacy/play.py','--observed-pool']
             mode=input('直接回车随机人机练习，输入 a 看自博弈，输入 l 查看全部编号后组队 > ').strip().lower()
             if mode=='a':
                 out=RECORDS/stamp
                 out.mkdir(parents=True)
                 args+=['--auto','--log',out/'观察名单模拟.jsonl']
             elif mode=='l':
-                run('回放校准/visible.py')
+                run('replays/visible.py')
                 ids=input('六个不同的观察编号，空格分隔。回车随机 > ').replace('，',' ').replace(',',' ').split()
                 if ids:args+=['--team',*ids]
             if not run(*args) and mode=='a':print('已保存',out/'观察名单模拟.jsonl')
@@ -275,11 +272,11 @@ q   退出
         elif choice=='20':
             run('liveboard/server.py')
         elif choice=='21':
-            run('play.py','--pvp')
+            run('legacy/play.py','--pvp')
         elif choice=='22':
             out=RECORDS/stamp
             out.mkdir(parents=True)
-            run('play.py','--pvp','--auto','--save',out/'巅峰文字回放.json')
+            run('legacy/play.py','--pvp','--auto','--save',out/'巅峰文字回放.json')
         else:continue
         input("按回车返回菜单。")
 

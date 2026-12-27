@@ -40,18 +40,14 @@ try {
             throw 'The OCR helper is missing in this worktree.'
         }
     }
-    [string[]]$targets = switch ($Scope) {
-        'all' { 'discover' }
-        'engine' { 'test_pvp','test_pvp_*','test_trial','test_trial_effects','test_trial_session' }
-        'pets' { 'test_pvp','test_pvp_*','test_trial','test_trial_effects','test_trial_session','test_roster' }
-        'liveboard' { 'test_liveboard','test_session','test_health','test_fastocr','test_desktop','test_dock','test_windows','test_trial_desktop' }
-    }
-    if ($Scope -ne 'all') {
-        $targets = foreach ($pattern in $targets) {
-            $files = Get-ChildItem -File -Filter "$pattern.py"
-            if (-not $files) { throw "Missing module tests: $pattern.py" }
-            $files.BaseName
-        }
+    $group = if ($Scope -eq 'liveboard') { 'liveboard' } else { 'pvp' }
+    [string[]]$targets = if ($Scope -eq 'all') {
+        'discover'
+    } else {
+        $files = Get-ChildItem -LiteralPath "tests/$group" -File -Filter 'test_*.py'
+        if (-not $files) { throw "Missing module tests: $group" }
+        foreach ($file in $files) { "tests.$group.$($file.BaseName)" }
+        if ($Scope -eq 'pets') { 'tests.legacy.test_roster' }
     }
     & $Python -X utf8 -B -m unittest @targets -q
     if ($LASTEXITCODE) { throw 'Python tests failed.' }

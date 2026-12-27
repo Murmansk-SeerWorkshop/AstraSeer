@@ -3,7 +3,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / '图鉴数据' / '双榜120'
+ROOT = Path(__file__).resolve().parents[1] / 'data/roster' / 'ranked120'
 
 
 @lru_cache(None)
@@ -147,7 +147,7 @@ def soul_args(soul: int, eid: int, arity: int) -> tuple[int, ...]:
 @lru_cache(None)
 def _names():
     from .catalog import data
-    path = Path(__file__).resolve().parents[1] / '图鉴数据' / '双榜120' / 'facts.json'
+    path = Path(__file__).resolve().parents[1] / 'data/roster' / 'ranked120' / 'facts.json'
     rows = json.loads(path.read_text(encoding='utf8')) + list(data().values())
     skills = {s['id']:s['name'] for row in rows for s in row['skills']}
     skills.update({int(sid): panel[0] for sid, panel in trial_table()['skills'].items()})
