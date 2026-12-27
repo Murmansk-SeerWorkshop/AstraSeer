@@ -1,12 +1,14 @@
 """Rule-5 trial hooks for 707 and 841, including two zero-HP windows."""
+from .terms import skill_args, trigger_tag
+
 
 MARKS = {
     707: (3389, 989, (2, 2, 2, 1),
           '死亡后己方下只精灵下两次技能先制 +2、攻击翻倍，对手下两回合先制 -2、攻击伤害减半',
           '后继与其他增益的叠加及双亡时的特殊处理'),
     841: (3532, 1125, (2, 1, 50, 1, 1),
-          '首登两回合内每次对手行动结束时零体力重置并封攻、消回合、消强。常驻 50% 反弹异常，失败时当回合战斗阶段末令对手全属性 -1',
-          '神暮 38064 的携带增幅、重置基准及多次反弹失败叠加'),
+          '首登两回合内对手行动结束时零体力重置并封攻、消回合、消强。50% 反弹异常，携带神暮时 100%，失败时当回合战斗阶段末令对手全属性 -1',
+          '重置基准、多次反弹失败叠加与双方同时归零'),
 }
 
 _WINDOW = '堕落泰坦·首登重置'
@@ -65,12 +67,16 @@ def reflect_status(b, u, v, status):
     """Return only the reflection decision. The engine owns the reflected attempt."""
     if not _matches(b, u, v, 841) or not u.hp or u.out:
         return False
-    reflected = b.chance(MARKS[841][2][2] / 100)
+    # 2190 selects skill_effect_param 26[9]. Carrying the move is sufficient,
+    # even at zero PP. A guaranteed outcome must not advance the RNG.
+    boosted = (38064 in u.skills and trigger_tag(2190) == 'iconInherent'
+               and skill_args(38064, 2190, 1) == (9,))
+    reflected = boosted or b.chance(MARKS[841][2][2] / 100)
     if not reflected:
         # An entry status can precede reset_turn. This marker survives it,
         # expires on switching, and cannot spill into the next battle phase.
         u.give(_PENALTY, 1, removable=False)
-    _record(b, u, '堕落泰坦反弹异常', reflected, status=status)
+    _record(b, u, '堕落泰坦反弹异常', reflected, status=status, shenmu=boosted)
     return reflected
 
 
