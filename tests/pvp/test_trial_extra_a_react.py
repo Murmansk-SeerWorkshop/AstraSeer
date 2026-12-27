@@ -78,6 +78,80 @@ class Reactions(unittest.TestCase):
                 self.assertTrue(all(n['residual'] == 0 for n in trace['net']))
                 Match.replay(record(match), experimental=True)
 
+    def test_44_precedes_816_reflection_and_does_not_reduce_twice(self):
+        b, c = setup(4995, 20567, foe=4697)
+        u, v = c.user, c.target
+        for sid in (20567, 29463):
+            self.assertFalse(b.execute(u, sid, True).invalid)
+            advance(b)
+        self.assertEqual(u.charges['免伤反真'], 1)
+        source = b, u, v, 20567, 44, (3,)
+        attack = Cast(v, u, v.skills[37683], True)
+        self.assertEqual(extra.before_guard(*source, '攻击', 200, attack), 100)
+        self.assertEqual(extra.incoming_damage(*source, '攻击', 200, attack), 200)
+        self.assertEqual(b.damage(v, u, 200, '攻击', cast=attack), 0)
+        self.assertEqual(v.hp, v.maxhp-100)
+        self.assertEqual(b.damage(v, u, 200, '攻击', cast=Cast(v, u, attack.move, True)), 100)
+        self.assertEqual(u.hp, u.maxhp-100)
+        self.assertEqual([e.get('prevented') for e in b.ledger.report(b)['events']
+                          if e['kind'] == '攻击'], [100, None])
+
+    def test_44_requires_a_current_special_hit_and_an_active_source(self):
+        b, c = setup(4995, 20567, foe=4697)
+        u, v = c.user, c.target
+        source = b, u, v, c.id, 44, (3,), '攻击', 200
+        attack = Cast(v, u, v.skills[37683], True)
+        self.assertEqual(extra.before_guard(*source, attack), 200)
+        self.assertTrue(arm(b, c, 44))
+        for flag in ('missed', 'invalid', 'bonus'):
+            failed = Cast(v, u, attack.move, True)
+            setattr(failed, flag, True)
+            self.assertEqual(extra.before_guard(*source, failed), 200)
+        self.assertEqual(extra.before_guard(*source, None), 200)
+        self.assertEqual(extra.before_guard(*source, attack), 100)
+        v.entries += 1
+        self.assertEqual(extra.before_guard(*source, attack), 200)
+        self.assertTrue(b.purge(u))
+        self.assertEqual(extra.before_guard(*source, Cast(v, u, attack.move, True)), 200)
+
+    def test_44_precedes_one_reflection_charge_across_every_special_segment(self):
+        b, c = setup(4995, 20567, foe=4697)
+        u, v = c.user, c.target
+        for sid in (20567, 29463):
+            b.execute(u, sid, True)
+            advance(b)
+        v.give('必中', 1)
+        attack = b.execute(v, 37685, True)
+        events = [e for e in b.ledger.report(b)['events'] if e['skill'] == 37685]
+        reduced = [e['raw']//2 for e in events if e['kind'] == '攻击']
+        reflected = [e['loss'] for e in events if e['kind'] == '真实' and e['reason'] == '免伤反真']
+        self.assertGreater(attack.hits, 1)
+        self.assertEqual((attack.damage, u.charges['免伤反真']), (0, 0))
+        self.assertEqual(len(reduced), attack.hits)
+        self.assertEqual(reflected, reduced)
+
+    def test_44_816_match_reflects_only_the_reduced_special_attack(self):
+        for side in (0, 1):
+            owner = [actor(4995, 20567)]  # Also carries 29463 (816).
+            # High PP prevents soul 2144's separate immunity from preceding 816.
+            foe = [dict(uid=4697, moves=[20645, 20736, 10018, 37683],
+                        panel={'hp': 8000, 'spe': 10})]
+            left, right = (foe, owner) if side else (owner, foe)
+            match = Match(left, right, experimental=True, seed=1, rules_version=5)
+            for mine, theirs in ((20567, 20736), (29463, 20736), (38549, 37683)):
+                commands = (theirs, mine) if side else (mine, theirs)
+                match.play(*commands)
+            trace = match.steps[-1]['trace']
+            attack, reflected = (e for e in trace['events']
+                                 if e['skill'] == 37683 and e['kind'] in ('攻击', '真实'))
+            self.assertEqual((attack['loss'], reflected['kind']), (0, '真实'))
+            self.assertGreater(attack['raw'], 0)
+            self.assertEqual(attack['prevented'], attack['raw']//2)
+            self.assertEqual(reflected['loss'], attack['prevented'])
+            self.assertTrue(all(n['residual'] == 0 for n in trace['net']))
+            replay = Match.replay(record(match), experimental=True)
+            self.assertEqual(match.battle.rng.getstate(), replay.battle.rng.getstate())
+
     def test_44_special_only_before_shield_and_acted_clock(self):
         for uid, sid, turns in ((4995, 20567, 3), (2724, 21028, 5)):
             b, c = setup(uid, sid, foe=4697)
@@ -97,6 +171,12 @@ class Reactions(unittest.TestCase):
             special.ignore_reduction = 0
             v.temp['减伤上限'] = 1
             self.assertEqual(b.damage(v, u, 100, '攻击', cast=special), 70)
+            self.assertEqual(b.damage(v, u, 90, '攻击', cast=special), 63)
+            special.ignore_reduction = .2
+            self.assertEqual(b.damage(v, u, 125, '攻击', cast=special), 95)
+            special.ignore_reduction = 1
+            self.assertEqual(b.damage(v, u, 99, '攻击', cast=special), 99)
+            special.ignore_reduction = 0
             for _ in range(turns-1):
                 advance(b)
             self.assertEqual(b.damage(v, u, 101, '攻击', cast=special), 50)
@@ -238,16 +318,16 @@ class Reactions(unittest.TestCase):
         v.charges['技能无效'] = 2
         self.assertTrue(b.execute(v, 37812, False).invalid)
         self.assertEqual(list(v.pp.values()).count(0), 1)
-        self.assertFalse(u.charges['减半'])
+        self.assertFalse(u.charges['下次攻击减伤'])
         status = next(mid for mid, m in v.skills.items() if not m.attack and v.pp[mid])
         self.assertTrue(b.execute(v, status, False).invalid)
-        self.assertEqual(u.charges['减半'], 1)
+        self.assertEqual(u.charges['下次攻击减伤'], 1)
         self.assertTrue(b.purge(u))
         self.assertEqual(b.damage(v, u, 100, '固定'), 100)
         self.assertEqual(b.damage(v, u, 101, '攻击'), 50)
         self.assertEqual(b.damage(v, u, 101, '攻击'), 101)
         b.execute(v, status, False)
-        self.assertFalse(u.charges['减半'])
+        self.assertFalse(u.charges['下次攻击减伤'])
 
     def test_1645_shares_one_charge_with_1265_until_departure(self):
         spec = actor(4258, 27639)
@@ -260,12 +340,35 @@ class Reactions(unittest.TestCase):
                 if sid == 27639:
                     v.charges['技能无效'] = 1
                     self.assertTrue(b.execute(v, 28976, False).invalid)
-                self.assertEqual(u.charges['减半'], 1)
+                self.assertEqual(u.charges['下次攻击减伤'], 1)
             self.assertTrue(b.purge(u))
-            self.assertEqual(u.charges['减半'], 1)
+            self.assertEqual(u.charges['下次攻击减伤'], 1)
             b.switch(0, 1)
             b.switch(0, 0)
-            self.assertFalse(u.charges['减半'])
+            self.assertFalse(u.charges['下次攻击减伤'])
+
+    def test_1645_is_ordinary_across_segments_and_combines_with_extra_half(self):
+        for extra_half in (False, True):
+            b, c = setup(4258, 27639, foe=4697)
+            u, v = c.user, c.target
+            b.execute(u, c.id, True)
+            v.charges['技能无效'] = 1
+            self.assertTrue(b.execute(v, 28906, False).invalid)
+            b.purge(u)
+            self.assertEqual((u.charges['下次攻击减伤'], u.charges['减半']), (1, 0))
+            u.give('减伤', 2, .2)
+            if extra_half:
+                u.charges['减半'] = 1
+            v.give('必中', 1)
+            attack = b.execute(v, 37685, True)
+            events = [e for e in b.ledger.report(b)['events']
+                      if e['skill'] == 37685 and e['kind'] == '攻击']
+            self.assertGreater(attack.hits, 1)
+            self.assertEqual(len(events), attack.hits)
+            self.assertEqual([e['loss'] for e in events],
+                             [e['raw'] * 30 // 100 // (2 if extra_half else 1) for e in events])
+            self.assertFalse(u.charges['减半'] or u.charges['下次攻击减伤'])
+            self.assertEqual(b.damage(v, u, 100, '攻击'), 80)
 
     def test_live_mirror_sources_do_not_survive_switch_or_cross_sides(self):
         team = [actor(4942, 21669), 4732]

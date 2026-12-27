@@ -40,8 +40,8 @@ class GContract(unittest.TestCase):
                     self.assertNotIn((sid, eid), signatures)
                     signatures.add((sid, eid))
         self.assertEqual((len(signatures), len(extra.TAGS), len({sid for sid, _ in signatures})),
-                         (68, 57, 61))
-        self.assertTrue({1277, 1952, 2240, 2336}.isdisjoint(extra.TAGS))
+                         (72, 60, 65))
+        self.assertNotIn(1277, extra.TAGS)
         for key, terms in references()['skills'].items():
             for eid, args in terms:
                 sid = int(key)
@@ -49,7 +49,9 @@ class GContract(unittest.TestCase):
                     self.assertIsNone(extra.compile_clause(sid, eid, tuple(args)))
         for invalid in ((28702, 2116, (1, 50)), (37671, 2116, (2, 100)),
                         (37750, 2148, (True,)), (38087., 2148, (3,)), (38087, 2148., (3,)),
-                        (38087, 2148, None), (29107, 2303, (3, 8, 3, 1)), (37458, 2163, (2,))):
+                        (38087, 2148, None), (29107, 2303, (3, 8, 3, 1)), (37458, 2163, (2,)),
+                        (37751, 2240, (40,)), (38515, 2240, (50,)), (38064, 2336, (50,)),
+                        (37087, 1952, (30, 100))):
             self.assertIsNone(extra.compile_clause(*invalid))
 
     def test_v1_to_v4_and_standard_owner_never_dispatch(self):

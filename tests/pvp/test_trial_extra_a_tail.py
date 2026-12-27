@@ -1,7 +1,8 @@
-"""Checks for trial feedback and the timed 枫下祈愿 pulses."""
+"""Checks for trial feedback, timed 枫下祈愿 pulses and 幻梦芳逝."""
 import unittest
+from unittest.mock import patch
 
-from pvp import trial_extra_a, trial_extra_a_tail as tail
+from pvp import Battle, trial_extra_a, trial_extra_a_tail as tail
 from pvp.session import Match
 from pvp.state import Cast
 from tests.pvp.clause_fixture import clause_battle
@@ -118,7 +119,114 @@ class Maple(unittest.TestCase):
         self.assertEqual((v.hp, incoming.hp), (2700, incoming.maxhp-300))
 
 
+class Successor(unittest.TestCase):
+    def test_missing_successor_interface_does_not_apply_the_cost_alone(self):
+        b, c = fixture(4377, 35914, bench=(4732,))
+        before = b.snapshot(), b.ledger.report(b)
+        with patch.object(b, 'grant_successor_first_move', None, create=True):
+            self.assertFalse(trial_extra_a.hit(b, c, 1812, ()))
+        self.assertEqual((b.snapshot(), b.ledger.report(b)), before)
+
+    def test_zero_power_hit_sacrifices_before_granting_the_next_entrant(self):
+        for hp, bench in ((1, ()), (173, (4732,)), (1200, (4732, 4586))):
+            with self.subTest(bench=bench):
+                b, c = fixture(4377, 35914, bench=bench)
+                u, v = c.user, c.target
+                u.hp = hp
+
+                def grant(owner):
+                    self.assertIs(owner, u)
+                    self.assertIs(b.front(u.side), u)
+                    self.assertEqual((u.hp, u.temp['主动退场']), (0, 1))
+                    return bool(b.choices(u.side))
+
+                with patch.object(b, 'grant_successor_first_move', create=True, side_effect=grant) as hook:
+                    actual = b.execute(u, c.id, True)
+                    self.assertEqual((actual.damage, v.hp, u.hp, u.pp[c.id]), (0, v.maxhp, 0, 0))
+                    hook.assert_called_once_with(u)
+                    self.assertFalse(trial_extra_a.hit(b, actual, 1812, ()))
+                    self.assertEqual(hook.call_count, 1)
+                trace = b.ledger.report(b)
+                self.assertEqual([e['loss'] for e in trace['events'] if e['kind'] == '主动退场'], [hp])
+                self.assertEqual([r['triggered'] for r in trace['rules']
+                                  if r.get('seerapi') == [{'effect_id': 1812, 'args': []}]], [True])
+
+    def test_legacy_invalid_muted_or_absent_hit_never_retires_the_owner(self):
+        for version, flag in ([(n, '') for n in range(1, 5)]
+                              + [(5, f) for f in ('技能无效', '命中失效', 'missed', 'bonus')]):
+            with self.subTest(version=version, flag=flag):
+                b, c = fixture(4377, 35914, bench=(4732,), version=version)
+                u = c.user
+                with patch.object(b, 'grant_successor_first_move', create=True) as hook:
+                    if flag in ('missed', 'bonus'):
+                        setattr(c, flag, True)
+                        self.assertFalse(trial_extra_a.hit(b, c, 1812, ()))
+                    else:
+                        if flag:
+                            u.charges[flag] = 1
+                        actual = b.execute(u, c.id, True)
+                        self.assertEqual((actual.invalid, actual.hit_muted),
+                                         (flag == '技能无效', flag == '命中失效'))
+                    hook.assert_not_called()
+                    self.assertEqual((u.hp, u.temp['主动退场']), (u.maxhp, 0))
+
+
 class Integrated(unittest.TestCase):
+    @unittest.skipUnless(hasattr(Battle, 'grant_successor_first_move'), '需要后继首招接口')
+    def test_1812_standard_successor_keeps_grant_until_first_use_or_switch(self):
+        for mode in ('status', 'invalid', 'switch'):
+            with self.subTest(mode=mode):
+                bench = (3586, 3541) if mode == 'switch' else (3586,)
+                b, c = fixture(4377, 35914, bench=bench)
+                b.execute(c.user, c.id, True)
+                b.resolve_ko()
+                if mode == 'switch':
+                    b.step('switch:1', 'wait')
+                u = b.front(0)
+                self.assertEqual(u.uid, 3586)
+                actions = (38119, 37812)
+                self.assertLess(b.priority(0, actions[0]), b.priority(1, actions[1]))
+                u.status['睡眠'] = u.turn + 1
+                self.assertIsNone(b.execute(u, 38119, True))
+                u.status.clear()
+                u.pp[38119] = 0
+                self.assertIsNone(b.execute(u, 38119, True))
+                u.pp[38119] = 5
+                self.assertEqual(b._order_actions(actions), (0, 1))
+                if mode == 'switch':
+                    b.switch(0, 2)
+                    self.assertEqual(b._order_actions((31663, 37812)), (1, 0))
+                    b.switch(0, 1)
+                else:
+                    if mode == 'invalid':
+                        u.charges['技能无效'] = 1
+                    self.assertEqual(b.execute(u, 26056, True).invalid, mode == 'invalid')
+                self.assertEqual(b._order_actions(actions), (1, 0))
+
+    @unittest.skipUnless(hasattr(Battle, 'grant_successor_first_move'), '需要后继首招接口')
+    def test_1812_manual_replacement_gets_only_one_forced_first_and_sure_hit(self):
+        actor = dict(uid=4377, moves=(35914, 27982, 27983, 35915), panel={'hp': 8000})
+        slow = dict(uid=4732, moves=(10008, 28976, 28977, 37813), panel={'hp': 8000, 'spe': 5})
+        fast = dict(uid=4732, panel={'hp': 8000, 'spe': 500})
+        for side in (0, 1):
+            team = [actor, slow, 2724]
+            left, right = ([fast], team) if side else (team, [fast])
+            game = Match(left, right, experimental=True, rules_version=5, seed=1)
+            for i, move in enumerate((35914, 'switch:1', 10008, 10008)):
+                rival = 'wait' if i == 1 else 37812
+                commands = (rival, move) if side else (move, rival)
+                game.play(*commands)
+                if i == 0:
+                    self.assertEqual(game.battle.pending, (side,))
+                if i >= 2:
+                    trace = game.steps[-1]['trace']
+                    self.assertEqual(trace['initiative'][0], side if i == 2 else 1-side)
+                    attack, = (e for e in trace['events'] if e['skill'] == 10008 and e['kind'] == '攻击')
+                    self.assertEqual('accuracy' in attack['formula'], i == 3)
+            replay = Match.replay(record(game), experimental=True)
+            self.assertEqual(replay.battle.snapshot(), game.battle.snapshot())
+            self.assertEqual(replay.battle.rng.getstate(), game.battle.rng.getstate())
+
     def test_real_cast_activation_gates_and_slot_order(self):
         for uid, sid, eid, args in ((3847, 30814, 1134, (1,)), (4697, 33471, 1134, (1,)),
                                     (3954, 28341, 1731, _MAPLE)):
