@@ -92,13 +92,13 @@ def main(argv=None):
     rival = args.against
     label = rival
     if rival not in BASELINES:
-        label = 'model-' + file_hash(rival)
         rival = Predictor(require_policy(rival, args.device, args.diagnostic))
+        label = 'model-' + rival.checkpoint_sha256
     report = replay(predictor, args.output, seed=args.seed, opponent=rival, side=args.side,
                     split=args.split, inventory=args.inventory, diagnostic=args.diagnostic)
-    report.update(model_sha256=file_hash(args.model), opponent=label)
+    report.update(model_sha256=predictor.checkpoint_sha256, opponent=label)
     if args.calibration:
-        report['calibration_sha256'] = file_hash(args.calibration)
+        report['calibration_sha256'] = predictor.calibration_sha256
     write_json(sidecar, report)
     print(canonical(dict(result=report['result'], decisions=len(report['decisions']),
                          diagnostic=args.diagnostic, replay=str(args.output), sidecar=str(sidecar))))

@@ -6,7 +6,7 @@ from time import perf_counter
 from .actions import DEFAULT_INVENTORY, INVENTORY_MODES
 from .artifacts import canonical, file_hash, fingerprint, write_json
 from .baselines import BASELINES
-from .calibration import calibration_record, load_temperature, summarize_episodes
+from .calibration import calibration_record, load_temperatures, summarize_episodes
 from .runtime import configure
 from .season import Season
 
@@ -76,12 +76,13 @@ def human_agreement(path, net, split, device):
     """Score only voluntary decisions. No update, selection or temperature fitting here."""
     import torch
     from .actions import ACTION_COUNT
-    from .demonstrations import read_games
+    from .demonstrations import read_corpus
     from .optimize import imitation_batch
 
     if split not in ('validation', 'test'):
         raise ValueError('人工示范的留出评测只支持 validation 或 test')
-    games = [g for g in read_games(path) if g.split == split]
+    corpus, checksum = read_corpus(path)
+    games = [g for g in corpus if g.split == split]
     if not games:
         raise ValueError(f'人工示范没有 {split} 整局')
     count = correct = top3 = forced = 0
@@ -101,7 +102,7 @@ def human_agreement(path, net, split, device):
             count += len(target)
     if not count:
         raise ValueError('没有可评测的自主决策')
-    return dict(corpus_sha256=file_hash(path), games=len(games), decisions=count, forced=forced,
+    return dict(corpus_sha256=checksum, games=len(games), decisions=count, forced=forced,
                 cross_entropy=loss/count, top1=correct/count, top3=top3/count)
 
 
@@ -148,21 +149,22 @@ def main(argv=None):
     labels = [label if label in BASELINES else 'model-'+file_hash(label) for label in a.against]
     if len(set(labels)) != len(labels):
         raise ValueError('同一对手模型被重复输入')
-    report = dict(format='seer-evaluation/1', diagnostic=a.diagnostic, model_sha256=file_hash(a.model),
+    report = dict(format='seer-evaluation/1', diagnostic=a.diagnostic, model_sha256=net.checkpoint_sha256,
                   purpose=net.metadata['provenance']['purpose'], split=a.split, seed=a.seed,
-                  fingerprint=fingerprint(), season=season.fingerprint, inventory=a.inventory,
+                  fingerprint=net.metadata['fingerprint'], season=season.fingerprint, inventory=a.inventory,
                   device=a.device, parameters=sum(p.numel() for p in net.parameters()),
                   inference_ms_p50_p95=latency(net, a), results={})
     if a.demonstrations:
         report['human'] = human_agreement(a.demonstrations, net, a.split, a.device)
-    temps = {view: load_temperature(a.calibration, a.model, view=view) if a.calibration else 1.
-             for view in ('full', 'bars')}
-    records = {view: [] for view in temps}
+    temps = dict(full=1., bars=1.)
     if a.calibration:
-        report['calibration_sha256'] = file_hash(a.calibration)
+        temps, report['calibration_sha256'] = load_temperatures(a.calibration, net, temps)
+    records = {view: [] for view in temps}
     with Vector(min(a.workers, 2 * min(a.pairs, a.batch))) as group:
         for name, label in zip(a.against, labels, strict=True):
             rival = name if name in BASELINES else require_policy(name, a.device, a.diagnostic)
+            if name not in BASELINES and label != 'model-'+rival.checkpoint_sha256:
+                raise ValueError('评估期间对手权重发生变化，请固定对手后再试')
             start = perf_counter()
             scores = []
             forecasts = {view: [] for view in temps}
@@ -182,8 +184,10 @@ def main(argv=None):
                                    for view, episodes in forecasts.items()}
             report['results'][label] = metrics
             print(canonical(dict(opponent=label, **summary)), flush=True)
+    if fingerprint() != report['fingerprint']:
+        raise ValueError('评估期间规则或数据版本发生变化，未保存结果')
     if a.fit_temperature:
-        result = calibration_record(a.model, records['full'], bars=records['bars'], split=a.split,
+        result = calibration_record(net, records['full'], bars=records['bars'], split=a.split,
                                     seed=a.seed, against=labels, inventory=a.inventory)
         write_json(a.fit_temperature, result)
         report['fitted_calibration_sha256'] = file_hash(a.fit_temperature)

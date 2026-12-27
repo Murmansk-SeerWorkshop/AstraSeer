@@ -6,7 +6,7 @@ import platform
 from time import perf_counter
 
 from .actions import DEFAULT_INVENTORY, INVENTORY_MODES
-from .artifacts import canonical, file_hash, fingerprint, write_json
+from .artifacts import canonical, fingerprint, write_json
 from .baselines import BASELINES
 from .env import Arena
 from .eval import schedule
@@ -199,7 +199,7 @@ def main(argv=None):
                    python=platform.python_version(), platform=platform.system()+'-'+platform.machine(),
                    device=a.device, threads=a.threads)
     result = dict(format='seer-training-diagnostics/1', split='train', seed=a.seed, data=data,
-                  model_sha256=file_hash(a.model) if a.model else None, purpose=Predictor(net).purpose,
+                  model_sha256=net.checkpoint_sha256 if a.model else None, purpose=Predictor(net).purpose,
                   parameters=sum(p.numel() for p in net.parameters()), parameters_unchanged=True,
                   optimizer_steps=0, inventory=a.inventory, runtime=runtime, reports=reports, human=human,
                   simulation=simulation, sampling=sampling, throughput=throughput, latency_ms=latency,

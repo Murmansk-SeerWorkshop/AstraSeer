@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from training import SPLITS, Sampler
 from ..session import Match
 from ..state import CURRENT_RULES
 from .actions import commands
-from .artifacts import canonical, digest, file_hash, fingerprint, write_json
+from .artifacts import canonical, digest, fingerprint, unique_fields, write_json
 from .env import _ObservedBattle, member
 from .observation import report_view
 from .reports import encode_report
@@ -173,23 +174,19 @@ def validate_game(row):
     return _checked(row, None)
 
 
-def _unique(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError('整局 JSON 含重复字段')
-    return result
-
-
-def read_games(path):
-    """Validate the entire corpus jointly before any split is consumed."""
+def read_corpus(path):
+    """Validate all splits jointly. Hash exactly the bytes used to reconstruct them."""
     games, ids, keys, sources = [], set(), set(), {}
     expected = fingerprint()
-    with Path(path).open(encoding='utf-8-sig') as stream:
-        for i, line in enumerate(stream, start=1):
-            if not line.strip():
-                continue
+    checksum = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for i, raw in enumerate(stream, start=1):
+            checksum.update(raw)
             try:
-                game = _checked(json.loads(line, object_pairs_hook=_unique), expected)
+                line = raw.decode('utf-8-sig' if i == 1 else 'utf8')
+                if not line.strip():
+                    continue
+                game = _checked(json.loads(line, object_pairs_hook=unique_fields), expected)
                 key = game.replay_key
                 if game.game_id in ids or key in keys:
                     raise ValueError('同一局或同一编号重复录入')
@@ -202,11 +199,16 @@ def read_games(path):
                 raise ValueError(f'第 {i} 行，{error}') from error
     if not games:
         raise ValueError('示范文件没有完整对局')
-    return games
+    return games, checksum.hexdigest()
+
+
+def read_games(path):
+    """Return checked games without requiring NumPy or PyTorch."""
+    return read_corpus(path)[0]
 
 
 def audit(path):
-    games = read_games(path)
+    games, checksum = read_corpus(path)
     summary = {}
     for split in SPLITS:
         selected = [g for g in games if g.split == split]
@@ -219,7 +221,7 @@ def audit(path):
         summary[split] = dict(games=len(selected), sources=len({g.source_id for g in selected}),
                               perspectives=sum(len(g.sides) for g in selected),
                               commands=dict(commands_used))
-    return dict(corpus_sha256=file_hash(path), fingerprint=fingerprint(), groups=summary)
+    return dict(corpus_sha256=checksum, fingerprint=fingerprint(), groups=summary)
 
 
 def main(argv=None):

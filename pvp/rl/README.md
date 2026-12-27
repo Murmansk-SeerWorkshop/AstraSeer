@@ -80,6 +80,7 @@ for report in reports_in_decision_order:
 - `value` 估计折扣后的训练回报。另一个分类头以完整对局的胜、平、负为监督目标，`outcome_logits` 按负、平、胜排列，概率属性分别为 `loss`、`draw`、`win`。平局单列。随机初始权重只用于测试，`predictor.trained` 为假时不应展示为胜率。
 - `from_checkpoint(..., calibration="…/calibration.json")` 只接受当前版本和同一模型文件在验证集上得到的温度。每局总权重相同，避免长局压过短局。记录三分类负对数似然、Brier 分数、胜率的 Brier 与十组校准误差。`calibrated=True` 仅表示套用了离线验证温度。模拟规则、对手与战报完整程度改变时，这些概率仍需重新评估。
 - 模型加载校验分组、标准数据、赛季、规则实现、输入版本和动作词表。只读取可信的本地权重，使用 `torch.load(..., weights_only=True)`。权重、运行目录和私人战报均留在仓库忽略的 `.cache/`。
+- `predictor.checkpoint_sha256` 与 `predictor.calibration_sha256` 记录加载时实际读取的文件摘要。未加载相应文件时为 `None`。在训练进程更新同名文件后，已经加载的预测实例仍使用之前的版本，不能混用其他版本的校准温度。
 
 ## 人工整局示范
 

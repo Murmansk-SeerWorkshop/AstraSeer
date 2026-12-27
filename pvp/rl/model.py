@@ -1,12 +1,14 @@
 """Shared entity/skill encoder, recurrent actor-critic and a separate W/D/L head."""
 from functools import lru_cache
+from io import BytesIO
+from pickle import UnpicklingError
 
 import torch
 from torch import nn
 
 from ..catalog import DEFAULT, effectiveness, profile
 from .actions import ACTION_COUNT, ITEM_IDS
-from .artifacts import CLASSES, atomic_writer, fingerprint
+from .artifacts import CLASSES, atomic_writer, fingerprint, read_snapshot
 from .observation import ENTITY, GLOBAL, MOVE, WIDTH, unpack
 
 HIDDEN = 256
@@ -151,8 +153,29 @@ def export(path, net, *, updates, imitation_epochs=0, overwrite=False, provenanc
     atomic_save(path, data, overwrite=overwrite)
 
 
+def load_tensors(source):
+    """Never execute arbitrary pickled classes when opening local training artifacts."""
+    try:
+        return torch.load(source, weights_only=True, map_location='cpu')
+    except (EOFError, UnpicklingError, RuntimeError, IndexError) as error:
+        raise ValueError('无法读取本地权重文件，请核对文件是否完整及其版本') from error
+
+
+def restore_weights(net, weights):
+    """Require exact finite tensors, including frozen self-play opponents."""
+    expected = net.state_dict()
+    if (not isinstance(weights, dict) or weights.keys() != expected.keys()
+            or any(not isinstance(t, torch.Tensor) or t.shape != expected[key].shape
+                   or t.dtype != expected[key].dtype or t.layout != torch.strided
+                   or t.device.type == 'meta' or not torch.isfinite(t).all()
+                   for key, t in weights.items())):
+        raise ValueError('策略权重缺失、非有限或张量规格不一致')
+    net.load_state_dict(weights, strict=True)
+
+
 def load_policy(path, *, device='cpu'):
-    data = torch.load(path, weights_only=True, map_location='cpu')
+    raw, checkpoint_sha256 = read_snapshot(path)
+    data = load_tensors(BytesIO(raw))
     if (not isinstance(data, dict) or data.get('format') != FORMAT
             or data.get('split') != 'train' or data.get('fingerprint') != fingerprint()
             or not isinstance(data.get('provenance'), dict)
@@ -163,10 +186,9 @@ def load_policy(path, *, device='cpu'):
     # Operational loading must not consume the learner's sampling stream.
     with torch.random.fork_rng(devices=[]):
         net = Policy()
-    net.load_state_dict(data['weights'], strict=True)
-    if any(not torch.isfinite(p).all() for p in net.parameters()):
-        raise ValueError('模型包含非有限权重')
+    restore_weights(net, data.get('weights'))
     net.metadata = {k: data[k] for k in ('updates', 'imitation_epochs', 'provenance', 'fingerprint')}
+    net.checkpoint_sha256 = checkpoint_sha256
     return net.to(device).eval()
 
 
