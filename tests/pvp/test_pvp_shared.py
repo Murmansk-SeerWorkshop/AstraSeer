@@ -27,7 +27,8 @@ class TemporaryStages(unittest.TestCase):
         c = Cast(u, v, u.skills[38451], True, crit=crit, checked_crit=True, power=150)
         with patch.object(trial_effects, 'has', side_effect=lambda sid, eid, **kw: eid in (1874, 1767)):
             b.strike(c)
-        return b.ledger.report(b)['events'][0]['formula']
+        # 2117 can modify HP on entry, before the tested attack.
+        return next(e['formula'] for e in b.ledger.report(b)['events'] if e['kind'] == '攻击')
 
     def test_stage_projection_preserves_the_defenders_stat_substitution(self):
         # 卫岳 uses the lower of its attacks. 300 at +2 becomes 150 for
@@ -58,6 +59,8 @@ class IgnoreDefenseBoost(unittest.TestCase):
     # Supply only 195. The registry must still verify the move and rule version.
     def setUp(self):
         self.enterContext(patch.object(trial_effects, 'has', side_effect=lambda sid, eid, **kw: eid == 195))
+        # A forced critical via 2176 would clear stages through another rule.
+        self.enterContext(patch('pvp.trial_souls.enter'))
 
     @staticmethod
     def pair(uid, version=5):

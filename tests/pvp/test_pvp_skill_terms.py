@@ -666,14 +666,15 @@ class TrialHitGrantsV5(TestCase):
     @staticmethod
     def cast(uid, sid, version=5, *, first=True, bench=(), **flags):
         from pvp.catalog import loadout
-        from pvp.state import CURRENT_RULES
         moves = [m.id for m in loadout(uid, experimental=True)]
         if sid not in moves:
             source = next(m for m in data(experimental=True)[uid]['skills'] if m['id'] == sid)
             moves[4 if source['fifth'] else 1] = sid
         b = Battle([dict(uid=uid, moves=moves, panel={'hp': 1500}), *bench],
                    [dict(uid=2724, panel={'hp': 3000}), dict(uid=4358, panel={'hp': 1000})],
-                   experimental=True, rules_version=min(version, CURRENT_RULES), audit=True)
+                   # Isolate the selected clause from 128's entry immunity and
+                   # the attacker's opening buffs, then resolve at its own version.
+                   experimental=True, rules_version=min(version, 4), audit=True)
         b.rules_version = version
         u = b.front(0)
         return b, Cast(u, b.front(1), u.skills[sid], first, power=u.skills[sid].power, **flags)

@@ -153,7 +153,8 @@ class Trace(unittest.TestCase):
                 b.reduce_next_entry_hp(c.target, 10, 30)
 
         draws = []
-        with patch.object(trial_effects, 'hit', hit):
+        # Keep both versions on the same skill-only path. 1718 adds an ice roll.
+        with patch.object(trial_effects, 'hit', hit), patch('pvp.trial_souls.get_hook', return_value=None):
             for version in (4, 5):
                 m = Match([4186], [3507, 2724], seed=1, experimental=True, rules_version=version)
                 for commands in ((29188, 25848), (34898, 25848), (34898, 'switch:1')):

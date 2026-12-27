@@ -33,8 +33,12 @@ _TRIAL_SOUL_PHASES = {'enter': 'enter', 'start': 'start', 'battle_end': 'finish'
 
 
 def trial_soul_handler(b, u, phase):
-    """Only these live-front phases use the trial soul signature (b, u, v)."""
+    """Lifecycle hooks take the other front. opponent_used takes the original Cast."""
     if b.rules_version >= 5 and u.trial_only and u.hp and u is b.front(u.side):
+        if phase == 'opponent_used':
+            return trial_souls.get_hook(b, u, phase)
+        if phase == 'end':
+            return trial_souls.get_hook(b, u, 'turn_end')
         if name := _TRIAL_SOUL_PHASES.get(phase):
             return getattr(trial_souls, name, None)
 
@@ -136,6 +140,11 @@ def move_hook(b, phase, c, *args):
             handler = _trial_handler(b, u, phase)
             if handler:
                 handler(b, c, *args)
+        # Suppression of a move's hit clauses does not suppress a soulmark.
+        # Deferred uses may still need to restore state after displacing a foe.
+        if (phase in ('used', 'verdict') and not c.bonus and u.entries == c.user_entry
+                and (hook := trial_souls.get_hook(b, u, phase))):
+            hook(b, c, *args)
         return
     if u.uid in WARRIOR_HITS:
         if phase == 'verdict':

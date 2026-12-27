@@ -99,7 +99,7 @@ class Battle(Effects):
                 # Dispatch is observable even if a conditional handler does nothing.
                 self.timeline.append(dict(turn=self.turn, phase=self.phase, hook=phase,
                                           side=u.side, slot=u.slot, uid=u.uid, soul=u.soul))
-            if u.trial_only:
+            if u.trial_only and phase != 'opponent_used':
                 return func(self, u, self.enemy(u))
             return func(self, u, *args)
 

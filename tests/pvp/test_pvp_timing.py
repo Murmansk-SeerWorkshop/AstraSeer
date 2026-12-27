@@ -170,6 +170,8 @@ class TrialBeforeDamage(unittest.TestCase):
     """1959 is a hit clause whose fallback changes the attack itself."""
 
     def setUp(self):
+        # Isolate the hit clause from 128's immunity and 2141's start bonus.
+        self.enterContext(patch.multiple(trial_souls, enter=None, start=None))
         has = trial_effects.has
 
         def recognize(sid, eid, *, rules_version):
@@ -493,6 +495,8 @@ class TrialSoulDispatch(unittest.TestCase):
 
     def observe(self):
         calls = []
+        # The clock probe observes only the four substituted phases.
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None))
 
         def record(name):
             def callback(b, u, v):
@@ -607,6 +611,7 @@ class TrialSoulDispatch(unittest.TestCase):
 
     def test_optional_hooks_are_safe_when_the_trial_catalogue_has_no_handlers(self):
         with patch.multiple(trial_souls, create=True, enter=None, start=None, finish=None, after_turn=None), \
+                patch.object(trial_souls, 'get_hook', return_value=None), \
                 patch.object(trial_effects, 'after_turn', None, create=True):
             m = Match([2724], [2724], experimental=True)
             m.play(23977, 23977)

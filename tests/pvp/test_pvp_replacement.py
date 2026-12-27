@@ -55,7 +55,9 @@ class Displacement(unittest.TestCase):
                 self.assertEqual((new.pp[36571], b.front(0).hp), (pp, hp-80))
 
     def test_forced_return_cannot_restore_pre_exit_choice_or_verdict(self):
-        b = Battle([4532, 4502], [4532, 4502], experimental=True, limit=1)
+        # Survive the extra fixed hit from 1745 before attempting expulsion.
+        lead = dict(uid=4532, panel={'hp': 3500})
+        b = Battle([lead, 4502], [lead, 4502], experimental=True, limit=1)
         left, right = b.front(0), b.front(1)
         left.give('先制', 1, 10)
         left.give('必中', 1)

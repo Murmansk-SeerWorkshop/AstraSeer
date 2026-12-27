@@ -29,7 +29,9 @@ class TrialSession(unittest.TestCase):
                 self.assertIn(soul_note(mark.owner, soul), entry)
                 self.assertIn('部分接入', entry)
                 self.assertIn(mark.missing, entry)
-                self.assertTrue(any('魂印 1791 未实现' in x for x in battle.opening))
+                self.assertTrue(any('魂印 1791 部分接入' in x for x in battle.opening))
+        legacy = Match([2724], [4586], experimental=True, rules_version=4).battle
+        self.assertTrue(any('魂印 1791 未实现' in x for x in legacy.opening))
 
     def test_untagged_trial_keeps_original_damage_and_action_notes(self):
         # Fixed seed and commands checked against v2026.12.27-1620. The new

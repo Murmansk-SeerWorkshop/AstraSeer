@@ -21,7 +21,7 @@ class TrialReport(unittest.TestCase):
         for row in ('默认配招 | 898 / 1682 | 1037 / 1682 | +139',
                     '默认第五技能 | 160 / 352 | 194 / 352 | +34',
                     '全部可选招式 | 2022 / 3380 | 2247 / 3380 | +225',
-                    '部分接入魂印 | 11 | 19 | +8',
+                    '部分接入魂印 | 11 | 122 | +111',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
             self.assertIn(f'| {row} |', report)
@@ -609,7 +609,17 @@ class TrialPool(unittest.TestCase):
             b = Battle([dict(uid=3437, soul=s)], [4586], experimental=True, audit=True)
             self.assertEqual((b.front(0).soul, b.front(0).soul_eid), (s, 1035))
             self.assertTrue(any(f'魂印 {s}' in line for line in b.opening))
-            self.assertFalse(any('hook' in item for item in b.timeline))
+            self.assertEqual([(x['soul'], x['hook']) for x in b.timeline
+                              if x.get('side') == 0 and 'hook' in x], [(s, 'enter'), (s, 'start')])
+            u, v = b.front(0), b.front(1)
+            move = next(m for m in u.skills.values() if m.attack)
+            cast = Cast(u, v, move, True, power=move.power)
+            self.assertEqual(u.temp['增伤'], 0)
+            trial_souls.prepare(b, cast)
+            self.assertEqual(u.temp['增伤'], .5 if s == 752 else .6)
+            from pvp.registry import move_hook
+            move_hook(b, 'used', cast)
+            self.assertEqual(u.temp['增伤'], 0)
 
     def test_explicit_skips_are_visible_in_trace_and_query(self):
         b = Battle([4586], [2724], experimental=True, audit=True)

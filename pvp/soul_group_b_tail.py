@@ -1,0 +1,257 @@
+"""Trial owners 4258–4344. Timings and constants from SeerAPI 4c7b35c4."""
+from .catalog import STAGES
+from .state import CONTROL
+
+
+# [1, 0] is opaque. Do not interpret either position as a chance or duration.
+MARKS = {
+    2139: (4258, 2545, (1, 0),
+           '源式崩坏按攻击伤害的40%附真伤并双倍回血，按300分界封攻或封属，源式光垒回气或降先制',
+           '执行者及转移、源式阵列，多段与残血时的回血基数待核'),
+    1499: (4275, 1861, (1, 0),
+           '恒随机强化和盾罩或清一格PP并禁疗，界随机弱化或回复与先制，对手主动切入时界两项同发',
+           '界的固定和百分比易伤、对手主动切入时补齐恒与双换时序'),
+    1509: (4288, 1874, (2, 1),
+           '在场庇护的解控与回血、降先制与护罩、禁换与护盾，首回合开庇护失先及限定回气',
+           '图腾克制上限、记录免控、队友继承、解放附效及回气条件有歧义的部分'),
+    1555: (4329, 1913, (50, 1, 3, 1),
+           '首回合对方有强化时减伤与下回合封属，按战阶末体力升平降分别获得下回合必暴、攻击先制或立即回复',
+           '能力差判定与倪克斯结界、中途入场无回合初快照时的比较'),
+    1735: (4329, 2126, (1, 0),
+           '首回合对方有强化时减三类伤害与下回合封属，战阶末体力上升则下回合攻击必暴弱化或属性技沉默，否则回复附伤与先制',
+           '能力差、解异常与谧夜之幕、命中前的精确时序及无回合初快照时的比较'),
+    1569: (4344, 1928, (1, 1, 50, 50, 150, 5),
+           '回合开始时随机2项能力+1，体力低于对方时改为3项', '被击败后的鬼火缠绕'),
+}
+
+
+def _record(b, u, label, **details):
+    b.note(u, f'试验 · 魂印 {u.soul} 部分接入 · {label}')
+    if b.ledger is not None:
+        b.ledger.rule(b, u, '试验·魂印·'+label, True, soul=u.soul, eid=u.soul_eid,
+                      args=list(MARKS[u.soul][2]), **details)
+
+
+def _seal(v, key, turns, *, later=False):
+    # A soul seal cannot truncate a previously applied seal. Preserve an
+    # overlapping skill marker's purge semantics if both use the same key.
+    old = v.effects.get(key)
+    if old and old.stop >= v.turn + int(later):
+        old.start = min(old.start, v.turn + int(later))
+        old.stop = max(old.stop, v.turn + int(later) + turns)
+    else:
+        v.give(key, turns, later=later, removable=False)
+
+
+def _collapse(b, c):
+    # Glossaries 432, 557 and 598. An invalidated or missed attack was still
+    # used, but deals zero attack damage. Other damage is not part of c.damage.
+    u, v = c.user, c.target
+    if not v.hp or v is not b.enemy(u) or v.entries != c.target_entry:
+        return
+    damage = 0 if c.invalid or c.missed else c.damage
+    amount = damage * 40 // 100
+    if amount:
+        paid = b.damage(u, v, amount, '真实', reason='源式崩坏')
+        b.heal(u, paid * 2, skill=False)
+    key = '封攻' if damage > 300 else '封属'
+    if v.hp:
+        _seal(v, key, 2)
+    _record(b, u, '源式崩坏', attack_damage=damage, seal=key if v.hp else None)
+
+
+def opponent_used(b, u, c):
+    if u.soul != 2139 or not c.move.attack:
+        return
+    if not c.invalid and not c.missed and c.damage > 300:
+        if c.user.hp:
+            c.user.give('降先制', 1, later=True, removable=False)
+            _record(b, u, '源式光垒 · 对手下回合先制-1')
+    else:
+        # Do not pay another entry's delayed PP if a forced switch intervenes.
+        u.temp['源式光垒'] = u.entries
+
+
+def after_turn(b, u, v):
+    if u.soul == 2139 and u.temp.pop('源式光垒', None) == u.entries:
+        for mid, move in u.skills.items():
+            b.pp(u, move.pp * 40 // 100, [mid])
+        _record(b, u, '源式光垒 · 恢复各技能上限40%的PP')
+
+
+def _constant(b, u, v):
+    # Glossary 145. A fresh 200-point protection must not shrink a larger one.
+    u.temp['命运之轮·恒'] = u.entries
+    if b.rng.randrange(2) == 0:
+        b.change(u, 1)
+        u.shield, u.cover = max(u.shield, 200), max(u.cover, 200)
+        _record(b, u, '命运之轮·恒 · 强化与盾罩')
+    elif v.hp:
+        slot = b.rng.choice(list(v.pp))
+        b.pp(v, -99, [slot])
+        _seal(v, '禁疗', 1)
+        _record(b, u, '命运之轮·恒 · 清PP与技能禁疗', move=slot)
+
+
+def _boundary(b, u, v):
+    # Only an active switch sets 已切换. Neither a KO replacement nor expulsion
+    # should grant the double result. The entry comparison excludes double swaps.
+    both = v.temp['已切换'] and u.temp.get('命运之轮·恒') == u.entries
+    choice = None if both else b.rng.randrange(2)
+    if (both or choice == 0) and v.hp:
+        b.change(v, -1)
+        _record(b, u, '命运之轮·界 · 全属性下降')
+    if both or choice == 1:
+        b.heal(u, u.maxhp // 3, skill=False)
+        u.give('命运之轮·界', 1, later=True, removable=False)
+        _record(b, u, '命运之轮·界 · 回复与下回合先制')
+
+
+_BLESSINGS = ('贤之庇护', '威之庇护', '霸之庇护')
+
+
+def _release(u):
+    for key in _BLESSINGS:
+        u.memory.pop(key, None)
+    u.charges.pop('图腾回气', None)
+
+
+def enter(b, u, v):
+    if u.soul != 1509:
+        return
+    # The front-only API has no leave hook. Store the latest occupied turn.
+    # On a voluntary switch the departure turn is the first off-field turn.
+    last = u.memory['图腾在场回合']
+    if not last or u.turn - last >= MARKS[1509][2][0]:
+        _release(u)
+        u.memory.pop('图腾已用第五', None)
+        _record(b, u, '启动龙械图腾')
+    u.memory['图腾在场回合'] = u.turn
+
+
+def _totem_start(b, u):
+    u.memory['图腾在场回合'] = u.turn
+    if u.memory['威之庇护']:
+        u.cover += 300
+        _record(b, u, '威之庇护 · 护罩+300')
+    if u.memory['霸之庇护']:
+        u.shield += 300
+        _record(b, u, '霸之庇护 · 护盾+300')
+
+
+def _totem_finish(b, u, v):
+    # Glossaries 178–181. Test before PP recovery. Each blessing's opening
+    # effect fires once, independently of its recurring benefit.
+    meets = (any(key in u.status for key in CONTROL), u.down,
+             any(not m.fifth and not u.pp[mid] for mid, m in u.skills.items()))
+    opened = [key for key, ok in zip(_BLESSINGS, meets) if ok and not u.memory[key]]
+    for key in opened:
+        u.memory[key] = 1
+        if key == '贤之庇护':
+            b.cleanse(u, CONTROL)
+        elif key == '威之庇护' and v.hp:
+            v.give('降先制', 1, later=True, removable=False)
+        elif key == '霸之庇护' and v.hp:
+            v.give('禁换', 1, later=True)
+        _record(b, u, '开启'+key)
+    if opened and u.stay <= 1:
+        if v.hp:
+            _seal(v, '失先', 1, later=True)
+        if not u.memory['图腾已用第五']:
+            u.charges['图腾回气'] = 1
+    if u.memory['贤之庇护']:
+        b.heal(u, 300, skill=False)
+    if u.charges['图腾回气']:
+        b.pp(u, 1)
+
+
+def _nyx_start(b, u, v):
+    u.temp['倪克斯登场次数'] = u.entries
+    u.temp['倪克斯初血'] = u.hp
+    if u.stay == 1 and v.hp and v.up:
+        u.give('减伤', 1, .5, removable=False)
+        if u.soul == 1735:
+            u.give('减粉', 1, .5, removable=False)
+        _seal(v, '封属', 1, later=True)
+        _record(b, u, '首回合减伤与下回合封属')
+
+
+def _nyx_finish(b, u, v):
+    # No synthetic HP comparison on a mid-turn entry or same-turn return.
+    if u.temp.get('倪克斯登场次数') != u.entries:
+        return
+    initial = u.temp['倪克斯初血']
+    if u.hp > initial:
+        u.give('倪克斯体力上升', 1, later=True, removable=False)
+        _record(b, u, '体力上升 · 下回合攻击必暴')
+    elif u.soul == 1735:
+        amount = u.maxhp // 3
+        b.heal(u, amount, skill=False)
+        if v.hp:
+            b.damage(u, v, amount, '百分比')
+        if u.hp:
+            u.give('倪克斯先制', 1, later=True, removable=False)
+        _record(b, u, '体力未上升 · 回复与等量附伤、下回合先制')
+    elif u.hp == initial:
+        u.give('倪克斯先制', 1, later=True, removable=False)
+        _record(b, u, '体力持平 · 下回合攻击先制')
+    else:
+        b.heal(u, u.maxhp // 3, skill=False)
+        _record(b, u, '体力下降 · 回复')
+
+
+def start(b, u, v):
+    if u.soul == 1499:
+        _constant(b, u, v)
+    elif u.soul == 1509:
+        _totem_start(b, u)
+    elif u.soul in (1555, 1735):
+        _nyx_start(b, u, v)
+    elif u.soul == 1569 and v.hp:
+        count = 3 if u.hp < v.hp else 2
+        keys = b.rng.sample(STAGES, count)
+        b.change(u, 1, keys)
+        _record(b, u, f'随机{count}项强化', stages=keys)
+
+
+def finish(b, u, v):
+    if u.soul == 1499:
+        _boundary(b, u, v)
+    elif u.soul == 1509:
+        _totem_finish(b, u, v)
+    elif u.soul in (1555, 1735):
+        _nyx_finish(b, u, v)
+
+
+def priority_bonus(b, u, mid):
+    if u.soul == 1499:
+        return u.value('命运之轮·界')
+    if u.soul == 1735 or (u.soul == 1555 and u.skills[mid].attack):
+        return u.value('倪克斯先制')
+    return 0
+
+
+def prepare(b, c):
+    u, v = c.user, c.target
+    if (u.soul in (1555, 1735) and u.value('倪克斯体力上升') and c.move.attack
+            and not c.invalid and not c.missed):
+        c.crit = True
+        if u.soul == 1735 and v.hp:
+            b.change(v, -1)
+        _record(b, u, '倪克斯 · 攻击必暴')
+
+
+def used(b, c):
+    u, v = c.user, c.target
+    if u.soul == 2139 and c.move.attack:
+        _collapse(b, c)
+    elif u.soul == 1509 and c.id == 35442:
+        # 1739 is a hit effect. Using the fifth ends the PP benefit even
+        # when no blessing is released. Skill-side rewards belong elsewhere.
+        u.memory['图腾已用第五'] = 1
+        u.charges.pop('图腾回气', None)
+        if c.bypass or not (c.invalid or c.missed or c.hit_muted):
+            _release(u)
+    elif (u.soul == 1735 and not c.move.attack and u.value('倪克斯体力上升')
+          and v.hp and v is b.enemy(u) and v.entries == c.target_entry):
+        b.inflict(u, v, '沉默')
