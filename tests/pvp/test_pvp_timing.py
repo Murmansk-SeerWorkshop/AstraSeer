@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from pvp import Battle, trial_effects, trial_souls
 from pvp.session import Match, describe
+from pvp.state import Cast
 
 
 def panel(uid, hp=1000, **stats):
@@ -97,6 +98,199 @@ class Initiative(unittest.TestCase):
             b.step(26056, 26056)
         self.assertEqual(act.call_count, 1)
         self.assertEqual(b.front(1).uid, 3673)
+
+
+class TrialIncomingAttack(unittest.TestCase):
+    """Glossary 466 requires a landed attack skill, independent of HP loss."""
+
+    @staticmethod
+    def pair(attacker=3541, target=3507, version=5):
+        b = Battle([panel(attacker, 8000), 3022], [panel(target, 8000), 2724],
+                   experimental=True, audit=True, seed=1, rules_version=version)
+        return b, b.front(0), b.front(1)
+
+    def test_164_and_1188_once_after_standard_hooks_even_if_damage_or_hit_effects_blocked(self):
+        for guard, muted in ((False, False), (True, False), (False, True)):
+            b, u, v = self.pair(4422)
+            if guard:
+                b.grant_attack_immunity(v, 1)
+            if muted:
+                u.charges['命中失效'] = 1
+            order = []
+            with patch.object(b, 'on_attacked', side_effect=lambda *a: order.append('standard')), \
+                    patch.object(trial_effects, 'on_attack', create=True,
+                                 side_effect=lambda game, c: order.append((game, c))) as receive:
+                c = b.execute(u, 36147, True)
+            self.assertEqual((c.hits, c.damage == 0, c.hit_muted), (1 if muted else 14, guard, muted))
+            receive.assert_called_once_with(b, c)
+            self.assertEqual(order, ['standard', (b, c)])
+
+    def test_no_reaction_to_attribute_miss_invalid_immunity_bonus_or_ko(self):
+        with patch.object(trial_effects, 'on_attack', create=True) as receive:
+            b, u, v = self.pair()
+            self.assertFalse(b.execute(u, 29016, True).move.attack)
+            v.temp['闪避'] = 1
+            self.assertTrue(b.execute(u, 31661, True).missed)
+            u.charges['技能无效'] = 1
+            self.assertTrue(b.execute(u, 31663, True).invalid)
+            v.charges['免攻'] = 1
+            self.assertTrue(b.execute(u, 31663, True).blocked)
+            b.after_use(Cast(u, v, u.skills[31663], True, bonus=True))
+            v.hp = 1
+            b.execute(u, 31663, True)
+            self.assertEqual(v.hp, 0)
+            receive.assert_not_called()
+
+    def test_no_reaction_if_either_owner_left_and_returned(self):
+        for side in (0, 1):
+            b, u, v = self.pair()
+
+            def replace(*args):
+                b.switch(side, 1)
+                b.switch(side, 0)
+
+            with patch.object(b, 'on_attacked', side_effect=replace), \
+                    patch.object(trial_effects, 'on_attack', create=True) as receive:
+                c = b.execute(u, 31663, True)
+            self.assertGreater(c.damage, 0)
+            receive.assert_not_called()
+
+    def test_rule_gate_is_on_the_defender_and_optional(self):
+        with patch.object(trial_effects, 'on_attack', create=True) as receive:
+            for target, version in ((3507, 1), (3507, 2), (3507, 3), (3507, 4), (3311, 5)):
+                b, u, v = self.pair(target=target, version=version)
+                b.execute(u, 31663, True)
+            receive.assert_not_called()
+        with patch.object(trial_effects, 'on_attack', None, create=True):
+            b, u, v = self.pair()
+            self.assertGreater(b.execute(u, 31663, True).damage, 0)
+
+
+class TrialBeforeDamage(unittest.TestCase):
+    """1959 is a hit clause whose fallback changes the attack itself."""
+
+    def setUp(self):
+        has = trial_effects.has
+
+        def recognize(sid, eid, *, rules_version):
+            if eid == 1959:
+                return True  # The registry must still require the actual source row.
+            return has(sid, eid, rules_version=rules_version)
+
+        def resolve(b, c):
+            v = c.target
+            self.assertEqual(v.hp, v.maxhp)
+            self.assertNotIn('睡眠', v.status)
+            status = {36696: '睡眠', 38524: '冰封'}[c.id]
+            return 1 if b.purge(v) and b.inflict(c.user, v, status) else 2
+
+        self.enterContext(patch.object(trial_effects, 'has', recognize))
+        self.enterContext(patch.object(trial_effects, 'hit'))
+        self.before = self.enterContext(patch.object(trial_effects, 'before_damage',
+                                                     create=True, side_effect=resolve))
+
+    @staticmethod
+    def pair(attacker=4329, version=5):
+        b = Battle([attacker, 3022], [panel(2724, 30000), 3507], experimental=True,
+                   audit=True, seed=1, rules_version=version)
+        return b, b.front(0), b.front(1)
+
+    def test_old_sleep_cleared_before_new_sleep_and_ice_survive_this_hit(self):
+        for uid, mid, status in ((4329, 36696, '睡眠'), (4942, 38524, '冰封')):
+            b, u, v = self.pair(uid)
+            v.status['睡眠'] = v.turn+4
+            v.give('先制', 2)
+            c = b.execute(u, mid, True)
+            self.before.assert_called_once_with(b, c)
+            self.before.reset_mock()
+            self.assertEqual((set(v.status), c.multiplier), ({status}, 1))
+            self.assertFalse(v.value('先制'))
+            self.assertGreater(c.damage, 0)
+
+    def test_fallback_applies_before_floor_and_carries_formula_without_extra_draws(self):
+        states = []
+        for mode in ('empty', 'immune', 'floor'):
+            b, u, v = self.pair()
+            u.give('增伤', 1, .25)
+            if mode == 'immune':
+                v.give('先制', 2)
+                v.charges['免异常'] = 1
+            if mode == 'floor':
+                u.give('最低伤害', 1, 9000)
+            c = b.execute(u, 36696, True)
+            hit = next(e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击')
+            self.assertEqual((c.multiplier, hit['formula']['multiplier']), (2.5, 2.5))
+            self.assertEqual(c.raw, 9000 if mode == 'floor' else int(hit['formula']['base']*2.5))
+            self.assertEqual(hit['raw'], c.raw)
+            self.assertFalse(v.status or v.charges['免异常'])
+            states.append(b.rng.getstate())
+        self.assertEqual(states[1:], states[:2])
+
+    def test_invalid_crit_guard_muted_and_unrelated_skill_do_not_purge_or_double(self):
+        for mode in ('invalid', 'immune', 'crit', 'muted', 'other'):
+            b, u, v = self.pair(4942)
+            v.give('先制', 2)
+            if mode == 'crit':
+                u.give('必暴', 1)
+                v.charges['抵暴'] = 1
+            elif mode == 'immune':
+                v.charges['免攻'] = 1
+            elif mode == 'invalid':
+                u.charges['技能无效'] = 1
+            elif mode == 'muted':
+                u.charges['命中失效'] = 1
+            c = b.execute(u, 38522 if mode == 'other' else 38524, True)
+            self.assertEqual(c.invalid, mode in ('invalid', 'immune', 'crit'))
+            self.assertTrue(v.value('先制'))
+            self.assertFalse(v.status)
+            self.before.assert_not_called()
+
+    def test_pre_damage_effect_spent_once_for_multiple_segments_even_on_an_immune_target(self):
+        b, u, v = self.pair()
+        v.give('免攻击', 1, removable=False)
+        v.give('先制', 1)
+        with patch.object(trial_effects, 'prepare', lambda game, c: setattr(c, 'hits', 3)):
+            c = b.execute(u, 36696, True)
+        self.before.assert_called_once_with(b, c)
+        self.assertEqual((c.damage, set(v.status)), (0, {'睡眠'}))
+
+    def test_pre_damage_fallback_applies_to_each_segment_without_rerunning_the_effect(self):
+        b, u, v = self.pair()
+        with patch.object(trial_effects, 'prepare', lambda game, c: setattr(c, 'hits', 3)):
+            c = b.execute(u, 36696, True)
+        self.before.assert_called_once_with(b, c)
+        hits = [e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
+        self.assertEqual([e['formula']['multiplier'] for e in hits], [2, 2, 2])
+        self.assertEqual(c.raw, sum(e['formula']['base']*2 for e in hits))
+
+    def test_hit_override_requires_actual_landing_and_a_valid_multiplier(self):
+        b, u, v = self.pair()
+        u.give('觉醒', 1)
+        u.charges['技能无效'] = 1
+        c = b.execute(u, 36696, True)
+        self.assertTrue(c.invalid and c.bypass)
+        self.before.assert_not_called()
+        u.charges['命中失效'] = 1
+        self.assertEqual(b.execute(u, 36696, True).multiplier, 2)
+        self.before.assert_called_once()
+        self.before.side_effect = None
+        self.before.return_value = True
+        with self.assertRaisesRegex(ValueError, '1959'):
+            b.execute(u, 36696, True)
+
+    def test_ineligible_old_unbound_or_bonus_attacks_do_not_use_the_hook(self):
+        for version in range(1, 5):
+            b, u, v = self.pair(version=version)
+            b.execute(u, 36696, True)
+        b, u, v = self.pair()
+        b.strike(Cast(u, v, u.skills[36696], True, bonus=True, power=50))
+        with patch.object(trial_effects, 'has', return_value=False):
+            b.execute(u, 36696, True)
+        self.before.assert_not_called()
+        with patch.object(trial_effects, 'before_damage', None):
+            v.status['睡眠'] = v.turn+2
+            b.execute(u, 36696, True)
+            self.assertFalse(v.status)
 
 
 class TrialDispatch(unittest.TestCase):

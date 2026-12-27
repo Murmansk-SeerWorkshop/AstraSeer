@@ -345,6 +345,14 @@ class Battle(Effects):
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '免暴或抵暴')
             return
+        if c.hit_multiplier is None:
+            c.hit_multiplier = registry.before_damage(self, c)
+        if c.hit_multiplier == 2:
+            # Reuse the original roll. Double the formula, never a damage floor.
+            c.multiplier *= 2
+            c.raw = max(c.raw, int(raw * c.multiplier))
+            if self.ledger is not None:
+                c._formula['multiplier'] = c.multiplier
         if c.crit and v.value('反暴'):
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '反暴')
@@ -487,7 +495,7 @@ class Battle(Effects):
                     break
                 segment = Cast(u, v, m, first, power=c.power, crit=next_crit, damage_guard=c.damage_guard,
                                ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
-                               immunity_guard=c.immunity_guard,
+                               immunity_guard=c.immunity_guard, hit_multiplier=c.hit_multiplier,
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
                 self.strike(segment)
@@ -504,7 +512,7 @@ class Battle(Effects):
         if c.invalid or c.missed:
             self.note(u, '技能无效' if c.invalid else '未命中')
         if (not c.invalid and not c.missed) or c.bypass:
-            if m.attack:
+            if m.attack and c.hit_multiplier is None:
                 self.cleanse(v, ['睡眠'])
             if c.hit_muted and not c.bypass:
                 self.note(u, ('攻击' if m.attack else '属性') + '技能命中效果失效')
@@ -526,6 +534,7 @@ class Battle(Effects):
             if c.damage and '雷解' in u.status:
                 self.damage(u, v, c.damage*6//10, '真实')
             self.on_attacked(u, v, c.damage)
+            registry.on_attack(self, c)
             if u.value('吸血'):
                 self.heal(u, c.damage*u.value('吸血'))
         move_rules.used(self, c)

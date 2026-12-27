@@ -65,6 +65,34 @@ def after_turn(b, u):
             handler(b, u, b.enemy(u))
 
 
+def on_attack(b, c):
+    """Glossary 466. A landed attack triggers the recipient once, even at zero loss."""
+    if b.rules_version >= 5 and c.target.trial_only and b._current_attack(c, c.user, c.target):
+        handler = _trial_handler(b, c.target, 'on_attack')
+        if handler:
+            handler(b, c)
+
+
+def before_damage(b, c):
+    """1959. Only a reviewed hit clause can modify this attack after the last veto."""
+    if b.rules_version < 5 or not c.user.trial_only or not c.allows(1959):
+        return
+    handler = _trial_handler(b, c.user, 'before_damage')
+    if not handler or not trial_effects.has(c.id, 1959, rules_version=b.rules_version):
+        return
+    rows = references()['skills'].get(str(c.id), ())
+    if not any(eid == 1959 and args in ([100, 8], [100, 15]) for eid, args in rows):
+        return
+    if not b._current_attack(c, c.user, c.target) or not c.target.hp:
+        return
+    # Glossary 8. Clear the old sleep before 36696 can inflict a new one.
+    b.cleanse(c.target, ['睡眠'])
+    value = handler(b, c)
+    if type(value) is not int or value not in (1, 2):
+        raise ValueError('1959 伤害倍率应为 1 或 2')
+    return value
+
+
 def trial_attack_has(c, eid, *, rules_version):
     """Versioned, argument-free inherent clauses on trial attacks only."""
     minimum = 5 if eid == 195 else 4
