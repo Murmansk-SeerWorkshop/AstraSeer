@@ -4043,3 +4043,89 @@ class TrialCanglanTermsV5(unittest.TestCase):
             start = v.hp
             fire()
             self.assertEqual((start-v.hp, u.hp-100), (damage, recovery))
+
+
+class TrialSongShieldsV5(unittest.TestCase):
+    def test_raw_rows_require_exact_original_arguments_tags_and_skill_ids(self):
+        from pvp.terms import trigger_tag
+        self.addCleanup(trial._plan.cache_clear)
+        for sid, eid, args in ((38171, 2382, []), (38173, 2379, [15]), (38173, 2383, [50, 25])):
+            index = references()['skills'][str(sid)].index([eid, args])
+            inherent = eid == 2382
+            self.assertEqual(trigger_tag(eid), 'iconInherent' if inherent else 'iconHit')
+            for version in (5, 4, 3, 2, 1, 5):
+                self.assertEqual(trial.covered(sid, rules_version=version)[index], version == 5)
+                self.assertEqual(trial.has(sid, eid, rules_version=version), version == 5 and inherent)
+            wrong = [1] if not args else [args[0]+1, *args[1:]]
+            with patch.dict(references()['skills'], {str(sid): [[eid, wrong]], '38206': [[eid, args]]}):
+                trial._plan.cache_clear()
+                for source in (sid, 38206):
+                    self.assertFalse(trial.covered(source, rules_version=5)[0])
+            with patch.object(trial, 'trigger_tag', return_value='iconHit' if inherent else 'iconInherent'):
+                trial._plan.cache_clear()
+                self.assertFalse(trial.covered(sid, rules_version=5)[index])
+            trial._plan.cache_clear()
+
+    def test_2382_checks_current_opponent_only_and_has_no_query_side_effects(self):
+        for case in ('曝', '本方', '双方', '没有', '旧版', '错配'):
+            b, c = TrialSongsV5.cast(38171, version=4 if case == '旧版' else 5)
+            u, v = c.user, c.target
+            u.memory['曝'] = int(case in ('本方', '双方'))
+            v.memory['曝'] = int(case not in ('没有', '本方'))
+            if case == '错配':
+                u.soul_eid = 0
+            before = b.snapshot(), b.rng.getstate(), list(b.log)
+            for _ in range(2):
+                self.assertEqual(trial.priority_bonus(b, u, c.id), int(case in ('曝', '双方')))
+                self.assertEqual(trial.priority_bonus(b, u, 38173), 0)
+            self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
+
+    def test_2383_uses_ignored_points_only_and_2379_arms_once(self):
+        for amount in (0, 1, 49, 50, 51, 99, 149, 150, 395):
+            b, c = TrialSongsV5.cast()
+            u, v = c.user, c.target
+            v.shield = 1000
+            trial.prepare(b, c)
+            self.assertTrue(c.ignore_shield)
+            self.assertFalse(u.charges['下次攻击增伤'])
+            c.ignored_shield = amount
+            trial.hit(b, c)
+            self.assertEqual(u.charges['下次攻击增伤'], amount//50*25)
+            self.assertEqual(u.charges['阵亡后继增伤抗'], 15)
+            self.assertEqual(v.shield, 1000)
+            self.assertEqual(u.memory['唱词'], 1)
+            self.assertEqual(u.effects['忽略双防'].value, 25)
+            trial.hit(b, c)
+            self.assertEqual(u.charges['阵亡后继增伤抗'], 15)
+
+    def test_muted_missed_or_legacy_does_not_pierce_shield_or_grant_charges(self):
+        for case in ('旧版', '无效', '未中', '命中失效', '突破', '额外', '错配'):
+            b, c = TrialSongsV5.cast(version=4 if case == '旧版' else 5)
+            c.invalid = case == '无效'
+            c.missed = case == '未中'
+            c.bonus = case == '额外'
+            c.hit_muted, c.bypass = case in ('命中失效', '突破'), case == '突破'
+            if case == '错配':
+                c.user.soul_eid = 0
+            trial.prepare(b, c)
+            self.assertEqual(c.ignore_shield, case == '突破')
+            c.ignored_shield = 100
+            trial.hit(b, c)
+            self.assertEqual(c.user.charges['下次攻击增伤'], 50*int(case == '突破'))
+            self.assertEqual(c.user.charges['阵亡后继增伤抗'], 15*int(case == '突破'))
+
+    def test_ending_the_target_does_not_cancel_grants_but_an_old_stay_cannot_issue_them(self):
+        for case in ('击败', '我方已退场', '对面已退场'):
+            b, c = TrialSongsV5.cast()
+            trial.prepare(b, c)
+            c.ignored_shield = 100
+            if case == '击败':
+                c.target.hp = 0
+            elif case == '我方已退场':
+                c.user.entries += 1
+            else:
+                c.target_entry = c.target.entries
+                c.target.entries += 1
+            trial.hit(b, c)
+            self.assertEqual(c.user.charges['阵亡后继增伤抗'], 15*int(case == '击败'))
+            self.assertEqual(c.user.charges['下次攻击增伤'], 50*int(case == '击败'))

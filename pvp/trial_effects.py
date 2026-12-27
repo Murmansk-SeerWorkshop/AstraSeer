@@ -164,6 +164,7 @@ _ATTACK_5 = {
     1508: {34590, 35796, 37881},
     1750: {35664, 38677},
     2125: {37198},
+    2382: {38171},
     2554: {38492, 38493, 38494},
 }
 _HEAL_REDUCTION_5 = {33206: (3, 50), 36386: (1, 100), 37094: (3, 100), 37557: (3, 30)}
@@ -910,6 +911,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                              or a == _HIT_PENALTIES_5.get(eid, {}).get(sid)):
                 if eid == 2355:
                     status_name(a[1])
+                elif eid == 2383:
+                    prep.append((eid, a))
                 hits.append((eid, a))
             elif rules5 and a == _AFTER_TURN_5.get(eid, {}).get(sid):
                 if eid == 2068:
@@ -1055,6 +1058,8 @@ def priority_bonus(b, u, mid):
         bonus += 1
     if 2349 in inherent and v.down:
         bonus += 3
+    if 2382 in inherent and owners.singer(u) and v.memory['曝']:
+        bonus += 1
     for extra in plan.priority:
         amount = extra.callback(b, u, mid, extra.eid, extra.args)
         if type(amount) is int:
@@ -1520,6 +1525,8 @@ def prepare(b, c):
         elif (eid == 1048 and v.status) or (eid == 769 and not v.status):
             c.multiplier *= 1 + a[0]/100
         elif eid == 1568:
+            c.ignore_shield = True
+        elif eid == 2383 and owners.singer(u) and c.id in u.skills and _landed(b, c):
             c.ignore_shield = True
         elif eid == 1395 and c.first:
             c.crit = True
