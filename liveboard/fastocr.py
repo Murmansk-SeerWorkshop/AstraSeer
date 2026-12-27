@@ -318,6 +318,11 @@ def _decode(words, readings, ambiguous, visible_decimal, banners=()):
             result.setdefault('banners',[]).append(event)
     for (side,kind,tile,glyph),group in zip(readings,groups):
         raw = ''.join(v['text'] for v in sorted(group,key=lambda v:v['x'])) if tile else ''
+        if kind == 'heal':
+            amount = popup.read_heal(raw,tile)
+            if amount:
+                result.setdefault('heals',[]).append(dict(side=side,amount=amount))
+            continue
         amount = popup.read(raw)
         if side == 'enemy' and tile and not ambiguous:
             result['raw']['damage'] = raw

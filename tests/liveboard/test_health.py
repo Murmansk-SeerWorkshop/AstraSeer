@@ -18,6 +18,25 @@ def shot(pct, turn=1, loss=None, name='天奔流·东辉', digits=1):
 
 
 class Inference(unittest.TestCase):
+    def test_rail_uses_measured_gain_only_for_matching_health_bars(self):
+        old,new = frame(hp=310),frame(turn=4,hp=460)
+        old['me']['slot'] = new['me']['slot'] = 1
+        self.assertEqual(health.bar_change(old,new,'me'),('gain',150))
+        for fields in (dict(slot=2),dict(name='替补'),dict(max=1000),dict(source='matched'),
+                       dict(slot=None),dict(percent_conflict=True)):
+            with self.subTest(fields=fields):
+                self.assertIsNone(health.bar_change(old,dict(new,me=dict(new['me'],**fields)),'me'))
+        self.assertIsNone(health.bar_change(old,dict(new,turn=5),'me'))
+
+    def test_percentage_change_is_not_an_exact_gain_or_a_precision_change(self):
+        for a,b,expected in [((75,0),(75.4,1),None),((74.9,1),(75,0),None),
+                             ((75,1),(75.1,1),('gain',None)),((75,0),(76,0),('gain',None)),
+                             ((75,1),(81,None),None),((75,1),(72.3,1),('loss',None))]:
+            old,new = shot(a[0],digits=a[1]),shot(b[0],digits=b[1])
+            for row in (old,new):
+                row['enemy'].update(slot=1,estimate=dict(current=10*row['enemy']['pct'],capacity=1000))
+            self.assertEqual(health.bar_change(old,new,'enemy'),expected,(a,b))
+
     def test_integer_endpoint_solver_matches_exhaustive_small_health(self):
         for before,after,digits,loss in [(100,75,0,30),(91.7,66.7,1,30),
                                           (75,50.83,2,29),(65,41,0,31)]:

@@ -3,7 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from .reader import distinctive_banner, plain_name, read_banner, roster, spelling
-from .health import DamageWindow, Estimates, drop_between, _valid_loss
+from .health import DamageWindow, Estimates, bar_change, drop_between, _valid_loss
 
 
 STATES = {'unknown':'未确认', 'normal':'未受控', 'controlled':'受控', 'immune':'免控'}
@@ -59,7 +59,7 @@ def _same_bar_correction(old, new):
     return shared >= 2 and max(len(a),len(b)) - shared <= 2
 
 
-def _events(before, now):
+def _events(before, now, *, with_health=True):
     """Short, separate observations for the rail. Keep raw numbers in the log."""
     out = {}
     for side in ('me','enemy'):
@@ -72,7 +72,8 @@ def _events(before, now):
             out[side] = ('换上 ' if old.get('name') else '出战 ') + name
         elif pet.get('pct') == 0:
             out[side] = name + ' · KO'
-        elif old.get('pct') is not None and pet.get('pct') is not None and old['pct'] != pet['pct']:
+        elif (with_health and old.get('pct') is not None and pet.get('pct') is not None
+              and old['pct'] != pet['pct']):
             out[side] = name + (' · 受伤' if old['pct'] > pet['pct'] else ' · 回复')
         else:
             out[side] = ''
@@ -145,7 +146,7 @@ def _summary(before, now):
     return ' · '.join(events)
 
 
-def _popup_keys(items):
+def _popup_keys(items, *, healing=False):
     """Number identical lines independently, ignoring their order on screen."""
     counts = {}
     if not isinstance(items,(list,tuple)):
@@ -153,8 +154,9 @@ def _popup_keys(items):
     for item in items:
         if not isinstance(item, dict):
             continue
-        side, kind, amount = item.get('side'), item.get('kind'), item.get('amount')
-        if (side not in ('me','enemy') or kind not in ('red','pink','true')
+        side, amount = item.get('side'), item.get('amount')
+        kind = None if healing else item.get('kind')
+        if (side not in ('me','enemy') or not healing and kind not in ('red','pink','true')
                 or type(amount) is not int or amount <= 0):
             continue
         key = (side,kind,amount)
@@ -166,6 +168,8 @@ def _visible_events(data):
     """Keys follow the displayed text, even if the active pet or turn changes."""
     for side,kind,amount,n in _popup_keys(data.get('popups')):
         yield (side,'damage_events',kind,amount,n), dict(side=side,kind=kind,amount=amount)
+    for side,_,amount,n in _popup_keys(data.get('heals'),healing=True):
+        yield (side,'heal_events',amount,n), dict(side=side,amount=amount)
     banners = data.get('banners',())
     if not isinstance(banners,(list,tuple)):
         banners = ()
@@ -201,6 +205,8 @@ class _HudEvents:
         self.held = set()
         self.absent = set()
         self.ready = []
+        self.reported = {}
+        self.carry = {}
 
     def interrupt(self):
         # Pausing or losing the HUD is not proof an overlay has disappeared.
@@ -211,7 +217,8 @@ class _HudEvents:
 
     def tap(self, data, source):
         visible = dict(_visible_events(data))
-        for field in ('popups','damage_events','banners','skill_events'):
+        self.carry = {}
+        for field in ('popups','damage_events','heals','heal_events','banners','skill_events'):
             data.pop(field, None)
         if not (visible or self.pending or self.held or self.ready):
             return
@@ -224,6 +231,7 @@ class _HudEvents:
             trusted = pet.get('name') and pet.get('source') in (None,'ocr','manual')
             owner = (data['turn'], pet.get('name'))
             owners[side,'damage_events'] = owner if trusted else None
+            owners[side,'heal_events'] = owner if trusted else None
             # A distinctive, repeatedly legible banner can be shown with an
             # uncertain actor. Never promote its nameplate, damage or HP.
             known = pet.get('source') == 'matched' and pet.get('id')
@@ -243,6 +251,15 @@ class _HudEvents:
                   and not (obscured and k[:2] == enemy_damage)}
         self.held.difference_update(absent & self.absent)
         self.absent = absent & self.held
+        # A number can remain visible into the next turn before its bar
+        # catches up. Only an actually recorded, still visible popup counts.
+        for key,(turn,name) in list(self.reported.items()):
+            side,field = key[:2]
+            if key not in self.held:
+                del self.reported[key]
+            elif key in visible and owners[side,field] == (turn+1,name):
+                group = (side,'gain' if field == 'heal_events' else 'loss')
+                self.carry[group] = self.carry.get(group,0) + visible[key]['amount']
         self.ready = [(k,o,e) for k,o,e in self.ready if owners[k[:2]] == o]
         pending = {}
         for key,event in visible.items():
@@ -280,6 +297,8 @@ class _HudEvents:
             flagged = event.get('owner_pending') and pet.get('source') == 'matched'
             if (pet.get('slot') and (trusted or flagged) and owner == (row['turn'],pet.get('name'))):
                 row.setdefault(key[1],[]).append(event)
+                if 'amount' in event:
+                    self.reported[key] = owner
                 updated = True
             elif pending:
                 waiting.append((key,owner,event))
@@ -297,6 +316,7 @@ class Session:
 
     def clear(self):
         self.rows = []
+        self._carried = {}
         self.teams = {'me': {}, 'enemy': {}}
         self.slots = {side: [None]*6 for side in self.teams}
         self.estimates = Estimates()
@@ -318,7 +338,7 @@ class Session:
         self._describe(len(self.rows)-1)
         return True
 
-    def _describe(self, index):
+    def _before(self, index):
         row = self.rows[index]
         before = self.rows[index-1].copy() if index else None
         # Compare names across an OCR gap, never HP or status.
@@ -328,7 +348,34 @@ class Session:
                     last = next((self.rows[i][side]['name'] for i in range(index-2,-1,-1)
                                  if self.rows[i][side].get('slot')),None)
                     before[side] = {'name': last}
+        return before
+
+    def _describe(self, index):
+        row, before = self.rows[index], self._before(index)
         row.update(summary=_summary(before, row), events=_events(before, row))
+
+    def turns(self):
+        """Collect the rail by turn without changing the original exported observations."""
+        turns = {}
+        for i,row in enumerate(self.rows):
+            turn = row['turn']
+            if turn not in turns:
+                turns[turn] = dict(actions={'me':[], 'enemy':[]}, skills=[], damage=[], heals=[],
+                                   changes={'me':[], 'enemy':[]})
+            log = turns[turn]
+            before = self._before(i)
+            for side,value in _events(before,row,with_health=False).items():
+                if value and value not in log['actions'][side]:
+                    log['actions'][side].append(value)
+                change = bar_change(before,row,side)
+                if change:
+                    carried = self._carried.get(i,{}).get((side,change[0]))
+                    if not carried or change[1] not in (None,carried):
+                        log['changes'][side].append(change)
+            log['skills'].extend(row.get('skill_events',()))
+            log['damage'].extend(row.get('damage_events',()))
+            log['heals'].extend(row.get('heal_events',()))
+        return turns
 
     def _apply_name(self, side, pet):
         key = _correction_key(pet)
@@ -590,6 +637,8 @@ class Session:
         self.damage.associate(row,True)
         self._hud.write(row)
         self.estimates.apply(row)
+        if self._hud.carry:
+            self._carried[len(self.rows)] = self._hud.carry
         self.rows.append(row)
         self._describe(len(self.rows)-1)
         return 'added'

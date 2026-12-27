@@ -676,6 +676,59 @@ class BannerLog(unittest.TestCase):
 
 
 class PopupLog(unittest.TestCase):
+    def test_green_amounts_confirm_by_side_without_becoming_damage(self):
+        gain = dict(side='enemy',amount=125)
+        ours = dict(side='me',amount=125)
+        for _ in range(4):
+            self.push(heals=[gain,gain,ours])
+        self.assertEqual(self.s.last.get('heal_events'),[gain,gain,ours])
+        self.assertNotIn('heals',self.s.last)
+        self.assertNotIn('damage_events',self.s.last)
+        self.assertNotIn('enemy_drop',self.s.last)
+        for _ in range(2):
+            self.push()
+        for _ in range(2):
+            self.push(heals=[ours])
+        self.assertEqual(self.s.last['heal_events'],[gain,gain,ours,ours])
+
+    def test_green_amounts_reject_bad_values_and_switch_during_confirmation(self):
+        for _ in range(2):
+            self.push(heals=[None,dict(side='me',amount=True),dict(side='me',amount=-50),
+                             dict(side='other',amount=50),dict(side='me',amount=0)])
+        gain = dict(side='me',amount=50)
+        self.push(heals=[gain])
+        for _ in range(3):
+            self.push(heals=[gain],me=frame(name='替补')['me'])
+        self.assertFalse(any(r.get('heal_events') for r in self.s.rows))
+
+    def test_lingering_numbers_do_not_repeat_as_bar_changes_next_turn(self):
+        for gain in (True,False):
+            self.s.clear()
+            data = (dict(heals=[dict(side='me',amount=50)]) if gain else
+                    dict(popups=[dict(side='me',kind='true',amount=50)]))
+            hp = 450 if gain else 350
+            for turn,amount in [(3,400),(4,hp)]:
+                for _ in range(2):
+                    self.s.push(dict(frame(turn=turn,hp=amount),**data),(None,None))
+            self.assertEqual(self.s.turns()[4]['changes']['me'],[])
+            for _ in range(2):
+                self.s.push(frame(turn=4,hp=hp),(None,None))
+            for _ in range(2):
+                self.s.push(frame(turn=4,hp=hp+(50 if gain else -50)),(None,None))
+            self.assertEqual(self.s.turns()[4]['changes']['me'],[('gain' if gain else 'loss',50)])
+
+    def test_carried_heal_only_suppresses_the_matching_side_until_it_clears(self):
+        green = [dict(side='enemy',amount=50)]
+        for turn,hp,pct,heals in [(3,400,75,green),(4,450,80,green),(4,450,80,[]),(4,450,85,green)]:
+            data = dict(frame(turn=turn,hp=hp),heals=heals)
+            data['enemy']['pct'] = pct
+            for _ in range(2):
+                self.s.push(data,(None,None))
+            if hp == 450 and pct == 80:
+                self.assertEqual(self.s.turns()[4]['changes'],{'me':[('gain',50)],'enemy':[]})
+        self.assertEqual(self.s.turns()[3]['heals'],green)
+        self.assertEqual(self.s.turns()[4]['heals'],green)
+
     red = dict(side='enemy',kind='red',amount=250)
     pink = dict(side='enemy',kind='pink',amount=50)
     white = dict(side='me',kind='true',amount=50)

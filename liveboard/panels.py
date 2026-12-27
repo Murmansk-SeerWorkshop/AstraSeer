@@ -1,4 +1,7 @@
 """Native widgets for the battle area, team rosters and right-hand scoreboard."""
+from html import escape
+from itertools import groupby
+
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QPainter,
                            QPainterPath, QPen, QPixmap, QRadialGradient)
@@ -372,104 +375,143 @@ class Score(QWidget):
 class Events(QStyledItemDelegate):
     DAMAGE_ROLE = Qt.ItemDataRole.UserRole + 1
     SKILL_ROLE = Qt.ItemDataRole.UserRole + 2
-    DAMAGE = {'red': ('红伤', '#ff6b70'), 'pink': ('粉伤', '#ff9cde'), 'true': ('真实伤害', WHITE)}
+    CHANGE_ROLE = Qt.ItemDataRole.UserRole + 3
+    DAMAGE = {'red': '#ff6b70', 'pink': '#ff9cde', 'true': WHITE}
+    GREEN = '#63e699'
     SIDES = {'me': ('我方', GOLD), 'enemy': ('对方', ROSE)}
-    DAMAGE_HEIGHT = 22
-    LINE_HEIGHT = 26
+    LINE_HEIGHT = 25
+
+    @staticmethod
+    def _amounts(values, gain):
+        """Keep all segments in the tooltip. Never turn an unknown amount into zero."""
+        if None in values:
+            return '回复' if gain else '↓'
+        return ('+' if gain else '-') + str(sum(values))
 
     @classmethod
-    def add_skills(cls, item, banners):
-        """Keep the observed sequence, including separate uses of the same skill."""
-        item.setData(cls.SKILL_ROLE, banners)
-        lines = [item.toolTip(), '出手横幅（同帧出现时不判断先后）']
-        for i, event in enumerate(banners, 1):
-            title, _ = cls.SIDES[event['side']]
-            line = f"{i}. {title}  {event['owner']}  {event['name']}"
-            if event.get('owner_pending'):
-                line += '  精灵待核'
-            elif event['source'] == 'matched':
-                line += '  待核'
-            if event['raw_name'] != event['name']:
-                line += f" · 原文「{event['raw_name']}」"
-            lines.append(line)
-        item.setToolTip('\n'.join(lines))
-
-    @classmethod
-    def add_damage(cls, item, hits):
-        """Group the observed numbers by recipient, keeping every confirmed hit."""
-        totals, details = {}, []
-        for side, (title, _) in cls.SIDES.items():
-            parts = []
-            for kind, (name, _) in cls.DAMAGE.items():
-                values = [hit['amount'] for hit in hits if hit['side'] == side and hit['kind'] == kind]
-                if not values:
+    def populate(cls, item, turn, log):
+        """One compact line per side. Keep each hit and cast available on hover."""
+        actions = [' · '.join(log['actions'][s]) for s in cls.SIDES]
+        item.setData(Qt.ItemDataRole.UserRole,(turn,*actions))
+        totals, changes = {}, {}
+        lines = [f'<b>第 {turn} 回合</b>']
+        for side,(title,tone) in cls.SIDES.items():
+            parts = [f'<b style="color:{tone}">{title}</b>']
+            parts.extend(escape(v) for v in log['actions'][side])
+            groups = {}
+            for kind in cls.DAMAGE:
+                hits = [d['amount'] for d in log['damage'] if d['side'] == side and d['kind'] == kind]
+                if hits:
+                    totals.setdefault(side,{})[kind] = sum(hits)
+                    groups[kind] = hits
+            heals = [h['amount'] for h in log['heals'] if h['side'] == side]
+            # A bar can move several frames before or after its popup. Prefer
+            # the popup stream for the whole side and direction in that turn.
+            for kind in ('loss','gain'):
+                if kind == 'loss' and side in totals:
                     continue
-                total = sum(values)
-                totals.setdefault(side, {})[kind] = total
-                line = name + ' ' + ' + '.join(map(str, values))
-                parts.append(line + (f' = {total}' if len(values) > 1 else ''))
-            if parts:
-                details.append(title + '受伤  ' + '  ·  '.join(parts))
+                values = heals if kind == 'gain' else []
+                if not values:
+                    values = [v for change,v in log['changes'][side] if change == kind]
+                if values:
+                    groups[kind] = values
+                    changes.setdefault(side,{})[kind] = cls._amounts(values,kind == 'gain')
+            for kind,values in groups.items():
+                gain = kind == 'gain'
+                color = cls.GREEN if gain else cls.DAMAGE.get(kind,DIM)
+                segments = '  '.join(cls._amounts([v],gain) for v in values)
+                if len(values)>1 and None not in values:
+                    segments += ' = ' + cls._amounts(values,gain)
+                parts.append(f'<b style="color:{color}">{segments}</b>')
+            lines.append('  '.join(parts))
         if totals:
-            item.setData(cls.DAMAGE_ROLE, totals)
-            item.setToolTip('\n'.join([item.toolTip(), *details, '飘字按受伤方合计，实际净扣血需另行核对。']))
+            item.setData(cls.DAMAGE_ROLE,totals)
+        if changes:
+            item.setData(cls.CHANGE_ROLE,changes)
+        if log['skills']:
+            item.setData(cls.SKILL_ROLE, log['skills'])
+            lines.append('出手横幅（同帧出现时不判断先后）')
+            for i,event in enumerate(log['skills'],1):
+                title,_ = cls.SIDES[event['side']]
+                line = f"{i}. {title}  {event['owner']}  {event['name']}"
+                if event.get('owner_pending'):
+                    line += '  精灵待核'
+                elif event['source'] == 'matched':
+                    line += '  待核'
+                if event['raw_name'] != event['name']:
+                    line += f" · 原文「{event['raw_name']}」"
+                lines.append(escape(line))
+        if totals:
+            lines.append('飘字合计可能与实际净扣血不同。')
+        item.setToolTip('<div style="white-space:pre">' + '<br>'.join(lines) + '</div>')
 
     def sizeHint(self, option, index):
-        damage = index.data(self.DAMAGE_ROLE) or {}
-        banners = index.data(self.SKILL_ROLE) or []
-        lines = 2
-        if banners:
-            _, me, enemy = index.data(Qt.ItemDataRole.UserRole)
-            lines = len(banners) + bool(me) + bool(enemy)
-        return QSize(180, 10 + self.LINE_HEIGHT * lines + self.DAMAGE_HEIGHT * len(damage))
+        return QSize(180, 8 + 2*self.LINE_HEIGHT)
 
-    def _skill_line(self, painter, w, y, event):
-        title, tone = self.SIDES[event['side']]
-        matched = event['source'] == 'matched' or event.get('owner_pending')
-        painter.fillRect(QRectF(39, y+4, 3, 16), QColor(tone))
-        text(painter, 52, y, 50, 23, title + '出手', 11, tone, True)
-        text(painter, 106, y, w-110-(32 if matched else 0), 23, event['name'], 13, WHITE, True)
-        if matched:
-            text(painter, w-30, y, 30, 23, '待核', 11, GOLD, True, CENTER)
+    def _side_line(self, painter, w, y, side, action, casts, amounts, changes):
+        title,tone = self.SIDES[side]
+        start = 61 if w < 280 else 69
+        painter.fillRect(QRectF(start-37,y+5,3,15),QColor(tone))
+        text(painter,start-29,y,26,self.LINE_HEIGHT,title,11,tone,True)
+        moves = []
+        for name,run in groupby(c['name'] for c in casts):
+            count = len(list(run))
+            moves.append(name if count == 1 else f'{name} ×{count}')
+        detail = ' · '.join(filter(None,(*moves,action)))
+        pending = any(c['source']=='matched' or c.get('owner_pending') for c in casts)
+        labels = [(f'-{amounts[k]}',color) for k,color in self.DAMAGE.items() if k in amounts]
+        if 'loss' in changes:
+            labels.append((changes['loss'],DIM))
+        if 'gain' in changes:
+            labels.append((changes['gain'],self.GREEN))
+        if not detail and not labels:
+            detail = '—'
 
-    def _damage_line(self, painter, w, y, title, tone, amounts):
-        text(painter, 0, y, 49, self.DAMAGE_HEIGHT, title + '受伤', 11, tone, True)
+        # Preserve every sign and digit. Use narrower spacing before eliding
+        # a long list of actions, which is still available in the tooltip.
         painter.save()
-        painter.setFont(font(12, True))
-        metrics = painter.fontMetrics()
-        labels = [(f'{name} {amounts[kind]}', color) for kind, (name, color) in self.DAMAGE.items()
-                  if kind in amounts]
-        widths = [metrics.horizontalAdvance(label) + 2 for label, _ in labels]
-        # All three values must fit even on the narrow rail. Never elide a digit.
-        painter.translate(52, y)
-        painter.scale(min(1., max(1, w-55) / (sum(widths) + 8*(len(widths)-1))), 1.)
-        x = 0
-        for (label, color), width in zip(labels, widths):
+        painter.translate(start,y)
+        available = max(1,w-start-3)
+        for size,gap in ((13,8),(12,5)):
+            painter.setFont(font(size,True))
+            metrics = painter.fontMetrics()
+            widths = [metrics.horizontalAdvance(s)+2 for s,_ in labels]
+            fixed = sum(widths) + gap*max(0,len(labels)-1)
+            marker = metrics.horizontalAdvance('待核')+gap if pending else 0
+            needed = fixed + marker + metrics.horizontalAdvance(detail) + (gap if detail and labels else 0)
+            if needed <= available:
+                break
+        scale = min(1.,max(.76,available/max(1,needed)),
+                    available/max(1,fixed+marker+(28 if detail else 0)))
+        painter.scale(scale,1)
+        end = available/scale
+        x = end-fixed if detail else 0
+        limit = max(0,end-fixed-marker-(gap if labels else 0))
+        if detail:
+            text(painter,0,0,limit,self.LINE_HEIGHT,detail,size,WHITE if detail!='—' else DIM,True)
+        if pending:
+            pos = min(limit,metrics.horizontalAdvance(detail))
+            text(painter,pos,0,marker,self.LINE_HEIGHT,'待核',11,GOLD,True,CENTER)
+        painter.setFont(font(size,True))
+        for (label,color),width in zip(labels,widths):
             painter.setPen(QColor(color))
-            painter.drawText(QRectF(x, 0, width, self.DAMAGE_HEIGHT), LEFT, label)
-            x += width + 8
+            painter.drawText(QRectF(x,0,width,self.LINE_HEIGHT),LEFT,label)
+            x += width+gap
         painter.restore()
 
     def paint(self, painter, option, index):
         painter.save()
         painter.translate(option.rect.topLeft())
         w = option.rect.width()
-        turn, me, enemy = index.data(Qt.ItemDataRole.UserRole)
+        turn,me,enemy = index.data(Qt.ItemDataRole.UserRole)
         damage = index.data(self.DAMAGE_ROLE) or {}
-        text(painter,0,3,35,26,str(turn).zfill(2),16,DIM,True,LEFT,True)
-        y = 4
+        changes = index.data(self.CHANGE_ROLE) or {}
         banners = index.data(self.SKILL_ROLE) or []
-        for event in banners:
-            self._skill_line(painter, w, y, event)
-            y += self.LINE_HEIGHT
-        for side, item in (('me', me), ('enemy', enemy)):
-            title, tone = self.SIDES[side]
-            if item or not banners:
-                painter.fillRect(QRectF(39,y+4,3,16),QColor(tone if item else EDGE))
-                text(painter,52,y,w-55,23,item or '—',13,WHITE if item else DIM,True)
-                y += self.LINE_HEIGHT
-            if side in damage:
-                self._damage_line(painter, w, y, title, tone, damage[side])
-                y += self.DAMAGE_HEIGHT
+        text(painter,0,4,24 if w<280 else 29,self.LINE_HEIGHT,str(turn).zfill(2),
+             12 if w<280 and turn>=100 else 15,DIM,True,LEFT,True)
+        for i,(side,action) in enumerate(zip(self.SIDES,(me,enemy))):
+            casts = [b for b in banners if b['side']==side]
+            self._side_line(painter,w,4+i*self.LINE_HEIGHT,side,action,casts,
+                            damage.get(side,{}),changes.get(side,{}))
         painter.fillRect(QRectF(0,option.rect.height()-1,w,1),QColor('#242b35'))
         painter.restore()
