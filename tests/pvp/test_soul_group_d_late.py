@@ -1,7 +1,7 @@
 """Offline checks of group D's late trial callbacks, independent of registration."""
 import unittest
 
-from pvp import soul_group_d_late as souls
+from pvp import soul_group_d as group, soul_group_d_late as souls
 from pvp.attack_rules import stats
 from pvp.engine import Battle
 from pvp.soul_terms import _verified
@@ -785,3 +785,230 @@ class LateTrialEvents(unittest.TestCase):
         b.switch(0, 0)
         souls.after_turn(b, u, v)
         self.assertEqual(u.hp, 1)
+
+
+class LateTrialDeathAndImmunity(unittest.TestCase):
+    def test_group_rejects_legacy_versions_for_new_observers(self):
+        for version in range(1, 5):
+            with self.subTest(version=version):
+                b, u, v = field(2144)
+                b.rules_version = version
+                initial = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+                group.start(b, u, v)
+                group.status_attempt(b, u, v, '冰封', .9)
+                self.assertFalse(group.immune(b, u, v, '属性'))
+                self.assertEqual(initial, (b.snapshot(), b.rng.getstate(), b.ledger.report(b)))
+                b, u, v = field(753)
+                b.rules_version = version
+                group.selected(b, u, v, 31140, 17226)
+                group.opponent_use(b, u, v, attack(v, u))
+                self.assertIsNone(group.lethal_damage(b, u, v, '属性', u.hp, None))
+                self.assertNotIn('轮回快照', u.temp)
+                b, u, v = field(2141)
+                b.rules_version = version
+                u.hp, u.temp['已判被击败'] = 0, 1
+                group.defeated_at(b, u, v)
+                self.assertFalse(u.attempts)
+
+    def test_2141_early_freeze_and_late_handoff_do_not_purge_twice(self):
+        b = Battle([4942, 4808, 4933], [4933], experimental=True, rules_version=5)
+        u, v = b.front(0), b.front(1)
+        u.acted = True
+        b.damage(v, u, u.hp, '真实')
+        group.defeated_at(b, u, v)
+        self.assertFalse(v.status)
+        b._defeated_at()
+        # Pre-wiring engines have made the verdict but not delivered it.
+        group.defeated_at(b, u, v)
+        self.assertIn('冰封', v.status)
+        self.assertEqual(len(u.attempts), 1)
+        self.assertNotIn('后继冰呪', b.party[0])
+        # A later effect does not change the earlier snapshot or get purged.
+        v.give('先制', 2)
+        group.defeated_at(b, u, v)
+        b.resolve_ko()
+        self.assertEqual(b.pending, (0,))
+        self.assertTrue(v.value('先制'))
+        self.assertEqual(len(u.attempts), 1)
+        self.assertEqual(b.party[0].pop('后继冰呪'), 3)
+        souls.defeated(b, u, v)
+        self.assertNotIn('后继冰呪', b.party[0])
+        self.assertFalse(any(p.value('冰呪') for p in b.teams[0][1:]))
+
+    def test_2141_successor_condition_is_active_effect_presence_before_purge(self):
+        for state, eligible in (('active', False), ('locked', False), ('future', True),
+                                ('named', True), ('empty', True)):
+            with self.subTest(state=state):
+                b = Battle([4942, 4808, 4933], [4933], experimental=True, rules_version=5)
+                u, v = b.front(0), b.front(1)
+                if state in ('active', 'locked', 'future'):
+                    v.give('先制', 2, later=state == 'future')
+                if state == 'locked':
+                    v.give('锁回合', 1, removable=False)
+                if state == 'named':
+                    v.give('免异常', 1, removable=False)
+                b.damage(v, u, u.hp, '真实')
+                b.resolve_ko()
+                self.assertEqual(b.party[0].get('后继冰呪'), 3 if eligible else None)
+                self.assertEqual(bool(v.value('先制')), state == 'locked')
+                self.assertEqual('冰封' in v.status, state != 'named')
+
+    def test_2141_excluded_falls_do_not_freeze_or_leave_successor_grants(self):
+        for reason in ('献祭', '消逝', '遗愿封锁', '双亡', '副位', '复活'):
+            with self.subTest(reason=reason):
+                b, u, v = field(2141)
+                b.damage(v, u, u.hp, '真实')
+                u.temp['已判被击败'] = 1
+                if reason == '献祭':
+                    u.temp['主动退场'] = 1
+                elif reason == '消逝':
+                    u.memory['消逝'] = 1
+                elif reason == '遗愿封锁':
+                    u.temp['不触发遗愿'] = 1
+                elif reason == '双亡':
+                    v.hp = 0
+                elif reason == '副位':
+                    u.reserve = u._body('副位')
+                else:
+                    u.hp = 1
+                souls.defeated_at(b, u, v)
+                u.out = True
+                souls.defeated(b, u, v)
+                self.assertFalse(u.attempts)
+                self.assertNotIn('后继冰呪', b.party[0])
+
+    def test_2141_no_successor_when_bench_is_absent_vanished_or_out_of_turns(self):
+        for reason in ('none', 'vanished', 'last_turn'):
+            with self.subTest(reason=reason):
+                b = Battle([4942] if reason == 'none' else [4942, 4808], [4933],
+                           experimental=True, rules_version=5)
+                u, v = b.front(0), b.front(1)
+                if reason == 'vanished':
+                    b.teams[0][1].memory['消逝'] = 1
+                if reason == 'last_turn':
+                    b.turn = b.limit
+                    u.acted = True
+                u.hp, u.out = 0, True
+                souls.defeated(b, u, v)
+                self.assertIn('冰封', v.status)
+                self.assertNotIn('后继冰呪', b.party[0])
+
+    def test_2144_ambient_guard_excludes_true_damage_and_expires(self):
+        b, u, v = field(2144)
+        self.assertFalse(souls.immune(b, u, v, '属性'))
+        souls.use(b, u, v, attack(u, v))
+        initial = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+        for _ in range(2):
+            for kind in ('属性', '攻击', '固定', '百分比'):
+                self.assertTrue(souls.immune(b, u, v, kind))
+                self.assertTrue(b.immune(u, kind))
+            for kind in ('真实', '异常', '归零', '秒杀'):
+                self.assertFalse(souls.immune(b, u, v, kind))
+        self.assertEqual(initial, (b.snapshot(), b.rng.getstate(), b.ledger.report(b)))
+        self.assertFalse(b.purge(u))
+        advance(b)
+        self.assertTrue(b.immune(u, '属性'))
+        advance(b)
+        self.assertFalse(b.immune(u, '属性'))
+        self.assertFalse(souls.immune(b, u, v, '属性'))
+
+    def test_2144_unboosted_start_blocks_instant_ko_not_lethal_damage(self):
+        b, u, v = field(2144)
+        b.change(u, 1)
+        souls.start(b, u, v)
+        b.clear_stages(u)
+        self.assertFalse(souls.immune(b, u, v, '秒杀'))
+        advance(b)
+        souls.start(b, u, v)
+        b.change(u, 1)
+        self.assertTrue(souls.immune(b, u, v, '秒杀'))
+        self.assertTrue(b.immune(u, '秒杀'))
+        self.assertIsNone(souls.before_hp_loss(b, u, v, '攻击', u.hp, attack(v, u)))
+        self.assertFalse(b.immune(b.teams[0][1], '秒杀'))
+        advance(b)
+        self.assertFalse(souls.immune(b, u, v, '秒杀'))
+
+    def test_2144_status_execution_counts_before_probability_once_per_turn(self):
+        b, u, v = field(2144)
+        for chance in (1, 1.5, -1, False):
+            souls.status_attempt(b, u, v, '麻痹', chance)
+        self.assertFalse(u.memory['气吞山河'])
+        souls.status_attempt(b, u, v, '麻痹', 0)
+        self.assertFalse(b.inflict(v, u, '麻痹', chance=0))
+        souls.status_attempt(b, u, v, '害怕', .4)
+        self.assertEqual(u.memory['气吞山河'], 1)
+        b.switch(0, 1)
+        souls.status_attempt(b, u, v, '害怕', .4)
+        b.switch(0, 0)
+        souls.status_attempt(b, u, v, '害怕', .4)
+        self.assertEqual(u.memory['气吞山河'], 1)
+        advance(b)
+        souls.status_attempt(b, u, v, '烧伤', .99)
+        self.assertEqual(u.memory['气吞山河'], 2)
+        self.assertFalse(u.value('八方真武帝'))
+
+    def test_2144_stacks_modify_attacks_only_and_grant_permanent_guard_at_five(self):
+        b, u, v = field(2144)
+        c = attack(u, v)
+        self.assertIsNone(souls.damage_bonus(b, u, v, c))
+        for step in range(1, 6):
+            group.status_attempt(b, u, v, '流血', .5)
+            self.assertEqual(u.memory['气吞山河'], step)
+            self.assertEqual(bool(u.value('八方真武帝')), step == 5)
+            before = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+            for _ in range(2):
+                self.assertEqual(souls.damage_bonus(b, u, v, c), step / 5)
+            self.assertEqual(before, (b.snapshot(), b.rng.getstate(), b.ledger.report(b)))
+            self.assertIsNone(souls.damage_bonus(b, u, v, attack(u, v, bonus=True)))
+            self.assertEqual(souls.incoming_damage(b, u, v, '攻击', 100, attack(v, u)), 100 - step * 20)
+            self.assertIsNone(souls.incoming_damage(b, u, v, '属性', 100, None))
+            advance(b)
+        souls.status_attempt(b, u, v, '流血', .5)
+        self.assertEqual(u.memory['气吞山河'], 5)
+        b.switch(0, 1)
+        self.assertFalse(b.immune(b.front(0), '属性'))
+        b.switch(0, 0)
+        for _ in range(3):
+            advance(b)
+        self.assertTrue(b.immune(u, '属性'))
+        self.assertTrue(b.immune(u, '固定'))
+        self.assertFalse(b.immune(u, '真实'))
+        c = attack(u, v)
+        c.first = False
+        souls.use(b, u, v, c)
+        self.assertTrue(c.bypass)
+
+    def test_753_recorded_opponent_use_still_qualifies_after_enemy_switch(self):
+        for used in (False, True):
+            with self.subTest(used=used):
+                b = Battle([5000], [2724, 4808], experimental=True, rules_version=5)
+                u, v = b.front(0), b.front(1)
+                old_hp = u.hp
+                souls.selected(b, u, v, 31140, 23977)
+                c = Cast(v, u, v.skills[23977], True, invalid=True)
+                if used:
+                    souls.opponent_use(b, u, v, c)
+                else:
+                    c.bonus = True
+                    souls.opponent_use(b, u, v, c)
+                b.switch(1, 1)
+                new = b.front(1)
+                new.temp['使用技能'] = 1
+                result = souls.before_hp_loss(b, u, new, '属性', old_hp, None)
+                self.assertEqual(result, old_hp - 1 if used else None)
+                self.assertEqual(bool(u.memory['轮回已用']), used)
+                if used:
+                    u.hp = 1
+                    self.assertEqual(souls.before_hp_loss(b, u, new, '真实', 2, None), 0)
+                    souls.after_turn(b, u, new)
+                    self.assertEqual(u.hp, old_hp)
+
+    def test_753_nonlethal_element_and_non_damage_do_not_spend_rewind(self):
+        b, u, v = field(753)
+        group.selected(b, u, v, 31140, 17226)
+        group.opponent_use(b, u, v, attack(v, u))
+        for kind in ('归零', '秒杀', '消耗'):
+            self.assertIsNone(souls.before_hp_loss(b, u, v, kind, u.hp, None))
+        self.assertIsNone(souls.before_hp_loss(b, u, v, '属性', u.hp - 1, None))
+        self.assertFalse(u.memory['轮回已用'])
+        self.assertEqual(group.lethal_damage(b, u, v, '属性', u.hp, None), u.hp - 1)

@@ -137,6 +137,8 @@ class Battle(Effects):
         u.rival = self.enemy(u)
         u.rival.rival = u
         u.entries += 1
+        if self.experimental and self.rules_version >= 5:
+            trial.enter(self, u)
         if self.party[u.side].pop('后继失先', False):
             u.give('失先', 1, removable=False)
         self.note(u, '登场' + (f'，{u.lead}主位' if u.lead else ''))
@@ -350,6 +352,9 @@ class Battle(Effects):
             return
         if self.rules_version >= 5 and c.ignore_defense is None and self._current_attack(c, u, v):
             c.ignore_defense = u.charges.pop('下次忽略双防', 0)
+        if self.experimental and self.rules_version >= 5 and not c.bonus and u.value('冰呪'):
+            c.crit = True
+            c.ignore_reduction = max(c.ignore_reduction, .2)
         if u.spend('破晓'):
             self.purge(v)
             c.crit = True
@@ -665,6 +670,8 @@ class Battle(Effects):
                     self.trigger('after_turn', u, self.enemy(u))
                     registry.after_turn(self, u)
                 field_rules.after_turn(self, side)
+                if self.experimental and self.rules_version >= 5:
+                    trial.team_after_turn(self, side)
 
     def action_end(self, u):
         if u.hp:

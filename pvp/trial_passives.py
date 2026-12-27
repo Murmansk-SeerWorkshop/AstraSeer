@@ -28,6 +28,32 @@ def landed(b, c):
     trial_souls.original_star_hit(b, c.target, c.user, c)
 
 
+def status_attempt(b, src, dst, status, chance):
+    if src is not b.enemy(dst) or dst is not b.front(dst.side) or chance >= 1:
+        return
+    for p in b.members(dst.side):
+        if (p is dst and p.soul == 2144) or (p.soul == 2038 and chance <= .5):
+            invoke(b, p, 'status_attempt', status, chance)
+
+
+def team_after_turn(b, side):
+    for p in b.members(side):
+        if p.soul == 1972:
+            invoke(b, p, 'team_after_turn', allow_dead=True)
+
+
+def enter(b, u):
+    # Consume each queued effect once, on the actual entrant. An independent
+    # reflection timer avoids overwriting a longer (or removable) skill.
+    side = b.party[u.side]
+    if turns := side.pop('后继余晖', 0):
+        u.give('余晖弹控', turns, removable=False)
+        b.note(u, f'余晖 · {turns} 回合反弹异常')
+    if turns := side.pop('后继冰呪', 0):
+        u.give('冰呪', turns, removable=False)
+        b.note(u, f'冰呪 · {turns} 回合攻击必暴并穿透减伤')
+
+
 def pending(b, dst, kind, amount, cast, event):
     """Shield and sharing are complete. Never charge survival on a zero packet."""
     if amount <= 0 or not dst.hp or dst is not b.front(dst.side):
@@ -35,18 +61,14 @@ def pending(b, dst, kind, amount, cast, event):
     if kind == '真实' and dst.soul == 1971:
         # Only a soul notification. Ordinary damage listeners cannot reduce it.
         invoke(b, dst, 'incoming_damage', kind, amount, cast)
-    for phase in ('pending_damage', 'before_hp_loss'):
-        adjusted = invoke(b, dst, phase, kind, amount, cast)
-        if adjusted is None:
-            continue
-        if type(adjusted) is not int or not 0 <= adjusted <= amount:
-            raise ValueError('魂印扣血前调整值应为不超过原值的非负整数')
-        if event and adjusted < amount:
-            event['prevented'] = event.get('prevented', 0) + amount - adjusted
-        amount = adjusted
-        if not amount:
-            break
-    return amount
+    adjusted = invoke(b, dst, 'pending_damage', kind, amount, cast)
+    if adjusted is None:
+        return amount
+    if type(adjusted) is not int or not 0 <= adjusted <= amount:
+        raise ValueError('魂印扣血前调整值应为不超过原值的非负整数')
+    if event and adjusted < amount:
+        event['prevented'] = event.get('prevented', 0) + amount - adjusted
+    return adjusted
 
 
 def before_survival(b, src, dst, kind, loss, cast):
@@ -59,5 +81,5 @@ def before_survival(b, src, dst, kind, loss, cast):
 def after_survival(b, dst, kind, loss):
     # 2059 borrows survival traits. Its order relative to native traits needs
     # a field example. Do not dispatch the other groups' earlier hooks twice.
-    if dst.soul == 2059:
+    if dst.soul in (1919, 2059):
         invoke(b, dst, 'survive_damage', kind, loss, allow_dead=True)

@@ -288,6 +288,8 @@ class Effects:
             if src.temp['限制攻效'] or self.party[src.side].get('圣语空心', 0) >= self.turn:
                 return False
             src.attempts.append((status, turns))
+            if self.experimental and self.rules_version >= 5:
+                trial.status_attempt(self, src, dst, status, chance)
             if passives.blocks_status_attempt(self, src, chance):
                 return False
         if not self.chance(chance):
@@ -298,7 +300,7 @@ class Effects:
             if passives.blocks_incoming_status(self, src, dst, status):
                 return False
             as_status = team_rules.reflect_as(self, dst, src, status) if self.experimental else None
-            if (as_status or dst.value('弹控') or dst.spend('反弹异常')
+            if (as_status or dst.value('弹控') or dst.value('余晖弹控') or dst.spend('反弹异常')
                     or (self.rules_version >= 5 and dst.trial_only and src is self.enemy(dst)
                         and self.trigger('reflect_status', dst, status))):
                 # Glossary 409: immunity can stop a reflection, not send it back again.

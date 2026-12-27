@@ -5,23 +5,23 @@ from .soul_group_d_team import party_members
 
 MARKS = {
     1914: (4712, 2315, (250, 250, 70, 1),
-           '本次在场按属性技能选择序号，用招时奇数消回合、偶数消强；连续回合初体力未升则免异常，回合后回 1/3',
-           '奇偶消除依赖选招及用招前通知，未含龙系和邪灵系伤害、冥龙之契及无上回合记录时的判定'),
+           '在场属性技能选择序号为奇数则用招消回合、命中附加 250 点龙系伤害，偶数消强并附加 250 点邪灵系伤害；回合初体力未升则免异常，回合后回 1/3',
+           '依赖选招、用招前通知和属性伤害接口，附伤时点及命中封禁待核，未含冥龙之契及无上回合记录时的判定'),
     1919: (4717, 2306, (1, 10, 1),
-           '免对手攻击技能并在回合初增上限 1%，受到正攻击伤害或回合初上限占队伍至少一半后转为每回合减上限 10%',
-           '其他技能伤害来源、逐段即时解除及临界回合先后顺序'),
+           '免对手攻击技能并在回合初增上限 1%，实扣攻击或属性伤害或回合初上限占队伍至少一半后转为每回合减上限 10%',
+           '逐段解除需受伤通知，属性伤害的归类及临界回合先后顺序待核'),
     1953: (4749, 2369, (1, 3, 1, 1, 100, 1),
            '互克或互弱免异常与弱化，对手微弱时除倍率，克制时阶段末扣各招 1 PP 并回 1/3；对方用招降防速，成功下回合先制增伤，失败闪避并阶段末消回合解异常',
            '吸取 PP 的己方恢复目标、仅部分降级时的判定及同阶段消除顺序'),
     1972: (4761, 2386, (1, 0),
-           '登场 1 回合弹控，未免疫异常则战斗阶段末回 1/3，回合初受克减伤 50%，克制则回 1 PP 且先制 +1',
-           '希望之花、危机感、希望，与其他来源弹控并存时的判定'),
+           '开局按特性基础文本计危机感，希望之花回合后成长至 100 转希望；登场 1 回合弹控，未免疫异常则战斗阶段末回 1/3，回合初受克减伤 50%，克制则回 1 PP 且先制 +1',
+           '后排成长依赖队伍通知，双特性计数及弹控并存待核，未接秒杀摧花归零 PP 和成熟后的全队效果'),
     1973: (4762, 2378, (1, 0),
-           '按对方开局瞬杀特性计咒怨，每层攻伤增减 5%、保底概率 +3%，十层免控制；对手用招时满血双消，否则加盾罩并阶段末回血；技能击败六维 +35、咒怨 +2，被击败退场时削对手上限 35%',
-           '场下秒杀替换、额外目标、多层概率实际算法，被击败时与退场时的先后差异'),
+           '按对方开局瞬杀特性计咒怨，每层攻伤增减 5%、保底概率 +3%，十层免控制；对手用招时满血双消，否则加盾罩并阶段末回血；技能击败六维 +35、咒怨 +2，被击败时削对手上限 35%',
+           '场下秒杀替换、额外目标、多层概率实际算法，缺被击败通知时延至退场削限'),
     1966: (4765, 2376, (3, 1, 1),
            '雷字冠名的前四格用招时点灯、麻痹并回气；按雷辰标记推定四灯回满重置或回合后觉醒 3 回合；回合初解麻痹先制 +1',
-           '点灯依赖用招前通知，四灯编码与实战连线、未觉醒离场保留、两种雷伊争夺及觉醒时非攻击技能伤害回复'),
+           '觉醒属性伤害回复需来源方实扣通知，四灯编码与实战连线、未觉醒离场保留、两种雷伊争夺待核'),
 }
 
 # SeerAPI sign/118 records 4 single, 12 double and 24 triple light states.
@@ -29,12 +29,16 @@ MARKS = {
 # Only four full states persist. Treat these as candidates for glossary 444.
 _AWAKEN = frozenset((1342, 2134, 3421, 4213))
 
+# Glossary 429: match literal 秒杀 in base descriptions, even in immunities.
+# These are the equipped soulmarks in the 120 roster, excluding 1972 itself.
+_INSTANT_TEXT = frozenset((1901, 1940, 1973, 2144))
 
-def _note(b, u, label):
+
+def _note(b, u, label, *, triggered=True):
     _, eid, args, _, _ = MARKS[u.soul]
     b.note(u, f'试验 · 魂印 {u.soul} 部分接入 · {label}')
     if b.ledger is not None:
-        b.ledger.rule(b, u, '试验·魂印·'+label, True, soul=u.soul, eid=eid, args=list(args))
+        b.ledger.rule(b, u, '试验·魂印·'+label, triggered, soul=u.soul, eid=eid, args=list(args))
 
 
 def _collapse(u):
@@ -85,8 +89,56 @@ def leave(b, u, v, reason):
         _reset_lights(u)
 
 
+def _flower_owner(b, u):
+    return (b.rules_version >= 5 and b.experimental and u.trial_only and u.soul == 1972
+            and (u.uid, u.soul_eid) == MARKS[1972][:2] and u in party_members(b, u.side))
+
+
+def _seed_flower(b, u):
+    side = b.party[u.side]
+    if b.turn != 1 or '危机感' in side or not _flower_owner(b, u):
+        return
+    # 290 starts at one. All six levels of 瞬杀 contain 秒杀 in pet_effect.
+    # 1972 counts traits, whereas 1973 counts creatures bearing 瞬杀.
+    crisis = 1 + sum((p.soul in _INSTANT_TEXT) + ('瞬杀' in p.traits)
+                     for p in b.teams[1-u.side])
+    side['危机感'] = crisis
+    side['希望之花'] = 0
+    _note(b, u, f'种下希望之花，危机感 {crisis}')
+
+
+def team_after_turn(b, u, v):
+    # 289 and sign 122 describe a side effect with no survival requirement.
+    # A team notification and a front's ordinary after_turn may both arrive.
+    side = b.party[u.side]
+    if ('希望之花' not in side or side.get('希望之花已摧毁') or side.get('希望')
+            or side.get('希望之花结算回合') == b.turn or not side.get('危机感')
+            or not _flower_owner(b, u)):
+        return
+    side['希望之花结算回合'] = b.turn
+    growth = side['希望之花'] + 2*side['危机感']
+    if growth >= 100:
+        side.pop('希望之花')
+        side['希望'] = 1
+        _note(b, u, '希望之花成长至 100，转化为希望')
+    else:
+        side['希望之花'] = growth
+        _note(b, u, f'希望之花成长至 {growth}')
+
+
+def hope_reduction(b, u, kind):
+    """291. Pure rate for a future team hook, pending instant-KO tracking."""
+    side = b.party[u.side]
+    if (kind in ('攻击', '固定', '百分比') and side.get('希望')
+            and not side.get('希望之花已摧毁') and _flower_owner(b, u)):
+        return .25
+    return 0
+
+
 def initialize(b, u, v):
-    if u.soul == 1973 and not u.memory['咒怨已计数']:
+    if u.soul == 1972:
+        _seed_flower(b, u)
+    elif u.soul == 1973 and not u.memory['咒怨已计数']:
         # A zero-star trait still counts. Only apply damage bonuses on entry.
         u.memory['咒怨已计数'] = 1
         # This is the *opening* roster even on the first-entry fallback.
@@ -100,6 +152,8 @@ def enter(b, u, v):
     if u.soul == 1919 and not u.memory['黑洞消退']:
         u.give('免攻', 1, removable=False)
     elif u.soul == 1972:
+        if u.entries == 1 and b.turn == 1:
+            _seed_flower(b, u)
         # Let reflect_status handle this source. Generic 弹控 short-circuits
         # that hook and cannot distinguish a failed roll from a reflection.
         u.give('琉梦弹控', 1, removable=False)
@@ -212,7 +266,9 @@ def use(b, u, v, c):
     if (u.soul == 1914 and not c.move.attack and u.temp['古咒登场'] == u.entries
             and u.temp['古咒选招'] == c.id):
         u.temp.pop('古咒选招')
-        if u.charges['虐龙古咒'] % 2:
+        order = u.charges['虐龙古咒']
+        c._dragon_curse = (b.turn, order)
+        if order % 2:
             b.purge(v)
             _note(b, u, '虐龙古咒奇数次消回合')
         else:
@@ -220,6 +276,28 @@ def use(b, u, v, c):
             _note(b, u, '虐龙古咒偶数次消强')
     elif u.soul == 1966:
         _light(b, u, v, c)
+
+
+def used(b, c):
+    # 442 explicitly places the purge at use. Model the attached damage
+    # on a landed skill, before the foe's post-use reaction (432).
+    u, v = c.user, c.target
+    if u.soul != 1914:
+        return
+    token = c.__dict__.pop('_dragon_curse', None)
+    if (not token or token[0] != b.turn or c.bonus or c.move.attack
+            or c.invalid or c.missed or (c.hit_muted and not c.bypass)
+            or not u.hp or not v.hp or u is not b.front(u.side) or v is not b.enemy(u)
+            or u.entries != c.user_entry or v.entries != c.target_entry):
+        return
+    packet = getattr(b, 'element_damage', None)
+    if packet is None:
+        _note(b, u, '缺少属性伤害接口，跳过虐龙古咒附伤', triggered=False)
+        return
+    index = (token[1]-1) % 2
+    element = ('龙', '邪灵')[index]
+    loss = packet(u, v, MARKS[1914][2][index], element, reason='虐龙古咒')
+    _note(b, u, f'虐龙古咒附加{element}系伤害，实扣 {loss}')
 
 
 def opponent_use(b, u, v, c):
@@ -285,6 +363,20 @@ def on_attack(b, u, v, c):
         _note(b, u, '首次受到攻击伤害，失去攻击免疫')
 
 
+def survive_damage(b, u, v, kind, loss):
+    # Use confirmed HP loss. The element channel is separate from attack
+    # damage, and neither shield absorption nor an attached fixed hit counts.
+    if u.soul == 1919 and kind in ('攻击', '属性') and loss and not u.memory['黑洞消退']:
+        _collapse(u)
+        _note(b, u, f'首次受到{kind}伤害，失去攻击免疫')
+
+
+def dealt_damage(b, u, v, kind, loss, c):
+    # 445. passives.after_loss already heals normal attack damage.
+    if u.soul == 1966 and kind == '属性' and loss and u.value('觉醒'):
+        b.heal(u, loss, skill=False)
+
+
 def opponent_used(b, u, c):
     # Fallback for engines without the earlier on_attack event.
     if u.soul == 1919 and not u.memory['黑洞消退']:
@@ -320,6 +412,8 @@ def after_turn(b, u, v):
     if u.soul == 1914 and u.charges['龙琰回复回合'] == u.turn:
         u.charges.pop('龙琰回复回合')
         b.heal(u, u.maxhp//3, skill=False)
+    elif u.soul == 1972:
+        team_after_turn(b, u, v)
     elif u.soul == 1966 and u.value('雷辰连成'):
         u.effects.pop('雷辰连成')
         b.cleanse(u)
@@ -330,11 +424,27 @@ def after_turn(b, u, v):
         _note(b, u, '雷辰连成，下回合起觉醒 3 回合')
 
 
-def defeated(b, u, v):
-    if (u.soul == 1973 and not u.hp and u.out and not u.reserve and v.hp
-            and not u.temp['主动退场'] and not u.temp['不触发遗愿'] and not u.memory['消逝']):
+def _defeat_limit(b, u, v):
+    if (u.soul != 1973 or u.hp or u.reserve or u.temp['咤克斯被击败']
+            or u.temp['主动退场'] or u.temp['不触发遗愿'] or u.memory['消逝']):
+        return
+    # Glossary 326 precedes 327. Consume the window even on simultaneous KOs
+    # so a later revival does not manufacture a target for the fallback.
+    u.temp['咤克斯被击败'] = 1
+    if v.hp:
         b.limit_hp(v, v.maxhp*65//100, src=u, reason='咤克斯被击败')
         _note(b, u, '被击败，对手体力上限降低 35%')
+
+
+def defeated_at(b, u, v):
+    if not u.out and u.temp['已判被击败']:
+        _defeat_limit(b, u, v)
+
+
+def defeated(b, u, v):
+    # Engines without a trial defeated_at listener only notify at retirement.
+    if u.out:
+        _defeat_limit(b, u, v)
 
 
 def verdict(b, c, ko):

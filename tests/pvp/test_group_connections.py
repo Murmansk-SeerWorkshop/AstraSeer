@@ -200,3 +200,50 @@ class CrossGroupEffects(unittest.TestCase):
         b.step(28725, 37381)
         self.assertEqual((u.uses[28725], u.pp[28725]), (1, before-1))
         self.assertEqual((u.charges['构造I'], u.charges['构造II']), (1, 0))
+
+    def test_attempt_before_roll_and_replacement_ward(self):
+        b, u, v = pair(4995, allies=(4853,))
+        # An attempted non-reflected status counts even though the roll fails.
+        for _ in range(2):
+            self.assertFalse(b.inflict(v, u, '中毒', chance=0))
+        self.assertFalse(u.status)
+        self.assertEqual((u.memory['气吞山河'], v.memory['曝']), (1, 1))
+        b.switch(0, 1)
+        b.switch(0, 0)
+        self.assertNotIn('后继余晖', b.party[0])
+        self.assertTrue(u.value('余晖弹控'))
+        self.assertFalse(b.inflict(v, u, '烧伤'))
+        self.assertIn('烧伤', v.status)
+        b.turn += 1
+        b.start()
+        self.assertFalse(u.value('余晖弹控'))
+
+    def test_ice_successor_is_chosen_at_replacement_and_only_once(self):
+        b, u, v = pair(4942, allies=(3432, 3577))
+        b.ko(v, u)
+        b._defeated_at()
+        self.assertIn('冰封', v.status)
+        self.assertNotIn('后继冰呪', b.party[0])
+        b.resolve_ko()
+        self.assertEqual((b.pending, b.party[0]['后继冰呪']), ((0,), 3))
+        b.step('switch:1', 'wait')
+        w = b.front(0)
+        self.assertNotIn('后继冰呪', b.party[0])
+        self.assertEqual(w.effects['冰呪'].stop, w.turn + 3)
+        self.assertFalse(b.teams[0][2].value('冰呪'))
+        c = Cast(w, v, w.skills[38551], True, power=30, ignore_reduction=.1)
+        b.strike(c)
+        self.assertEqual((c.crit, c.ignore_reduction), (True, .2))
+        b.switch(0, 2)
+        self.assertFalse(b.front(0).value('冰呪'))
+
+    def test_bench_flower_growth_is_once_per_turn(self):
+        b, _, _ = pair(3389, foe=3432, allies=(4761,))
+        self.assertEqual(b.party[0]['希望之花'], 0)
+        b.finish_conditions(with_hooks=True)
+        self.assertEqual(b.party[0]['希望之花'], 2)
+        b.turn += 1
+        b.start()
+        b.teams[0][1].memory['消逝'] = 1
+        b.finish_conditions(with_hooks=True)
+        self.assertEqual(b.party[0]['希望之花'], 2)

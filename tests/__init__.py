@@ -113,6 +113,7 @@ CORE_TESTS = (
     "tests.pvp.test_soul_group_c_late",
     "tests.pvp.test_soul_group_c_middle",
     "tests.pvp.test_soul_group_d",
+    "tests.pvp.test_soul_group_d_verses",
     "tests.pvp.test_soul_group_d_early",
     "tests.pvp.test_soul_group_d_forms",
     "tests.pvp.test_soul_group_d_late",

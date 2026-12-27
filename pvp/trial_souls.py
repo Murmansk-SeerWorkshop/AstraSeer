@@ -106,7 +106,7 @@ for _group in _GROUPS:
 
 # Openers opt in explicitly. A group-wide dispatcher is not evidence that
 # every owner receives an opening event (the trace must distinguish the two).
-_OPENERS = frozenset((396, 849, 1849, 1973, 2009, 2046, 2117, 2128, 2162))
+_OPENERS = frozenset((396, 849, 1849, 1972, 1973, 2009, 2046, 2117, 2128, 2162))
 
 
 # Optional entry points on the original 19 trial marks. Do not call a
@@ -126,7 +126,7 @@ _ORIGINAL_PHASES = {
 
 
 def get_hook(b, u, phase, allow_dead=False):
-    """Only opening effects may originate from a bench slot."""
+    """Only explicitly roster-wide reactions may originate off the field."""
     if b.rules_version < 5 or not u.trial_only or not b.experimental or (not u.hp and not allow_dead):
         return None
     if phase == 'initialize':
@@ -134,7 +134,10 @@ def get_hook(b, u, phase, allow_dead=False):
                 or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u):
             return None
     elif u is not b.front(u.side):
-        return None
+        if ((phase, u.soul) not in (('team_after_turn', 1972), ('status_attempt', 2038))
+                or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u
+                or u.memory['消逝']):
+            return None
     group = _BY_SOUL.get(u.soul)
     mark = _V5.get(u.soul)
     if mark is None:

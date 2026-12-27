@@ -12,15 +12,20 @@ def _hook(b, u, name):
     if (not mark or b.done or b.rules_version < 5 or not b.experimental or not u.trial_only
             or (u.uid, u.soul_eid) != mark[:2]):
         return
-    if name == 'initialize':
-        if (b.turn != 1 or u.entries or not 0 <= u.slot < len(b.teams[u.side])
-                or u is not b.teams[u.side][u.slot]):
+    roster_event = (name == 'initialize' or (name == 'team_after_turn' and u.soul == 1972)
+                    or (name == 'status_attempt' and u.soul == 2038))
+    if roster_event:
+        if not 0 <= u.slot < len(b.teams[u.side]) or u is not b.teams[u.side][u.slot]:
+            return
+        if name == 'initialize' and (b.turn != 1 or u.entries):
             return
     elif u is not b.front(u.side):
         return
-    if not u.hp and name not in ('defeated', 'leave', 'survive_damage'):
+    if not u.hp and name not in ('defeated_at', 'defeated', 'leave', 'survive_damage', 'team_after_turn'):
         return
-    if name == 'defeated' and (u.hp or not u.out or u.reserve or u.temp['不触发遗愿']):
+    if name in ('defeated_at', 'defeated') and (
+            u.hp or u.reserve or u.temp['不触发遗愿'] or u.temp['主动退场']
+            or u.out != (name == 'defeated') or (not u.out and not u.temp['已判被击败'])):
         return
     if name != 'leave' and u.memory['消逝']:
         return
@@ -57,6 +62,15 @@ def after_turn(b, u, v):
     _phase(b, u, v, 'after_turn')
 
 
+def team_after_turn(b, u, v):
+    if u.soul == 1972:
+        _phase(b, u, v, 'team_after_turn')
+
+
+def defeated_at(b, u, v):
+    _phase(b, u, v, 'defeated_at')
+
+
 def defeated(b, u, v):
     _phase(b, u, v, 'defeated')
 
@@ -91,8 +105,22 @@ def status_immunity(b, u, v, status):
     _phase(b, u, v, 'status_immunity', status)
 
 
+def status_attempt(b, u, v, status, chance):
+    """Enemy executing a non-reflected status clause, before the roll."""
+    if (u.soul in (2038, 2144) and v.hp and not v.memory['消逝']
+            and type(chance) in (int, float) and 0 <= chance <= 1):
+        _phase(b, u, v, 'status_attempt', status, chance)
+
+
 def immune(b, u, v, kind):
     return _phase(b, u, v, 'immune', kind)
+
+
+def blocks_status(b, u, v, status):
+    # 31ff41d. Reflection has already been considered. A pure query must
+    # not consume other protections or count a separate immunity event.
+    if status and u.soul in (2033, 2162):
+        return bool(immune(b, u, v, '异常'))
 
 
 def free_pp(b, u, v, mid):
@@ -147,23 +175,29 @@ def incoming_damage(b, u, v, kind, amount, c):
 
 def before_hp_loss(b, u, v, kind, amount, c):
     """Final amount after shields and sharing. Distinct from ordinary reductions."""
-    if (kind in ('攻击', '固定', '百分比', '真实') and amount > 0
+    if (kind in ('攻击', '固定', '百分比', '属性', '真实') and amount > 0
             and _packet(c, v, u)):
         return _phase(b, u, v, 'before_hp_loss', kind, amount, c)
 
 
+def lethal_damage(b, u, v, kind, amount, c):
+    """Central post-shield endpoint. No second before_hp_loss dispatch needed."""
+    if amount >= u.hp > 0:
+        return before_hp_loss(b, u, v, kind, amount, c)
+
+
 def damage_immunity(b, u, v, kind, amount):
-    if kind in ('攻击', '固定', '百分比') and amount > 0:
+    if kind in ('攻击', '固定', '百分比', '属性') and amount > 0:
         _phase(b, u, v, 'damage_immunity', kind, amount)
 
 
 def survive_damage(b, u, v, kind, loss):
-    if kind in ('攻击', '固定', '百分比', '真实') and loss > 0 and not u.out:
+    if kind in ('攻击', '固定', '百分比', '属性', '真实') and loss > 0 and not u.out:
         _phase(b, u, v, 'survive_damage', kind, loss)
 
 
 def dealt_damage(b, u, v, kind, loss, c):
-    if (kind in ('攻击', '固定', '百分比', '真实') and loss > 0
+    if (kind in ('攻击', '固定', '百分比', '属性', '真实') and loss > 0
             and _packet(c, u, v)):
         _phase(b, u, v, 'dealt_damage', kind, loss, c)
 

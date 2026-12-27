@@ -33,7 +33,7 @@ def soul_handler(u, phase):
 
 
 _TRIAL_SOUL_PHASES = {'enter': 'enter', 'start': 'start', 'battle_end': 'finish', 'after_turn': 'after_turn'}
-GROUP_SOUL_PHASES = frozenset(('initialize', 'selected', 'use', 'defeated', 'opponent_action_end',
+GROUP_SOUL_PHASES = frozenset(('initialize', 'selected', 'use', 'defeated_at', 'defeated', 'opponent_action_end',
                                'reflect_status', 'blocks_status', 'reflect_extra_damage',
                                'before_extra_damage', 'after_extra_damage', 'lethal_damage'))
 
@@ -48,7 +48,7 @@ def trial_soul_handler(b, u, phase):
     elif u is not b.front(u.side):
         return
     if phase in GROUP_SOUL_PHASES:
-        allow_dead = phase in ('defeated', 'opponent_action_end')
+        allow_dead = phase in ('defeated_at', 'defeated', 'opponent_action_end')
         resolve = getattr(trial_souls, 'get_hook', None)
         if resolve and (u.hp or allow_dead):
             return resolve(b, u, phase, allow_dead=allow_dead)
