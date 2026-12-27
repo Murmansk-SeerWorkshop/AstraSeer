@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from . import primitives as fx, skill_terms as shared, trial_souls
+from . import primitives as fx, skill_terms as shared, trial_owner_terms as owners, trial_souls
 from .catalog import DEFAULT, STAGES, effectiveness, parts
 from .peak_terms import stage_change
 from .state import CONTROL, CURRENT_RULES
@@ -98,6 +98,8 @@ _GRANTS_5 = {
     2255: {28937: (15,)},
 }
 _OWNER_HITS_5 = {
+    **owners.SIGIL_HITS,
+    2059: {28441: (2, 200), 28659: (2, 200), 29269: (2, 99)},
     2391: {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)},
     2392: {29242: ()},
 }
@@ -1192,6 +1194,49 @@ def on_attack(b, c):
                           seerapi=[dict(effect_id=eid, args=list(args))])
 
 
+def _source_hit(b, u, sid, eid):
+    if type(sid) is int and sid in u.skills:
+        for entry in _plan(sid, b.rules_version).hits:
+            if isinstance(entry, tuple) and entry[0] == eid:
+                return entry[1]
+
+
+def _source_record(b, u, label, sid, eid, args, triggered):
+    if b.ledger is not None:
+        b.ledger.rule(b, u, '试验·'+label, bool(triggered), source_skill=sid,
+                      seerapi=[dict(effect_id=eid, args=list(args))])
+
+
+def spend_status_guard(b, u, v, status):
+    """2059 only spends when other immunity and reflection did not block the status."""
+    if (b.rules_version < 5 or not u.trial_only or not u.hp or not v.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v):
+        return False
+    sid = u.charges['免异常吸取来源']
+    args = _source_hit(b, u, sid, 2059)
+    if not args or not u.spend('免异常吸取'):
+        return False
+    if not u.charges['免异常吸取']:
+        u.charges.pop('免异常吸取来源')
+    b.drain(u, v, args[1], '固定')
+    _source_record(b, u, f'免疫{status}并吸取', sid, 2059, args, True)
+    return True
+
+
+def on_use(b, c):
+    """Glossary 476. Actual use precedes accuracy and hit, including a failed cast."""
+    u, v = c.user, c.target
+    if (b.rules_version < 5 or not u.trial_only or c.bonus or not u.hp or not v.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v or c.id not in u.skills
+            or c.user_entry != u.entries or getattr(c, 'target_entry', v.entries) != v.entries):
+        return
+    if u.uid == 4554:
+        sid = u.value('圣邪吸取')
+        if args := _source_hit(b, u, sid, 2077):
+            changed = owners.sigil_use(b, u, v, args)
+            _source_record(b, u, '圣邪吸取', sid, 2077, args, changed)
+
+
 def _react_to_use(b, u, v, eid, args):
     if eid == 1165:
         v.give('属性命中失效', args[1], later=True)
@@ -1292,6 +1337,11 @@ def after_turn(b, u, v):
     if (b.rules_version < 5 or not u.trial_only or not u.hp
             or b.front(u.side) is not u or b.enemy(u) is not v):
         return
+    if u.uid == 4554 and (marker := u.effects.get('圣谕复苏')):
+        sid = marker.value
+        if marker.start <= u.turn and marker.stop == u.turn+1 and (args := _source_hit(b, u, sid, 2067)):
+            changed = owners.sigil_expire(b, u, args)
+            _source_record(b, u, '圣谕复苏', sid, 2067, args, changed)
     for eid, key in _AFTER_KEYS.items():
         sid = u.value(key)
         if type(sid) is not int or sid not in u.skills:
@@ -1435,6 +1485,12 @@ def leave(b, u, v, *, reason):
 
 def _cast_effect(b, c, eid, a):
     u, v = c.user, c.target
+    if eid in owners.SIGIL_HITS:
+        return owners.sigil_hit(b, c, eid, a)
+    if eid == 2059:
+        u.charges['免异常吸取'] = a[0]
+        u.charges['免异常吸取来源'] = c.id
+        return True
     if eid == 1808:
         return b.purge(v) if any(effect.removable for effect in v.effects.values()) else False
     if eid == 2391:

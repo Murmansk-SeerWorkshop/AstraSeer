@@ -2,6 +2,14 @@
 
 对应分支 `codex/pets`。新进展放在最上方，记录日期、目标、改动和依据、验证结果、剩余风险及需要总控协调的接口。提交编号可在交接回复中给出。
 
+## 2026-12-28 规则 5 候选第十四批 · 圣谕邪魇形态、湮灭与免疫吸取
+
+- 对照 `8e124c7`、SeerAPI `4c7b35c4`，7 招新增 11 条候选实现。默认 1076 → 1087 / 1682、默认第五 202 → 203 / 352、全部 2300 → 2311 / 3380。**2059、2077、湮灭的行动和恢复限制尚需②新入口，集成前不作为完整结算**。专属技能模块 `pvp/trial_owner_terms.py` 由试验词条静态导入，不注册其他魂印。
+- [2063](https://api.seerapi.com/v1/skill_effect_type/2063)、[2064](https://api.seerapi.com/v1/skill_effect_type/2064) 按 0 圣谕、1 邪魇写入自身形态。选择攻击后的独立附层和被动免疫由 C 组 1764 负责。[2065](https://api.seerapi.com/v1/skill_effect_type/2065) 分别随机清两槽或封属两回合。[2078](https://api.seerapi.com/v1/skill_effect_type/2078) 按 280 固定吸取的实际损失，低于 180 才附反向印记。[2077](https://api.seerapi.com/v1/skill_effect_type/2077) 由② `on_use(b,c)` 按[术语 476](https://api.seerapi.com/v1/glossary_entry/476) 在出招后、命中前触发，当时不足半血吸取量翻倍，实损不足 180 则追加 180 真伤及当前形态印记。
+- [2062](https://api.seerapi.com/v1/skill_effect_type/2062) 消回合与反转强化先检查两种条件，分别尝试并附对应印记。暂按两条件同时成立或有实际尝试但失败时，配对触发一次。[2066](https://api.seerapi.com/v1/skill_effect_type/2066) 每有一对单独触发一次，最多三次，死亡即停。按[术语 234](https://api.seerapi.com/v1/glossary_entry/234)、[235](https://api.seerapi.com/v1/glossary_entry/235)、[236](https://api.seerapi.com/v1/glossary_entry/236)，印记各三层，湮灭每对 238 真伤并写入独立不可消一回合标记，②据此禁止行动与恢复。暂按本次触发即扣已响应层优先，是否延至回合结束待核。
+- [2067](https://api.seerapi.com/v1/skill_effect_type/2067) 按[参数 20](https://api.seerapi.com/v1/skill_effect_param/20) 和 [21](https://api.seerapi.com/v1/skill_effect_param/21) 的解析文案在自然到期后恢复全技能 PP 与全部体力，提前消除或离场暂不恢复。[2059](https://api.seerapi.com/v1/skill_effect_type/2059) 28441、28659 两次各 200，29269 两次各 99。仅由② `spend_status_guard(b,u,v,status)` 在其他来源未免疫时消费自身次数，返回真则阻断附加并执行对应固定吸取。未借其他来源的抗性或反弹触发。
+- Mac 无 `pwsh`，12 项专题、模块 786 项、叠加② `efe44a9` 877 项通过。1,973 记录旧版本无变化。120 只 4,772 场实际出招复算，737 种仍有缺项。另只读加载主线 `93460fd` 的 C 组 1764 回调，按两种切换顺序、版本 4 / 5、双方位置、主客场、种子 3 / 17，共 32 场 160 回合核验形态、免疫、先制、流水与存档复算。②后续入口需另跑实际时点验证。
+
 ## 2026-12-28 规则 5 候选第十三批 · 增伤查询重复调用与剩余来源审计
 
 - ①复核指出 `4e9f28d` 的 [1686](https://api.seerapi.com/v1/skill_effect_type/1686) 重查普通增伤会重复乘上额外倍率。用 37083 较低体力复现，初始 1.25 在查询后变成 1.875。已把[术语 325](https://api.seerapi.com/v1/glossary_entry/325) 独立乘区移到每招攻击准备。重复查询不改变施放对象、战斗快照、日志或随机状态。额外行动、无效、未命中和命中效果失效排除。先手和体力高低是否相互独立仍待核。
