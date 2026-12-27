@@ -50,5 +50,8 @@ DESKTOP_TESTS = (
 SOURCE_ONLY_TESTS = (
     "tests.pvp.test_field_audit",
     "tests.pvp.test_field_timing",
+    "tests.pvp.test_rl_env",
+    "tests.pvp.test_rl_learning",
+    "tests.pvp.test_rl_pipeline",
     "tests.pvp.test_training_randomizer",
 )
