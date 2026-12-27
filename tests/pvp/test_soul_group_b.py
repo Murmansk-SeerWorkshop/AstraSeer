@@ -68,6 +68,13 @@ class GroupB(unittest.TestCase):
         group.finish(b, u, v)
         other_cast = Cast(v, u, other, False, damage=301)
         group.pre_use(b, u, v, c)
+        group.initialize(b, u, v)
+        group.use(b, u, v, c)
+        group.element_loss(b, u, v, 12)
+        self.assertFalse(group.immune(b, u, v, '弱化'))
+        self.assertIsNone(group.pending_damage(b, u, v, '攻击', 5, other_cast))
+        self.assertIsNone(group.lethal_damage(b, u, v, '真实', u.hp, None))
+        group.dealt_damage(b, u, v, '属性', 7, None)
         group.opponent_use(b, u, v, other_cast)
         group.on_attack(b, u, v, other_cast)
         group.purged(b, u, v, {'免弱化': 1})
@@ -151,6 +158,51 @@ class GroupB(unittest.TestCase):
             hook(b, u, v, '真实', 1, None)
             survive.assert_called_once_with(b, u, v, '真实', 1, None)
 
+    def test_use_and_legacy_pre_use_cannot_spend_the_same_cast_twice(self):
+        for sid in (1016, 1959, 2176, 1509, 1735):
+            b, u, v = fixture(sid)
+            move = next(m for m in u.skills.values() if m.attack)
+            c = Cast(u, v, move, True)
+            with self.subTest(sid=sid), patch.object(group._BY_MARK[sid], 'pre_use') as paid:
+                group.use(b, u, v, c)
+                group.pre_use(b, u, v, c)
+                group.use(b, u, v, c)
+                paid.assert_called_once_with(b, u, v, c)
+                group.use(b, u, v, Cast(u, v, move, True))
+                self.assertEqual(paid.call_count, 2)
+
+    def test_retention_zero_is_a_valid_damage_result_and_has_no_second_debit(self):
+        b, u, v = fixture(1959)
+        u.hp = 1
+        u.status.update(超频=4, 烧伤=4)
+        with patch.object(b, 'rules_version', 4):
+            self.assertIsNone(group.lethal_damage(b, u, v, '属性', 1, None))
+        self.assertIsNone(group.lethal_damage(b, u, v, '真实', 0, None))
+        self.assertTrue('烧伤' in u.status)
+        self.assertEqual(group.lethal_damage(b, u, v, '属性', 1, None), 0)
+        group.survive_damage(b, u, v, '属性', 1, None)
+        self.assertEqual((u.hp, u.status), (1, {'超频': 4}))
+
+    def test_dealt_event_reentry_and_early_exit_restore_listener(self):
+        b, u, v = fixture(2028)
+        part = group._BY_MARK[2028]
+        def forward(*_):
+            group.dealt_damage(b, u, v, '真实', 25, None)
+            raise RuntimeError('test')
+        with patch.object(part, 'dealt_damage', side_effect=forward) as called:
+            with self.assertRaises(RuntimeError):
+                group.dealt_damage(b, u, v, '固定', 10, None)
+            self.assertNotIn('双龙结算中', u.temp)
+            called.assert_called_once()
+            group.dealt_damage(b, u, v, '固定', 0, None)
+            before = v.hp
+            v.hp = 0
+            group.dealt_damage(b, u, v, '固定', 5, None)
+            v.hp = before
+            with patch.object(b, 'rules_version', 4):
+                group.dealt_damage(b, u, v, '固定', 5, None)
+            called.assert_called_once()
+
     def test_wrong_mark_owner_eid_inactive_or_fallen(self):
         for key, value in (('uid', 4258), ('soul', 1482), ('soul_eid', 0),
                            ('trial_only', False), ('hp', 0)):
@@ -194,6 +246,61 @@ class GroupB(unittest.TestCase):
 
 
 class PartyEffects(unittest.TestCase):
+    def test_golden_immediate_weakening_query_and_elemental_loss_follow_current_pair(self):
+        b, u, v = fixture(2098)
+        p = b.teams[0][1]
+        u.hp -= 4
+        other = b.teams[1][1]
+        group.element_loss(b, u, other, 4)
+        group.element_loss(b, u, v, 0)
+        self.assertEqual(u.hp, u.maxhp-4)
+        group.element_loss(b, u, v, 4)
+        self.assertEqual(u.hp, u.maxhp)
+        self.assertLess(v.hp, v.maxhp)
+        p.hp = 0
+        self.assertFalse(group.immune(b, u, v, '弱化'))
+        p.out = True
+        before = b.snapshot(), b.rng.getstate(), list(b.log)
+        self.assertTrue(group.immune(b, u, v, '弱化'))
+        self.assertFalse(group.immune(b, u, v, '异常'))
+        self.assertFalse(group.immune(b, u, other, '弱化'))
+        self.assertEqual(before, (b.snapshot(), b.rng.getstate(), b.log))
+        with patch.dict(p.memory, {'消逝': 1}):
+            self.assertFalse(group.immune(b, u, v, '弱化'))
+
+    def test_darkness_ticks_once_with_benched_source_and_dynamic_mature_effect(self):
+        from pvp import soul_group_b_special as field
+
+        b = Battle([4766, 3941], [3586], experimental=True)
+        p, v = b.teams[0][1], b.front(1)
+        v.memory['晦暗之因'] = 4
+        b.pp(p, -1)
+        before, planter = v.pp.copy(), p.pp.copy()
+        field.team_after_turn(b, v)
+        field.team_after_turn(b, v)
+        self.assertEqual((v.memory['晦暗之因'], p.pp), (5, planter))
+        self.assertEqual(v.pp, {mid: n-1 for mid, n in before.items()})
+        self.assertEqual(field.heal_reduction(b, v), 25)
+        self.assertEqual(field.heal_reduction(b, p), 0)
+        with patch.dict(p.memory, {'消逝': 1}):
+            self.assertEqual(field.heal_reduction(b, v), 0)
+        v.memory.pop('晦暗之因')
+        self.assertEqual(field.heal_reduction(b, v), 0)
+
+    def test_tether_needs_source_and_skips_reflected_and_true_packets(self):
+        from pvp import soul_group_b_special as field
+
+        b = Battle([4766, 4125], [3586], experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.charges['宙变之殢'] = 1
+        self.assertEqual(field.received_damage(b, u, '固定', 100), 100)
+        self.assertEqual(field.received_damage(b, u, '属性', 100, src=v), 50)
+        self.assertEqual(field.received_damage(b, u, '真实', 100, src=v), 100)
+        self.assertEqual(field.received_damage(b, u, '固定', 100, src=v, reflected=True), 100)
+        self.assertEqual(field.received_damage(b, u, '固定', 100, src=u), 100)
+        b.teams[0][1].memory['消逝'] = 1
+        self.assertEqual(field.received_damage(b, u, '固定', 100, src=v), 100)
+
     def test_exile_excludes_only_voluntary_departure_and_always_leaves_one_choice(self):
         from pvp import soul_group_b_special as field
 

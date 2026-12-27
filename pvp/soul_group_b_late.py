@@ -14,25 +14,25 @@ MARKS = {
            '宙变离场、来源不明的伤害，扣费干扰、技能分类、技能联动、随机异常池与衰弱时序待核'),
     1357: (4126, 1716, (3, 1, 3, 2, 70, 1, 70, 2),
            '回合初对手麻痹则攻击命中后附伤，战阶末对手未麻痹则下回合先制 +1，主动切入首回合神王血盾减攻伤，下场按原因传递后继血契及血盾',
-           '后继效果需全队接口，同名效果冲突、未命中、血盾多段及叠加顺序待核'),
+           '后继同名效果冲突、未命中、血盾多段及叠加顺序待核'),
     1389: (4163, 1753, (100, 3, 25, 30, 50, 1, 1),
            '强化被消除或吸取时石化，失败消回合并加盾。攻击命中按强化段数附加固伤，有盾时提高系数并尝试石化，失败全属性 +1',
            '技能无效、落空时是否附伤，附伤与消强反制时点待核'),
     1409: (4186, 1778, (250, 100, 25, 50, 150, 300, 1, 2),
            '登场按存活队友加盾，其他队友全阵亡减粉，回合初异常则标记克制上限 2 并战阶末回血，否则受击后固伤或扣 PP',
-           '克制上限需公式端支持，减粉持续期及叠加、受击反制顺序待核'),
+           '克制上限与其他同类上限的交互、减粉持续期及叠加、受击反制顺序待核'),
     2028: (4186, 2447, (1, 0),
-           '计两只额外龙，登场加盾和攻击增伤。观察新增异常决定回血或反击，吸取 PP 和封攻。部分直接攻伤触发金祖保命减伤，部分非致死伤害触发玄源消耗体力并提升自身上限',
-           '双龙队伍免疫待异常事件接线，牺牲时点及其他伤害、技能联动、异常观测、混槽吸取与额外精灵计数待核'),
+           '计两只额外龙，登场加盾和攻击增伤。观察新增异常决定回血或反击，吸取 PP 和封攻。致死应扣超过登场可得盾值时金祖保命，之后非真实减伤。非致死伤害达阈值时玄源消耗体力并提升自身上限',
+           '低血保留、双龙与其他生存效果的顺序、技能联动、异常观测、混槽吸取与额外精灵计数待核'),
     1410: (4187, 1781, (2, 50, 300, 1),
            '回合初异常则吸强或随机两种异常，否则减伤 50% 且受攻击伤害大于 300 时令对手失明',
            '随机异常池、多段承伤与失明时点待核'),
     1438: (4219, 1814, (100, 1, 1, 3, 1),
            '失强令对手焚烬，失败下回合攻击先制、必暴和命中随机两项强化。战阶末对手烧伤则全属性 -1 并获下回合先制，否则消回合，失败回复并附伤',
-           '灼心之焰额外行动、逐段必暴与等量口径待核'),
+           '灼心之焰额外行动、必暴同名续期与等量口径待核'),
     1992: (4219, 2418, (1, 0),
            '灼阳之焰的天敌用招强化、攻击先制、必暴和命中强化，失强反制烧伤及焚烬，全失败续焰。战阶末烧伤降能力及先制，否则消回合，失败按实回附伤且未满减 PP',
-           '反制部分失败、逐段必暴、命中与第五扣 PP 顺序待核'),
+           '反制部分失败、必暴同名续期、命中与第五扣 PP 顺序待核'),
 }
 
 # Same provisional pool as dragon.random_status. No hash-set iteration in RNG input.
@@ -65,6 +65,12 @@ def _alive(p):
     return bool(p.hp or (p.reserve and p.reserve.hp))
 
 
+def _effective_shield(b, u):
+    # 111. Read the shared total without breaking or using any part of it.
+    query = getattr(b, 'effective_shield', None)
+    return query(u) if query else u.shield
+
+
 def _dragon_count(b, u, living):
     # 427/428. The two extra dragons meet the elemental OR condition even
     # after sacrifice. No extra playable slots or survivors are created.
@@ -75,6 +81,11 @@ def _clear_bonus(u):
     # A departure can skip used() without resetting temp until the next turn.
     if u.soul in (1356, 2051, 2028) and '本招魂印加成前值' in u.temp:
         u.temp['增伤'] = u.temp.pop('本招魂印加成前值')
+    if u.soul in (1438, 1992) and u.temp.pop('安卡本招必暴', None) == u.entries:
+        effect = u.effects.get('必暴')
+        if (effect and not effect.removable and effect.value == 1
+                and effect.start == u.turn and effect.stop == u.turn + 1):
+            del u.effects['必暴']
 
 
 def _tether(b, u, v, count):
@@ -83,6 +94,29 @@ def _tether(b, u, v, count):
     old = v.charges['宙变之殢']
     v.charges['宙变之殢'] = min(5, old + count)
     _record(b, u, f"对手宙变之殢 {v.charges['宙变之殢']} 层", old < 5)
+
+
+def tether_damage(b, src, dst, kind, amount, c):
+    """454. Extra packets and team targets need the actual damage source."""
+    if (src is None or kind not in ('攻击', '百分比', '固定', '属性') or amount <= 0
+            or b.rules_version < 5 or not b.experimental or not dst.hp
+            or src is not b.front(src.side) or dst is not b.enemy(src)
+            or src.memory['消逝'] or dst.memory['消逝']
+            or max(1, src.stay) > src.charges['宙变之殢']):
+        return
+    if c is not None:
+        if (c.bonus or c.user is not src or c.target is not dst or c.user_entry != src.entries
+                or c.target_entry != dst.entries or c.invalid or c.missed):
+            return
+        direct = b._current_attack(c, src, dst)
+        if (kind == '攻击' and not direct) or (direct and dst.soul == 2051):
+            return  # Ordinary incoming_damage handles this pair exactly once.
+    uid, eid, args = MARKS[2051][:3]
+    for owner in members(b, dst.side):
+        if (owner.uid, owner.soul, owner.soul_eid) == (uid, 2051, eid) and owner.trial_only:
+            _verified(2051, eid, args)
+            _record(b, owner, '宙变之殢非真实伤害减半')
+            return amount//2
 
 
 def enter(b, u, v):
@@ -234,6 +268,8 @@ def _blood_owner(b, p):
 
 
 def leave(b, u, v, reason):
+    if u is b.front(u.side):
+        _clear_bonus(u)
     if (not _blood_owner(b, u) or u is not b.front(u.side) or v is not b.enemy(u)
             or u.temp['主动退场'] or u.temp['不触发遗愿'] or not b.choices(u.side)):
         return
@@ -253,6 +289,14 @@ def _pact_source(b, u, slot):
     if (type(slot) is int and 0 < slot <= len(team) and u is b.front(u.side)
             and team[slot-1] is not u and _blood_owner(b, team[slot-1])):
         return team[slot-1]
+
+
+def pact_immunity(b, u):
+    # The first turn remains protected even if a pre-existing skill effect
+    # named 免异常 was purged. The pact itself is a named, non-removable grant.
+    return bool(u.hp and not u.memory['消逝']
+                and _pact_source(b, u, u.value('神王血契'))
+                and u.effects['神王血契'].start == u.turn)
 
 
 def successor_enter(b, u):
@@ -282,8 +326,10 @@ def successor_used(b, c):
     u, v = c.user, c.target
     owner = _pact_source(b, u, u.value('神王血契'))
     if (not owner or not u.hp or c.bonus or c.invalid or c.missed or u.entries != c.user_entry
+            or getattr(c, '_blood_pact_used', False)
             or v.entries != c.target_entry or v is not b.enemy(u)):
         return
+    c._blood_pact_used = True
     attack, slots, heal = MARKS[1357][2][4:7]
     if c.move.attack:
         if v.hp and _landed(b, c, u, v):
@@ -311,7 +357,7 @@ def successor_damage(b, u, kind, amount, c):
 
 
 def incoming_damage(b, u, v, kind, amount, c):
-    if (not u.hp or kind not in ('攻击', '固定', '百分比') or amount <= 0
+    if (not u.hp or kind not in ('攻击', '固定', '百分比', '属性') or amount <= 0
             or (c and not b._current_attack(c, v, u))):
         return
     if u.soul == 2028:
@@ -319,7 +365,11 @@ def incoming_damage(b, u, v, kind, amount, c):
             _record(b, u, '金祖之龍阵亡后减伤 20%')
             return amount*4//5
         if kind == '攻击' and c is not None:
-            return _gold_guard(b, u, amount)
+            # The older rule-5 resolver has no post-barrier hook. Never
+            # consume a dragon here if that later hook is available.
+            from . import registry
+            if 'lethal_damage' not in getattr(registry, 'GROUP_SOUL_PHASES', ()):
+                return _gold_guard(b, u, amount, c)
         return
     if c is None:
         return
@@ -332,19 +382,51 @@ def incoming_damage(b, u, v, kind, amount, c):
         return _blood_shield(b, u, amount, c)
 
 
-def _gold_guard(b, u, amount):
+def _gold_guard(b, u, amount, c):
     # 427. Restrict this pre-shield event to cases with no remaining
     # adjustment between the callback and HP loss. 4186 never shares damage.
-    if (amount < u.hp or amount <= 100*_dragon_count(b, u, True)
-            or u.hp*5 <= u.maxhp or u.shield or u.cover
+    if (amount < u.hp or u.hp*5 <= u.maxhp or _effective_shield(b, u) or u.cover
             or any(u.value(k) or u.charges[k] for k in ('转化', '攻击转化'))):
         return
     from .trial_effects import listeners
     if any(listeners(u, 'incoming_damage', b.rules_version)):
         return
+    return lethal_damage(b, u, b.enemy(u), '攻击', amount, c)
+
+
+def lethal_damage(b, u, v, kind, amount, c):
+    # 363, 366, 427. Use the final packet, after caps, conversion, barriers
+    # and sharing. Recompute the *available* entry shield, not the remainder.
+    if (u.soul != 2028 or u.memory['金祖之龍阵亡'] or u.memory['消逝']
+            or b.rules_version < 5 or not b.experimental or not u.trial_only
+            or (u.uid, u.soul_eid) != MARKS[2028][:2] or not 0 < u.hp <= amount
+            or b.front(u.side) is not u or b.enemy(u) is not v
+            or kind not in ('攻击', '固定', '百分比', '属性', '真实')
+            or (c and (c.bonus or (kind == '攻击' and not b._current_attack(c, v, u))))
+            or amount <= 100*_dragon_count(b, u, True)):
+        return
     u.memory['金祖之龍阵亡'] = 1
-    _record(b, u, '金祖之龍阵亡，保留最大体力的 20%')
-    return u.hp - max(1, u.maxhp//5)
+    keep = min(u.hp, max(1, u.maxhp//5))
+    _record(b, u, f'金祖之龍阵亡，保留 {keep} 点体力')
+    return u.hp - keep
+
+
+def _has_loss_event():
+    # Earlier rule-5 engines only expose the total after all survival checks.
+    from . import effects
+    return hasattr(getattr(effects, 'trial', None), 'before_survival')
+
+
+def dealt_damage(b, u, v, kind, loss, cast):
+    # 428. This event sees the actual remainder before survival or revival.
+    if (u.soul != 2028 or (u.uid, u.soul_eid) != MARKS[2028][:2]
+            or b.rules_version < 5 or not b.experimental or not u.trial_only
+            or u.memory['消逝'] or loss <= 0 or kind not in ('攻击', '固定', '百分比', '属性', '真实')):
+        return
+    if cast and (cast.user is not u or cast.target is not v
+                 or cast.user_entry != u.entries or cast.target_entry != v.entries):
+        return
+    _xuan(b, u, v)
 
 
 def _xuan(b, u, v):
@@ -391,13 +473,15 @@ def _siphon_pp(b, u, v):
 
 
 def on_attack(b, u, v, c):
-    if (u.soul != 2028 or not u.hp or not v.hp or not _landed(b, c, v, u) or _observe_status(u)):
+    if (u.soul != 2028 or not u.hp or not v.hp or not _landed(b, c, v, u)
+            or getattr(c, '_soul_2028_counter', False) or _observe_status(u)):
         return
+    c._soul_2028_counter = True
     before = v.hp
     loss = b.damage(u, v, u.maxhp//5, '百分比')
     _record(b, u, f'镇世受击反击 {loss}', loss)
     if c.target_entry == u.entries and c.user_entry == v.entries:
-        if 0 < loss < before:
+        if 0 < loss < before and not _has_loss_event():
             _xuan(b, u, v)
         _siphon_pp(b, u, v)
 
@@ -440,10 +524,16 @@ def prepare(b, c):
     if u.soul in (1356, 2051) and _same_type(u, c.move):
         bonus = b.rng.randint(50, 100) if u.soul == 1356 else 50
     elif u.soul == 2028:
-        c._xuan_target_hp = c.target.hp
+        if not _has_loss_event():
+            c._xuan_target_hp = c.target.hp
         bonus = 10*_dragon_count(b, u, False)
     elif flame := _flame(u):
         c.crit = True
+        # 35067/1108 creates new Cast objects that do not inherit c.crit.
+        # Never overwrite a separate (including next-turn) critical grant.
+        if c.move.id == 35067 and (u.up or c.target.down) and '必暴' not in u.effects:
+            u.give('必暴', 1, removable=False)
+            u.temp['安卡本招必暴'] = u.entries
         _record(b, u, flame + '必暴')
         return
     else:
@@ -475,7 +565,7 @@ def after_attack(b, c):
 def _stone(b, c):
     u, v = c.user, c.target
     normal, raised, chance, boost = MARKS[1389][2][2:6]
-    shielded = u.shield > 0
+    shielded = _effective_shield(b, u) > 0
     n = sum(max(0, level) for level in u.stages.values()) * (raised if shielded else normal)
     if n:
         _record(b, u, '强化附加固伤', b.damage(u, v, n, '固定'))
@@ -509,9 +599,11 @@ def _leonidas(b, c):
 
 def used(b, c):
     u, v = c.user, c.target
-    if not u.hp or c.bonus or c.user_entry != u.entries or u is not b.front(u.side):
+    if c.bonus or c.user_entry != u.entries or u is not b.front(u.side):
         return
     _clear_bonus(u)
+    if not u.hp:
+        return
     if u.soul in (1356, 2051):
         _leonidas(b, c)
         return
@@ -585,7 +677,8 @@ def finish(b, u, v):
         _record(b, u, '战阶末吸取', b.drain(u, v, v.maxhp//MARKS[1356][2][6], skill=False))
     elif u.soul == 2051:
         if u.value('洪荒护盾回复'):
-            _record(b, u, '护盾值回复', b.heal(u, u.shield + (v.shield if v.hp else 0), skill=False))
+            amount = _effective_shield(b, u) + (_effective_shield(b, v) if v.hp else 0)
+            _record(b, u, '护盾值回复', b.heal(u, amount, skill=False))
         if u.value('洪荒衰弱') and v.hp:
             old = v.status.get('衰弱')
             applied = b.inflict(u, v, '衰弱', later=True) and v.status.get('衰弱') != old

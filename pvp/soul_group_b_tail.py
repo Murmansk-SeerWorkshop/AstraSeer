@@ -6,23 +6,23 @@ from .state import CONTROL
 # [1, 0] is opaque. Do not interpret either position as a chance or duration.
 MARKS = {
     2139: (4258, 2545, (1, 0),
-           '执行者在场加五项能力、默认攻击必中，部分免伤复制和源式阵列。崩坏按红伤40%附真伤双倍回并分档封招，光垒回气或降先制',
-           '场下启动与转移待队伍接线，其他免伤来源、非必中属性配招、阵列冷却及多段残血基数待核'),
+           '开局召唤执行者加五项能力、攻击必中，部分免伤复制和源式阵列。崩坏按红伤40%附真伤双倍回并分档封招，光垒回气或降先制',
+           '全队开局与混合配招必中需接线，其他免伤来源、阵列冷却及多段残血基数待核'),
     1499: (4275, 1861, (1, 0),
            '恒随机强化和盾罩或清一格PP并禁疗，界随机弱化或回复与先制，对手主动切入时补恒且界两项同发',
-           '界的固定和百分比易伤待公共入口，双换及清PP顺序待核'),
+           '恒与界的随机分布、双换和多次清PP顺序待核'),
     1509: (4288, 1874, (2, 1),
            '在场庇护的解控记录与回血、降先制与护罩、禁换与护盾，首回合开庇护失先及限定回气，离场计时',
-           '图腾克制上限、记录免控与队友继承待公共入口，解放附效及回气条件待核'),
+           '解放技能附效、离场继承时长及首回合回气条件待核'),
     1555: (4329, 1913, (50, 1, 3, 1),
            '首回合对方强化时减伤封属，能力差达标开启结界必中回气，按战阶末体力升平降获得必暴、攻击先制或回复',
-           '结界压制攻击先制待公共入口，能力差与发动时点、非必中属性配招及无回合初快照时的比较'),
+           '能力差与发动时点、非必中属性配招及无回合初快照时的比较'),
     1735: (4329, 2126, (1, 0),
            '首回合对方强化时减三类伤害封属，能力差达标解异常开幕必中回气。体力上升则攻击必暴弱化或属性技沉默，否则回复附伤与先制',
-           '幕压制攻击先制待公共入口，能力差与发动时点、非必中属性配招、命中前弱化时点及无回合初快照时的比较'),
+           '能力差与发动时点、非必中属性配招、命中前弱化时点及无回合初快照时的比较'),
     1569: (4344, 1928, (1, 1, 50, 50, 150, 5),
            '回合开始时随机2项能力+1，体力低于对方时改为3项，被击败后给当前对手附加鬼火缠绕',
-           '鬼火战阶伤害及受击递增待公共入口，伤害时点与攻击取值待核'),
+           '鬼火伤害时点、攻击取值及同归时的双体接替顺序待核'),
 }
 
 
@@ -63,14 +63,38 @@ def _executors(b, u, count):
     _record(b, u, '执行者', previous=old, count=count)
 
 
+def initialize(b, u, v):
+    # The opening event includes reserves. Entry is a compatibility fallback
+    # only. Re-entering or transferring the drones never summons a second set.
+    if u.soul == 2139 and '执行者' not in u.memory:
+        _executors(b, u, 5)
+
+
+def sure_attack(u):
+    return bool((u.soul == 2139 and u.memory['执行者'])
+                or (u.soul == 1555 and u.value('倪克斯结界'))
+                or (u.soul == 1735 and u.value('谧夜之幕')))
+
+
 def _copyable(b, v):
     # Only copy unambiguous soul-derived immunity. Equipment, active skill
     # buffs, resistance and the rival's copied timers are not soul sources.
-    if not v.hp:
+    if not v.hp or v.memory['消逝'] or v is not b.front(v.side):
         return ()
     identity = v.uid, v.soul, v.soul_eid
     if identity in ((3291, 622, 903), (3550, 849, 1128)):
         return ('固定', '百分比')
+    # Glossaries 232/233. Read the actual form, not an overlapping timed
+    # immunity, and never transfer the accompanying status protection.
+    if identity == (4554, 1764, 2148):
+        return {0: ('固定',), 1: ('百分比',)}.get(v.memory['形态'], ())
+    # 2149 and 1165 protect against critical damage alone. Neither grants
+    # 抵暴 (which cancels a hit) or immunity to every attack.
+    if identity == (4950, 2149, 2552) and v.reserve:
+        return ('暴伤',)
+    if (identity == (3896, 1165, 1487) and v.entries <= 2 and v.value('免暴伤')
+            and not v.effects['免暴伤'].removable):
+        return ('暴伤',)
     if identity == (4000, 2098, 2513):
         team = b.teams[v.side]
         return tuple(kind for slot, kind in ((0, '百分比'), (-1, '固定'))
@@ -110,22 +134,27 @@ def _collapse(b, c):
     # Glossaries 432, 557 and 598. An invalidated or missed attack was still
     # used, but deals zero attack damage. Other damage is not part of c.damage.
     u, v = c.user, c.target
-    if not v.hp or v is not b.enemy(u) or v.entries != c.target_entry:
+    if (getattr(c, '_source_collapse', False) or not v.hp or v.memory['消逝']
+            or v is not b.enemy(u) or v.entries != c.target_entry):
         return
+    c._source_collapse = True
     damage = 0 if c.invalid or c.missed else c.damage
     amount = damage * 40 // 100
     if amount:
         paid = b.damage(u, v, amount, '真实', reason='源式崩坏')
-        b.heal(u, paid * 2, skill=False)
+        if u.hp and not u.memory['消逝'] and u is b.front(u.side) and u.entries == c.user_entry:
+            b.heal(u, paid * 2, skill=False)
     key = '封攻' if damage > 300 else '封属'
-    if v.hp:
+    current = v.hp and not v.memory['消逝'] and v is b.enemy(u) and v.entries == c.target_entry
+    if current:
         _seal(v, key, 2)
-    _record(b, u, '源式崩坏', attack_damage=damage, seal=key if v.hp else None)
+    _record(b, u, '源式崩坏', attack_damage=damage, seal=key if current else None)
 
 
 def opponent_used(b, u, c):
-    if u.soul != 2139 or not c.move.attack:
+    if u.soul != 2139 or not c.move.attack or getattr(c, '_source_barrier', False):
         return
+    c._source_barrier = True
     if not c.invalid and not c.missed and c.damage > 300:
         if c.user.hp:
             c.user.give('降先制', 1, later=True, removable=False)
@@ -166,9 +195,10 @@ def _constant(b, u, v, *, switch=False):
 def enemy_entry(b, u, v):
     # Only a wheel which already ran at turn start can complete its result.
     # A debuff applied to the outgoing front is not a debuff on its replacement.
-    if (u.soul == 1499 and v.hp and v.temp['已切换'] and not u.temp['命运之轮·补恒']
+    entry = v.slot, v.entries
+    if (u.soul == 1499 and v.hp and v.temp['已切换'] and u.temp.get('命运之轮·补恒') != entry
             and u.temp.get('命运之轮·恒') == u.entries):
-        u.temp['命运之轮·补恒'] = 1
+        u.temp['命运之轮·补恒'] = entry
         _constant(b, u, v, switch=True)
 
 
@@ -191,16 +221,38 @@ _BLESSINGS = ('贤之庇护', '威之庇护', '霸之庇护')
 
 
 def _release(u):
+    opened = tuple(key for key in _BLESSINGS if u.memory[key])
     for key in _BLESSINGS:
         u.memory.pop(key, None)
     u.memory.pop('图腾免控记录', None)
     u.charges.pop('图腾回气', None)
+    return opened
+
+
+def release_blessings(b, c):
+    """35442/1739 can claim the active blessings once, inside its hit handler.
+
+    An empty tuple is the no-blessing skill branch. None means not a valid
+    claim (including repeated dispatch), so never grant a second fallback.
+    """
+    u, v = c.user, c.target
+    if (b.rules_version < 5 or not b.experimental or not u.trial_only or not u.hp
+            or u.memory['消逝'] or (u.uid, u.soul, u.soul_eid) != (4288, 1509, 1874)
+            or c.id != 35442 or c.id not in u.skills or c.bonus or not c.move.fifth
+            or getattr(c, 'interrupted', False) or getattr(c, 'segment', 0)
+            or u is not b.front(u.side) or v is not b.enemy(u)
+            or u.entries != c.user_entry or v.entries != c.target_entry
+            or (not c.bypass and (c.hit_muted or c.invalid or c.missed))
+            or getattr(c, '_totem_released', False)):
+        return None
+    c._totem_released = True
+    u.memory['图腾已用第五'] = 1
+    return _release(u)
 
 
 def enter(b, u, v):
     if u.soul == 2139:
-        if '执行者' not in u.memory:
-            _executors(b, u, 5)
+        initialize(b, u, v)
         if u.memory['执行者']:
             _sure_attacks(u, b.limit)
         return
@@ -231,7 +283,7 @@ def defeated(b, u, v):
         b.party[u.side]['执行者'] = count
         _executors(b, u, 0)
         _record(b, u, '执行者转移至场上', count=count)
-    elif u.soul == 1569 and v.hp and not u.temp['主动退场']:
+    elif u.soul == 1569 and v.hp and not v.memory['消逝'] and not u.temp['主动退场']:
         # Glossaries 163 and 413. Track only the affected slot's current
         # entry. No tick on the retirement turn and no re-targeting on KO.
         _, _, ratio, _, _, turns = MARKS[1569][2]
@@ -262,9 +314,10 @@ def _totem_finish(b, u, v):
         u.memory[key] = 1
         if key == '贤之庇护':
             active = [s for s in CONTROL if s in u.status]
-            chosen = b.rng.sample(active, 3) if len(active) > 3 else active
-            u.memory['图腾免控记录'] = sum(1 << CONTROL.index(s) for s in chosen)
             b.cleanse(u, CONTROL)
+            cleared = [s for s in active if s not in u.status]
+            chosen = b.rng.sample(cleared, 3) if len(cleared) > 3 else cleared
+            u.memory['图腾免控记录'] = sum(1 << CONTROL.index(s) for s in chosen)
         elif key == '威之庇护' and v.hp:
             v.give('降先制', 1, later=True, removable=False)
         elif key == '霸之庇护' and v.hp:
@@ -380,6 +433,11 @@ def pre_use(b, u, v, c):
         c._nyx_lowered = True
         b.change(v, -1)
         _record(b, u, '倪克斯 · 攻击使用时弱化')
+    elif u.soul == 1509 and c.id == 35442:
+        # Usage already happened even if a reaction interrupts the cast.
+        # Keep the blessings available until the actual hit.
+        u.memory['图腾已用第五'] = 1
+        u.charges.pop('图腾回气', None)
 
 
 def prepare(b, c):
@@ -400,8 +458,7 @@ def used(b, c):
         # when no blessing is released. Skill-side rewards belong elsewhere.
         u.memory['图腾已用第五'] = 1
         u.charges.pop('图腾回气', None)
-        if c.bypass or not (c.invalid or c.missed or c.hit_muted):
-            _release(u)
+        release_blessings(b, c)
     elif (u.soul == 1735 and not c.move.attack and u.value('倪克斯体力上升')
           and v.hp and v is b.enemy(u) and v.entries == c.target_entry):
         b.inflict(u, v, '沉默')

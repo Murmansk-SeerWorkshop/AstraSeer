@@ -8,9 +8,14 @@ MARKS = {sid: part.MARKS[sid] for sid, part in _BY_MARK.items()}
 
 
 def _handler(b, u, phase):
-    if (b.rules_version < 5 or not b.experimental or not u.trial_only or b.front(u.side) is not u
+    if (b.rules_version < 5 or not b.experimental or not u.trial_only
             or (u.memory['消逝'] and phase != 'leave')
             or (not u.hp and phase not in ('defeated', 'leave', 'survive_damage'))):
+        return None
+    if phase == 'initialize':
+        if b.phase != '开局' or b.turn != 1 or u.entries or u not in b.teams[u.side]:
+            return None
+    elif b.front(u.side) is not u:
         return None
     part = _BY_MARK.get(u.soul)
     if part and (u.uid, u.soul_eid) == MARKS[u.soul][:2]:
@@ -21,6 +26,10 @@ def _handler(b, u, phase):
 def _phase(b, u, v, name, *payload):
     if v is b.enemy(u) and (callback := _handler(b, u, name)):
         return callback(b, u, v, *payload)
+
+
+def initialize(b, u, v):
+    _phase(b, u, v, 'initialize')
 
 
 def enter(b, u, v):
@@ -81,6 +90,53 @@ def incoming_damage(b, u, v, kind, amount, c):
         return _phase(b, u, v, 'incoming_damage', kind, amount, c)
 
 
+def immune(b, u, v, kind):
+    """A confirmed neighbouring KO can occur after the last entry snapshot."""
+    if (u.soul == 2098 and kind == '弱化' and v is b.enemy(u)
+            and (check := _handler(b, u, 'blocks_weakening'))):
+        return check(b, u)
+
+
+def crit_blocked(b, u, v, c):
+    """Notify immediately after strike spends the first critical block."""
+    if (u.soul == 1959 and c.crit and c.blocked and not c.bonus and c.move.attack
+            and c.user is v and c.target is u and c.user_entry == v.entries and c.target_entry == u.entries):
+        _phase(b, u, v, 'crit_blocked', c)
+
+
+def element_loss(b, u, v, loss):
+    """Actual elemental HP loss from the opposing front. No attack event."""
+    if u.soul == 2098 and loss > 0:
+        _phase(b, u, v, 'element_loss', loss)
+
+
+def pending_damage(b, u, v, kind, amount, c):
+    """After shields and sharing. Only the 1155 attack response needs this."""
+    if (u.soul == 1155 and kind == '攻击' and amount > 0
+            and (c is None or b._current_attack(c, v, u))):
+        return _phase(b, u, v, 'pending_damage', kind, amount, c)
+
+
+def dealt_damage(b, u, v, kind, loss, c):
+    """The shared caller has confirmed the source and the actual HP loss."""
+    if (u.soul == 2028 and loss > 0 and v is b.enemy(u) and v.hp and not v.memory['消逝']
+            and not (c and c.bonus) and not u.temp['双龙结算中']
+            and (callback := _handler(b, u, 'dealt_damage'))):
+        u.temp['双龙结算中'] = 1
+        try:
+            callback(b, u, v, kind, loss, c)
+        finally:
+            u.temp.pop('双龙结算中', None)
+
+
+def lethal_damage(b, u, v, kind, amount, c):
+    # Last check before HP debit, after sharing and every shield. Returning
+    # zero at one HP must not be confused with declining the intervention.
+    if (amount >= u.hp > 0 and not u.out and not u.reserve and not u.temp['主动退场']
+            and not u.temp['不触发遗愿'] and not (c and c.bonus)):
+        return _phase(b, u, v, 'lethal_damage', kind, amount, c)
+
+
 def survive_damage(b, u, v, kind, loss, c):
     # This is the zero-HP window before survival passives, not a second
     # incoming_damage event. A shield or conversion can still stop the latter.
@@ -90,9 +146,16 @@ def survive_damage(b, u, v, kind, loss, c):
 
 
 def pre_use(b, u, v, c):
-    if (not c.bonus and v.hp and c.user is u and c.target is v
-            and c.user_entry == u.entries and c.target_entry == v.entries):
-        _phase(b, u, v, 'pre_use', c)
+    if (not c.bonus and v.hp and c.user is u and c.target is v and v is b.enemy(u)
+            and c.user_entry == u.entries and c.target_entry == v.entries
+            and not getattr(c, '_group_b_use', False) and (callback := _handler(b, u, 'pre_use'))):
+        c._group_b_use = True
+        callback(b, u, v, c)
+
+
+def use(b, u, v, c):
+    """Registry.soul_use in 31ff41d supersedes the pre_use handoff."""
+    pre_use(b, u, v, c)
 
 
 def damage_bonus(b, u, v, c):

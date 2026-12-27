@@ -236,11 +236,11 @@ def damage_kind(src, kind, event):
     return kind
 
 
-def extra_damage(b, src, amount, kind=None):
+def extra_damage(b, src, amount, kind=None, *, direct=False):
     bonus = .25*bool(src.charges['绝缘之罩']) + .5*(b.party[src.side].get('继承绝缘', 0) >= b.turn)
     if b.experimental and src.trial_only:
-        from .trial_passives import invoke
-        bonus += invoke(b, src, 'extra_damage_bonus', kind) or 0
+        from .trial_passives import extra_bonus
+        bonus += extra_bonus(b, src, kind, direct)
     return int(amount*(1+bonus+src.value('帝录粉伤')+src.value('千铭粉伤')+.1*src.memory['灵茉之芯']))
 
 

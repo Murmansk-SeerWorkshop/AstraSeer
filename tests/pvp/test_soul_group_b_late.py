@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, soul_group_b_late as souls, trial_souls
+from pvp import Battle, registry, soul_group_b_late as souls, trial_souls
 from pvp.soul_terms import _verified
 from pvp.state import Cast, RESTRICT
 
@@ -155,6 +155,28 @@ class LateSoulTests(unittest.TestCase):
         self.assertEqual(u.hp, 550)
         self.assertEqual(v.status, {})
 
+    def test_effective_shield_query_respects_disabled_points_without_consuming_them(self):
+        # The pre-049d9d7 engine lacks the query. Simulate only its documented
+        # input on that baseline, using the engine itself when available.
+        for mark in (2051, 1389):
+            b, u, v = fixture(mark)
+            u.shield, v.shield = 200, 150
+            u.memory['蚀砚之泪'] = 3
+            if not hasattr(b, 'effective_shield'):
+                b.effective_shield = lambda p: 0 if p.memory['蚀砚之泪'] >= 3 else p.shield
+            if mark == 2051:
+                u.hp = 200
+                souls.start(b, u, v)
+                souls.finish(b, u, v)
+                self.assertEqual(u.hp, 350)
+            else:
+                u.stages['atk'] = 2
+                with patch.object(b.rng, 'random', return_value=.1) as draw:
+                    souls.after_attack(b, cast(u, v, damage=100))
+                    draw.assert_not_called()
+                self.assertEqual(v.hp, 2950)
+            self.assertEqual((u.shield, v.shield), (200, 150))
+
     def test_2051_one_pp_at_declaration_only_matching_type_once_per_entry(self):
         b, u, v = fixture(2051, foe=4126)
         attack, status = cast(v, u), cast(v, u, False)
@@ -195,6 +217,44 @@ class LateSoulTests(unittest.TestCase):
         self.assertTrue(b.execute(v, mid, True).invalid)
         v.pp[mid] = 1
         self.assertFalse(b.execute(v, mid, True).invalid)
+
+    def test_2051_pre_use_snapshot_overrides_pp_after_cost_and_effects(self):
+        for previous, actual in ((1, 5), (2, 0), (0, 1)):
+            b, u, v = fixture(2051, foe=4126)
+            u.memory['旧日之晷'] = 1
+            c = cast(v, u)
+            c.pp_before_use = previous
+            v.last_move, v.pp[c.id] = c.id, actual
+            souls.opponent_use(b, u, v, c)
+            self.assertEqual(c.invalid, previous == 1)
+            self.assertEqual(u.charges['旧日之晷已用'], int(previous == 1))
+
+    def test_2051_named_damage_source_survives_owner_swap_without_double_reduction(self):
+        b, u, v = fixture(2051)
+        u.status['麻痹'] = 3
+        souls.start(b, u, v)
+        c = cast(v, u)
+        # Direct attacks on the caster keep the existing incoming_damage path.
+        self.assertIsNone(souls.tether_damage(b, v, u, '攻击', 101, c))
+        self.assertEqual(souls.incoming_damage(b, u, v, '攻击', 101, c), 50)
+        for kind in ('百分比', '固定', '属性'):
+            self.assertEqual(souls.tether_damage(b, v, u, kind, 101, None), 50)
+            self.assertIsNone(souls.incoming_damage(b, u, v, kind, 101, None))
+        b.switch(0, 1)
+        ally = b.front(0)
+        self.assertEqual(souls.tether_damage(b, v, ally, '攻击', 101, cast(v, ally)), 50)
+        for src, target, kind, event in ((None, ally, '属性', None), (v, ally, '真实', None),
+                                         (v, ally, '攻击', c), (v, ally, '攻击', cast(v, ally, bonus=True)),
+                                         (v, v, '固定', None), (v, u, '固定', None)):
+            self.assertIsNone(souls.tether_damage(b, src, target, kind, 101, event))
+        v.stay += 1
+        self.assertIsNone(souls.tether_damage(b, v, ally, '百分比', 101, None))
+        v.stay = 1
+        b.rules_version = 4
+        self.assertIsNone(souls.tether_damage(b, v, ally, '百分比', 101, None))
+        b.rules_version = 5
+        u.soul_eid = 0
+        self.assertIsNone(souls.tether_damage(b, v, ally, '百分比', 101, None))
 
     def test_2051_tethers_persist_status_and_halve_identified_damage(self):
         b, u, v = fixture(2051)
@@ -356,9 +416,35 @@ class LateSoulTests(unittest.TestCase):
         souls.successor_enter(b, u)
         self.assertEqual(u.value('攻击先制'), 3)
         self.assertTrue(u.effects['攻击先制'].removable)
+        self.assertTrue(souls.pact_immunity(b, u))
         advance(u)
+        self.assertFalse(souls.pact_immunity(b, u))
         self.assertTrue(u.value('免异常'))
         self.assertFalse(u.value('攻击先制'))
+
+    def test_1357_innate_pact_survives_purge_and_does_not_recurse(self):
+        b, owner, v = fixture(1357, allies=(4125,))
+        souls.leave(b, owner, v, '主动')
+        b.previous[0], b.index[0] = 0, 2
+        u = b.front(0)
+        u.give('免异常', 2)
+        souls.successor_enter(b, u)
+        self.assertTrue(b.purge(u))
+        self.assertTrue(souls.pact_immunity(b, u))
+        self.assertFalse(souls.pact_immunity(b, owner))
+        c = cast(u, v, hits=4)
+        damage = b.damage
+        def nested(*args):
+            if not getattr(nested, 'active', False):
+                nested.active = True
+                souls.successor_used(b, c)
+            return damage(*args)
+        with patch.object(b, 'damage', side_effect=nested) as charge:
+            souls.successor_used(b, c)
+            self.assertEqual(charge.call_count, 1)
+        self.assertEqual(v.hp, v.maxhp-owner.base['spe']*70//100)
+        owner.soul_eid = 0
+        self.assertFalse(souls.pact_immunity(b, u))
 
     def test_1389_sum_positive_levels_only_and_shield_fallback(self):
         for shield, chance, immune, damage, bonus in (
@@ -540,7 +626,8 @@ class LateSoulTests(unittest.TestCase):
         self.assertEqual(u.hp, 740)
         self.assertEqual(v.pp, {i: m.pp for i, m in v.skills.items()})
 
-    def test_2028_xuan_dragon_strict_threshold_once_and_no_underflow(self):
+    @patch.object(souls, '_has_loss_event', return_value=False)
+    def test_2028_xuan_dragon_strict_threshold_once_and_no_underflow(self, _legacy):
         b, u, v = fixture(2028)
         def attack(loss=1, after=None):
             c = cast(u, v, damage=loss)
@@ -565,7 +652,91 @@ class LateSoulTests(unittest.TestCase):
         attack()
         self.assertEqual((u.maxhp, v.hp), (1440, 200))
 
-    def test_2028_gold_dragon_only_unambiguous_direct_lethal_damage(self):
+    def test_2028_xuan_before_survival_each_kind_requires_actual_loss(self):
+        for kind in ('攻击', '固定', '百分比', '真实', '属性'):
+            with self.subTest(kind=kind):
+                b, u, v = fixture(2028)
+                c = cast(u, v) if kind == '攻击' else None
+                v.hp = 0
+                souls.dealt_damage(b, u, v, kind, 400, c)
+                v.hp = 240
+                souls.dealt_damage(b, u, v, kind, 1, c)
+                v.hp = 239
+                souls.dealt_damage(b, u, v, kind, 0, c)
+                self.assertEqual((u.maxhp, v.hp), (1200, 239))
+                souls.dealt_damage(b, u, v, kind, 1, c)
+                self.assertEqual((u.hp, u.maxhp, v.hp), (1200, 1440, 0))
+                v.hp = 15
+                souls.dealt_damage(b, u, v, kind, 2, c)
+                self.assertEqual((u.maxhp, v.hp), (1440, 15))
+
+    @patch.object(souls, '_has_loss_event', return_value=True)
+    def test_2028_xuan_does_not_guess_from_totals_or_react_to_old_cast(self, _current):
+        b, u, v = fixture(2028)
+        v.hp = 244
+        c = cast(u, v, damage=10)
+        souls.prepare(b, c)
+        v.hp = 234
+        souls.after_attack(b, c)
+        v.entries += 1
+        souls.dealt_damage(b, u, v, '攻击', 10, c)
+        b.rules_version = 4
+        souls.dealt_damage(b, u, v, '真实', 10, None)
+        self.assertEqual((u.maxhp, v.hp), (1200, 234))
+
+    def test_2028_reentrant_on_attack_only_counter_and_siphon_once(self):
+        b, u, v = fixture(2028)
+        c = cast(v, u, raw=100, hits=4)
+        before = tuple(v.pp.values())
+        damage = b.damage
+        def nested(*args, **kwargs):
+            souls.on_attack(b, u, v, c)
+            return damage(*args, **kwargs)
+        with patch.object(b, 'damage', side_effect=nested) as called:
+            souls.on_attack(b, u, v, c)
+            souls.on_attack(b, u, v, c)
+        self.assertEqual(called.call_count, 1)
+        self.assertEqual(v.hp, 2760)
+        self.assertEqual(tuple(v.pp.values()), tuple(n - 1 for n in before))
+
+    def test_2028_native_damage_and_legacy_registered_event(self):
+        b, u, v = fixture(2028)
+        u.hp = 600
+        if 'lethal_damage' not in registry.GROUP_SOUL_PHASES:
+            # 51dfd30 exposes this event without calling it from Battle.damage.
+            adjusted = registry.trial_event(b, u, 'incoming_damage', '攻击', 600, cast(v, u))
+            self.assertEqual((adjusted, u.memory['金祖之龍阵亡']), (360, 1))
+            return
+        kinds = ['攻击', '固定', '百分比', '真实']
+        if hasattr(b, 'element_damage'):
+            kinds.append('属性')
+        for kind in kinds:
+            with self.subTest(kind=kind):
+                b, u, v = fixture(2028)
+                u.hp = 600
+                def hit(src, dst, n):
+                    if kind == '属性':
+                        return b.element_damage(src, dst, n, '普通')
+                    return b.damage(src, dst, n, kind, cast=cast(src, dst) if kind == '攻击' else None)
+                if kind in ('攻击', '固定', '百分比'):
+                    if kind == '攻击':
+                        u.shield = 750
+                    else:
+                        u.cover = 750
+                    self.assertEqual(hit(v, u, 600), 0)
+                    self.assertFalse(u.memory['金祖之龍阵亡'])
+                self.assertEqual(hit(v, u, 750), 360)
+                self.assertEqual((u.hp, u.memory['金祖之龍阵亡']), (240, 1))
+                self.assertEqual(hit(v, u, 100), 100 if kind == '真实' else 80)
+                if souls._has_loss_event():
+                    v.hp = 250
+                    self.assertEqual(hit(u, v, 10), 10)
+                    self.assertEqual((u.maxhp, v.hp), (1200, 240))
+                    self.assertEqual(hit(u, v, 10), 10)
+                    self.assertEqual((u.maxhp, v.hp), (1440, 0))
+
+    @patch.object(registry, 'GROUP_SOUL_PHASES', frozenset())
+    def test_2028_pre_lethal_hook_engine_only_unambiguous_direct_damage(self):
         b, u, v = fixture(2028)
         c = cast(v, u)
         u.hp = 400  # four living/dragon entries count for the entry shield
@@ -588,6 +759,72 @@ class LateSoulTests(unittest.TestCase):
         for kind in ('攻击', '固定', '百分比'):
             self.assertEqual(souls.incoming_damage(b, u, v, kind, 650, c if kind == '攻击' else None), 520)
         self.assertIsNone(souls.incoming_damage(b, u, v, '真实', 650, None))
+
+    @patch.object(registry, 'GROUP_SOUL_PHASES', frozenset(('lethal_damage',)))
+    def test_2028_final_packet_after_absorption_never_spends_early(self):
+        for kind in ('攻击', '百分比', '固定', '真实', '属性'):
+            with self.subTest(kind=kind):
+                b, u, v = fixture(2028)
+                c = cast(v, u) if kind == '攻击' else None
+                u.hp = 600
+                self.assertIsNone(souls.incoming_damage(b, u, v, kind, 670, c))
+                self.assertFalse(u.memory['金祖之龍阵亡'])
+                self.assertIsNone(souls.lethal_damage(b, u, v, kind, 599, c))
+                self.assertFalse(u.memory['金祖之龍阵亡'])
+                # True and elemental packets may still have both barriers up.
+                u.shield = u.cover = 300 if c is None else 0
+                self.assertEqual(souls.lethal_damage(b, u, v, kind, 600, c), 360)
+                self.assertEqual((u.hp, u.memory['金祖之龍阵亡']), (600, 1))
+                u.hp -= 360
+                self.assertEqual(souls.incoming_damage(b, u, v, kind, 600, c),
+                                 None if kind == '真实' else 480)
+                self.assertIsNone(souls.lethal_damage(b, u, v, kind, 480, c))
+                self.assertEqual(u.memory['金祖之龍阵亡'], 1)
+
+    def test_2028_post_shield_strict_entry_shield_threshold_and_low_hp(self):
+        b, u, v = fixture(2028)
+        u.hp = 100
+        self.assertIsNone(souls.lethal_damage(b, u, v, '真实', 400, None))
+        self.assertFalse(u.memory['金祖之龍阵亡'])
+        self.assertEqual(souls.lethal_damage(b, u, v, '真实', 401, None), 0)
+        self.assertEqual(u.hp, 100)  # no invented healing when already below 20%
+        b, u, v = fixture(2028)
+        u.hp = 320
+        b.teams[0][1].hp = 0
+        self.assertEqual(souls.lethal_damage(b, u, v, '固定', 320, None), 80)
+
+    def test_2028_no_retention_on_unrelated_old_or_stale_events(self):
+        b, u, v = fixture(2028)
+        stale = cast(v, u)
+        u.entries += 1
+        for c in (stale, cast(v, u, bonus=True), cast(v, u, missed=True), cast(v, u, invalid=True)):
+            self.assertIsNone(souls.lethal_damage(b, u, v, '攻击', 2000, c))
+        for kind in ('归零', '消耗', '复活'):
+            self.assertIsNone(souls.lethal_damage(b, u, v, kind, 2000, None))
+        b.rules_version = 4
+        self.assertIsNone(souls.lethal_damage(b, u, v, '真实', 2000, None))
+        b.rules_version = 5
+        b.index[0] = 1
+        self.assertIsNone(souls.lethal_damage(b, u, v, '真实', 2000, None))
+        self.assertFalse(u.memory['金祖之龍阵亡'])
+        b, u, v = fixture(1409)
+        self.assertIsNone(souls.lethal_damage(b, u, v, '真实', 2000, None))
+
+    def test_1389_2051_use_effective_shield_without_consuming_it(self):
+        for mark in (1389, 2051):
+            b, u, v = fixture(mark)
+            u.hp = 300
+            u.stages['atk'] = 2
+            souls.start(b, u, v)
+            with patch.object(b, 'effective_shield', create=True,
+                              side_effect=lambda p: 130 if p is u else 250):
+                if mark == 1389:
+                    souls.after_attack(b, cast(u, v, damage=1))
+                    self.assertEqual(v.hp, 2940)
+                else:
+                    souls.finish(b, u, v)
+                    self.assertEqual(u.hp, 680)
+            self.assertEqual((u.shield, v.shield), (0, 0))
 
     def test_ordinary_bonus_adds_to_existing_increase_across_segments_then_resets(self):
         for mark in (1356, 2051, 2028):
@@ -689,6 +926,48 @@ class LateSoulTests(unittest.TestCase):
         before = v.pp.copy()
         souls.finish(b, u, v)
         self.assertEqual(v.pp, before)
+
+    def test_1438_1992_35067_forces_each_segment_and_expires_after_use(self):
+        for mark in (1438, 1992):
+            with self.subTest(mark=mark):
+                b, u, v = fixture(mark)
+                souls.enter(b, u, v)
+                if mark == 1438:
+                    u.give('灼心之焰', 1, removable=False)
+                u.stages['atk'] = 1
+                v.stages['def'] = -1
+                u.give('必中', 1)
+                with patch.object(b, 'strike', wraps=b.strike) as strikes, patch.object(
+                        b.rng, 'random', return_value=.9):
+                    b.execute(u, 35067, True)
+                    self.assertEqual([k.args[0].crit for k in strikes.call_args_list], [True]*3)
+                    self.assertNotIn('必暴', u.effects)
+                    strikes.reset_mock()
+                    b.execute(u, 35067, True)
+                    self.assertTrue(strikes.call_count > 1)
+                    self.assertFalse(any(k.args[0].crit for k in strikes.call_args_list))
+
+    def test_1992_interrupted_flame_does_not_replace_or_remove_independent_crit(self):
+        b, u, v = fixture(1992)
+        souls.enter(b, u, v)
+        u.stages['atk'] = 1
+        c = Cast(u, v, u.skills[35067], True)
+        souls.prepare(b, c)
+        self.assertTrue(u.value('必暴'))
+        souls.leave(b, u, v, '主动')
+        self.assertNotIn('必暴', u.effects)
+        souls.prepare(b, c)
+        u.give('必暴', 2, later=True)
+        grant = u.effects['必暴']
+        souls.used(b, c)
+        self.assertIs(u.effects['必暴'], grant)
+        souls.enter(b, u, v)
+        souls.prepare(b, c)
+        souls.leave(b, u, v, '主动')
+        self.assertIs(u.effects['必暴'], grant)
+        self.assertFalse(u.value('必暴'))
+        advance(u)
+        self.assertTrue(u.value('必暴'))
 
     def test_1992_blessing_consumed_by_hit_only(self):
         b, u, v = fixture(1992)

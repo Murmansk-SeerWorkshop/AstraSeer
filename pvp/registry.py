@@ -8,6 +8,7 @@ from math import isfinite
 from .peak_terms import SOULS
 from .terms import references
 from .trial_hooks import eligible
+from . import trial_passives as trial
 from . import (ancient, armor, basic, blade, captain, chaos, constellation, dragon,
                forest, guardian, ice, machines, monica, mystic, radiance, rong, sand,
                serpent, star, thunder, tide, trial_effects, trial_souls, warriors, wuwei)
@@ -86,6 +87,8 @@ def trial_entries(b, arrivals):
         for u, entry, _, _ in pairs:
             if u.hp and u is b.front(u.side) and u.entries == entry:
                 team_enter(b, u)
+                if u.hp and u is b.front(u.side) and entry == u.entries:
+                    trial.soul_group_c.carrier_enter(b, u, b.enemy(u))
     for u, entry, v, other_entry in pairs:
         if not u.hp or u is not b.front(u.side) or entry != u.entries:
             continue
@@ -222,6 +225,8 @@ def action_end(b, u):
 
 def leave(b, u, *, reason):
     """Departure cleanup alone accepts a dead trial owner."""
+    if b.experimental and b.rules_version >= 5 and u is b.front(u.side):
+        trial.carrier_leave(b, u, reason)
     if b.rules_version >= 5 and u.trial_only and u is b.front(u.side):
         trial_event(b, u, 'leave', reason)
         handler = getattr(trial_effects, 'leave', None)

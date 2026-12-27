@@ -115,7 +115,8 @@ for _group in _GROUPS:
 
 # Openers opt in explicitly. A group-wide dispatcher is not evidence that
 # every owner receives an opening event (the trace must distinguish the two).
-_OPENERS = frozenset((396, 849, 1849, 1930, 1972, 1973, 2009, 2046, 2117, 2128, 2162))
+_OPENERS = frozenset((396, 849, 1805, 1806, 1849, 1930, 1972, 1973, 2009,
+                      2046, 2117, 2128, 2139, 2162))
 
 
 # Optional entry points on the original 19 trial marks. Do not call a

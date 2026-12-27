@@ -239,6 +239,7 @@ class Cast:
     interrupted: bool = False  # A pre-impact effect removed a participant.
     user_entry: int = field(init=False)
     target_entry: int = field(init=False)
+    pp_before_use: int | None = field(init=False, default=None)
 
     def __post_init__(self):
         self.user_entry = self.user.entries

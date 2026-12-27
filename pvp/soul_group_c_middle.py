@@ -1,7 +1,8 @@
 """Rules 5 trial callbacks for seven verified soulmarks, SeerAPI 4c7b35c4."""
 from .catalog import parts
-from .soul_group_c_common import active, attack_bonus, current_cast, members, recorder
+from .soul_group_c_common import active, attack_bonus, current_cast, landed, members, recorder
 from .soul_group_c_special import STANCE, marked_attack
+from .soul_terms import _verified
 from .state import CONTROL, WEAK
 
 
@@ -9,24 +10,24 @@ from .state import CONTROL, WEAK
 # [1, 0] is an opaque switch pair, not a duration, level or probability.
 MARKS = {
     1745: (4532, 2136, (2, 3, 0, 1, 3, 100, 100, 1),
-           '登场两回合无视正双防，首登附痕。用招后按双方先制和、攻击承伤及技能类别弱化、护队、附伤或回血。阵亡反转对手强化',
-           '对方先制上限、痕的限制与消耗、刻和后继异常'),
+           '登场两回合无视正双防、对手先制最高 3，首登附痕。按先制和及承伤结算，阵亡反转强化并登记后继刻',
+           '痕限制零威力攻击的文案冲突、刻痕跨队员结算待公共事件接入'),
     1764: STANCE,
     1791: (4586, 2175, (1, 1, 40, 40, 3, 1),
-           '按技能位置结算仐先制与无视正双防、叵命中吸气、乂回合初解异常、卌使用后吸血并减对手下次攻击伤害、卪击败削上限及后续攻防。单方持有且在场时回合初结算空元之录',
-           '仐忽略自身弱化、叵免 PP 限制、卌换宠后的减伤、卪叠加、场下和双方持有时的消逝、空元之诗与空元之渎的扣血前入口'),
+           '按配置槽位结算铭文，叵允许零 PP。单方持有时在场回合初结算空元之录。首次非真实伤害致死清章解异常，当回合保留 1 体力、免异常，之后在场每回合减 200 上限',
+           '仐忽略自身弱化、卌跨换宠、卪叠加、双方争夺消逝、补位收录待公共事件接入、真实伤害保命，诗章技能另按技能覆盖'),
     1805: (4599, 2193, (2, 2, 4, 0, 1, 40, 1),
-           '命起与魂落各两层起，对手低威力攻击使用时、己方低威力攻击使用后转层并尝试睡眠，失败分别免本次攻击或附伤。未击败按层数回血、回气及护队',
-           '威力尚未结算的随机招、出战免疫与击败后状态转移'),
+           '命起与魂落各 2 层起。双方低威力攻击转层尝试睡眠，失败分别免攻或附伤。未击败按层数回血、回气及护队，击败时传递异常和负等级',
+           '随机招威力未定、后备初始化和离场异常快照待接入，转移与免疫交互待核'),
     1806: (4600, 2197, (1, 0),
-           '首发开局给其他队友各 3 级未来链接。自身被击败清链，存活队友每级恢复 300 体力及全部技能 1 PP',
-           '非首发初始化、受击系数和消耗、未来奇点与指令、主动下场同步、队友阵亡即时清链'),
+           '首发开局给其他队友各 3 级未来链接，主动换下按等级同步。自身被击败清链，存活队友每级恢复 300 体力及全部技能 1 PP',
+           '受击系数和消耗、未来奇点与指令，后备初始化与队友阵亡清链待中央接入'),
     1824: (4618, 2216, (300, 100, 1),
            '龙系或有窥目的对手使用属性技时当回合免异常。自己使用攻击或对方攻击命中后附窥目并固定吸取 300，已有窥目则解放并转诅咒或尝试害怕',
            '龙系及窥目视作龙系时的克制和本系系数'),
     1829: (4622, 2217, (1, 0),
-           '回合初烧伤。回合结束后对仍烧伤的对手按旧战意附真伤，再按场下火系数叠战意。每层攻击增伤 5%、固定及百分比减伤 4%，满 10 层已有异常抗性必触发',
-           '烧伤时禁疗、命运庇护失去全免抗性、减伤叠加口径'),
+           '回合初烧伤，烧伤时禁疗。回合结束后对仍烧伤的对手按旧战意附真伤，再按场下火系数叠战意。每层攻击增伤 5%、固定及百分比减伤 4%，满 10 层已有异常抗性必触发',
+           '命运庇护失去全免抗性、减伤叠加口径'),
 }
 
 
@@ -100,8 +101,7 @@ def _stance_used(b, c, current):
 
 
 def _resolve_pages(b, u):
-    # Glossaries 239 and 240. A bench-wide death hook is still needed for
-    # immediate settlement. Do not guess who receives a contested body.
+    # Glossaries 239 and 240. Do not guess who receives a contested body.
     if any(p.soul == 1791 and p.hp for p in members(b, 1-u.side)):
         return
     for side in (0, 1):
@@ -131,6 +131,52 @@ def _standing_bonus(u):
     attack_bonus(u, percent)
 
 
+def _opening(b, u):
+    # Keep the original front-only fallbacks for older dispatchers. Never
+    # refresh already spent links or reset counters when a reserve enters.
+    if u.soul == 1805 and '命起' not in u.memory and '魂落' not in u.memory:
+        u.memory['命起'], u.memory['魂落'] = MARKS[1805][2][:2]
+        _record(b, u, '命起与魂落各两层')
+    elif u.soul == 1806 and not u.memory['未来链接已授予']:
+        u.memory['未来链接已授予'] = 1
+        for p in members(b, u.side):
+            if p is not u and p.hp:
+                p.memory['未来链接'] = 3
+                _record(b, u, f'为{p.name}附加 3 级未来链接')
+
+
+def initialize(b, u, v):
+    if (u.soul in (1805, 1806) and b.rules_version == 5 and b.experimental
+            and b.phase == '开局' and b.turn == 1 and not u.entries and u.trial_only
+            and u.hp and not u.memory['消逝'] and b.enemy(u) is v
+            and 0 <= u.slot < len(b.teams[u.side]) and b.teams[u.side][u.slot] is u
+            and (u.uid, u.soul_eid) == MARKS[u.soul][:2]):
+        _verified(u.soul, u.soul_eid, MARKS[u.soul][2])
+        _opening(b, u)
+
+
+def _entry_immunity(b, u):
+    old = b.previous_member(u.side)
+    if old is None or old is u:
+        return
+    # 386/388: sample before the old unit's reset_field. The two-turn
+    # clock starts on the arriving unit, possibly one turn ahead of b.turn.
+    names = tuple(dict.fromkeys(old.marks.get('离场异常', ())))
+    if not names:
+        return
+    if len(names) >= MARKS[1805][2][2]:
+        u.give('命起免全部异常', 2, removable=False)
+    else:
+        for name in names:
+            u.give('命起免·'+name, 2, removable=False)
+    _record(b, u, '出战免疫上只精灵所处异常')
+
+
+def blocks_status(b, u, v, status):
+    return (u.soul == 1805 and active(b, u, MARKS) and b.enemy(u) is v
+            and bool(u.value('命起免全部异常') or u.value('命起免·'+status)))
+
+
 def enter(b, u, v):
     if not active(b, u, MARKS):
         return
@@ -147,15 +193,14 @@ def enter(b, u, v):
         _record(b, u, '登场形态与下次攻击')
     elif u.soul in (1791, 1829):
         _standing_bonus(u)
-    elif u.soul == 1805 and u.entries == 1:
-        u.memory['命起'], u.memory['魂落'] = args[:2]
-        _record(b, u, '命起与魂落各两层')
+        if u.soul == 1791 and u.memory['空元之渎'] == u.turn:
+            _passive(u, '固有免控')
+    elif u.soul == 1805:
+        if u.entries == 1:
+            _opening(b, u)
+        _entry_immunity(b, u)
     elif u.soul == 1806 and b.turn == 1 and u.entries == 1 and u.slot == 0:
-        # An entry hook cannot represent a benched source at initialization.
-        for p in members(b, u.side):
-            if p is not u and p.hp:
-                p.memory['未来链接'] = 3
-                _record(b, u, f'为{p.name}附加 3 级未来链接')
+        _opening(b, u)
 
 
 def start(b, u, v):
@@ -210,7 +255,7 @@ def before_extra_damage(b, u, v, kind, amount):
 
 
 def pending_damage(b, u, v, kind, amount, c):
-    """1791. Final pending loss only. incoming_damage precedes shields and conversion."""
+    """1791. After shields and conversion. Glossary 322 exempts true damage."""
     if u.soul != 1791:
         return
     if (not active(b, u, MARKS) or b.enemy(u) is not v or kind not in ('攻击', '固定', '百分比', '属性')
@@ -238,6 +283,8 @@ def _front(b, u, v):
 
 
 def leave(b, u, v, reason):
+    if u.soul == 1805 and _front(b, u, v):
+        u.marks.pop('命魂转移', None)
     if u.soul == 1791 and _front(b, u, v):
         # Without a bench hook the pending reduction cannot follow a
         # departing caster. An outgoing target clears its own charges.
@@ -253,6 +300,8 @@ def defeated(b, u, v):
     if u.soul == 1745:
         if v.hp and b.reverse_up(v):
             _record(b, u, '阵亡反转对手强化')
+        if b.choices(u.side):
+            b.party[u.side]['后继刻'] = u.slot + 1
         return
     for p in b.teams[u.side]:
         levels = p.memory.pop('未来链接', 0)
@@ -261,6 +310,84 @@ def defeated(b, u, v):
         b.heal(p, 300*levels, skill=False)
         b.pp(p, levels)
         _record(b, u, f'清除{p.name}的 {levels} 级未来链接并补偿')
+
+
+def _issuer(b, side, sid):
+    # A carrier can be a standard unit. Validate the actual source, including
+    # its full argument tuple. A previously granted 刻/痕 survives its source.
+    team = b.teams[side] if sid == 1745 else members(b, side)
+    for p in team:
+        if (p.trial_only and p.soul == sid and (p.uid, p.soul_eid) == MARKS[sid][:2]
+                and (p.entries if sid == 1745 else p.hp)):
+            _verified(sid, p.soul_eid, MARKS[sid][2])
+            return p
+
+
+def _carrier(b, u, v):
+    return (b.rules_version == 5 and b.experimental and not b.done and u.entries
+            and b.front(u.side) is u and b.enemy(u) is v and not u.memory['消逝'])
+
+
+def carrier_enter(b, u, v):
+    if not _carrier(b, u, v) or not u.hp or u.out:
+        return
+    party = b.party[u.side]
+    previous = b.previous[u.side]
+    if previous is None:
+        return
+    old = b.teams[u.side][previous]
+    if not old.out or old.hp or old.reserve:
+        return
+    # A decision with multiple replacements must not draw a status, clear
+    # a mark, or settle pages until the actual successor has entered.
+    if party.get('后继刻') == previous + 1 and _issuer(b, u.side, 1745) is old:
+        del party['后继刻']
+        u.memory['刻'] = 1
+        _record(b, old, f'为{u.name}附加刻')
+    if party.get('后继痕异常') == previous + 1:
+        owner = _issuer(b, v.side, 1745)
+        if owner:
+            del party['后继痕异常']
+            status = b.rng.choice(('疲惫', '害怕'))
+            b.inflict(v, u, status)
+            _record(b, owner, f'痕令后继精灵尝试进入{status}')
+    if not old.memory['消逝']:
+        owner = _issuer(b, u.side, 1791) or _issuer(b, v.side, 1791)
+        if owner:
+            _resolve_pages(b, owner)
+
+
+def carrier_used(b, u, v, c):
+    # 227/432. Even a missed attack was used. The benefit is attached to
+    # the attacking carrier, independent of the soul currently in its slot.
+    if (not u.memory['刻'] or not c.move.attack or not _carrier(b, u, v)
+            or not u.hp or c.user is not u or c.target is not v
+            or c.id not in u.skills or not current_cast(b, c)):
+        return
+    owner = _issuer(b, u.side, 1745)
+    if not owner:
+        return
+    del u.memory['刻']
+    if v.hp and not v.memory['消逝']:
+        if v.memory['痕']:
+            u.charges['免攻'] = max(1, u.charges['免攻'])
+        else:
+            v.memory['痕'] = 1
+    _record(b, owner, f'{u.name}使用攻击后消耗刻')
+
+
+def carrier_defeated(b, u, v):
+    if (not _carrier(b, u, v) or u.hp or not u.out or u.reserve
+            or u.temp['主动退场'] or u.temp['不触发遗愿']):
+        return
+    if u.memory['未来链接']:
+        source = _issuer(b, u.side, 1806)
+        if source and source is not u:
+            del u.memory['未来链接']
+            _record(b, source, f'{u.name}被击败清除未来链接')
+    if u.memory['痕'] and _issuer(b, v.side, 1745) and b.choices(u.side):
+        del u.memory['痕']
+        b.party[u.side]['后继痕异常'] = u.slot + 1
 
 
 def priority_bonus(b, u, mid):
@@ -289,7 +416,7 @@ def _runes(b, c, current):
     args = MARKS[1791][2]
     if slot == 1:
         _drop_passive(u, '无视强化')
-    elif slot == 2 and current and not c.invalid and not c.missed:
+    elif slot == 2 and current and landed(c):
         # Glossary 464: with no stated recipient, credit the move in use.
         taken = -b.pp(v, -args[1])
         if taken:
@@ -419,9 +546,33 @@ def opponent_used(b, u, c):
             del u.effects[key]
             if prior:
                 u.effects[key] = prior
-    if (u.soul == 1824 and v.hp and current_cast(b, c)
-            and c.move.attack and not c.invalid and not c.missed):
+    if u.soul == 1824 and v.hp and current_cast(b, c) and c.move.attack and landed(c):
         _gaze(b, u, v)
+
+
+def enemy_entry(b, u, v):
+    """1805. Consume one immutable snapshot at the actual opposing entry."""
+    if u.soul != 1805 or not active(b, u, MARKS) or b.enemy(u) is not v or not v.hp:
+        return
+    snapshot = u.marks.get('命魂转移')
+    if not snapshot:
+        return
+    entry, slot, old_entry, statuses, lowered = snapshot
+    if v.slot == slot:  # Not yet a replacement.
+        return
+    del u.marks['命魂转移']
+    old = b.teams[v.side][slot]
+    if (u.entries != entry or b.previous[v.side] != slot or old.entries != old_entry
+            or not old.out or old.hp or old.reserve or v.memory['消逝']):
+        return
+    # Match 2165/2173: carry the original deadline, not a fresh application.
+    # Replacement clocks can already be one turn ahead of b.turn.
+    for status, stop in statuses:
+        if stop > v.turn:
+            v.status[status] = max(v.status.get(status, 0), stop)
+    for key, stage in lowered:
+        b.change(v, stage, (key,))
+    _record(b, u, f'向{v.name}转移异常与能力下降')
 
 
 def verdict(b, c, ko):
@@ -433,7 +584,14 @@ def verdict(b, c, ko):
         b.limit_hp(u, u.maxhp*80//100, reason='卪')
         u.memory['卪'] = 1
         _record(b, u, '卪削减体力上限')
-    elif u.soul == 1805 and not ko:
+    elif u.soul == 1805 and ko:
+        v = c.target
+        if (v.hp or v.reserve or v.temp['主动退场'] or v.memory['消逝']
+                or not b.choices(v.side) or not (v.status or v.down)):
+            return
+        lowered = tuple((key, n) for key, n in v.stages.items() if n < 0)
+        u.marks['命魂转移'] = (u.entries, v.slot, v.entries, tuple(v.status.items()), lowered)
+    elif u.soul == 1805:
         up, down = u.memory['命起'], u.memory['魂落']
         if up >= down:
             b.heal(u, u.maxhp//4, skill=False)

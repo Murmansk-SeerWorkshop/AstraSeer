@@ -339,3 +339,37 @@ class OriginalOwnerDispatch(unittest.TestCase):
             events = [s for r in b.ledger.report(b)['rules'] for s in r.get('seerapi', ())
                       if s['effect_id'] == 2125]
             self.assertEqual(len(events), 1)
+
+
+class CarrierDispatch(unittest.TestCase):
+    def test_initialization_and_status_history_include_a_standard_ally(self):
+        b, u, _ = pair(3389, 3507, allies=(4599, 4600, dict(uid=4258, soul=2139)))
+        _, keeper, issuer, executor = b.teams[0]
+        self.assertEqual((keeper.memory['命起'], keeper.memory['魂落']), (2, 2))
+        self.assertEqual((u.memory['未来链接'], issuer.memory['未来链接']), (3, 0))
+        self.assertEqual(executor.memory['执行者'], 5)
+        u.status['烧伤'] = 4
+        b.switch(0, 1)
+        self.assertEqual(u.marks['离场异常'], ('烧伤',))
+        self.assertNotIn('烧伤', u.status)
+
+    def test_victory_support_counts_once_before_battle_ends(self):
+        for soul, expected in ((1901, 1100), (1940, 1200)):
+            b, u, v = pair(3389, 3507, allies=(dict(uid=4706, soul=soul),))
+            b.set_hp(u, 500, '准备')
+            b.damage(u, v, 5000, '真实')
+            self.assertEqual(u.hp, 500)
+            b.resolve_ko()
+            self.assertEqual((b.done, b.winner, u.hp), (True, 0, expected))
+            self.assertEqual(b.teams[0][1].memory['命运晨星'], 1)
+            self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
+
+    def test_critical_block_cleanse_precedes_the_next_segment(self):
+        b, u, v = pair(2724, 3896)
+        v.status['烧伤'] = 5
+        c = Cast(u, v, u.skills[17226], True, power=40, crit=True)
+        b.strike(c)
+        self.assertTrue(c.invalid and c.blocked)
+        self.assertNotIn('烧伤', v.status)
+        self.assertIn('超频', v.status)
+        self.assertFalse(v.charges['伽玛抵暴'])

@@ -611,6 +611,35 @@ class Artic(unittest.TestCase):
 
 
 class WingSkillIntegration(unittest.TestCase):
+    @unittest.skipUnless('post_ko' in registry.GROUP_SOUL_PHASES, '当前引擎缺少最终击败后时点')
+    def test_574_six_layers_last_through_560_before_terminal_or_replacement(self):
+        for allies in ([], [2724], [2724, 3389]):
+            for reason in ('击败', '主动退场', '不触发遗愿', '消逝'):
+                with self.subTest(allies=allies, reason=reason):
+                    b = Battle([dict(uid=2987, soul=574)], [3237, *allies], seed=1,
+                               experimental=True, rules_version=5, audit=True)
+                    u, v = b.front(0), b.front(1)
+                    souls._set_energy(b, u, 4)
+                    u.stages['atk'] = 3
+                    u.give('必中', 1)
+                    b.set_hp(v, 1, '测试')
+                    b.verdict(b.execute(u, 19102, True))
+                    self.assertEqual((v.hp, u.memory['神耀能量']), (0, 6))
+                    if reason == '消逝':
+                        v.memory['消逝'] = 1
+                    elif reason != '击败':
+                        v.temp[reason] = 1
+                    b.resolve_ko()
+                    self.assertTrue(v.out)
+                    self.assertEqual((b.done, b.pending), (not allies, (1,) if len(allies) > 1 else ()))
+                    self.assertEqual(b.front(1).uid, 2724 if len(allies) == 1 else 3237)
+                    # Reversal happens while six layers still protect the winner.
+                    self.assertEqual(u.stages['atk'], 3)
+                    self.assertEqual(u.hp, 1 if reason == '击败' else u.maxhp)
+                    self.assertEqual(u.memory['神耀能量'], 0 if reason == '击败' else 6)
+                    self.assertEqual('神耀先制' in u.effects, reason == '击败')
+                    self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
     def test_2105_removes_only_one_of_two_revival_candidates(self):
         b = Battle([2724, 3237, dict(uid=2987, soul=574, panel={'hp': 9999})], [4995],
                    experimental=True, rules_version=5, audit=True)

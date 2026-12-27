@@ -6,6 +6,7 @@ member of an experimental team. In particular, querying a move never spends
 anything, rolls RNG, or emits a ledger event.
 """
 from . import soul_group_b, soul_group_b_special as team, soul_group_c, trial_souls
+from .soul_group_b_early import team_cap  # shared by attack and elemental damage
 from .soul_group_b_late import successor_used  # re-export for the use boundary
 
 
@@ -13,6 +14,19 @@ def invoke(b, u, phase, *args, allow_dead=False):
     resolve = getattr(trial_souls, 'get_hook', None)
     if u.trial_only and resolve and (hook := resolve(b, u, phase, allow_dead=allow_dead)):
         return hook(b, u, b.enemy(u), *args)
+
+
+def carrier_leave(b, u, reason):
+    from .soul_group_b_early import team_leave
+    team_leave(b, u, reason)
+    soul_group_c.carrier_leave(b, u, b.enemy(u), reason)
+
+
+def extra_bonus(b, src, kind, direct):
+    # C's clauses only modify the owner's direct packets. Keep the original
+    # one-argument callbacks for otherwise unrelated damage bonuses.
+    flags = (direct,) if src.soul in soul_group_c.MARKS else ()
+    return invoke(b, src, 'extra_damage_bonus', kind, *flags) or 0
 
 
 def capped_priorities(b, values):
@@ -51,6 +65,7 @@ def after_heal(b, target, gain):
 
 def team_after_turn(b, side):
     u = b.front(side)
+    team.team_after_turn(b, u)
     trial_souls.original_team_after_turn(b, u, b.enemy(u))
     for p in b.members(side):
         if p.soul == 1972:
@@ -89,6 +104,8 @@ def pending(b, dst, kind, amount, cast, event):
 def before_survival(b, src, dst, kind, loss, cast):
     if dst is b.enemy(src):
         invoke(b, src, 'dealt_damage', kind, loss, cast)
+    if kind == '属性' and dst.hp and src is b.enemy(dst):
+        invoke(b, dst, 'element_loss', loss)
     if not dst.hp and dst.soul in soul_group_b.MARKS:
         invoke(b, dst, 'survive_damage', kind, loss, cast, allow_dead=True)
 

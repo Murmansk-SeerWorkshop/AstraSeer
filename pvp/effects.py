@@ -145,7 +145,7 @@ class Effects:
         return delta
 
     def purge(self, u):
-        if u.value('锁回合'):
+        if trial.invoke(self, u, 'prevent_removal', '回合') or u.value('锁回合'):
             return False
         keys = [k for k, effect in u.effects.items() if effect.removable]
         if not keys:
@@ -185,6 +185,8 @@ class Effects:
         return bool(changed)
 
     def clear_stages(self, u, positive=True):
+        if positive and trial.invoke(self, u, 'prevent_removal', '强化'):
+            return {}
         if u.value('锁强化' if positive else '锁弱化'):
             return {}
         gone = {k: v for k, v in u.stages.items() if v > 0} if positive else {
@@ -452,6 +454,8 @@ class Effects:
         rival = self.enemy(u)
         half = rival.value('抑疗') or rival.value('减疗')
         percent = u.value('受疗降低') if self.rules_version >= 5 else 0
+        if self.experimental and self.rules_version >= 5:
+            percent = max(percent, team_rules.heal_reduction(self, u))
         if type(percent) is int and 0 < percent <= 100:
             # 761 belongs to the recipient. Overlap with a standard half-heal
             # marker provisionally uses the larger reduction just once.
@@ -633,12 +637,14 @@ class Effects:
                     trial.invoke(self, dst, 'damage_immunity', kind, amount)
                 return 0
             if self.experimental:
-                amount = team_rules.received_damage(self, dst, kind, amount, cast)
+                amount = team_rules.received_damage(self, dst, kind, amount, cast, src=src, reflected=reflected)
             if kind == '属性':
                 # Helper 169 and glossaries 111/112. Attack-only modifiers,
                 # attack shields and fixed/percentage covers do not apply.
                 amount = self._outgoing_amount(src, amount, kind)
                 amount = registry.incoming_damage(self, dst, kind, amount, cast)
+                if self.experimental and self.rules_version >= 5:
+                    amount = trial.team_cap(self, src, dst, kind, amount, cast)
                 if event:
                     event['adjusted'] = amount
                 amount = passives.share_damage(self, dst, amount, event)
@@ -660,7 +666,8 @@ class Effects:
             if dst.temp['心盾']:
                 amount //= 2
             if kind in ('固定', '百分比'):
-                amount = passives.extra_damage(self, src, amount, kind)
+                direct = (not reflected and not silent and src is self.front(src.side) and dst is self.enemy(src))
+                amount = passives.extra_damage(self, src, amount, kind, direct=direct)
                 if '星哲' in src.status:
                     amount = amount*13//10
                 amount = self._outgoing_amount(src, amount, kind)
@@ -744,6 +751,8 @@ class Effects:
                 if not exposed and self._charged_guard(src, dst, cast, amount, event):
                     return 0
                 amount = registry.incoming_damage(self, dst, kind, amount, cast)
+                if self.experimental and self.rules_version >= 5:
+                    amount = trial.team_cap(self, src, dst, kind, amount, cast)
                 if event:
                     event['adjusted'] = amount
             else:

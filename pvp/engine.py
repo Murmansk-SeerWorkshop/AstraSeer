@@ -423,6 +423,7 @@ class Battle(Effects):
         if c.crit and not exposed and not c.bonus and (v.value('免暴') or v.spend('抵暴')):
             attack_rules.crit_blocked(self, v)
             c.invalid = c.blocked = True
+            trial.invoke(self, v, 'crit_blocked', c)
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '免暴或抵暴')
             return
@@ -507,6 +508,7 @@ class Battle(Effects):
         u.last_move = mid
         inherited = field_rules.successor_multiplier(self, u, m)
         c = Cast(u, v, m, first, power=m.power, bypass=force, multiplier=inherited)
+        c.pp_before_use = old_pp
         # 574. Reaching actual use spends the first grant even on an invalid
         # move. Its second grant requires a landed attack, possibly much later.
         team_grants = self.rules_version >= 5 and u is self.front(u.side)
@@ -565,6 +567,8 @@ class Battle(Effects):
                       or self.chance(m.crit, cast=c, check='crit'))
             c.bypass = c.bypass or (c.crit and u.spend('暴击强制命中'))
         sure = next_sure or m.sure or u.value('觉醒') or u.value('必中') or c.bypass or move_rules.sure_hit(u, mid)
+        if self.experimental and self.rules_version >= 5:
+            sure = sure or team_rules.sure_attack(self, u, m) or trial.invoke(self, u, 'sure_hit', c)
         accuracy_stage = u.stage('acc')
         if accuracy_stage < 0 and registry.trial_attack_has(c, 1750, rules_version=self.rules_version):
             accuracy_stage = 0
@@ -666,6 +670,7 @@ class Battle(Effects):
         move_rules.used(self, c)
         if self.experimental and self.rules_version >= 5 and not c.bonus:
             trial.successor_used(self, c)
+            trial.soul_group_c.carrier_used(self, u, v, c)
         if v.hp and v is self.enemy(u):
             self.trigger('opponent_used',v,c)
             if not c.bonus and v.entries == c.target_entry:
@@ -794,13 +799,17 @@ class Battle(Effects):
             if not u.temp['不触发遗愿'] and not u.memory['消逝']:
                 self.trigger('defeated', u)
                 registry.trial_event(self, u, 'defeated')
+                if self.experimental and self.rules_version >= 5:
+                    trial.soul_group_c.carrier_defeated(self, u, self.enemy(u))
             # Cleanup also applies on the last KO or while awaiting a manual choice.
             registry.leave(self, u, reason='献祭' if u.temp['主动退场'] else '阵亡')
         if self.experimental and self.rules_version >= 5:
             for side in self.order:
                 winner = self.front(side)
-                if winner.hp and winner.soul == 574 and self.enemy(winner).out:
-                    self.trigger('post_ko', winner)
+                if winner.hp and self.enemy(winner).out:
+                    if winner.soul == 574:
+                        self.trigger('post_ko', winner)
+                    trial.soul_group_c.carrier_victory(self, winner, self.enemy(winner))
         live = [any(u.hp for u in team) for team in self.teams]
         if not all(live):
             self.done = True
