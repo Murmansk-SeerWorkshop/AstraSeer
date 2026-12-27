@@ -313,6 +313,7 @@ def sweep(op, rows, groups, caps, seeds, *, stars=0):
 
 
 def audit(seed=1, seeds=0):
+    from .field_timing import study
     op, rows = observations()
     options = capacity_history(rows)
     # Restrict the HP assumption using T6 and T7. Do not fit the T8 attack.
@@ -326,7 +327,7 @@ def audit(seed=1, seeds=0):
                   observed=rows, continuous=replay(scenario(left, right, seed), rows),
                   anchored=replay(scenario(left, right, seed), rows, anchor=True),
                   hypotheses=hypotheses(op, rows, caps, left['resist']['百分比']),
-                  controls=controls(left, right, seed, rows))
+                  controls=controls(left, right, seed, rows), timing=study(op, rows, groups))
     if seeds:
         report['sweep'] = sweep(op, rows, groups, caps, seeds)
         # The first five turns can be checked without any later HP estimate.
@@ -359,6 +360,17 @@ def describe(report):
     pp = report['hypotheses']['starfire_pp']
     print(f"第 5 回合星火 PP，先扣再回 {pp['spend_first']}，先回再扣 {pp['refund_first']}，"
           f"画面 {pp['observed']}。")
+    study = report['timing']
+    choices, red = study['starfire'], study['red']
+    print(f"在独立的种子 {study['seed']} 下，第 4 回合分别不续第 2 次、第 3 次、两次都不续，"
+          f"静默红伤为 {choices['omit_second']['red']}、{choices['omit_third']['red']}、"
+          f"{choices['omit_both']['red']}。整招无效为 {choices['whole_invalid']['red']}。")
+    low, high = red['variants']['plain']['range']
+    print(f"放行静默后，{red['cases']} 个面板与浮动组合的普通红伤为 {low}～{high}，"
+          f"其中 {red['variants']['plain']['matches']} 个等于实测 {red['observed']}。")
+    pp_cases = study['pp']['joint']
+    print(f"两次星火共五格 PP 联合核对，{len(pp_cases)} 种条件中有 "
+          f"{sum(c['compatible'] for c in pp_cases)} 种相容。先回后扣和不补当次消耗的终点相同。")
     for case in report['hypotheses']['conditional_hp']:
         if len(case['matches']) == len(case['values']):
             print(f"东辉上限 {case['cap']}，吸取回 {case['heal']}、狂浪扣 {case['loss']}、"
