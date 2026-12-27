@@ -60,6 +60,10 @@ _CANG = '有护盾时所有技能先制 +1'
 _AFTER_PENDING = '攻击后结算顺序暂定，零攻击伤害时的响应及'
 _V5 = {
     **_V4,
+    740: replace(_V4[740], active=_V4[740].active+'。50% 使对手属性技能无效，未触发则下回合必定无效，携带 37198 时必定无效',
+                 missing='与其他无效效果的优先级和切换保留待核'),
+    1030: replace(_V4[1030], active=_V4[1030].active+'。50% 使对手属性技能无效，未触发则下次必定无效，携带 37198 时必定无效',
+                  missing='与其他无效效果的优先级和切换保留待核'),
     1930: replace(_V4[1930], active=_V4[1930].active+'。每只其他存活队友使攻击承伤额外减少 5%。开局 7 片神羽，回合结束按片数回血，结束后可为低血队友增加体力，耗尽后攻击令对手睡眠',
                   missing='皮皮一系不在池内，额外减伤叠加、神羽支援时点和零伤触发待核'),
     1810: replace(_V4[1810], active=_V4[1810].active+'。回合开始无弱化时，比对手血低则当回合固定和百分比承伤减 60%，血高则此类输出加 30%',
@@ -250,13 +254,38 @@ def original_extra_damage_bonus(b, u, v, kind):
 
 
 def original_before_extra_damage(b, u, v, kind, amount):
-    if kind in ('固定', '百分比') and _original_args(b, u, 1810):
-        return amount*(100-u.value('固定百分比承伤降低'))//100
     # 1932 specifies the entry shield, not a shield regranted after a break.
     if (kind in ('固定', '百分比') and _original_args(b, u, 1932) and u.charges['沧岚登场盾']
             and (shield := owners.effective_shield(b, u))):
         return min(amount, shield)
     return amount
+
+
+def original_opponent_use(b, u, v, c):
+    """740 guarantees one round. 1030 guarantees one attribute use."""
+    if (c.user is not v or c.target is not u or c.move.attack or not _same_stay(b, c)
+            or not v.hp or c.id not in v.skills or getattr(c, '_trial_oscar_checked', False)):
+        return
+    args = _original_args(b, u, 740, 1030)
+    if not args:
+        return
+    c._trial_oscar_checked = True
+    from .trial_effects import has
+    equipped = 37198 in u.skills and has(37198, 2125, rules_version=b.rules_version)
+    guaranteed = u.value('圣灵下回合封属') if u.soul == 740 else u.spend('圣灵下次封属')
+    if equipped or guaranteed or b.chance(args[3]/100):
+        c.invalid = True
+        if equipped:
+            _record(b, u, '携带圣元遗光阵使属性技能无效', source_skill=37198,
+                    seerapi=[dict(effect_id=2125, args=[])])
+        else:
+            _record(b, u, '使对手属性技能无效')
+    elif u.soul == 740:
+        u.give('圣灵下回合封属', 1, args[4], later=True, removable=False)
+        _record(b, u, '下回合使属性技能无效')
+    else:
+        u.charges['圣灵下次封属'] = 1
+        _record(b, u, '下次使属性技能无效')
 
 
 def original_boosts_cleared(b, u, v, removed):
