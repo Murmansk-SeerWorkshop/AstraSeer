@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / '图鉴数据' / '双榜120'
+DATA = ROOT / 'data/roster' / 'ranked120'
 SOURCE = 'https://github.com/SeerAPI/api-data/tree/main/data/v1/sharded_data'
 
 

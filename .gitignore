@@ -2,13 +2,14 @@
 /运行记录/
 /*-复盘/
 /资料缓存/
+/.cache/
 *.mp4
 *.m4s
 *.mov
 *.mkv
 *.flv
 *.webm
-!/合成校对示例/ocr-fixture.mp4
+!/replays/demo/ocr-fixture.mp4
 *.log
 
 # 本机依赖、缓存和其他私有配置

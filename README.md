@@ -1,75 +1,48 @@
 # seer-pvp-ai
 
-并行开发请先读[四窗口操作与提示词](协作/README.md)和[分支职责](AGENTS.md)。
+赛尔号巅峰对战工具，提供 Windows 实时看板、离线文字模拟器和录像核对。看板记录可见信息，出招由玩家操作。离线建议与录像片段只供对照，不能直接换算为实战胜率。
 
-当前 Windows 试用包、识别误差和后续复测步骤见[开发交接日志](开发日志.md)。本机固定入口为 `dist\赛尔号战局看板.exe`。
+## 打开应用
 
-离线文字对战、模型训练和回放分析工具。项目使用简化规则，回放中的候选身份和动作需要核对。可用战局看板观察共享的游戏窗口，或离线分析截图和录屏。
+1. 双击 `dist\赛尔号战局看板.exe`。单文件可以复制到可写目录运行，无需安装 Python。若从 Git 获取源码，请先按下方说明[构建 Windows 版](#windows-构建与验证)。
+2. 将游戏切到窗口模式，点击「接入游戏」。左上角操作游戏，底部看双方阵容及体力，右侧看回合记录。按 F11 切换全屏。在「更多」中可校对名称或进入网页版。桌面读屏需要 Windows 简体中文 OCR 语言包。
+3. 离线推演从「更多 → 巅峰文字模拟器」进入。标准模式有 24 只精灵。选择「阵容与配招 → 对战模式 → 试验版 · 120 只」可使用扩展池。金色提示标明[尚未实现的效果](pvp/双榜120覆盖.md)，试验结果不进入正式评测。
 
-## Windows 单文件版
+EXE 支持 `--menu` 打开离线菜单、`--web` 打开网页版、`--no-open` 只启动本机网页服务。输出保存在 EXE 旁的「运行记录」目录。菜单 13 兼容 EXE 旁的「规则实验」目录。
 
-双击 `dist\赛尔号战局看板.exe` 打开全屏桌面应用，可将这一个文件复制到可写的目录运行。无需安装 Python。先将赛尔号设为窗口模式，再点击「接入游戏」。左上角可以直接操作原游戏窗口，精灵头像旁显示体力，右侧显示回合记录。按 F11 切换全屏。「断开」、最小化看板或正常退出会尝试恢复游戏窗口原来的位置和大小。
+## 项目导航
 
-接入后，顶部显示实际游戏画面尺寸。看板自动跟踪游戏窗口的位置和分辨率。单独最小化游戏后，还原即可继续识别。已手动暂停时，点「继续」恢复识别。详见[看板说明](liveboard/README.md)。
+| 目录 | 内容 |
+| --- | --- |
+| [liveboard/](liveboard/) | [看板说明](liveboard/README.md)，包括窗口接入、OCR、阵容、估血和截图校准 |
+| [pvp/](pvp/) | [文字模拟器说明](pvp/README.md)，包括巅峰对战规则、技能魂印、逐击明细与实战证据 |
+| [data/](data/) | [精灵图鉴](data/roster/)、[榜单快照](data/rankings/)和[旧版练习规则](data/rules/规则说明.md) |
+| [replays/](replays/) | [逐回合核对页](replays/逐回合核对.html)、[复现与字段](replays/复现与字段.md)、[结算核对](replays/结算核对.md) |
+| [legacy/](legacy/) | [旧版训练指南](docs/legacy.md)，包括早期 3v3、数值练习、事件模式和自博弈记录 |
+| [tests/](tests/) · [tools/](tools/) | 分模块回归测试、数据导入、词条审计与开发脚本 |
+| [docs/](docs/) | [四窗口分工与提示词](docs/modules/README.md)、[版本日志](docs/CHANGELOG.md)、[协作规则](AGENTS.md) |
 
-精灵身份来自双方血条上方的名称，头像随画面更新，换皮肤不会多占一个同名阵容位置。可从「更多」校对名称、打开离线训练或使用原来的网页版。默认桌面版不启动本机网页服务。命令行参数 `--menu` 打开离线菜单，`--web` 打开网页版，`--no-open` 仅启动网页服务。离线训练输出、对局记录和核对页保存在 EXE 旁的「运行记录」目录。菜单 13 可从 EXE 旁的「规则实验」目录读取自定义规则与模板。
+## 从源码运行
 
-### 巅峰文字模拟器和实战对照
+以下命令在仓库根目录运行。Windows PowerShell 中如遇中文乱码，先执行 `$env:PYTHONUTF8="1"`。macOS 和 Linux 可用 `python3` 替换 `python`。macOS 也可以双击 [tools/macos/](tools/macos/) 下的启动器。
 
-从「更多 → 巅峰文字模拟器」设置队伍、配招、魂印和面板，双方都可以手动选招、选择阵亡替补。勾选「逐击明细」检查结算，点击「查词条」查看 SeerAPI 的触发标签、效果编号和参数，以及模拟器实际使用了哪些字段。菜单 21 进入命令行对战，22 自动对战并保存回放。
+```sh
+python -B -m pvp --list                # 查看标准精灵池
+python -B -m pvp --experimental --list # 查看试验池
+python -B -m pvp --audit               # 核对留出样本
+python -B -m liveboard.server          # 启动网页版
+python -B -m start                     # 打开离线菜单
+```
 
-点击「阵容与配招」，从「对战模式」切换到「试验版 · 120 只」，可按名称或编号筛选。新增 96 只支持普通伤害和部分通用效果，魂印暂不结算。金字标出未实现项，悬停可看细节。[查看逐只缺项清单](pvp/双榜120覆盖.md)。试验回放使用独立格式，不能混入正式评测。
+## Windows 构建与验证
 
-默认的标准池仍有 24 只精灵。其 120 招默认配招、23 招旧配招独有技能和 15 招备选已按 SeerAPI 核对。29 个魂印都校验了归属和 EID，15 个能直接读取部分数值。运行 `python -B -m tools.audit_peak` 检查带参词条的读取位置。服务端的结算顺序仍需独立实战核对。
-
-「实战对照」可查看归山老犬公开视频中左方出现的技能和播放位置。局面相似的历史片段仅供对照，界面上的 ★ 仍来自离线推演。运行 `python -B -m pvp --audit` 查看留出复测和实机局部核对。详见[范围、证据和已知偏差](pvp/README.md)。
-
-### 在 Windows x64 上构建
-
-构建使用 64 位 CPython 3.12、Windows 自带的 .NET Framework 编译器和 WinMetadata。建议在独立 Python 环境中构建，避免 Conda 自带的 ICU 与 Qt 冲突。在项目根目录用 PowerShell 运行以下命令。首次构建需安装依赖，之后只需运行最后一行。
+在 Windows x64 上使用 64 位 CPython 3.12、系统 .NET Framework 编译器和 WinMetadata。下面的 PowerShell 命令创建独立环境，避免 Qt 加载其他 Python 环境的 DLL。网页测试还需要支持 `node --test` 的 Node.js。
 
 ```powershell
 python -m venv build\desktop-venv
-.\build\desktop-venv\Scripts\python.exe -m pip install "pyinstaller>=6.12,<7" "PySide6-Essentials>=6.8,<6.11" -r .\回放校准\提取工具\requirements.txt
+.\build\desktop-venv\Scripts\python.exe -m pip install "pyinstaller>=6.12,<7" "PySide6-Essentials>=6.8,<6.11" -r .\replays\preview\requirements.txt
+.\tools\check_module.ps1 -Scope all
 .\build_windows.ps1
 ```
 
-构建脚本将 Windows OCR 辅助程序、看板、离线菜单和内置数据打包到 `dist\赛尔号战局看板.exe`。Git 忽略构建产物。桌面识别依赖 Windows 简体中文 OCR 语言包，网页版还可使用 Tesseract。详见[窗口检测与识别条件](liveboard/README.md)。
-
-更新前请关闭正在运行的看板。脚本先在 `build\release` 打包并运行 EXE 内置测试，通过后才替换固定入口。构建或测试失败时原 EXE 保留。
-
-每次发布只保留这一份 EXE。用独立的 Git 提交和 `vYYYY.MM.DD-HHmm` 标签记录源码、测试、配套数据及开发日志。运行 `git tag --list 'v*' --sort=-creatordate` 查看版本。在单独的工作目录检出对应标签，按上面的步骤即可重新构建。个人运行记录和安装包保持在 Git 之外。
-
-## 网页版实时读屏
-
-macOS 可双击「战局看板.command」，也可以从项目根目录运行下列命令，或进入原来的启动菜单选择 **20**。
-
-```bash
-python3 -B liveboard/server.py
-```
-
-选择游戏窗口后可打开独立侧栏。看板跟踪回合、双方场上精灵、体力和五个技能槽的 PP。详见[看板使用说明](liveboard/README.md)，包括区域校准、状态图标标注和对方体力反推。看板展示实际观测，尚未预测对局胜率。
-
-## 启动离线训练
-
-在项目根目录使用 Python 3.9 或更新版本运行。基础对战使用 Python 标准库，已包含示例数据和模型权重。
-
-```bash
-python3 start.py
-```
-
-macOS 也可以双击 `启动.command`。Windows 从源码启动时建议先在 PowerShell 中执行 `$env:PYTHONUTF8="1"`，再运行 `python -B start.py`。菜单 5 运行测试，15 开始六对六练习，17 查看回放校准结果，输入 q 退出。
-
-菜单 4 的批量录屏提取需要 macOS、FFmpeg 和 Apple 命令行开发工具。Windows 可在看板中导入录屏。菜单 19 通过 curl 联网读取公开预览，从源码启动时还需要 [requirements.txt](回放校准/提取工具/requirements.txt) 中的依赖。
-
-## 项目资料
-
-- [使用说明](使用说明.md)涵盖对战、训练、导入和回放分析。
-- [规则说明](规则实验/规则说明.md)列出当前支持的练习效果。
-- [逐回合核对页](回放校准/逐回合核对.html)可下载到本地后用浏览器打开。
-- [回放复现与字段](回放校准/复现与字段.md)说明观测数据及其限制。
-- [巅峰榜单](巅峰榜单/)保留导入时使用的榜单快照，和[图鉴数据](图鉴数据/)分开存放。
-
-## 多端开发
-
-在项目根目录运行 `python3 -B -m unittest discover` 验证本地环境。Git 默认忽略虚拟环境、个人录屏、缓存和菜单生成的 `运行记录/`。如需同步重训结果，请单独选择已验证的模型与对应配置，避免上传个人对局记录。
+更新前关闭正在运行的看板。打包脚本在 `build\release` 运行 EXE 内置测试，通过后才替换 `dist\赛尔号战局看板.exe`。构建和测试失败会保留旧包。发布记录使用 Git 标签 `vYYYY.MM.DD-HHmm`，可检出对应标签按当版说明重建。个人录像、运行记录及构建产物不提交。
