@@ -83,7 +83,7 @@ class TrialSession(unittest.TestCase):
 
     def test_four_move_unit_and_unimplemented_effect_warnings(self):
         from pvp.trial import skill_note, soul_note
-        b = Match([4586, 2724], [4950], experimental=True).battle
+        b = Match([4861, 2724], [4950], experimental=True).battle
         u = b.front(0)
         self.assertEqual(len(b.teams[0][1].skills), 4)
         self.assertFalse(any(m.fifth for m in b.teams[0][1].skills.values()))

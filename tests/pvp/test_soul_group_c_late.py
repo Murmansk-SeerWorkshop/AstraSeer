@@ -373,18 +373,18 @@ class LateCBattle(unittest.TestCase):
         u.give('必中', 4)
         for mid in (37354, 28725):
             v.give('停动', 1)
-            b.step(mid, 37381)
+            b.step(mid, 28737)
         self.assertEqual((u.charges['构造I'], u.charges['构造II'], u.value('德莱赫默激发')), (1, 1, 1))
         before = v.hp
         for x in (u, v):
             x.give('停动', 1)
-        b.step(37358, 37381)
+        b.step(37358, 28737)
         self.assertEqual((before - v.hp, u.uses[37358]), (600, 0))
         b.switch(0, 1, entering=True)
         b.switch(0, 0, entering=True)
         for x in (u, v):
             x.give('停动', 1)
-        b.step(37358, 37381)
+        b.step(37358, 28737)
         self.assertEqual((before - v.hp, u.shield), (600, 300))
 
     def test_1845_invalid_skill_empty_pp_switch_and_defeat_do_not_trigger(self):

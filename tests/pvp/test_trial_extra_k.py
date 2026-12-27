@@ -272,7 +272,7 @@ class TrialKJoint(TestCase):
     def test_2162_previous_turn_and_698_current_cast_bind_the_right_source(self):
         for uid, sid, hp, sequence, eid, status in (
                 (4853, 38173, 500, (38173, 38172), 2162, '焚烬'),
-                (4649, 37392, 1900, (37392, 37391), 2162, '焚烬'),
+                (4649, 37392, 2800, (37392, 37391), 2162, '焚烬'),
                 (4762, 37914, 1500, (29048, 29048, 37914), 698, '诅咒')):
             with self.subTest(sid=sid):
                 owner = equipped(uid, sid, hp=5000, spe=550)

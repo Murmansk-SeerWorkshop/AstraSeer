@@ -18,9 +18,9 @@ class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report()
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
-        for row in ('默认配招 | 898 / 1682 | 1495 / 1682 | +597',
-                    '默认第五技能 | 160 / 352 | 289 / 352 | +129',
-                    '全部可选招式 | 2022 / 3380 | 3082 / 3380 | +1060',
+        for row in ('默认配招 | 898 / 1682 | 1512 / 1682 | +614',
+                    '默认第五技能 | 160 / 352 | 295 / 352 | +135',
+                    '全部可选招式 | 2022 / 3380 | 3099 / 3380 | +1077',
                     '部分接入魂印 | 11 | 126 | +115',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
@@ -47,7 +47,7 @@ class TrialReport(unittest.TestCase):
                         self.assertTrue(new)
                         changed.append((sid, eid))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (1060, 710, 696))
+                         (1077, 713, 712))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report()
@@ -623,18 +623,19 @@ class TrialPool(unittest.TestCase):
             self.assertEqual(u.temp['增伤'], 0)
 
     def test_explicit_skips_are_visible_in_trace_and_query(self):
-        b = Battle([4586], [2724], experimental=True, audit=True)
+        b = Battle([4586], [2724], experimental=True, audit=True, rules_version=4)
         u = b.front(0)
-        detail = skill_detail(4586, 37005)
+        detail = skill_detail(4586, 37005, rules_version=4)
         self.assertIn('2094', detail)
         self.assertIn('真实伤害', detail)
-        self.assertIn('未实现', explain('skill', 37005))
-        self.assertIn('未实现', explain('soul', u.soul))
+        self.assertIn('未实现', explain('skill', 37005, rules_version=4))
+        self.assertIn('未实现', explain('soul', u.soul, rules_version=4))
         self.assertIn('星界圣令', explain('skill', 38525))
         self.assertTrue(b.execute(u, 37005, True))
         self.assertTrue(any('2094' in line and '跳过' in line for line in b.log))
         self.assertTrue(any('2094' in r.get('skipped', []) for r in b.ledger.report(b)['rules']))
-        self.assertIn('2094', missing(4586, 37005))
+        self.assertIn('2094', missing(4586, 37005, rules_version=4))
+        self.assertFalse(missing(4586, 37005, rules_version=5))
 
     def test_no_fifth_and_evaluation_isolation(self):
         from pvp import blade, sand
@@ -993,7 +994,8 @@ class TrialV5Souls(unittest.TestCase):
             self.assertGreater(attack.damage, 0)
             self.assertEqual(u.hp, 1200 if physical else 700)
             self.assertEqual(3000 - v.hp - attack.damage, 0 if physical else 500)
-            self.assertEqual(sum(r.get('soul') == 1849 for r in b.ledger.report(b)['rules']), 1)
+            self.assertEqual(sum(r.get('soul') == 1849 and 'attack_damage' in r
+                                 for r in b.ledger.report(b)['rules']), 1)
 
     def test_1690_counts_positive_levels_only_and_uses_fixed_damage(self):
         b, u, v = self.battle(4163, 1690)
@@ -1078,3 +1080,136 @@ class TrialV5Souls(unittest.TestCase):
             self.assertIn('结算顺序暂定', note)
             self.assertTrue(any(note in message for message in b.log))
             self.assertNotIn('零攻击伤害', soul_note(uid, soul, rules_version=4))
+
+
+class TrialStarMarksV5(unittest.TestCase):
+    rows = ((4648, 1848, '星海之浸', '火', '草', 37383), (4649, 1849, '星火之灼', '草', '水', 37388))
+
+    def test_1849_initialization_uses_the_larger_raw_offense_even_off_field(self):
+        for atk, spa, version in ((700, 250, 5), (190, 750, 5), (550, 550, 5), (400, 600, 4)):
+            row = dict(uid=4649, panel={'atk': atk, 'spa': spa})
+            b = Battle([4586, row], [2724], experimental=True, rules_version=4)
+            b.rules_version = version
+            u, v = b.teams[0][1], b.front(1)
+            b.phase = '开局'
+            u.stages['spa'] = -2
+            original = u.base.copy()
+            trial_souls.original_initialize(b, u, v)
+            trial_souls.original_initialize(b, u, v)
+            expected = (max(atk, spa),)*2 if version == 5 else (atk, spa)
+            self.assertEqual((u.base['atk'], u.base['spa']), expected)
+            self.assertEqual(u.stages['spa'], -2)
+            self.assertEqual((original['atk'], original['spa']), (atk, spa))
+            self.assertEqual((row['panel']['atk'], row['panel']['spa']), (atk, spa))
+
+    def test_only_elementally_favored_entries_apply_an_unclearable_three_turn_mark(self):
+        for uid, soul, key, weak, counter, mid in self.rows:
+            for element, version in ((weak, 5), (counter, 5), (weak, 4)):
+                with self.subTest(uid=uid, element=element, version=version):
+                    b, u, v = TrialV5Souls.battle(uid, soul, version)
+                    v.element = element
+                    trial_souls.original_enter(b, u, v)
+                    b.purge(v)
+                    expected = element == weak and version == 5
+                    for i in range(4):
+                        self.assertEqual(bool(v.value(key)), expected and i < 3)
+                        v.turn += 1
+
+    def test_use_marks_at_zero_damage_even_on_invalid_or_miss_but_not_status_or_bonus(self):
+        for uid, soul, key, weak, counter, mid in self.rows:
+            for case in ('普通', '无效', '未中', '失效', '属性', '额外', '重上', '旧规则'):
+                with self.subTest(uid=uid, case=case):
+                    b, u, v = TrialV5Souls.battle(uid, soul, 4 if case == '旧规则' else 5)
+                    move = u.skills[mid] if case != '属性' else next(m for m in u.skills.values() if not m.attack)
+                    c = Cast(u, v, move, True, invalid=case == '无效', missed=case == '未中',
+                             hit_muted=case == '失效', bonus=case == '额外')
+                    u.entries += int(case == '重上')
+                    trial_souls.original_used(b, c)
+                    valid = case in ('普通', '无效', '未中', '失效')
+                    self.assertEqual(bool(v.value(key)), valid)
+                    self.assertEqual(u.hp, 1200 if uid == 4649 and valid else 700)
+
+    def test_special_and_physical_riders_never_double_with_the_existing_attack_hook(self):
+        for sid in (37388, 37391):
+            for loss in (0, 400):
+                b, u, v = TrialV5Souls.battle(4649, 1849)
+                c = Cast(u, v, u.skills[sid], True, damage=loss, hits=3)
+                trial_souls.after_attack(b, c)
+                trial_souls.original_used(b, c)
+                self.assertEqual((u.hp, v.hp), (1200, 3000) if sid == 37388 else (700, 2500))
+                self.assertTrue(v.value('星火之灼'))
+
+    def test_three_hits_count_once_and_a_fresh_mark_is_not_retroactive(self):
+        for uid, soul, key, weak, counter, mid in self.rows:
+            b, u, v = TrialV5Souls.battle(uid, soul)
+            c = Cast(u, v, u.skills[mid], True, damage=151, hits=3)
+            trial_souls.original_star_hit(b, v, u, c)
+            trial_souls.original_used(b, c)
+            trial_souls.original_star_hit(b, v, u, c)
+            self.assertEqual(v.hp, 3000)
+            self.assertTrue(v.value(key))
+            other = Cast(u, v, u.skills[mid], True, damage=151, hits=3)
+            for _ in range(2):
+                trial_souls.original_star_hit(b, v, u, other)
+            self.assertEqual(v.hp, 3000-75)
+            self.assertTrue(v.value(key))
+
+    def test_the_owners_teammate_can_break_a_mark_on_a_standard_target(self):
+        for uid, soul, key, weak, counter, mid in self.rows:
+            for case in ('纯系', '复合系', '无效', '未中', '零伤', '额外', '无来源', '出场改变', '旧规则'):
+                with self.subTest(uid=uid, case=case):
+                    b = Battle([uid, 4422], [dict(uid=4422, panel={'hp': 1600})],
+                               experimental=True, audit=True, rules_version=4)
+                    b.rules_version = 4 if case == '旧规则' else 5
+                    owner, v = b.front(0), b.front(1)
+                    v.give(key, 3, removable=False)
+                    b.switch(0, 1)
+                    u = b.front(0)
+                    u.element = counter if case != '复合系' else counter+'龙'
+                    if case == '无来源':
+                        owner.soul_eid = 0
+                    attack = next(s for s in u.skills.values() if s.attack)
+                    c = Cast(u, v, attack, True, damage=0 if case == '零伤' else 201,
+                             invalid=case == '无效', missed=case == '未中', bonus=case == '额外')
+                    u.entries += int(case == '出场改变')
+                    trial_souls.original_star_hit(b, v, u, c)
+                    extra = {'纯系': 301, '复合系': 100}.get(case, 0)
+                    self.assertEqual(v.hp, 1600-extra)
+                    self.assertEqual(bool(v.value(key)), case != '纯系')
+
+    def test_1848_first_lethal_roll_is_after_shield_and_adds_actual_hp_to_both_guards(self):
+        for version in (4, 5):
+            for kind in ('攻击', '固定', '百分比', '真实'):
+                b, u, v = TrialV5Souls.battle(4648, 1848, version)
+                b.pp(u, -2)
+                u.shield, u.cover = 20, 30
+                v.give('先制', 2)
+                v.stages['spe'] = 1
+                trigger = trial_souls.original_lethal_damage
+                self.assertIsNone(trigger(b, u, v, kind, 699, None))
+                self.assertEqual((u.hp, u.shield, u.cover), (700, 20, 30))
+                if version == 4:
+                    self.assertIsNone(trigger(b, u, v, kind, 700, None))
+                    self.assertTrue(v.value('先制') and v.up)
+                    continue
+                self.assertEqual(trigger(b, u, v, kind, 700, None), 0)
+                self.assertEqual((u.hp, u.shield, u.cover), (1501, 1521, 1531))
+                self.assertEqual(u.pp, {k: s.pp for k, s in u.skills.items()})
+                self.assertFalse(v.value('先制') or v.up)
+                b.switch(0, 1)
+                b.switch(0, 0)
+                self.assertIsNone(trigger(b, u, v, kind, u.hp, None))
+
+    def test_1848_uses_heal_channel_and_does_not_reenter_during_purge(self):
+        b, u, v = TrialV5Souls.battle(4648, 1848)
+        v.give('先制', 1)
+        trigger = trial_souls.original_lethal_damage
+        purge = b.purge
+
+        def nested(target):
+            self.assertIsNone(trigger(b, u, v, '固定', u.hp, None))
+            return purge(target)
+
+        with patch.object(b, 'purge', side_effect=nested), patch.object(b, 'heal', return_value=0):
+            self.assertEqual(trigger(b, u, v, '攻击', 9999, None), 0)
+        self.assertEqual((u.hp, u.shield, u.cover), (700, 700, 700))

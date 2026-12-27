@@ -25,6 +25,7 @@ def capped_priorities(b, values):
 def landed(b, c):
     team.attacked(b, c)
     soul_group_c.marked_attack(b, c.target, c.user, c)
+    trial_souls.original_star_hit(b, c.target, c.user, c)
 
 
 def pending(b, dst, kind, amount, cast, event):

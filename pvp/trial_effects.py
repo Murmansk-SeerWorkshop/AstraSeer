@@ -109,6 +109,8 @@ _HIT_PENALTIES_5 = {
 }
 _OWNER_HITS_5 = {
     **owners.SIGIL_HITS,
+    **owners.PAGE_HITS,
+    **owners.SONG_HITS,
     2355: {29211: (4, 10, 3), 38228: (3, 23, 2)},
     2059: {28441: (2, 200), 28659: (2, 200), 29269: (2, 99)},
     2391: {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)},
@@ -127,6 +129,10 @@ _OPPONENT_USE_5 = {
 _USE_KEYS = {1165: '对手攻击封属性命中', 716: '对手攻击清PP', 663: '对手攻击附异常',
              2060: '对手用属性附异常或回血', 1717: '对手用属性降低攻击伤害'}
 _DAMAGE_5 = {
+    **owners.PAGE_DAMAGE,
+    2178: {37382: (75,), 37391: (75,)},
+    2179: {37381: (75,)},
+    2180: {37380: (75,)},
     1808: {36998: (100,), 38452: (100,)},
     2073: {38228: (50,), 38390: (50,)},
     1686: {37083: (100, 50), 38054: (60, 40)},
@@ -807,7 +813,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             continue
         expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID or eid in _PRIORITY
                     or eid in _INVALID_4 or eid in _PRIORITY_4 or eid in _ATTACK_4
-                    or eid in _ATTACK_5 or eid in _PRIORITY_5 or eid == 1395 else
+                    or eid in _ATTACK_5 or eid in _PRIORITY_5 or eid in owners.SONGS
+                    or eid == 1395 else
                     'unmarked' if eid in (31, 42) else 'iconHit')
         try:
             tag = trigger_tag(eid)
@@ -841,7 +848,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
         flush()
         try:
             if not a and (eid in _INHERENT or (rules_version >= 4 and sid in _ATTACK_4.get(eid, ()))
-                          or (rules5 and sid in _ATTACK_5.get(eid, ()))):
+                          or (rules5 and (sid in _ATTACK_5.get(eid, ()) or owners.SONGS.get(eid) == sid))):
                 inherent.add(eid)
             elif (_PRIORITY.get(eid) == a or
                   (rules_version >= 4 and _PRIORITY_4.get(eid) == a) or
@@ -858,8 +865,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                 marker = fx.give(_END_MARKERS[eid], a[0], sid)
                 hits.append(replace(marker, terms=((eid, a),)))
                 per_turn.append((eid, a))
-            elif (_INVALID.get(eid) == a or
-                  (rules_version >= 4 and _INVALID_4.get(eid) == a)):
+            elif ((_INVALID.get(eid) == a and (not rules5 or eid != 2086 or sid == owners.POEMS[eid]))
+                  or (rules_version >= 4 and _INVALID_4.get(eid) == a)):
                 inherent.add(eid)
                 invalid.append((eid, a))
             elif (rules_version >= 4 and a in _POWER_4.get(eid, ()) or
@@ -876,7 +883,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                 hits.append(replace(marker, terms=((eid, a),)))
                 opponent_use.append((eid, a))
             elif rules5 and a == _DAMAGE_5.get(eid, {}).get(sid):
-                if eid == 1808:
+                if eid in (1808, 2094):
                     hits.append((eid, a))
                 elif eid == 1686:
                     prep.append((eid, a))
@@ -1008,6 +1015,10 @@ def hidden_covered(sid):
 
 
 def _record(b, c, label, eid, args, triggered):
+    if b.rules_version >= 5 and eid in owners.POEMS and triggered:
+        # Enqueuing a verse doesn't mean the owner will have a page or even
+        # meet its condition. Only the action boundary may report a success.
+        return
     if b.ledger is not None:
         b.ledger.rule(b, c.user, label, bool(triggered),
                       seerapi=[dict(effect_id=eid, args=list(args))])
@@ -1144,11 +1155,41 @@ def verdict(b, c, ko):
         _record(b, c, '试验·击败判定', eid, args, result)
 
 
+def _equipped_song(b, u, v, eid):
+    """Run only the copy granted by an equipped skill, never the soul's copies."""
+    sid = owners.SONGS[eid]
+    if (b.rules_version < 5 or not owners.singer(u) or not u.hp or not v.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v
+            or sid not in u.skills or not has(sid, eid, rules_version=b.rules_version)):
+        return
+    if eid == 2372 and v.status:
+        changed = b.change(u, 1)
+    elif eid == 2373 and u.temp.get('欢歌原判', u.hp < v.hp):
+        # The soul can already have restored HP via a linked 2375.
+        changed = b.pp(u, 1)
+    elif eid == 2374 and v.up:
+        v.give('装备降先制', 1, later=True)
+        changed = True
+    elif eid == 2375 and any(e.removable and e.start <= v.turn < e.stop for e in v.effects.values()):
+        changed = b.heal(u, u.maxhp//6)
+    else:
+        return
+    _source_record(b, u, '装备唱词', sid, eid, (), changed)
+
+
+def finish(b, u, v):
+    """Glossary 317. The engine omits this phase when the battle is interrupted."""
+    if u.uid == 4853:
+        _equipped_song(b, u, v, 2373)
+
+
 def on_purge(b, u, v, removed):
     """The engine supplies the pre-purge values of active, removed markers."""
     if (b.rules_version < 4 or not u.trial_only or not u.hp or not v.hp
             or b.front(u.side) is not u or b.enemy(u) is not v):
         return
+    if removed and u.uid == 4853:
+        _equipped_song(b, u, v, 2375)
     sid = removed.get('消回合反制')
     if type(sid) is not int or sid not in u.skills:
         return
@@ -1208,6 +1249,8 @@ def on_attack(b, c):
     u, v = c.target, c.user
     if not u.trial_only or not _landed(b, c):
         return
+    if u.uid == 4853 and c.damage > 0:
+        _equipped_song(b, u, v, 2374)
     for eid, key in _RECEIVE_KEYS.items():
         sid = u.value(key)
         if type(sid) is not int or sid not in u.skills:
@@ -1340,6 +1383,12 @@ def damage_bonus(b, c):
                 increase += args[0]/100
         elif eid == 2073:
             increase += len(v.status)*args[0]/100
+        elif eid == 2094 and owners.poet(u):
+            increase += u.memory['空妄诗章']*args[0]/100
+        elif eid in (2178, 2179, 2180):
+            key = ('星芳之缠', '星火之灼', '星海之浸')[eid-2178]
+            if v.value(key):
+                increase += args[0]*(2 if u.hp < v.hp else 1)/100
         elif eid == 1686 and c.first:
             increase += args[0]/100
     return increase
@@ -1520,10 +1569,37 @@ def _paint(b, u, target, color):
     return True
 
 
+def after_ko(b, c):
+    """Grant a previous 2089's reward even when this KO's hit effects were muted."""
+    u, v = c.user, c.target
+    if (b.rules_version < 5 or not owners.poet(u) or not u.hp or b.front(u.side) is not u
+            or c.bonus or (c.invalid or c.missed) and not c.bypass or c.user_entry != u.entries
+            or v.hp or v.reserve or v.temp['主动退场'] or _source_hit(b, u, 37004, 2089) != ()
+            or not u.spend('空元之烙')):
+        return
+    restored = b.pp(u, 99)
+    healed = b.heal(u, u.maxhp)
+    _source_record(b, u, '空元之烙·击败', 37004, 2089, (), restored or healed)
+
+
 def action_end(b, u, v):
-    """Glossary 426. Resolve one packet per summoned ally, after the owner's action."""
-    if (b.rules_version < 5 or not u.trial_only or u.uid != 4861 or not u.hp or not v.hp
-            or b.front(u.side) is not u or b.enemy(u) is not v or 29242 not in u.skills
+    """Resolve pending verses and summoned allies after the owner's action."""
+    if (b.rules_version < 5 or not u.trial_only or not u.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v):
+        return
+    if u.uid == 4586:
+        eid = u.temp.pop('待诵诗', 0)
+        sid = owners.POEMS.get(eid)
+        # An earlier slot effect can already have defeated the target.
+        if not v.hp or sid not in u.skills:
+            return
+        plan = _plan(sid, b.rules_version)
+        if (eid, ()) in (plan.invalid if eid == 2086 else plan.hits):
+            changed = owners.perform_poem(b, u, v, eid)
+            _source_record(b, u, '空元之诗·行动结束', sid, eid, (), changed)
+        return
+    # Glossary 426. One packet per summoned ally.
+    if (u.uid != 4861 or not v.hp or 29242 not in u.skills
             or (2392, ()) not in _plan(29242, b.rules_version).hits):
         return
     count = u.memory['虚之彩']
@@ -1577,6 +1653,10 @@ def _cast_effect(b, c, eid, a):
         return _hit_penalty(b, u, v, eid, a)
     if eid in owners.SIGIL_HITS:
         return owners.sigil_hit(b, c, eid, a)
+    if eid in owners.PAGE_HITS or eid in owners.PAGE_DAMAGE:
+        return owners.page_hit(b, c, eid, a)
+    if eid in owners.SONG_HITS:
+        return owners.song_hit(b, c, eid, a)
     if eid == 2355:
         # The same attack may already have scheduled 2068 for this turn.
         u.give('对手消回合附异常', a[0], c.id)
@@ -1859,10 +1939,9 @@ def _on_invalid(b, c, eid, args):
         b.heal(u, u.maxhp//args[0])
         u.charges['减半'] = args[1]  # Only the reviewed 50% shape can use this charge.
     elif eid == 2086:
-        purged, cleared = b.purge(v), b.clear_stages(v)
-        if not (purged or cleared):
-            return False
-        b.inflict(u, v, '诅咒')
+        if b.rules_version >= 5:
+            return owners.queue_poem(b, c, eid)
+        return owners.stain(b, u, v)
     elif eid == 2280:
         v.give('禁换', 1, later=True)
     elif eid == 2593:
@@ -1931,6 +2010,9 @@ def used(b, c):
                 continue
             eid, args = entry
             _record(b, c, '试验·技能无效', eid, args, _on_invalid(b, c, eid, args))
+    if (u.uid == 4853 and c.id in u.skills and not c.bonus and u.entries == c.user_entry
+            and v.entries == getattr(c, 'target_entry', v.entries)):
+        _equipped_song(b, u, v, 2372)
     if b.rules_version >= 2:
         trial_souls.after_attack(b, c)
     if b.rules_version >= 4:

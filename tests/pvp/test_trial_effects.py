@@ -688,6 +688,7 @@ class TrialInvalidEffects(unittest.TestCase):
         for timed, boosted in ((True, True), (True, False), (False, True), (False, False)):
             with self.subTest(timed=timed, boosted=boosted):
                 b, c = fixture(36998, invalid=True)
+                b.rules_version = 4
                 if timed:
                     c.target.give('先制', 2)
                 if boosted:
@@ -3547,3 +3548,406 @@ class TrialCurtainV5(unittest.TestCase):
         u.skills.pop(29242)
         trial.action_end(b, u, v)
         self.assertEqual(v.hp, 2400)
+
+
+class TrialPoemsV5(unittest.TestCase):
+    @staticmethod
+    def cast(sid, pages=1, version=5, opponent=2724):
+        team = [dict(uid=opponent, panel={'hp': 1200})]
+        b, c = TrialPhaseCandidates.cast(dict(uid=4586, panel={'hp': 1200}), sid, team, version)
+        c.user.temp['选择编号'] = sid
+        c.user.memory['空妄诗章'] = pages
+        return b, c
+
+    def test_2086_legacy_and_rule5_have_distinct_payment_and_boundary(self):
+        for version in (2, 3, 4, 5):
+            for pages in (0, 1, 2):
+                with self.subTest(version=version, pages=pages):
+                    b, c = self.cast(36998, pages, version)
+                    u, v = c.user, c.target
+                    v.give('先制', 2)
+                    v.stages['atk'] = 2
+                    c.invalid = True
+                    trial.used(b, c)
+                    self.assertEqual(bool(v.up and v.value('先制')), version == 5)
+                    self.assertEqual('诅咒' in v.status, version != 5)
+                    trial.action_end(b, u, v)
+                    trial.action_end(b, u, v)
+                    self.assertEqual(bool(v.up or v.value('先制')), version == 5 and not pages)
+                    self.assertEqual(len(u.attempts), int(version != 5 or pages > 0))
+                    self.assertEqual(u.memory['空妄诗章'], pages-int(version == 5 and pages > 0))
+
+    def test_2086_an_invalid_cast_spends_even_if_neither_removal_succeeds(self):
+        for invalid in (False, True):
+            b, c = self.cast(36998)
+            c.invalid, c.missed = invalid, not invalid
+            trial.used(b, c)
+            trial.action_end(b, c.user, c.target)
+            self.assertEqual(c.user.memory['空妄诗章'], int(not invalid))
+            self.assertFalse(c.user.attempts)
+
+    def test_2087_checks_control_at_action_end_and_party_once(self):
+        for at_hit, at_end in ((True, False), (False, True), (False, False)):
+            b, c = self.cast(28534, pages=2)
+            u, v = c.user, c.target
+            v.status['害怕' if at_hit else '烧伤'] = v.turn+2
+            trial.hit(b, c)
+            v.status.clear()
+            v.status['疲惫' if at_end else '烧伤'] = v.turn+2
+            self.assertFalse(b.party[0].get('免异常次数'))
+            trial.action_end(b, u, v)
+            trial.action_end(b, u, v)
+            self.assertEqual(b.party[0].get('免异常次数', 0), 2*int(at_end))
+            self.assertEqual(u.memory['空妄诗章'], 2-int(at_end))
+
+    def test_queued_verse_is_not_counted_as_a_second_positive_trigger(self):
+        for pages in (0, 1):
+            b, c = self.cast(28534, pages=pages)
+            u, v = c.user, c.target
+            v.status['石化'] = v.turn+2
+            trial.hit(b, c)
+            trial.action_end(b, u, v)
+            reports = b.ledger.report(b)['rules']
+            successes = [r for r in reports if r['triggered'] and any(
+                item['effect_id'] == 2087 for item in r.get('seerapi', []))]
+            self.assertEqual(len(successes), pages)
+
+    def test_2087_no_unselected_bonus_stale_or_failed_action_and_free_after_defiance(self):
+        for case in ('未选', '额外', '无效', '未命中', '失效', '自身重上', '对手重上', '无魂印', '空元之渎'):
+            with self.subTest(case=case):
+                free = case == '空元之渎'
+                b, c = self.cast(28534, pages=0 if free else 2)
+                u, v = c.user, c.target
+                v.status['冰封'] = v.turn+1
+                u.temp['选择编号'] = 28535 if case == '未选' else c.id
+                c.bonus, c.invalid = case == '额外', case == '无效'
+                c.missed, c.hit_muted = case == '未命中', case == '失效'
+                u.memory['空元之渎'] = int(free)
+                trial.hit(b, c)
+                u.entries += int(case == '自身重上')
+                v.entries += int(case == '对手重上')
+                if case == '无魂印':
+                    u.soul = 0
+                trial.action_end(b, u, v)
+                self.assertEqual(u.memory['空妄诗章'], 0 if free else 2)
+                self.assertEqual(b.party[0].get('免异常次数', 0), 2*int(free))
+
+    def test_2092_uses_pages_before_refill_and_locks_in_action_priority(self):
+        for pages, priority, expected in ((0, -1, 1), (0, 4, 5), (1, 4, 4), (6, 2, 6), (0, 14, 12)):
+            with self.subTest(pages=pages, priority=priority):
+                b, c = self.cast(28535, pages)
+                u, v = c.user, c.target
+                u.temp['本招先制'] = priority
+                trial.hit(b, c)
+                self.assertEqual(u.memory['空妄诗章'], expected)
+                self.assertEqual(set(u.stages.values()), {2 if pages else 1})
+                trial.action_end(b, u, v)
+                self.assertEqual(u.memory['空妄诗章'], expected)
+
+    def test_2088_counts_missing_slots_including_fifth_and_uses_next_turn(self):
+        for count in (0, 1, 5):
+            b, c = self.cast(28535, pages=0, opponent=4586)
+            u, v = c.user, c.target
+            v.give('无法强化', 1)
+            for sid in tuple(v.pp)[::-1][:count]:
+                v.pp[sid] -= 2
+            trial.hit(b, c)
+            self.assertEqual(u.memory['空妄诗章'], 1)
+            with patch.object(b, 'element_damage', create=True, return_value=0) as damage:
+                trial.action_end(b, u, v)
+                if count:
+                    damage.assert_called_once_with(u, v, 50*count, '次元龙', reason='空元之诗·柱')
+                else:
+                    damage.assert_not_called()
+            self.assertFalse(u.memory['空妄诗章'] or v.value('禁换'))
+            v.turn += 1
+            self.assertTrue(v.value('禁换'))
+
+    def test_no_payment_or_substituted_damage_when_typed_engine_is_unavailable(self):
+        b, c = self.cast(37004)
+        u, v = c.user, c.target
+        trial.hit(b, c)
+        with patch.object(b, 'element_damage', create=True, new=None):
+            trial.action_end(b, u, v)
+        self.assertEqual((u.memory['空妄诗章'], u.charges['空元之烙'], v.hp), (1, 0, 1200))
+        self.assertTrue(any('属性伤害' in line and '跳过' in line for line in b.log))
+
+    def test_2089_a_fall_from_the_fourth_slot_rune_cancels_the_pending_verse(self):
+        b, c = self.cast(37004)
+        u, v = c.user, c.target
+        v.hp = 120
+        trial.hit(b, c)
+        b.drain(u, v, v.maxhp*40//100, skill=False)
+        with patch.object(b, 'element_damage', create=True, return_value=100) as damage:
+            trial.action_end(b, u, v)
+            # The same callback cannot resume this action after a revival.
+            v.hp = 120
+            trial.action_end(b, u, v)
+            damage.assert_not_called()
+        self.assertEqual((u.memory['空妄诗章'], u.charges['空元之烙']), (1, 0))
+
+    def test_2089_only_first_and_current_pp_reward_survives_until_one_ko(self):
+        for first in (False, True):
+            b, c = self.cast(37004)
+            u, v = c.user, c.target
+            u.hp = 350
+            u.pp[37004] = 3
+            u.pp[37005] = 1
+            c.first = first
+            trial.hit(b, c)
+            with patch.object(b, 'element_damage', create=True, return_value=150) as damage:
+                trial.action_end(b, u, v)
+                if first:
+                    damage.assert_called_once_with(u, v, 150, '次元龙', reason='空元之诗·烙')
+                else:
+                    damage.assert_not_called()
+            self.assertEqual(u.memory['空妄诗章'], int(not first))
+            trial.verdict(b, c, False)
+            self.assertEqual(u.hp, 350)
+            v.hp = 0
+            other = Cast(u, v, u.skills[36998], True)
+            other.hit_muted = True
+            trial.after_ko(b, other)
+            self.assertEqual(u.hp, u.maxhp if first else 350)
+            self.assertEqual(u.pp[37005], u.skills[37005].pp if first else 1)
+            u.hp = 200
+            trial.after_ko(b, other)
+            self.assertEqual(u.hp, 200)
+
+    def test_2094_read_only_bonus_strict_threshold_and_zero_after_mute(self):
+        for pages, muted in ((0, False), (2, False), (3, False), (3, True), (12, False)):
+            b, c = self.cast(37005, pages)
+            u, v = c.user, c.target
+            c.hit_muted = muted
+            before = (b.rng.getstate(), b.snapshot())
+            for _ in range(2):
+                self.assertAlmostEqual(trial.damage_bonus(b, c), 0 if muted else pages*.20)
+            self.assertEqual((b.rng.getstate(), b.snapshot()), before)
+            trial.hit(b, c)
+            self.assertEqual(v.hp, 1200-(pages*50 if pages > 2 and not muted else 0))
+            self.assertEqual(u.memory['空妄诗章'], pages)
+
+    def test_2090_current_caps_and_draining_only_the_fifth_if_present(self):
+        for uid, maximum, amount in ((4586, 900, 300), (4586, 1200, 0), (4586, 1500, 150),
+                                    (2724, 1500, 150)):
+            b, c = self.cast(37005, opponent=uid)
+            u, v = c.user, c.target
+            u.limit_hp(maximum)
+            u.pp[c.id] = 0
+            before = v.pp.copy()
+            trial.hit(b, c)
+            with patch.object(b, 'element_damage', create=True, return_value=amount) as damage:
+                trial.action_end(b, u, v)
+                if amount:
+                    damage.assert_called_once_with(u, v, amount, '次元龙', reason='空元之诗·均')
+                else:
+                    damage.assert_not_called()
+            self.assertFalse(u.memory['空妄诗章'])
+            drain = before.get(37005, 0) if maximum > 1200 else 0
+            self.assertEqual(u.pp[c.id], drain)
+            self.assertEqual(v.pp, {k: n-(drain if k == 37005 else 0) for k, n in before.items()})
+
+    def test_only_valid_rule5_skill_rows_and_selected_bearer_can_grant_verses(self):
+        from pvp.trial import missing
+        self.assertEqual(missing(4586, 37005, rules_version=5), ())
+        self.addCleanup(trial._plan.cache_clear)
+        for eid, sid, wrong in ((2087, 28534, [0]), (2088, 28535, [1]), (2089, 37004, [1]),
+                                (2090, 37005, [2]), (2092, 28535, [1, 2]), (2094, 37005, [20, 1, 50])):
+            rows = references()['skills'][str(sid)]
+            i = next(i for i, (code, _) in enumerate(rows) if code == eid)
+            self.assertTrue(trial.covered(sid, rules_version=5)[i])
+            for version in (1, 2, 3, 4):
+                self.assertFalse(trial.covered(sid, rules_version=version)[i])
+            with patch.dict(references()['skills'], {str(sid): [[eid, wrong]]}):
+                trial._plan.cache_clear()
+                self.assertEqual(tuple(trial.covered(sid, rules_version=5)), (False,))
+            trial._plan.cache_clear()
+
+
+class TrialSongsV5(unittest.TestCase):
+    verses = {2372: 38171, 2373: 29215, 2374: 29216, 2375: 38172}
+    direct = {2376: 29216, 2378: 38173, 2384: 38171}
+
+    @staticmethod
+    def cast(sid=38173, *, without=0, version=5):
+        moves = [38171, 29215, 29216, 38172, 38173]
+        if without:
+            moves[moves.index(without)] = 38206
+        owner = dict(uid=4853, moves=moves, panel={'hp': 1200})
+        return TrialPhaseCandidates.cast(owner, sid, [dict(uid=2724, panel={'hp': 1200})], version)
+
+    def test_owner_sources_distinguish_inherent_and_hit_and_reject_wrong_arguments(self):
+        from pvp.terms import trigger_tag
+        self.addCleanup(trial._plan.cache_clear)
+        for eid, sid in {**self.verses, **self.direct}.items():
+            rows = references()['skills'][str(sid)]
+            index = rows.index([eid, []])
+            with self.subTest(eid=eid):
+                inherent = eid in self.verses
+                self.assertEqual(trigger_tag(eid), 'iconInherent' if inherent else 'iconHit')
+                for version in (5, 4, 3, 2, 1, 5):
+                    self.assertEqual(trial.covered(sid, rules_version=version)[index], version == 5)
+                    self.assertEqual(trial.has(sid, eid, rules_version=version), version == 5 and inherent)
+                with patch.dict(references()['skills'], {str(sid): [[eid, [1]]], '38206': [[eid, []]]}):
+                    trial._plan.cache_clear()
+                    for source in (sid, 38206):
+                        self.assertFalse(trial.covered(source, rules_version=5)[0])
+                with patch.object(trial, 'trigger_tag', return_value='iconHit' if inherent else 'iconInherent'):
+                    trial._plan.cache_clear()
+                    self.assertFalse(trial.covered(sid, rules_version=5)[index])
+                trial._plan.cache_clear()
+
+    def test_2372_equipped_verse_triggers_once_after_any_use_even_when_invalid(self):
+        for case in ('正常', '无效', '未中', '命中失效', '额外', '未携带', '无异常', '旧出场', '旧规则'):
+            with self.subTest(case=case):
+                b, c = self.cast(without=38171 if case == '未携带' else 0, version=4 if case == '旧规则' else 5)
+                u, v = c.user, c.target
+                if case != '无异常':
+                    v.status['烧伤'] = v.turn+2
+                c.invalid, c.missed = case == '无效', case == '未中'
+                c.hit_muted, c.bonus = case == '命中失效', case == '额外'
+                u.entries += int(case == '旧出场')
+                # Copies already earned are dispatched by soul 2038, never here.
+                u.memory.update(唱词=3, 唱词2372=2, 唱词2373=1)
+                u.pp[c.id] = 0
+                trial.used(b, c)
+                self.assertEqual(set(u.stages.values()), {int(case in ('正常', '无效', '未中', '命中失效'))})
+                self.assertEqual(u.pp[c.id], 0)
+                self.assertEqual(u.memory['唱词'], 3)
+
+    def test_2373_frozen_pre_heal_comparison_and_all_pp_including_fifth(self):
+        for hp, prior, earned in ((1199, None, True), (1200, None, False), (1200, 1, True), (900, 0, False)):
+            b, c = self.cast()
+            u, v = c.user, c.target
+            b.pp(u, -2)
+            before = u.pp.copy()
+            u.hp = hp
+            if prior is not None:
+                u.temp['欢歌原判'] = prior
+            trial.finish(b, u, v)
+            self.assertEqual(u.pp, {s: n+int(earned) for s, n in before.items()})
+        b, c = self.cast(without=29215)
+        c.user.hp = c.user.pp[c.id] = 1
+        trial.finish(b, c.user, c.target)
+        self.assertEqual(c.user.pp[c.id], 1)
+
+    def test_2374_requires_positive_attack_damage_and_keeps_other_sources_separate(self):
+        for case in ('正伤', '零伤', '无强化', '无效', '额外', '重上', '未携带', '旧规则'):
+            with self.subTest(case=case):
+                b, c = self.cast(without=29216 if case == '未携带' else 0, version=4 if case == '旧规则' else 5)
+                u, v = c.user, c.target
+                v.stages['atk'] = int(case != '无强化')
+                v.give('降先制', 2, 2)
+                v.give('唱词降先制', 1, 3, later=True)
+                attack = Cast(v, u, v.skills[17226], True, damage=int(case != '零伤'), hits=3,
+                              invalid=case == '无效', bonus=case == '额外')
+                v.entries += int(case == '重上')
+                trial.on_attack(b, attack)
+                self.assertFalse(v.value('装备降先制'))
+                v.turn += 1
+                self.assertEqual((v.value('降先制'), v.value('唱词降先制'), v.value('装备降先制')),
+                                 (2, 3, int(case == '正伤')))
+                v.turn += 1
+                self.assertFalse(v.value('装备降先制'))
+
+    def test_2375_reacts_once_to_actual_purge_only_if_foe_has_active_timed_effect(self):
+        for case in ('生效', '无移除', '延时', '固有', '未携带', '对方阵亡', '旧规则'):
+            b, c = self.cast(without=38172 if case == '未携带' else 0, version=4 if case == '旧规则' else 5)
+            u, v = c.user, c.target
+            u.hp = 100
+            v.give('先制', 1, later=case == '延时', removable=case != '固有')
+            if case == '对方阵亡':
+                v.hp = 0
+            removed = {} if case == '无移除' else {'先制': 1, '增伤': .4}
+            trial.on_purge(b, u, v, removed)
+            self.assertEqual(u.hp, 300 if case == '生效' else 100)
+
+    def test_2376_counts_granted_lines_only_and_ignores_inherent_slots(self):
+        for count, muted in ((0, False), (1, False), (3, False), (0, True)):
+            b, c = self.cast(29216)
+            u = c.user
+            u.memory.update(唱词=count, 唱词2374=count, 唱词曾获2372=1)
+            c.hit_muted = muted
+            trial.hit(b, c)
+            self.assertEqual(set(u.stages.values()), {0 if muted else (1 if count else 2)})
+
+    def test_2378_uses_history_and_current_lines_and_preserves_rng_without_a_choice(self):
+        b, c = self.cast(without=38172)
+        u = c.user
+        # Two held lines and one already spent. A fourth may be earned even
+        # without its matching skill. Empty and singleton pools need no draw.
+        u.memory.update(唱词=2, 唱词2372=1, 唱词2373=1, 唱词曾获2374=1)
+        before = b.rng.getstate()
+        self.assertTrue(trial._cast_effect(b, c, 2378, ()))
+        self.assertEqual((u.memory['唱词2375'], u.memory['唱词'], u.memory['唱词曾获2375']), (1, 3, 1))
+        self.assertEqual(u.temp['本回合获得唱词'], 1)
+        self.assertFalse(trial._cast_effect(b, c, 2378, ()))
+        self.assertEqual((u.memory['唱词'], u.temp['本回合获得唱词']), (3, 1))
+        self.assertEqual(before, b.rng.getstate())
+
+    def test_2378_seeded_draw_uses_eligible_order_and_never_repeats_granted_copy(self):
+        b, c = self.cast()
+        u = c.user
+        u.memory.update(唱词=1, 唱词2373=1)
+        c.hit_muted = True
+        with patch.object(b.rng, 'choice', side_effect=lambda pool: pool[-1]) as draw:
+            trial.hit(b, c)
+            draw.assert_not_called()
+            c.hit_muted = False
+            self.assertTrue(trial._cast_effect(b, c, 2378, ()))
+            self.assertEqual(tuple(draw.call_args.args[0]), (2372, 2374, 2375))
+            self.assertTrue(trial._cast_effect(b, c, 2378, ()))
+            self.assertEqual(tuple(draw.call_args.args[0]), (2372, 2374))
+            self.assertEqual(u.memory['唱词'], 3)
+            self.assertEqual((u.memory['唱词2375'], u.memory['唱词2374']), (1, 1))
+
+    def test_2384_converts_only_burn_in_place_and_ignores_other_application_rules(self):
+        for exposed, burning in ((True, True), (True, False), (False, True)):
+            b, c = self.cast(38171)
+            u, v = c.user, c.target
+            v.memory['曝'] = int(exposed)
+            v.status['冻伤'] = v.turn+2
+            if burning:
+                v.status['烧伤'] = v.turn+2
+            v.give('弹控', 1)
+            v.give('免异常', 2)
+            self.assertEqual(trial._cast_effect(b, c, 2384, ()), exposed and burning)
+            self.assertIn('冻伤', v.status)
+            self.assertEqual('烧伤' in v.status, burning and not exposed)
+            self.assertEqual('焚烬' in v.status, exposed and burning)
+            self.assertFalse(u.attempts or u.status)
+
+
+class TrialStarBonusesV5(unittest.TestCase):
+    rows = ((4647, 37380, 2180, '星海之浸'), (4648, 37381, 2179, '星火之灼'),
+            (4649, 37382, 2178, '星芳之缠'), (4649, 37391, 2178, '星芳之缠'))
+
+    def test_check_opposite_mark_and_strict_hp_before_attack_once(self):
+        for uid, sid, eid, key in self.rows:
+            for case in ('体低', '相等', '体高', '过期', '无标记', '命中失效', '无效', '旧规则'):
+                with self.subTest(sid=sid, case=case):
+                    b, c = TrialEngineClausesV5.cast(uid, sid, 4 if case == '旧规则' else 5)
+                    u, v = c.user, c.target
+                    v.hp = 800
+                    u.hp = {'体低': 799, '体高': 801}.get(case, 800)
+                    if case != '无标记':
+                        v.give(key, 1, removable=False)
+                    v.turn += int(case == '过期')
+                    c.hit_muted, c.invalid = case == '命中失效', case == '无效'
+                    before = b.snapshot(), b.rng.getstate(), c.multiplier
+                    expected = {'体低': 1.5, '体高': .75, '相等': .75}.get(case, 0)
+                    for _ in range(2):
+                        self.assertEqual(trial.damage_bonus(b, c), expected)
+                    self.assertEqual((b.snapshot(), b.rng.getstate(), c.multiplier), before)
+
+    def test_missing_or_changed_source_and_actual_arguments(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for uid, sid, eid, key in self.rows:
+            index = references()['skills'][str(sid)].index([eid, [75]])
+            for version in (5, 4, 3, 2, 1, 5):
+                self.assertEqual(trial.covered(sid, rules_version=version)[index], version == 5)
+            with patch.dict(references()['skills'], {str(sid): [[eid, [50]]], '38206': [[eid, [75]]]}):
+                trial._plan.cache_clear()
+                for source in (sid, 38206):
+                    self.assertEqual(trial.covered(source, rules_version=5), (False,))
+            trial._plan.cache_clear()
