@@ -4,6 +4,7 @@ from .state import CONTROL, WEAK
 from . import conditions, passives, registry
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
+_SACRIFICE_ARGS = {574: (), 753: (5,), 754: (2,)}
 
 
 class Effects:
@@ -286,6 +287,32 @@ class Effects:
         if self.ledger is not None:
             self.ledger.direct(self, u, u, '主动退场', before)
 
+    def sacrifice_with_effect(self, u, eid, *args):
+        """Grant the observed 574/753/754 clause and retire its user atomically."""
+        if (self.rules_version < 5 or self.done or self.pending or not u.hp or u.reserve
+                or u is not self.front(u.side) or type(eid) is not int
+                or any(type(n) is not int for n in args) or _SACRIFICE_ARGS.get(eid) != args):
+            return False
+        party = self.party[u.side]
+        if eid == 574:
+            # Glossary 356. The team retains the second grant if its next
+            # move is a status skill, misses, or is invalidated.
+            party['下招必先必中'] = 1
+            party['下次命中必暴'] = 1
+            note = '己方下次使用技能必先必中，下次命中的攻击必暴'
+        elif eid == 753:
+            # The user retires immediately. A first-action fall interrupts
+            # this turn, so neither order can deny another action until next turn.
+            rival = self.party[1-u.side]
+            rival['全队封属截止'] = max(rival.get('全队封属截止', 0), self.turn + args[0])
+            note = f'对方全队下 {args[0]} 回合属性技能无效'
+        else:
+            party['后继必先必暴必中'] = args[0]
+            note = f'下只出战精灵前 {args[0]} 回合必先、必暴、必中'
+        self.sacrifice(u)
+        self.note(u, '消耗全部体力，' + note)
+        return True
+
     def heal(self, u, n, *, skill=True):
         if self.ledger is None:
             return self._heal(u, n, skill)
@@ -488,7 +515,11 @@ class Effects:
                     event['adjusted'] = amount
             else:
                 raise ValueError(f'未知伤害类别 {kind}')
-            if amount > 0 and (dst.value('转化') or dst.spend('转化') or (kind == '攻击' and dst.spend('攻击转化'))):
+            # 128 is timed and applies only to direct attack damage. Keep
+            # one-use conversions (including 1314) until a later hit needs one.
+            timed = self.rules_version >= 5 and kind == '攻击' and dst.value('攻击转化')
+            if amount > 0 and (dst.value('转化') or timed or dst.spend('转化')
+                               or (kind == '攻击' and dst.spend('攻击转化'))):
                 if event:
                     event['reason'] = '转化为恢复'
                 self.heal(dst, amount)

@@ -271,6 +271,12 @@ class Battle(Effects):
             return self.order[::-1]
         if len(skills) == 1:
             return skills[0], 1-skills[0]
+        if self.rules_version >= 5:
+            # 574/754 change the order only. Preserve actual numerical
+            # priority for moves whose power or hit count depends on it.
+            forced = [s for s in skills if self.front(s).value('必先') or self.party[s].get('下招必先必中')]
+            if len(forced) == 1:
+                return forced[0], 1-forced[0]
         if priorities is None:
             priorities = self._priorities(commands)
         a, b = ((priorities[s], self.front(s).stat('spe')) for s in (0, 1))
@@ -397,12 +403,21 @@ class Battle(Effects):
         u.streak = u.streak + 1 if mid == u.last_move else 1
         u.last_move = mid
         c = Cast(u, v, m, first, power=m.power, bypass=force)
+        # 574. Reaching actual use spends the first grant even on an invalid
+        # move. Its second grant requires a landed attack, possibly much later.
+        team_grants = self.rules_version >= 5 and u is self.front(u.side)
+        next_sure = team_grants and self.party[u.side].pop('下招必先必中', False)
+        next_crit = bool(team_grants and m.attack and self.party[u.side].get('下次命中必暴'))
         move_rules.on_use(self, c)
         if c.invalid:
             return c
-        c.invalid = bool(u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属') or (m.fifth and '沉默' in u.status)
+        team_seal = not m.attack and self.rules_version >= 5 and self.party[u.side].get('全队封属截止', 0) >= self.turn
+        c.invalid = bool(u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
+                         or (m.fifth and '沉默' in u.status) or team_seal
                          or (not m.attack and self.chance(u.value('概率封属'))))
         locked = move_rules.locked(u)
+        if team_seal:
+            self.note(u, '全队封属令属性技能无效')
         if not m.attack and (locked or u.spend('封属') or self.party[u.side].pop('下一属性无效', False)):
             c.invalid = True
         if m.attack and self.party[u.side].pop('下一攻击无效', False):
@@ -423,10 +438,10 @@ class Battle(Effects):
                 c.invalid = c.blocked = True
         if m.attack and u.charges['暴击强制命中']:
             c.checked_crit = True
-            c.crit = (bool(u.value('必暴')) or self.party[u.side].get('辛之印记', 0) >= self.turn
+            c.crit = (next_crit or bool(u.value('必暴')) or self.party[u.side].get('辛之印记', 0) >= self.turn
                       or self.chance(m.crit, cast=c, check='crit'))
             c.bypass = c.bypass or (c.crit and u.spend('暴击强制命中'))
-        sure = m.sure or u.value('觉醒') or u.value('必中') or c.bypass or move_rules.sure_hit(u, mid)
+        sure = next_sure or m.sure or u.value('觉醒') or u.value('必中') or c.bypass or move_rules.sure_hit(u, mid)
         accuracy = scaled(round(m.accuracy*100), u.stage('acc')) / 100
         if m.attack and '混乱' in u.status:
             accuracy *= .2
@@ -459,13 +474,16 @@ class Battle(Effects):
         elif not c.invalid and not c.missed:
             move_rules.before_hit(self, u, v)
             if m.attack:
+                c.crit = c.crit or next_crit
                 registry.prepare(self, c)
                 self.trigger('prepare',u,c)
             self.strike(c)
+            if next_crit and not c.invalid:
+                self.party[u.side].pop('下次命中必暴', None)
             for _ in range(c.hits-1):
                 if c.invalid or not u.hp or not v.hp:
                     break
-                segment = Cast(u, v, m, first, power=c.power, damage_guard=c.damage_guard,
+                segment = Cast(u, v, m, first, power=c.power, crit=next_crit, damage_guard=c.damage_guard,
                                ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)

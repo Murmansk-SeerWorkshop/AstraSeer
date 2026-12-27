@@ -9,6 +9,10 @@ def initialize_team(b, side):
 
 
 def entered(b, u):
+    if b.rules_version >= 5 and (turns := b.party[u.side].pop('后继必先必暴必中', 0)):
+        for key in ('必先', '必暴', '必中'):
+            u.give(key, turns)
+        b.note(u, f'出战前 {turns} 回合必先、必暴、必中')
     if n := b.party[u.side].pop('后继首招无效', 0):
         u.charges['首招附加失效'] = n
     if b.party[u.side].pop('后继满血', False):
@@ -42,6 +46,8 @@ def expire_blessing(b, u):
 
 def before_start(b, u):
     side = u.side
+    if b.rules_version >= 5 and 0 < b.party[side].get('全队封属截止', 0) < b.turn:
+        del b.party[side]['全队封属截止']
     moon = b.party[side].get('没夜之月', 0)
     if moon >= b.turn:
         b.inflict(u, u, '魇昧', min(5, moon-b.turn+1))
