@@ -97,6 +97,15 @@ _GRANTS_5 = {
     972: {29149: (1,), 31405: (1,)},
     2255: {28937: (15,)},
 }
+_RECEIVE_5 = {
+    164: {22586: (3, 30, 8), 23686: (2, 60, 7), 24299: (3, 100, 6), 25035: (3, 100, 15),
+          25255: (3, 100, 8), 27680: (4, 100, 2), 28658: (4, 100, 2)},
+    1188: {26031: (3, 7, 3), 26194: (3, 7, 3), 26922: (3, 23, 3),
+           27047: (3, 0, 3), 27066: (3, 0, 3)},
+    1322: {26810: (3, 100, 19, 1), 27900: (3, 100, 2, 1)},
+}
+_RECEIVE_KEYS = {164: '受击附异常', 1188: '受击异常或吸取', 1322: '受击异常或弱化'}
+_BEFORE_5 = {1949: {36696: (2,)}, 1959: {36696: (100, 8), 38524: (100, 15)}}
 _PURGE_5 = {28439: (5, 2, 50), 28976: (3, 2, 50), 29502: (3, 1, 100)}
 _RETIRE_5 = {574: {28297: (), 28384: ()}, 753: {23975: (5,), 25861: (5,)}, 754: {23976: (2,)}}
 _CONVERT_5 = {24639: (1,), 35913: (1,), 37392: (1,)}
@@ -135,7 +144,7 @@ _CAST_5 = {
 }
 _CHAINS_5 = {
     60: ((3, 150), (5, 30), (5, 20), (3, 50), (3, 100), (3, 240)),
-    164: ((2, 60, 7),), 453: ((2,), (7,), (8,)), 481: ((2, 1), (1, 1), (2, 2)), 485: ((),),
+    453: ((2,), (7,), (8,)), 481: ((2, 1), (1, 1), (2, 2)), 485: ((),),
     901: ((2, 0, 0, 0, 0, 0), (0, 1, 2, 1, 2, 1), (0, 2, 0, 2, 0, 0)),
     803: ((100, 23, 2, 3, 200), (100, 31, 3, 2, 300)),
     906: ((15, 10, 45), (20, 10, 40)), 945: ((),), 955: ((300,),), 995: ((3,),),
@@ -334,8 +343,6 @@ _try_status = fx.primitive('对手异常')(_applied)
 def _chain_v5(sid, eid, a):
     if eid == 60:
         return fx.give('圣甲气魄', *a)
-    if eid == 164:
-        return fx.give('受击疲惫', a[0], a[1]/100, start=fx.ON_ACTION)
     if eid == 453:
         return fx.clear().then(fx.inflict(status_name(a[0])))
     if eid == 481:
@@ -663,6 +670,8 @@ class _Plan:
     on_purge: tuple = ()
     priority: tuple = ()
     after_turn: tuple = ()
+    receive: tuple = ()
+    before_damage: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -702,6 +711,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     rules5 = rules_version >= 5 and sid in _trial_moves()
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
     verdicts, per_turn, priority, deferred = [], [], [], []
+    receive, before = [], []
     on_purge = ()
     stage_rows, indices = [], set()
 
@@ -787,6 +797,15 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                 if eid == 921:
                     hits.append((eid, a))
                 prep.append((eid, a))
+            elif rules5 and a == _RECEIVE_5.get(eid, {}).get(sid):
+                status_name(a[1 if eid == 1188 else 2])
+                marker = fx.give(_RECEIVE_KEYS[eid], a[0], sid, start=fx.ON_ACTION)
+                hits.append(replace(marker, terms=((eid, a),)))
+                receive.append((eid, a))
+            elif rules5 and a == _BEFORE_5.get(eid, {}).get(sid):
+                if eid == 1959:
+                    status_name(a[1])
+                before.append((i, eid, a))
             elif rules5 and eid == 128 and a == _CONVERT_5.get(sid):
                 marker = fx.give('攻击转化', a[0], start=fx.ON_ACTION)
                 hits.append(replace(marker, terms=((eid, a),)))
@@ -847,8 +866,14 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             continue  # an unknown status or invalid shared shape affects just this clause
         flags[i] = True
     flush()
+    # 1949 shares 1959's engine dispatch, and must not claim coverage without it.
+    if before and not any(eid == 1959 for _, eid, _ in before):
+        for index, _, _ in before:
+            flags[index] = False
+        before.clear()
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
-                 tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority), tuple(deferred))
+                 tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority),
+                 tuple(deferred), tuple(receive), tuple((eid, a) for _, eid, a in before))
 
 
 def covered(sid, *, rules_version=CURRENT_RULES):
@@ -856,7 +881,10 @@ def covered(sid, *, rules_version=CURRENT_RULES):
 
 
 def has(sid, eid, *, rules_version=CURRENT_RULES):
-    return type(sid) is int and type(eid) is int and eid in _plan(sid, rules_version).inherent
+    if type(sid) is not int or type(eid) is not int:
+        return False
+    plan = _plan(sid, rules_version)
+    return eid in plan.inherent or (eid == 1959 and bool(plan.before_damage))
 
 
 def hidden_covered(sid):
@@ -1056,6 +1084,58 @@ def turn_end(b, u, v):
             if b.ledger is not None:
                 b.ledger.rule(b, u, '试验·回合结束', changed, source_skill=sid,
                               seerapi=[dict(effect_id=eid, args=list(args))])
+
+
+def _landed(b, c):
+    return (b.rules_version >= 5 and c.move.attack and not c.invalid and not c.missed and not c.bonus
+            and c.user.hp and c.target.hp and b.front(c.user.side) is c.user and b.enemy(c.user) is c.target
+            and c.user.entries == c.user_entry and c.target.entries == getattr(c, 'target_entry', c.target.entries))
+
+
+def on_attack(b, c):
+    """Glossary 466. The receiver reacts once per landed attack, including zero loss."""
+    u, v = c.target, c.user
+    if not u.trial_only or not _landed(b, c):
+        return
+    for eid, key in _RECEIVE_KEYS.items():
+        sid = u.value(key)
+        if type(sid) is not int or sid not in u.skills:
+            continue
+        args = next((a for code, a in _plan(sid, b.rules_version).receive if code == eid), None)
+        if args is None:
+            continue
+        chance, status = (100, args[1]) if eid == 1188 else args[1:3]
+        changed = _applied(b, u, v, status_name(status), chance/100, later=True)
+        if not changed and eid == 1188:
+            changed = bool(b.drain(u, v, v.maxhp//args[2]))
+        elif not changed and eid == 1322:
+            changed = b.change(v, -args[3])
+        if b.ledger is not None:
+            b.ledger.rule(b, u, '试验·受到攻击后', changed, source_skill=sid,
+                          seerapi=[dict(effect_id=eid, args=list(args))])
+
+
+def before_damage(b, c):
+    """Return a multiplier after critical vetoes. The engine owns rolls and damage."""
+    u, v = c.user, c.target
+    if not u.trial_only or not _landed(b, c) or not c.allows(1959) or c.id not in u.skills:
+        return 1
+    multiplier = 1
+    for eid, args in _plan(c.id, b.rules_version).before_damage:
+        if eid == 1949:
+            copied = False
+            for key, value in v.stages.items():
+                if value > 0:
+                    copied |= b.change(u, value, (key,))
+            if copied:
+                u.charges['免异常'] = args[0]
+            _record(b, c, '试验·复制强化', eid, args, copied)
+        elif eid == 1959:
+            applied = b.purge(v) and _applied(b, u, v, status_name(args[1]), args[0]/100)
+            if not applied:
+                multiplier = 2
+            _record(b, c, '试验·消回合后异常' if applied else '试验·未触发伤害翻倍', eid, args, True)
+    return multiplier
 
 
 def _assign_hp(b, u, percent):
