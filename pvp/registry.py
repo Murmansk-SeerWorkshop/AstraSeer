@@ -120,9 +120,11 @@ def before_damage(b, c):
 
 def trial_attack_has(c, eid, *, rules_version):
     """Versioned, argument-free inherent clauses on trial attacks only."""
-    minimum = 5 if eid == 195 else 4
+    minimum = 5 if eid in (195, 494, 1508, 1750, 2554) else 4
     if rules_version < minimum or c is None or not c.user.trial_only or not c.move.attack:
         return False
+    if c.bonus and eid in (494, 1508, 1750, 2554):
+        return False  # Glossary 331. These clauses belong to the original skill.
     # Do not accept 36391's parameterized 1767 as a zero-argument clause.
     return (trial_effects.has(c.id, eid, rules_version=rules_version)
             and [eid, []] in references()['skills'].get(str(c.id), ()))

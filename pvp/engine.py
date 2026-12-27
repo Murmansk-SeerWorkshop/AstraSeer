@@ -441,7 +441,10 @@ class Battle(Effects):
         if move_rules.dream_blocked(self, c):
             c.invalid = c.blocked = True
         u.temp['限制攻效'] = bool(locked and m.attack)
-        c.pierce = m.attack and move_rules.pierces(u, mid, rules_version=self.rules_version)
+        # 1508 is inherent. Short-circuit before the usual one-use pierce charge.
+        c.pierce = m.attack and (
+            (first and registry.trial_attack_has(c, 1508, rules_version=self.rules_version))
+            or move_rules.pierces(u, mid, rules_version=self.rules_version))
         mute_hit = u.spend('首招附加失效')
         mute_hit |= u.spend('命中失效') if m.attack else bool(u.value('属性命中失效'))
         suppression = move_rules.suppression(c)
@@ -456,7 +459,10 @@ class Battle(Effects):
                       or self.chance(m.crit, cast=c, check='crit'))
             c.bypass = c.bypass or (c.crit and u.spend('暴击强制命中'))
         sure = next_sure or m.sure or u.value('觉醒') or u.value('必中') or c.bypass or move_rules.sure_hit(u, mid)
-        accuracy = scaled(round(m.accuracy*100), u.stage('acc')) / 100
+        accuracy_stage = u.stage('acc')
+        if accuracy_stage < 0 and registry.trial_attack_has(c, 1750, rules_version=self.rules_version):
+            accuracy_stage = 0
+        accuracy = scaled(round(m.accuracy*100), accuracy_stage) / 100
         if m.attack and '混乱' in u.status:
             accuracy *= .2
         if m.attack and '易燃' in u.status:
