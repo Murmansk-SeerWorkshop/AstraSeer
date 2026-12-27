@@ -11,9 +11,9 @@ import start
 # executable as a Python interpreter or run a script next to the executable.
 TOOLS = {
     path: path[:-3].replace('/', '.') for path in (
-        'play.py', 'learn.py', 'build_events.py', '图鉴数据/import_roster.py',
-        '回放校准/fit.py', '回放校准/visible.py', '回放校准/make_view.py',
-        '回放校准/提取工具/extract.py', 'liveboard/server.py',
+        'legacy/play.py', 'legacy/learn.py', 'legacy/build_events.py', 'data/roster/import_roster.py',
+        'replays/fit.py', 'replays/visible.py', 'replays/make_view.py',
+        'replays/preview/extract.py', 'liveboard/server.py',
     )
 }
 

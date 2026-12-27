@@ -14,7 +14,7 @@ from pathlib import Path
 from .catalog import ADDITIONS
 
 ROOT = Path(__file__).resolve().parents[1]
-FILE = ROOT / '回放校准' / '圣皇出招.json'
+FILE = ROOT / 'replays' / '圣皇出招.json'
 SOURCE = dict(schema=1, bvid='BV12BS3zSEg2', mid=293465771, cid=44774065572, part=1,
               published='2026-12-25T23:13:17+08:00', frames=2216, holdout_from=24,
               index_sha256='09e54a8a73a6475fef5cc38787ad1b779c8a289929999c15cb64fcc6a8c7ff9d')
@@ -23,7 +23,7 @@ SOURCE = dict(schema=1, bvid='BV12BS3zSEg2', mid=293465771, cid=44774065572, par
 @lru_cache(None)
 def _index():
     # Identity-only index. Include observed species outside the current rules roster.
-    rows = json.loads((ROOT/'图鉴数据'/'双榜120'/'facts.json').read_text(encoding='utf8'))
+    rows = json.loads((ROOT/'data/roster'/'ranked120'/'facts.json').read_text(encoding='utf8'))
     moves = {r['id']: {m['id']:m['name'] for m in r['skills']} for r in rows}
     for actor, extra in ADDITIONS.items():
         moves[actor].update({sid:title for sid, title, *_ in extra})

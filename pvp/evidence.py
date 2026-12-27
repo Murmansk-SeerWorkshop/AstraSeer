@@ -6,7 +6,7 @@ from .state import Cast, Unit
 from .catalog import STAGES
 from .engine import Battle
 
-FILE = im.ROOT / '回放校准' / '实机对照.json'
+FILE = im.ROOT / 'replays' / '实机对照.json'
 
 
 def observations():

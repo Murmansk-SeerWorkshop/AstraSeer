@@ -127,7 +127,7 @@ def data(*, experimental=False):
     if experimental:
         from .trial import roster
         return roster()
-    path = Path(__file__).resolve().parents[1] / '图鉴数据' / '双榜120' / 'facts.json'
+    path = Path(__file__).resolve().parents[1] / 'data/roster' / 'ranked120' / 'facts.json'
     rows = {r['id']: r for r in json.loads(path.read_text(encoding='utf8')) if r['id'] in DEFAULT}
     # The chart has no slot labels for 3056. The fifth is explicit in pet/3056.
     for entry in rows[3056]['skills']:
