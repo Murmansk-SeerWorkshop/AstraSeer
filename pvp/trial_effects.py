@@ -97,6 +97,13 @@ _GRANTS_5 = {
     972: {29149: (1,), 31405: (1,)},
     2255: {28937: (15,)},
 }
+_OWNER_HITS_5 = {
+    2391: {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)},
+    2392: {29242: ()},
+}
+# Parameter tables 30 and 31. Bit zero is unused.
+_CURTAINS = ('', '白幕', '红幕', '蓝幕', '黄幕', '黑幕')
+_PRIMARY = (1 << 2) | (1 << 3) | (1 << 4)
 _RECEIVE_5 = {
     164: {22586: (3, 30, 8), 23686: (2, 60, 7), 24299: (3, 100, 6), 25035: (3, 100, 15),
           25255: (3, 100, 8), 27680: (4, 100, 2), 28658: (4, 100, 2)},
@@ -831,7 +838,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             elif rules5 and eid == 128 and a == _CONVERT_5.get(sid):
                 marker = fx.give('攻击转化', a[0], start=fx.ON_ACTION)
                 hits.append(replace(marker, terms=((eid, a),)))
-            elif rules5 and a == _RETIRE_5.get(eid, {}).get(sid):
+            elif rules5 and (a == _RETIRE_5.get(eid, {}).get(sid)
+                             or a == _OWNER_HITS_5.get(eid, {}).get(sid)):
                 hits.append((eid, a))
             elif rules5 and a == _AFTER_TURN_5.get(eid, {}).get(sid):
                 if eid == 2068:
@@ -1280,8 +1288,57 @@ def prepare(b, c):
         c.crit = True
 
 
+def _paint(b, u, target, color):
+    party = b.party[u.side if target == 0 else 1-u.side]
+    old = party.get('幕', 0)
+    party['幕记录'] = party.get('幕记录', 0) | (1 << color)
+    if old == color:
+        return False
+    if old:
+        party['幕记录'] |= 1 << old
+        party['幕变化回合'] = b.turn
+    party['幕'] = color
+    b.note(u, ('己方' if target == 0 else '对方')+'场上变为'+_CURTAINS[color])
+    return True
+
+
+def action_end(b, u, v):
+    """Glossary 426. Resolve one packet per summoned ally, after the owner's action."""
+    if (b.rules_version < 5 or not u.trial_only or u.uid != 4861 or not u.hp or not v.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v or 29242 not in u.skills
+            or (2392, ()) not in _plan(29242, b.rules_version).hits):
+        return
+    count = u.memory['虚之彩']
+    if type(count) is not int or count <= 0:
+        return
+    loss = 0
+    for _ in range(count):
+        if not u.hp or not v.hp:
+            break
+        loss += b.damage(u, v, 200, '真实', reason='虚之彩')
+    if b.ledger is not None:
+        b.ledger.rule(b, u, '试验·虚之彩', bool(loss), source_skill=29242,
+                      seerapi=[dict(effect_id=2392, args=[])])
+
+
+def leave(b, u, v, *, reason):
+    # A forced departure is not a voluntary switch. Provisionally suspend
+    # the summon until its owner is active again, without resetting team colors.
+    if (b.rules_version >= 5 and u.trial_only and u.uid == 4861 and b.front(u.side) is u
+            and reason in ('主动', '阵亡', '献祭') and u.memory.pop('虚之彩', 0)):
+        b.note(u, '虚之彩消失')
+
+
 def _cast_effect(b, c, eid, a):
     u, v = c.user, c.target
+    if eid == 2391:
+        return _paint(b, u, *a)
+    if eid == 2392:
+        if not u.hp or b.party[u.side].get('幕记录', 0) & _PRIMARY != _PRIMARY:
+            return False
+        u.memory['虚之彩'] += 1
+        b.note(u, f'召唤虚之彩，场上共{u.memory["虚之彩"]}只')
+        return True
     if eid in _RETIRE_5:
         return b.sacrifice_with_effect(u, eid, *a)
     if eid == 2255:
