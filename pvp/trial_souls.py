@@ -1,6 +1,7 @@
 """Versioned trial soulmark branches. No standard soul dispatch."""
 from dataclasses import dataclass, replace
 
+from .catalog import effectiveness
 from .soul_terms import _verified
 from .state import CURRENT_RULES
 
@@ -39,8 +40,24 @@ _V3 = {
                   '承伤减免、皮皮一系加成与神羽'),
 }
 
+_JETRO = '对手克制自身时，攻击伤害乘以对手对自身的克制倍数，最高 2 倍'
+_JETRO_MISSING = '受击减伤与回合开始的能力比较及后续效果'
+_V4 = {
+    **_V3,
+    1583: Partial(4358, 1942, (1, 3, 2, 1, 3, 1), _JETRO, _JETRO_MISSING),
+    1905: Partial(4358, 2304, (1, 20, 2, 1, 3, 1, 1), _JETRO, _JETRO_MISSING),
+    1579: Partial(4355, 1940, (100, 2, 2, 1), '体力低于最大体力的一半时全技能先制 +2',
+                  '闪避、诫罚之刻与宽恕之刻'),
+    1848: Partial(4648, 2236, (3, 3), '攻击技能必定打出致命一击',
+                  '星海之浸与首次抵挡致死伤害'),
+    1879: Partial(4677, 2272, (1, 0), '特殊攻击技能先制 +1',
+                  '合并双攻、物理攻击吸取、星启、异常免疫与星盘'),
+}
+
 
 def partial_for(rules_version):
+    if rules_version >= 4:
+        return _V4
     if rules_version >= 3:
         return _V3
     return _V2 if rules_version == 2 else {}
@@ -64,7 +81,7 @@ def _teammates(b, u):
 
 def priority_bonus(b, u, mid):
     """Pure query. Priority is also requested when displaying available moves."""
-    if b.rules_version < 3 or u.uid not in (3577, 4605) or mid not in u.skills:
+    if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677) or mid not in u.skills:
         return 0
     mark = _mark(b, u)
     if not mark:
@@ -72,6 +89,11 @@ def priority_bonus(b, u, mid):
     args = _verified(u.soul, mark.eid, mark.expected)
     if u.uid == 3577:
         return args[1]  # Soul 881, glossary 436: all moves, including status.
+    if u.uid == 4355:
+        return args[2] if u.hp*args[1] < u.maxhp else 0
+    if u.uid == 4677:
+        # 1879 describes +1 explicitly, its [1, 0] is not a parameter schema.
+        return int(u.skills[mid].attack and u.skills[mid].special)
     turns, step = args[2:4]
     return b.turn//turns * step
 
@@ -79,7 +101,7 @@ def priority_bonus(b, u, mid):
 def prepare(b, c):
     """Apply standing soul bonuses before move-specific power modifiers."""
     u = c.user
-    if u.uid not in (4605, 4732) or not c.move.attack or c.invalid or c.missed:
+    if u.uid not in (4605, 4732, 4358, 4648) or not c.move.attack or c.invalid or c.missed:
         return
     mark = _mark(b, u)
     if not mark:
@@ -91,12 +113,23 @@ def prepare(b, c):
         bonus = b.turn//turns * step
         c.power += bonus
         label = f'攻击威力 +{bonus}'
-    else:
+    elif u.uid == 4732:
         bonus = _teammates(b, u) * args[1]
         if not bonus:
             return
         c.multiplier *= 1 + bonus/100
         label = f'攻击伤害额外提升 {bonus}%'
+    elif u.uid == 4358:
+        # Soulmarks 1583 and 1905 specify the opponent's type, not this move's.
+        factor = min(2, effectiveness(c.target.element, u.element))
+        if factor <= 1:
+            return
+        c.multiplier *= factor
+        label = f'天敌增伤 ×{factor:g}'
+    elif u.uid == 4648:
+        # Set the cast flag only. The engine still resolves critical immunity.
+        c.crit = True
+        label = '攻击必定致命一击'
     b.note(u, f'试验 · 魂印 {u.soul} 部分接入 · {label}')
     if b.ledger is not None:
         b.ledger.rule(b, u, '试验·魂印·'+label, True, soul=u.soul, eid=mark.eid,
@@ -109,7 +142,7 @@ def after_attack(b, c):
     if not c.move.attack or c.invalid or c.missed or c.damage <= 0:
         return
     mark = _mark(b, u)
-    if not mark or u.uid == 4605:
+    if not mark or u.uid not in (3425, 3577, 3739, 4732):
         return
     args = _verified(u.soul, mark.eid, mark.expected)
     if u.uid == 3425:
