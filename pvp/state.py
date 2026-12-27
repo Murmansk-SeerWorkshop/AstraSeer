@@ -95,6 +95,8 @@ class Unit:
         self.acted = False
         self.temp = Counter()
         self.attempts = []
+        self.effects = {k: e for k, e in self.effects.items() if e.stop > self.turn}
+        self.status = {k: n for k, n in self.status.items() if n > self.turn}
 
     @property
     def lead(self):

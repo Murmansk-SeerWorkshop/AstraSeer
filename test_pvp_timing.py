@@ -72,6 +72,21 @@ class Initiative(unittest.TestCase):
         self.assertFalse(cast.first)
         self.assertEqual((b.front(0).temp['本招先制'], cast.hits), (0, 1))
 
+    def test_bound_suppresses_priority_from_opponents_attack_choice(self):
+        # Glossary 14 suppresses both 盛凌's base priority and its conditional +1.
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                b = Battle([panel(3311, spe=50)], [panel(3586, spe=900)], legacy_replay=legacy)
+                commands = (38633, 38119)
+                self.assertEqual(b._priorities(commands), (4, 0))
+                self.assertTrue(b.inflict(b.front(1), b.front(0), '束缚'))
+                self.assertEqual(b._priorities((38633, 26056)), (0, 0))
+                self.assertEqual(b._priorities(commands), (1 if legacy else 0, 0))
+                self.assertEqual(b._order_actions(commands), (0, 1) if legacy else (1, 0))
+                b.cleanse(b.front(0))
+                b.front(0).give('失先', 1)
+                self.assertEqual(b._priorities(commands), (1 if legacy else 0, 0))
+
     def test_expelled_unit_cannot_lend_selected_skill_to_replacement(self):
         b = Battle([3586], [3586, 3673], limit=1)
         b.front(0).give('先制', 1, 5)
@@ -85,6 +100,32 @@ class Initiative(unittest.TestCase):
 
 
 class PhaseOrder(unittest.TestCase):
+    def test_turn_end_heal_before_after_turn_loss_even_on_interruption(self):
+        # 星哲 276 heals at turn end. 沉默 25 and 烈焰诅咒 22 tick afterwards.
+        for loss in ('沉默', '烈焰诅咒'):
+            with self.subTest(loss=loss):
+                b = Battle([panel(4422, 800)], [3586], audit=True)
+                u = b.front(0)
+                u.hp = 50
+                u.status.update({'星哲': 2, loss: 2})
+                b.end_phase(interrupted=True)
+                self.assertEqual(u.hp, 150)
+                events = b.ledger.report(b)['events']
+                self.assertEqual([(e['phase'], e['kind']) for e in events],
+                                 [('回合结束', '恢复'), ('回合结束后', '百分比')])
+                self.assertFalse(u.status)
+
+    def test_after_turn_loss_uses_host_order_and_not_newly_evolved_silence(self):
+        b = Battle([panel(4422, 800)], [panel(4422, 800)], host=1, turn_end_order='initiative', audit=True)
+        b.initiative = (0, 1)
+        for side in (0, 1):
+            b.front(side).status.update(烈焰诅咒=2, 空定=2)
+        b.end_phase()
+        losses = [e for e in b.ledger.report(b)['events'] if e['kind'] == '百分比']
+        self.assertEqual([e['target']['side'] for e in losses], [1, 0])
+        for side in (0, 1):
+            self.assertEqual(b.front(side).status, {'沉默': 4})
+
     def test_battle_end_is_initiative_but_after_turn_is_always_host_first(self):
         for mode, ends in [('host', [0, 1]), ('initiative', [1, 0])]:
             b = Battle([3586], [3586], host=0, turn_end_order=mode, limit=1)

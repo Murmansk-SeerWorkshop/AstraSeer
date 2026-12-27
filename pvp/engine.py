@@ -9,12 +9,20 @@ from .settlement import count_survivors
 from . import attack_rules, conditions, field_rules, move_rules, passives, registry
 from .registry import KITS, SOUL_HANDLERS  # Re-export for existing callers.
 
+# Unversioned saves predate the status, priority and entry-clock corrections.
+# This is independent of the /1 file layout and of the experimental roster.
+CURRENT_RULES = 2
+
 
 class Battle(Effects):
     def __init__(self, left, right, seed=1, *, host=0, limit=50,
-                 tie_break='random', turn_end_order='host', audit=False, legacy_replay=False, experimental=False):
+                 tie_break='random', turn_end_order='host', audit=False, legacy_replay=False,
+                 experimental=False, rules_version=CURRENT_RULES):
         if type(experimental) is not bool or (experimental and legacy_replay):
             raise ValueError('试验模式开关须为布尔值且不可用于旧版回放。')
+        if type(rules_version) is not int or not 1 <= rules_version <= CURRENT_RULES:
+            raise ValueError('不支持的结算规则版本 rules_version。')
+        self.rules_version = 1 if legacy_replay else rules_version
         self.experimental = experimental
         if type(host) is not int or host not in (0, 1) or type(limit) is not int or limit < 1:
             raise ValueError('房主方应为 0 或 1，回合上限必须为正整数。')
@@ -117,8 +125,6 @@ class Battle(Effects):
                     continue
                 field_rules.expire_blessing(self, u)
                 u.reset_turn()
-                u.effects = {k: e for k, e in u.effects.items() if e.stop > self.turn}
-                u.status = {k: n for k, n in u.status.items() if n > self.turn}
         for side in self.order:
             self.trigger('pre_start', self.front(side))
         for side in self.order:
@@ -170,8 +176,16 @@ class Battle(Effects):
         transfers = [self._leave(side, entering, replacement) for side, _ in swaps]
         for side, slot in swaps:
             self.index[side] = slot
-            if replacement and not during_start:
+            if replacement and not during_start and self.rules_version == 1:
                 self.front(side).turn = self.turn+1
+        if replacement and not during_start and self.rules_version >= 2:
+            # Both fronts are between turns, even if the previous turn was
+            # interrupted before one could act. Start entry timers together.
+            for side in self.order:
+                u = self.front(side)
+                if u.turn != self.turn+1:
+                    u.turn = self.turn+1
+                    u.reset_turn()
         for (side, _), transfer in zip(swaps, transfers):
             self._arrive(side, transfer, entering, replacement, during_start)
 
@@ -204,10 +218,13 @@ class Battle(Effects):
             return True
         return False
 
-    def priority(self, side, mid):
+    def priority(self, side, mid, *, against=None):
         u = self.front(side)
         m = u.skills[mid]
         if '束缚' in u.status or u.value('失先'):
+            # Glossary 14 also suppresses priority contingent on the opposing move.
+            if self.rules_version == 1 and against is not None:
+                return move_rules.opposed_priority(0, mid, self.enemy(u), against)
             return 0
         value = m.priority + u.value('先制') - u.value('降先制') + u.value('登场先制')
         value += u.temp['先制'] + ('超频' in u.status) + bool(u.value('觉醒'))
@@ -215,18 +232,17 @@ class Battle(Effects):
             value += u.value('攻击先制') + u.temp['攻击先制']
             if u.charges['攻击先制']:
                 value += 2
-        return value + move_rules.priority_bonus(self, u, mid)
+        value += move_rules.priority_bonus(self, u, mid)
+        if against is not None:
+            return move_rules.opposed_priority(value, mid, self.enemy(u), against)
+        return value
 
     def _priorities(self, commands):
         # Skill priority converts to unit priority only in a skill vs skill turn.
         if not all(isinstance(cmd, int) for cmd in commands):
             return (0, 0)
-        def effective(side):
-            action, other = commands[side], commands[1-side]
-            v = self.front(1-side)
-            value = self.priority(side, action)
-            return move_rules.opposed_priority(value, action, v, other)
-        return effective(0), effective(1)
+        return (self.priority(0, commands[0], against=commands[1]),
+                self.priority(1, commands[1], against=commands[0]))
 
     def _order_actions(self, commands, priorities=None):
         # Replacing a unit happens before attacks, but never grants first-strike bonuses.
@@ -266,6 +282,8 @@ class Battle(Effects):
             mul *= 2 * max(0, 100-resistance)/100
         power = c.power // 2 if '烧伤' in u.status else c.power
         attack, defense_stat = attack_rules.stats(c, offense, defense)
+        # A legal custom panel of 1 can round down to 0 after a stage drop.
+        defense_stat = max(1, defense_stat)
         roll = self.rng.randint(217, 255)
         raw = base_damage(power, attack, defense_stat, mul, roll)
         if self.ledger is not None:
@@ -273,8 +291,10 @@ class Battle(Effects):
                 power=power, attack=attack, defense=defense_stat, factor=c.factor, stab=stab,
                 coefficient=mul, roll=roll, base=raw)
         increase = attack_rules.damage_bonus(self, c, u.value('增伤') + u.temp['增伤'])
+        if self.rules_version >= 2 and '星赐' in u.status:
+            increase += .3  # Glossary 265 and helper 174: ordinary, additive.
         c.multiplier *= (1 + increase) * (1 + u.value('额外增伤'))
-        c.multiplier *= conditions.damage_factor(u, v)
+        c.multiplier *= conditions.damage_factor(u, v, legacy=self.rules_version == 1)
         c.multiplier *= 1-u.value('输出降低')
         if self.ledger is not None:
             c._formula['multiplier'] = c.multiplier
@@ -471,10 +491,32 @@ class Battle(Effects):
     def end_order(self):
         return self.initiative if self.turn_end_order == 'initiative' else self.order
 
-    def finish_conditions(self):
+    def finish_conditions(self, *, with_hooks=False):
+        """Run the status clocks alone, or interleave them with the turn's hooks."""
         for side in self.end_order:
-            conditions.finish(self, self.front(side))
+            u = self.front(side)
+            if not u.hp:
+                continue
+            if with_hooks:
+                self.trigger('end', u, self.enemy(u))
+                field_rules.turn_end(self, u)
+            if u.hp and self.rules_version >= 2:
+                conditions.turn_end(self, u)
+        if with_hooks:
+            self._phase('异常结算')
+        due = {}
+        for side in self.end_order:
+            due[side] = conditions.finish(self, self.front(side))
             field_rules.finish_conditions(self, side)
+        if with_hooks:
+            self._phase('回合结束后')
+        for side in self.order:
+            u = self.front(side)
+            conditions.after_turn(self, u, due[side])
+            if with_hooks:
+                if u.hp:
+                    self.trigger('after_turn', u, self.enemy(u))
+                field_rules.after_turn(self, side)
 
     def action_end(self, u):
         if u.hp:
@@ -494,20 +536,7 @@ class Battle(Effects):
                 elif not u.temp['不触发遗愿'] and not u.memory['消逝']:
                     self.trigger('fallen_at_end', u, self.enemy(u))
         self._phase('回合结束')
-        for side in self.end_order:
-            u = self.front(side)
-            if not u.hp:
-                continue
-            self.trigger('end', u, self.enemy(u))
-            field_rules.turn_end(self, u)
-        self._phase('异常结算')
-        self.finish_conditions()
-        self._phase('回合结束后')
-        for side in self.order:
-            u = self.front(side)
-            if u.hp:
-                self.trigger('after_turn', u, self.enemy(u))
-            field_rules.after_turn(self, side)
+        self.finish_conditions(with_hooks=True)
 
     def verdict(self, c):
         u, v = c.user, c.target

@@ -172,8 +172,11 @@ def after_attack(b, c):
         if v.hp and v.value('命中反制'):
             b.inflict(v, u, b.rng.choice(captain.COUNTERS), later=True)
         if '易燃' in v.status and '火' in m.element:
-            b.cleanse(v, ['易燃'])
-            b.inflict(v, v, '烧伤')
+            if b.rules_version == 1:
+                b.cleanse(v, ['易燃'])
+                b.inflict(v, v, '烧伤')
+            else:
+                b.convert_status(v, '烧伤', ('易燃',))  # Glossaries 19, 310.
         if v.value('命中封属'):
             u.give('封属', params(25338, 1125)[1], later=True)
         if v.value('命中臣服'):

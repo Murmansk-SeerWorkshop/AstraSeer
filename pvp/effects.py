@@ -111,18 +111,15 @@ class Effects:
             self.note(u, '解除' + '、'.join(gone))
         return len(gone)
 
-    def convert_status(self, u, to, keys=None):
+    def convert_status(self, u, to, keys=None, *, turns=1, later=False):
         """SeerAPI glossary 310: convert in place, never reapply via inflict."""
         gone = [key for key in u.status if keys is None or key in keys]
         if not u.hp or not gone:
             return False
         if self.legacy_replay:
             self.cleanse(u, gone)
-            return self.inflict(self.enemy(u), u, to)
-        # Use the one-turn default when the clause specifies no new duration.
-        extend = ((u.acted and (to in CONTROL or to == '臣服'))
-                  or (to in conditions.PERIODIC and self.enemy(u).temp['行动开始']))
-        expires = max(u.status.get(to, 0), u.turn + 1 + int(extend))
+            return self.inflict(self.enemy(u), u, to, turns, later=later)
+        expires = max(u.status.get(to, 0), conditions.deadline(self, u, to, turns, later))
         for key in gone:
             del u.status[key]
         u.status[to] = expires
@@ -131,7 +128,10 @@ class Effects:
 
     def shorten(self, u):
         changed = False
-        for key in tuple(u.status):
+        for key, stop in tuple(u.status.items()):
+            # A previous expiry can revive and cleanse, or replace this entry.
+            if key not in u.status or (self.rules_version >= 2 and u.status[key] != stop):
+                continue
             changed = True
             u.status[key] -= 1
             if u.status[key] <= u.turn:
@@ -167,7 +167,9 @@ class Effects:
             if passives.blocks_incoming_status(self, src, dst, status):
                 return False
             if dst.value('弹控') or dst.spend('反弹异常'):
-                self.note(dst, '免疫并反弹' + status)
+                # Glossary 409: immunity can stop a reflection, not send it back again.
+                message = '免疫' if reflected and self.rules_version >= 2 else '免疫并反弹'
+                self.note(dst, message + status)
                 if not reflected:
                     self.inflict(dst, src, status, turns, reflected=True, later=later)
                 return False
@@ -181,10 +183,7 @@ class Effects:
                 self.note(dst, '免疫' + status)
                 return False
         status, turns = passives.incoming_status(self, dst, status, turns)
-        # An action already completed cannot be retroactively blocked.
-        extend = (later or (dst.acted and (status in CONTROL or status == '臣服'))
-                  or (status in conditions.PERIODIC and self.enemy(dst).temp['行动开始']))
-        stop = dst.turn + turns + int(extend)
+        stop = conditions.deadline(self, dst, status, turns, later)
         if dst.status.get(status, 0) >= stop:
             return False
         dst.status[status] = stop
