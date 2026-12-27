@@ -114,6 +114,28 @@ python -X utf8 -B -m unittest tests.pvp.test_rl_env tests.pvp.test_rl_learning t
 - 单独运行 `python -X utf8 -B -m pvp.rl.selfcheck --optimizer-smoke` 会用同样的合成输入做**一次**小批量优化并核对保存恢复。临时文件退出时清除，无模型交付。该项与正式训练分开。
 - `--dry-run` 验证参数、输入文件、规则和检查点兼容性，仅打印计划，不写运行目录。正式命令必须显式给定目标累计 `--updates`。如需先验证人工示范文件，可在同一条命令附加 `--demonstrations .cache/human/games.jsonl`。
 
+## 正式训练前的只读诊断
+
+以下命令不创建优化器、检查点或训练目录。输出为去标识的 JSON 摘要，省略 `--output` 时只打印。重复写入同名文件会报错。
+
+```sh
+python -X utf8 -B -m pvp.rl.diagnose --pairs 8 --batch 4 --workers 1 --iterations 50 --output .cache/preflight.json
+python -X utf8 -B -m pvp.rl.diagnose --pairs 8 --batch 4 --workers 2 --against self --output .cache/preflight-self.json
+```
+
+默认以种子 47 初始化临时网络，面对只看单侧信息的 `balanced` 基线。也可指定 `--against random`、`--against damage` 或 `--against self`。已有可信的兼容权重时可加 `--model .cache/run/policy.pt`。诊断不访问验证或测试分组的策略结果，不报胜率，不拟合温度。结束时核对每个参数和数据指纹均未改变。
+
+| 摘要字段 | 统计口径与使用边界 |
+| --- | --- |
+| `sampling` | 每个独立种子只统计一次双方共 12 个位置。两局对调学习方座位，分别与独立重建的开局逐项核对。`group_frequency` 的键是配置被抽中的次数，值是配置数，键 0 表示本批漏采。留意不可用精灵和仅有一个训练配置的精灵。后者可能让网络记住精灵编号对应的面板。 |
+| `simulation` | 走真实采样通路，仅使用标准训练分组。只统计学习方的有效决策，不含终局后填充。`full` 含已选技能、换人、各药剂和等待数量。`bars` 从同一步投影，仅反映字段缺失。指定对手覆盖整个诊断批次。`training_opponent_percent` 另列正式训练中每次 PPO 更新抽取各类对手的目标占比。 |
+| `latency_ms` | 单条相同开局战报预热 5 次后，重复更新独立的全量和血条视角。记录中位数、95 分位和本次最大值。包含战报编码、GRU、概率及状态转回 CPU，不含截屏、识别、加载和画面刷新。 |
+| `throughput` | 包含开局、双方出招、模拟结算和轨迹收集。计时不含事后统计、核对、反向传播与写盘。每步是双方一次同时决策或补位。填充会消耗时间但不计入步数。小批次、进程启动和硬件负载均会改变结果，不能直接外推正式训练时长。 |
+| `human` | 可选 `--demonstrations .cache/human/games.jsonl`。全文件先重算，统计仅限已确认的 train 整局与指定人工阵营。两侧都由人操作时计一局、两个视角。检查两侧占比、来源集中度、自选动作数。来源和视角数不能代表独立玩家人数。模型看到的是由文字模拟器重建的单侧输入。 |
+| `reports` | 可选 `--reports .cache/visible.jsonl`，每行一个可直接传入 `encode_report` 的字典，仅做观察覆盖检查。没有时间序列拼接、动作或结局标签，不写入示范、采样、评测和校准。局部录像可以使用这个入口。 |
+
+`missing` 按单侧决策记录字段缺失条数与比例。`own_skills`、`own_pp` 和 `inventory` 分别要求五个技能编号、五个 PP 和四个本方库存均已知。`mask` 表示无可靠动作表。`histograms` 保留每步可见人数、已公开敌方技能数、己方已知技能数及合法动作数的分布。没有提供真实战报或人工数据时对应字段为 `null`，不能据模拟观测的完整性推断真实读屏准确率。
+
 ## 训练流程与断点
 
 **以下命令会更新权重。** 仅在规则及数据获准用于训练后执行。当前规则仍有实战差异。示例给出流程，不代表超参数已经调优或结果达到实战要求。

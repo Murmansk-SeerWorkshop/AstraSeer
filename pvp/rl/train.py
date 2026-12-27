@@ -12,6 +12,7 @@ from .runtime import Learner, Metrics, config, configure, read_state, run_lock
 DEFAULTS = dict(seed=47, threads=1, episodes=32, batch=8, epochs=3, imitate=0, lr=.0004,
                 snapshot=5, capacity=8, device='cpu', inventory=DEFAULT_INVENTORY, clip=.2,
                 entropy=.012, outcome_weight=.25, sparse_weight=.5, target_kl=.03)
+OPPONENT_PERCENT = dict(random=5, damage=10, balanced=20, latest=20, history=45)
 
 
 def arguments(argv):
@@ -81,13 +82,24 @@ def _sources(a, hp, state):
     return games, meta
 
 
+def opponent_kind(draw):
+    """One opponent family per PPO iteration, not a new adversary each turn."""
+    if not 0 <= draw < 1:
+        raise ValueError('对手采样值应在 [0, 1) 范围内')
+    cutoff = 0
+    for name, probability in OPPONENT_PERCENT.items():
+        cutoff += probability
+        if draw < cutoff/100:
+            return name
+    raise ValueError('对手配比不足 100%')
+
+
 def _opponent(learner):
-    draw = learner.rng.random()
-    for cutoff, name in ((.05, 'random'), (.15, 'damage'), (.35, 'balanced')):
-        if draw < cutoff:
-            return name, name, None
-    if draw < .55:
+    name = opponent_kind(learner.rng.random())
+    if name == 'latest':
         return 'latest', learner.policy, None
+    if name != 'history':
+        return name, name, None
     index = learner.history.choose(learner.rng)
     entry = learner.history.entries[index]
     learner.opponent.load_state_dict(entry['weights'])
