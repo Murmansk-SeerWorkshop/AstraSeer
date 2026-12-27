@@ -244,7 +244,7 @@ def hit(b, c, eid, args):
         return changed
     if eid == 1281:
         # Consumption alone does not emit a shield-break event (unlike 2318).
-        shield, u.shield = u.shield, 0
+        shield = b.consume_shield(u)
         if not shield:
             return False
         b.damage(u, v, shield, '固定')

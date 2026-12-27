@@ -106,6 +106,8 @@ class OpponentReactions(unittest.TestCase):
         self.assertNotIn('失强封属', u.effects)
         b.step(28383, 38408)
         self.assertGreater(u.up, 0)
+        # Isolate 690 from 2093's new attribute priority penalty.
+        u.charges.pop('格劳恩斯·属性限制', None)
         b.step(28383, 38407)
         self.assertEqual((u.up, v.value('封属')), (0, 1))
         reactions = [row for row in b.ledger.report(b)['rules']

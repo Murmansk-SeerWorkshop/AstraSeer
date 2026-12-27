@@ -35,7 +35,8 @@ def soul_handler(u, phase):
 _TRIAL_SOUL_PHASES = {'enter': 'enter', 'start': 'start', 'battle_end': 'finish', 'after_turn': 'after_turn'}
 GROUP_SOUL_PHASES = frozenset(('initialize', 'selected', 'use', 'defeated_at', 'defeated', 'opponent_action_end',
                                'reflect_status', 'blocks_status', 'reflect_extra_damage',
-                               'before_extra_damage', 'after_extra_damage', 'lethal_damage'))
+                               'before_extra_damage', 'after_extra_damage', 'lethal_damage',
+                               'post_ko', 'before_impact'))
 
 
 def trial_soul_handler(b, u, phase):

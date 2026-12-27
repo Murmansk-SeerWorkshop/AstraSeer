@@ -152,6 +152,8 @@ class Battle(Effects):
                 self.note(u, f'试验 · {note}（EID {u.soul_eid}）')
         self.trigger('enter', u)
         field_rules.entered(self, u)
+        if self.experimental and self.rules_version >= 5:
+            trial.team_entry(self, u)
 
     def start(self):
         self._phase('回合开始')
@@ -307,7 +309,10 @@ class Battle(Effects):
         value += move_rules.priority_bonus(self, u, mid)
         value += registry.priority_bonus(self, u, mid)
         if self.experimental and self.rules_version >= 5:
+            value += u.value('帝君队友先制')
             value -= u.value('唱词降先制') + u.value('装备降先制')
+            if not m.attack and u.charges['格劳恩斯·属性限制']:
+                value -= 2
         if against is not None:
             value = move_rules.opposed_priority(value, mid, self.enemy(u), against)
         if self.experimental and team_rules.no_priority(self, u, m, value):
@@ -345,6 +350,18 @@ class Battle(Effects):
         else:
             first = int(b > a)
         return first, 1-first
+
+    def _before_impact(self, c):
+        """One window after vetoes and before the move's direct damage."""
+        if c.bonus or c.segment or self.rules_version < 5 or not self.experimental:
+            return True
+        if c.user.soul == 1718:
+            self.trigger('before_impact', c.user, c)
+            if not registry._active_pair(self, c):
+                c.interrupted = True
+                c.raw = 0
+                return False
+        return True
 
     def strike(self, c):
         u, v, m = c.user, c.target, c.move
@@ -407,6 +424,8 @@ class Battle(Effects):
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '免暴或抵暴')
             return
+        if not self._before_impact(c):
+            return
         if c.hit_multiplier is None:
             c.hit_multiplier = registry.before_damage(self, c)
         if c.hit_multiplier and c.hit_multiplier > 1:
@@ -439,13 +458,17 @@ class Battle(Effects):
         return registry.hit(self, c)
 
     def execute(self, u, mid, first):
-        if self.ledger is None:
-            return self._execute(u, mid, first)
-        prior, self.ledger.skill = self.ledger.skill, mid
+        if self.ledger is not None:
+            prior, self.ledger.skill = self.ledger.skill, mid
+        previous = u.temp.pop('属性招禁异常', None)
         try:
             return self._execute(u, mid, first)
         finally:
-            self.ledger.skill = prior
+            u.temp.pop('属性招禁异常', None)
+            if previous is not None:
+                u.temp['属性招禁异常'] = previous
+            if self.ledger is not None:
+                self.ledger.skill = prior
 
     def _execute(self, u, mid, first):
         v, m = self.enemy(u), u.skills[mid]
@@ -472,6 +495,9 @@ class Battle(Effects):
             u.spend_pp(mid)
         if self.ledger is not None:
             self.ledger.pp(self, u, mid, old_pp, u.pp[mid], '出招')
+        if (self.experimental and self.rules_version >= 5 and not m.attack
+                and u.spend('格劳恩斯·属性限制')):
+            u.temp['属性招禁异常'] = 1
         self.trigger('spent',u,m)
         u.uses[mid] += 1
         u.temp['使用技能'] += 1
@@ -575,13 +601,16 @@ class Battle(Effects):
                 c.crit = c.crit or next_crit
                 registry.prepare(self, c)
                 self.trigger('prepare',u,c)
+            else:
+                self._before_impact(c)
             self.strike(c)
             if next_crit and not c.invalid:
                 self.party[u.side].pop('下次命中必暴', None)
-            for _ in range(c.hits-1):
-                if c.invalid or not u.hp or not v.hp:
+            for index in range(1, c.hits):
+                if c.invalid or c.interrupted or not u.hp or not v.hp:
                     break
-                segment = Cast(u, v, m, first, power=c.power, crit=next_crit, damage_guard=c.damage_guard,
+                segment = Cast(u, v, m, first, power=c.power, segment=index,
+                               crit=next_crit, damage_guard=c.damage_guard,
                                multiplier=inherited, ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
                                immunity_guard=c.immunity_guard, hit_multiplier=c.hit_multiplier,
                                pierce=self.rules_version >= 3 and c.pierce,
@@ -599,7 +628,7 @@ class Battle(Effects):
             self.ledger.blocked(self, c, '技能无效' if c.invalid else '未命中')
         if c.invalid or c.missed:
             self.note(u, '技能无效' if c.invalid else '未命中')
-        if (not c.invalid and not c.missed) or c.bypass:
+        if not c.interrupted and ((not c.invalid and not c.missed) or c.bypass):
             if m.attack and c.hit_multiplier is None:
                 self.cleanse(v, ['睡眠'])
             if c.hit_muted and not c.bypass:
@@ -685,6 +714,8 @@ class Battle(Effects):
         if self.rules_version >= 5 and u is self.front(u.side) and self.enemy(u).trial_only:
             # 841 can reset HP before a fall interrupts the second action.
             self.trigger('opponent_action_end', self.enemy(u))
+        if self.experimental and self.rules_version >= 5:
+            u.temp['行动结束'] = 1
 
     def end_phase(self, *, interrupted=False):
         # A fall at the first action boundary cancels only the battle-end window.
@@ -761,6 +792,11 @@ class Battle(Effects):
                 registry.trial_event(self, u, 'defeated')
             # Cleanup also applies on the last KO or while awaiting a manual choice.
             registry.leave(self, u, reason='献祭' if u.temp['主动退场'] else '阵亡')
+        if self.experimental and self.rules_version >= 5:
+            for side in self.order:
+                winner = self.front(side)
+                if winner.hp and winner.soul == 574 and self.enemy(winner).out:
+                    self.trigger('post_ko', winner)
         live = [any(u.hp for u in team) for team in self.teams]
         if not all(live):
             self.done = True

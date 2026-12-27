@@ -23,7 +23,7 @@ class Effects:
     def _current_attack(self, cast, src, dst):
         """One landed attack skill by this pair, excluding bonus actions."""
         return (cast is not None and cast.move.attack and not cast.bonus
-                and not cast.invalid and not cast.missed and cast.user is src and cast.target is dst
+                and not cast.invalid and not cast.missed and not cast.interrupted and cast.user is src and cast.target is dst
                 and src is self.front(src.side) and dst is self.enemy(src)
                 and src.entries == cast.user_entry and dst.entries == cast.target_entry)
 
@@ -287,7 +287,8 @@ class Effects:
         if not dst.hp:
             return False
         if src is not dst and not reflected:
-            if src.temp['限制攻效'] or self.party[src.side].get('圣语空心', 0) >= self.turn:
+            if (src.temp['限制攻效'] or self.party[src.side].get('圣语空心', 0) >= self.turn
+                    or (self.experimental and src.temp['属性招禁异常'] and src is self.enemy(dst))):
                 return False
             src.attempts.append((status, turns))
             if self.experimental and self.rules_version >= 5:
@@ -414,11 +415,13 @@ class Effects:
         return True
 
     def heal(self, u, n, *, skill=True):
-        if self.ledger is None:
-            return self._heal(u, n, skill)
-        event = self.ledger.begin(self, None, u, '恢复', n)
+        event = self.ledger.begin(self, None, u, '恢复', n) if self.ledger is not None else None
         gain = self._heal(u, n, skill, event)
-        self.ledger.end(event, u, recovered=gain)
+        if event is not None:
+            self.ledger.end(event, u, recovered=gain)
+        # Credit the actual recovery even if its reaction drains HP again.
+        if gain and self.experimental and self.rules_version >= 5:
+            trial.after_heal(self, u, gain)
         return gain
 
     def annihilated(self, u):
@@ -430,6 +433,8 @@ class Effects:
             reason = '体力为零'
         elif self.annihilated(u):
             reason = '湮灭'
+        elif self.experimental and u is self.front(u.side) and trial.invoke(self, self.enemy(u), 'blocks_opponent_heal'):
+            reason = '帝君禁疗'
         elif self.experimental and u is self.front(u.side) and trial.invoke(self, self.enemy(u), 'blocks_heal'):
             reason = '烧伤禁疗'
         elif self.rules_version >= 5 and self.experimental and u.value('星火之灼'):

@@ -134,7 +134,8 @@ def get_hook(b, u, phase, allow_dead=False):
                 or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u):
             return None
     elif u is not b.front(u.side):
-        if ((phase, u.soul) not in (('team_after_turn', 1972), ('status_attempt', 2038))
+        if ((phase, u.soul) not in (('team_after_turn', 1972), ('status_attempt', 2038),
+                                      ('team_entry', 849), ('after_heal', 1985))
                 or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u
                 or u.memory['消逝']):
             return None

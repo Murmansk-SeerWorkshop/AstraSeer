@@ -36,6 +36,19 @@ def status_attempt(b, src, dst, status, chance):
             invoke(b, p, 'status_attempt', status, chance)
 
 
+def team_entry(b, entrant):
+    for owner in b.members(entrant.side):
+        if owner.soul == 849 and owner is not entrant:
+            invoke(b, owner, 'team_entry', entrant, allow_dead=True)
+
+
+def after_heal(b, target, gain):
+    if target.memory['留魂之蛊']:
+        for owner in b.members(1-target.side):
+            if owner.soul == 1985:
+                invoke(b, owner, 'after_heal', target, gain, allow_dead=True)
+
+
 def team_after_turn(b, side):
     for p in b.members(side):
         if p.soul == 1972:

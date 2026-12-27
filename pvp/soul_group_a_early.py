@@ -1,21 +1,22 @@
 """Rule 5 trial soul branches for owners 2724 through 3378."""
+from .soul_group_a_roster import members
 from .terms import references, skill_args, trigger_tag
 
 
 _WINGS = ('神耀每层为第五提升 50 威力、额外减免攻击伤害 8%，2 层免异常和弱化，3 层用招后在场每回合结束后回 1/3，'
           '4 层免疫固定伤害并提供反弹判定，5 层攻击先制 +1')
-_WINGS_MISSING = '反弹接线、第五耗能时点及复活时体力和 PP 的实战口径'
+_WINGS_MISSING = '反弹与其他免疫的先后、第五耗能时点及复活时体力和 PP 的实战口径'
 _HAMO = ('满血额外减少攻击伤害 75%，每损失 10% 体力少减 15 个百分点。'
          '回合初体力高于对手则当回合免异常，低于对手则战斗阶段结束回最大体力 1/3')
 MARKS = {
-    128: (2724, 349, (2, 1, 2), '首次登场前 2 回合免疫异常，每次致死伤害留 1 点体力',
+    128: (2724, 349, (2, 1, 2), '首次登场前 2 回合免疫异常，逐段致死伤害留 1 点体力，含属性与真实伤害',
           '额外行动与保命、直接归零的交互'),
     372: (2987, 685, (50, 1, 8, 8, 3, 1), '被击败后 50% 随机复活 1 名阵亡队友。' + _WINGS,
           _WINGS_MISSING),
     574: (2987, 866, (100, 1, 8, 8, 3, 1, 60, 3),
           '被击败后随机复活 1 名阵亡队友。' + _WINGS +
-          '，6 层攻击增伤 60%、第五免耗能量，技能击败判定时清空并下回合全技能先制 +3',
-          _WINGS_MISSING + '、满层免耗时的计层口径与独立击败后时点'),
+          '，6 层攻击增伤 60%、第五免耗能量，击败对手后清空并下回合全技能先制 +3',
+          _WINGS_MISSING + '、满层免耗时的计层口径及额外行动和主动退场的击败归属'),
     # EID 715 declares six arguments. The original has exactly four and
     # shares only those fields with the enhanced soul.
     395: (3022, 715, (75, 10, 15, 3), _HAMO, '减伤取整与穿透交互的实战口径'),
@@ -58,7 +59,7 @@ def _energy_term(b, c, eid, expected):
 
 def _wings_protection(b, u):
     # The 2987 skill set has no other non-removable source of these flags.
-    # reset_field clears both on departure. Rebuild from the innate mark.
+    # reset_field clears these on departure. Rebuild from the innate mark.
     for key, threshold in (('固有免控', 2), ('免弱化', 2), ('免固定', 4)):
         if u.memory[_ENERGY] >= threshold:
             u.give(key, b.limit, removable=False)
@@ -108,9 +109,9 @@ def enter(b, u, v):
 
 
 def lethal_damage(b, u, v, kind, amount, c):
-    """128. Glossaries 363/366: retain HP on every lethal hit after absorption."""
+    """363/366. Retain HP per lethal packet, including true damage."""
     if (u.soul != 128 or u.entries != 1 or not (0 < u.hp <= amount) or (c and c.bonus)
-            or kind not in ('攻击', '固定', '百分比', '真实')):
+            or kind not in ('攻击', '属性', '固定', '百分比', '真实')):
         return
     if floor := u.value('幻影留命'):
         return max(0, u.hp - floor)
@@ -158,8 +159,8 @@ def defeated(b, u, v):
         return
     # Formatted 372/574 specifies one random already-defeated teammate,
     # excluding 重生之翼. A vanished slot or a waiting reserve cannot return.
-    fallen = [p for p in b.teams[u.side] if p.uid != 2987 and p.out and not p.hp
-              and not p.reserve and not p.memory['消逝'] and p.maxhp > 0]
+    fallen = [p for p in members(b, u.side) if p.uid != 2987 and p.out and not p.hp
+              and not p.reserve and p.maxhp > 0]
     if not fallen or not b.chance(args[0] / 100):
         return
     ally = b.rng.choice(fallen) if len(fallen) > 1 else fallen[0]
@@ -255,6 +256,20 @@ def used(b, c):
         _wings_protection(b, u)
 
 
+def _reward_wings_ko(b, u):
+    _set_energy(b, u, 0)
+    u.give('神耀先制', 1, MARKS[574][2][7], later=True, removable=False)
+
+
+def post_ko(b, u, v):
+    """414. Check the surviving owner after the fallen opponent's 413 effects."""
+    if (u.soul != 574 or u.memory[_ENERGY] != 6 or not u.hp or u.out or u.memory['消逝']
+            or u is not b.front(u.side) or v is not b.enemy(u) or v.hp or not v.out
+            or v.reserve or v.memory['消逝'] or v.temp['主动退场'] or v.temp['不触发遗愿']):
+        return
+    _reward_wings_ko(b, u)
+
+
 def verdict(b, c, ko):
     u = c.user
     if (u.soul not in (372, 574) or not ko or c.target.hp or c.bonus
@@ -264,11 +279,11 @@ def verdict(b, c, ko):
         _set_energy(b, u, u.memory[_ENERGY] + args[0])
     elif c.id == 19102:
         _wings_protection(b, u)
-    # A separate post-KO window (414) is unavailable. Limit this to
-    # confirmed skill KOs, after applying any 19102 gain at verdict (327).
-    if u.soul == 574 and u.memory[_ENERGY] >= 6:
-        _set_energy(b, u, 0)
-        u.give('神耀先制', 1, MARKS[574][2][7], later=True, removable=False)
+    # Engines without the dedicated 414 phase can only confirm skill KOs.
+    if u.soul == 574 and u.memory[_ENERGY] == 6:
+        from . import registry
+        if 'post_ko' not in registry.GROUP_SOUL_PHASES:
+            _reward_wings_ko(b, u)
 
 
 def opponent_used(b, u, c):
