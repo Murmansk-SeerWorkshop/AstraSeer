@@ -2,7 +2,7 @@
 from .state import CONTROL
 from .terms import status_name
 from .trial_extra_b_middle import _STATUS_POOL
-from .trial_extra_i_common import acted, active, applied, arm
+from .trial_extra_i_common import acted, active, applied, arm, random_pair
 
 
 _USE = ('hit', 'opponent_use')
@@ -17,6 +17,7 @@ RULES = {
     1077: ('iconHit', _USED, {25872: (3, 6, 2), 29102: (4, 9, 2)}),
     1089: ('iconHit', _USED, {25584: (3, 2), 27345: (3, 2)}),
     1140: ('iconHit', _USE, {27933: (3, 0)}),
+    1228: ('iconHit', _USED, {29026: (3, 2)}),
     1269: ('iconHit', _USE, {28380: (3, 3)}),
     1311: ('iconHit', _USE, {29215: (3, 1)}),
     1348: ('iconHit', _USED, {28380: (3, 2), 28935: (3, 2)}),
@@ -58,17 +59,13 @@ def opponent_used(b, u, v, sid, eid, args, c):
     """Glossary 432. A skill was used even if it did not land."""
     if not active(b, u, sid, eid):
         return False
-    if (eid == 1089 and c.move.attack) or (eid == 1348 and not c.move.attack):
-        # Adopt 786's broad pool for 1089. Keep the control-only assumption
-        # of 26555 / 1348 and its separate purge on failure.
+    if (eid in (1089, 1228) and c.move.attack) or (eid == 1348 and not c.move.attack):
+        # 25649, 25715, 25812 and 27987 name the attacker as the recipient
+        # of 1228. As on 1089 use 786's broad pool. 26555/1348 uses CONTROL.
         if not v.hp:
             return False
-        pool = _STATUS_POOL if eid == 1089 else CONTROL
-        # A control needs the next action. Periodic statuses use deadline()
-        # to determine whether the owner's tick already ran this turn.
-        results = [applied(b, u, v, name, later=name in CONTROL or name == '臣服')
-                   for name in b.rng.sample(pool, args[1])]
-        return any(results) or (eid == 1348 and b.purge(v))
+        pool = CONTROL if eid == 1348 else _STATUS_POOL
+        return random_pair(b, u, v, pool, args[1]) or (eid != 1089 and b.purge(v))
     if c.move.attack:
         if eid == 806:
             return b.change(u, args[1])

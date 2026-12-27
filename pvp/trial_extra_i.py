@@ -1,21 +1,27 @@
 """Opt-in rule 5 clauses for reactive moves in the trial roster."""
+from . import trial_extra_i_damage as damage
+from . import trial_extra_i_ko as ko
 from . import trial_extra_i_purge as purge
 from . import trial_extra_i_shield as shield
-from . import trial_extra_i_use as use
+from . import trial_extra_i_use as reactions
 from .catalog import STAGES
 from .terms import status_name
 from .trial_extra_i_common import acted, active, actual_cast, applied, arm, attack_charge, key
 
 
-_GROUPS = (purge, shield, use)
+_GROUPS = (damage, ko, purge, shield, reactions)
 _HANDLERS = {eid: group for group in _GROUPS for eid in group.RULES}
 RULES = {
     692: ('iconHit', 'hit', {29025: (3,), 38250: (3,)}),
     1011: ('iconHit', ('hit', 'incoming_damage'), {29128: (3, 100)}),
     1023: ('iconHit', ('hit', 'opponent_used'), {29444: (3, 100, 3)}),
     1784: ('iconHit', ('hit', 'opponent_use', 'incoming_damage'), {37872: (1,)}),
+    2006: ('iconInherent', ('invalid', 'opponent_use', 'opponent_used'), {37087: ()}),
     2050: ('iconHit', ('hit', 'opponent_use'), {28382: (1, 1, 2)}),
     2343: ('iconHit', 'hit', {38088: ()}),
+    2345: ('iconInherent', ('allow_zero_pp', 'priority'), {38086: ()}),
+    2346: ('iconInherent', ('allow_zero_pp', 'use'), {29149: ()}),
+    2347: ('iconInherent', ('allow_zero_pp', 'use'), {29150: ()}),
     2444: ('iconHit', 'hit', {38624: (2, 2, 1)}),
     2548: ('iconHit', 'hit', {38473: (35, 35)}),
     2549: ('iconHit', 'hit', {38471: (100, 0, 70)}),
@@ -95,6 +101,42 @@ def hit(b, c, eid, args):
     return True
 
 
+def _hero(b, u, v, sid, eid, args, phase):
+    # 299/374. Only soul 2009 decides the team count at battle start.
+    layers = u.memory.get('英雄之耀')
+    return ((u.uid, u.soul, u.soul_eid) == (4800, 2009, 2436)
+            and type(layers) is int and 3 <= layers <= 5
+            and _eligible(b, u, v, sid, eid, args, phase))
+
+
+def allow_zero_pp(b, u, v, sid, eid, args, mid):
+    # Glossary 492 permits selection at zero. Positive PP still pay the cost.
+    return type(mid) is int and mid == sid and _hero(b, u, v, sid, eid, args, 'allow_zero_pp')
+
+
+def priority(b, u, mid, eid, args):
+    return int(_hero(b, u, b.enemy(u), mid, eid, args, 'priority'))
+
+
+def use(b, u, v, sid, eid, args, c):
+    if (not _hero(b, u, v, sid, eid, args, 'use') or not actual_cast(c, u, v)
+            or c.id != sid):
+        return False
+    return bool(b.cleanse(u) if eid == 2346 else b.purge(u))
+
+
+def invalid(b, c, eid, args):
+    # 318/560. An invalid move grants immunity to the opponent's next attack
+    # as a whole. Muting hit effects alone is not an invalidation.
+    u, v = c.user, c.target
+    if (not c.invalid or not _eligible(b, u, v, c.id, eid, args, 'invalid')
+            or not actual_cast(c, u, v)):
+        return False
+    u.charges['免攻'] = max(1, u.charges['免攻'])
+    u.charges[key(c.id, eid)] = c.id
+    return True
+
+
 def opponent_use(b, u, v, sid, eid, args, c):
     if not _eligible(b, u, v, sid, eid, args, 'opponent_use') or not actual_cast(c, v, u):
         return False
@@ -104,6 +146,13 @@ def opponent_use(b, u, v, sid, eid, args, c):
         # The timed listener grants one independent charge even on a status move.
         u.charges[key(sid, eid)] = 1
         return True
+    if eid == 2006:
+        # Like 2270, only the engine may consume the charge. A timed guard
+        # or a different block can also set c.blocked without spending it.
+        if (c.move.attack and u.charges[key(sid, eid)] == sid
+                and u.charges['免攻'] and not u.value('免攻')):
+            c._trial_2006 = u.charges['免攻']
+        return False
     if eid == 2050:
         if v.temp.get('本招先制') not in args[1:] or not u.spend(key(sid, eid)):
             return False
@@ -118,6 +167,14 @@ def opponent_used(b, u, v, sid, eid, args, c):
     if eid == 1023:
         return bool(c.move.attack and c.missed and not c.invalid and active(b, u, sid, eid)
                     and b.heal(u, u.maxhp//args[2]))
+    if eid == 2006:
+        count = c.__dict__.pop('_trial_2006', 0)
+        marker = key(sid, eid)
+        if (not c.move.attack or not c.invalid or not c.blocked or c.pierce
+                or u.charges['免攻'] >= count or u.charges[marker] != sid):
+            return False
+        del u.charges[marker]
+        return bool(v.hp and b.change(v, 1))
     return _HANDLERS[eid].opponent_used(b, u, v, sid, eid, args, c)
 
 
@@ -130,6 +187,34 @@ def on_attack(b, u, v, sid, eid, args, c):
 def shield_broken(b, u, v, sid, eid, args, kind):
     return (_eligible(b, u, v, sid, eid, args, 'shield_broken')
             and shield.shield_broken(b, u, v, sid, eid, args, kind))
+
+
+def before_opponent_damage(b, u, v, sid, eid, args, c):
+    return (_eligible(b, u, v, sid, eid, args, 'before_opponent_damage')
+            and actual_cast(c, v, u)
+            and damage.before_opponent_damage(b, u, v, sid, eid, args, c))
+
+
+def after_ko(b, u, v, sid, eid, args, c):
+    # A muted finishing blow can still redeem a prior grant (as on 2089).
+    return (_eligible(b, u, v, sid, eid, args, 'after_ko')
+            and actual_cast(c, u, v) and not c.invalid and not c.missed
+            and not v.hp and not v.reserve and not v.temp['主动退场']
+            and ko.after_ko(b, u, v, sid, eid, args, c))
+
+
+def after_damage(b, u, v, sid, eid, args, kind, loss, c, reflected):
+    return (_eligible(b, u, v, sid, eid, args, 'after_damage')
+            and type(loss) is int and loss > 0 and type(reflected) is bool
+            and kind in ('攻击', '固定', '百分比', '真实', '属性')
+            and (c is None or actual_cast(c, v, u) and not c.invalid and not c.missed)
+            and damage.after_damage(b, u, v, sid, eid, args, kind, loss, c, reflected))
+
+
+def reflect_status(b, u, v, sid, eid, args, status):
+    return (_eligible(b, u, v, sid, eid, args, 'reflect_status')
+            and isinstance(status, str) and bool(status)
+            and purge.reflect_status(b, u, v, sid, eid, args, status))
 
 
 def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):

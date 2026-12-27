@@ -677,6 +677,7 @@ EXTRAS = (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
           trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
           trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l, trial_extra_timing)
 EXTRA_EVENTS = frozenset({
+    'before_opponent_damage', 'after_damage', 'reflect_status', 'after_ko', 'allow_zero_pp', 'use',
     'enemy_heal', 'segment_hit', 'status_removed',
     'before_damage', 'before_guard',
     'enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end', 'defeated',
@@ -703,6 +704,16 @@ class _Extra:
             _record(b, c, label, self.eid, self.args, result)
 
 
+# These inherent mechanics require every listed clock. Do not relax the
+# whitelist for other skills that use the same equipment icon.
+_INHERENT_SEQUENCES = {
+    (37087, 2006, ()): ('invalid', 'opponent_use', 'opponent_used'),
+    (38086, 2345, ()): ('allow_zero_pp', 'priority'),
+    (29149, 2346, ()): ('allow_zero_pp', 'use'),
+    (29150, 2347, ()): ('allow_zero_pp', 'use'),
+}
+
+
 def _extra(sid, index, eid, args, tag, rules_version):
     """A provider certifies the entire (skill, effect, arguments) or returns None."""
     if tag not in _EXTRA_PHASES or (sid, eid) == (37742, 883):
@@ -718,8 +729,10 @@ def _extra(sid, index, eid, args, tag, rules_version):
     phases = compile_clause(sid, eid, args)
     if isinstance(phases, str):
         phases = (phases,)
+    sequence = _INHERENT_SEQUENCES.get((sid, eid, args)) if tag == 'iconInherent' else None
     if (not isinstance(phases, tuple) or not phases or any(type(p) is not str for p in phases)
-            or len(set(phases)) != len(phases) or not set(phases) <= _EXTRA_PHASES[tag]):
+            or len(set(phases)) != len(phases)
+            or (phases != sequence if sequence else not set(phases) <= _EXTRA_PHASES[tag])):
         return None
     if tag == 'iconHit' and (_HIT_PHASES.isdisjoint(phases)
                              or ('priority' in phases and 'hit' not in phases)):

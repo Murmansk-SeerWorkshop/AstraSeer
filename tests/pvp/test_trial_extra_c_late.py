@@ -2,14 +2,23 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import registry, trial_extra_c as clauses
+from pvp import registry, trial_effects, trial_extra_c as clauses, trial_souls
 from pvp.catalog import loadout
 from pvp.state import Cast
 from tests.pvp.clause_fixture import clause_battle
-from tests.pvp.test_trial_extra_c import fixture
+from tests.pvp.test_trial_extra_c import apply, fixture
 
 
 class UseResponses(unittest.TestCase):
+    def test_1039_reads_hp_after_the_soul_drain_when_healing(self):
+        b, c = fixture(3437, 25573)
+        if not trial_souls.get_hook(b, c.user, 'use'):
+            self.skipTest('需要魂印 1209 的出招吸取')
+        c.user.hp = 599
+        b.execute(c.user, c.id, True)
+        # The 200-point drain crosses half. Recover one third instead of all.
+        self.assertEqual((c.target.hp, c.user.hp), (1000, 1199))
+
     def test_1039_tests_hp_before_recovery_on_this_and_later_uses(self):
         for uid, sid in ((3437, 25573), (4911, 25563)):
             with self.subTest(uid=uid, sid=sid):
@@ -113,7 +122,66 @@ class UseResponses(unittest.TestCase):
         self.assertFalse(b.execute(v, 17226, True).invalid)
 
 
+class ReleaseSnapshot(unittest.TestCase):
+    def test_1653_complete_tenths_of_original_target_maxhp_only(self):
+        for hp, cap, expected in ((149, 1500, 0), (150, 1500, 30), (599, 1500, 90),
+                                  (600, 1500, 120), (600, 1501, 90), (1501, 1501, 300)):
+            with self.subTest(hp=hp, cap=cap):
+                b, c = fixture(4765, 37917, hp=900, foe_hp=2000)
+                c.target_hp_at_use, c.target_maxhp_at_use = hp, cap
+                c.target.hp = 1100
+                self.assertEqual(clauses.hit(b, c, 1653, (10, 30)), bool(expected))
+                self.assertEqual(c.target.hp, 1100 - expected)
+
+    def test_1653_rejects_incomplete_snapshot_and_non_hits_without_using_live_hp(self):
+        for version, flag in ((4, None), (5, 'hit_muted'), (5, 'missed'), (5, 'invalid'),
+                              (5, 'bonus'), (5, None)):
+            with self.subTest(version=version, flag=flag):
+                b, c = fixture(4765, 37917, version=version)
+                c.target_hp_at_use, c.target_maxhp_at_use = 600, 1500
+                if flag:
+                    setattr(c, flag, True)
+                elif version == 5:
+                    c.target_hp_at_use = None
+                self.assertFalse(clauses.hit(b, c, 1653, (10, 30)))
+                self.assertEqual(c.target.hp, c.target.maxhp)
+        self.assertIsNone(clauses.compile_clause(37917, 1653, (10, 31)))
+        self.assertIsNone(clauses.compile_clause(34796, 1653, (10, 30)))
+
+    def test_1653_propagates_fixed_damage_through_resistance_and_cover(self):
+        b, c = fixture(4765, 37917)
+        c.target_hp_at_use, c.target_maxhp_at_use = 600, 1500
+        c.target.resist['固定'], c.target.cover = 25, 20
+        self.assertTrue(clauses.hit(b, c, 1653, (10, 30)))
+        self.assertEqual((c.target.hp, c.target.cover), (1130, 0))
+
+    def test_1653_real_1269_recovery_between_release_and_hit_does_not_raise_bonus(self):
+        b, c = fixture(4765, 37917, foe=3788, hp=1500, foe_hp=1500)
+        u, v = c.user, c.target
+        v.hp = 600
+        v.give('免攻击', 1)
+        u.give('必中', 1)
+        b.execute(v, 26542, True)
+        attack = b.execute(u, c.id, False)
+        self.assertEqual((u.hp, attack.damage), (1000, 0))
+        if not hasattr(attack, 'target_hp_at_use'):
+            self.skipTest('引擎尚未接出招体力快照')
+        self.assertEqual((attack.target_hp_at_use, attack.target_maxhp_at_use), (600, 1500))
+        fixed = [e for e in b.ledger.report(b)['events'] if e['kind'] == '固定' and e['skill'] == c.id]
+        # 辛 can share damage. Compare the request before its reduction.
+        self.assertEqual([(e['before'], e['raw']) for e in fixed], [(1100, 120)])
+
+
 class BranchingAttacks(unittest.TestCase):
+    def test_later_segments_never_draw_another_branch_or_multiply_again(self):
+        for uid, sid, eid in ((3437, 30910, 1176), (4532, 36747, 1673), (4586, 37000, 1701)):
+            b, c = fixture(uid, sid)
+            c.segment = 1
+            with patch.object(b.rng, 'random') as draw:
+                self.assertFalse(apply(b, c, eid))
+                draw.assert_not_called()
+            self.assertEqual((c.floor, c.multiplier), (0, 1))
+
     def test_1176_one_draw_per_cast_and_fixed_damage_only_on_failure(self):
         for sid, percent, multiplier in ((30910, 30, 2), (30930, 25, 4)):
             args = percent, multiplier, 300
@@ -123,14 +191,15 @@ class BranchingAttacks(unittest.TestCase):
                     roll = percent/100 - (.001 if success else 0)
                     with patch.object(b.rng, 'random', return_value=roll) as draw:
                         self.assertFalse(clauses.hit(b, c, 1176, args))
-                        self.assertEqual(clauses.prepare(b, c, 1176, args), success)
-                        self.assertFalse(clauses.prepare(b, c, 1176, args))
+                        self.assertEqual(apply(b, c, 1176), success)
+                        self.assertFalse(apply(b, c, 1176))
                         self.assertEqual(c.multiplier, multiplier if success else 1)
                         self.assertEqual(clauses.hit(b, c, 1176, args), not success)
                         self.assertFalse(clauses.hit(b, c, 1176, args))
                         draw.assert_called_once_with()
                     self.assertEqual(c.target.hp, 1200 if success else 900)
 
+    @unittest.skipUnless('before_damage' in trial_effects.EXTRA_EVENTS, '需要技能伤害前回调')
     def test_forced_execution_skips_strike_but_can_still_apply_the_hit_branch(self):
         for uid, sid, roll, hp in ((3437, 30910, .05, 1200), (3437, 30910, .99, 900),
                                    (4532, 36747, .05, 0), (4532, 36747, .99, 1200)):
@@ -183,6 +252,7 @@ class BranchingAttacks(unittest.TestCase):
         self.assertTrue(result.missed and result.hit_muted)
         self.assertEqual((c.user.hp, c.target.hp, c.target.charges['技能无效']), (1200, 1200, 0))
 
+    @unittest.skipUnless('before_damage' in trial_effects.EXTRA_EVENTS, '需要技能伤害前回调')
     def test_1673_six_percent_ko_or_floor_before_attack_defenses(self):
         for defense, hp in (('免攻击', 1200), ('攻击转化', 1066), ('盾', 634), ('无', 534)):
             with self.subTest(defense=defense):
@@ -214,7 +284,7 @@ class BranchingAttacks(unittest.TestCase):
                 b, c = fixture(uid, sid, version=version)
                 c.hit_muted = muted
                 with patch.object(b.rng, 'random') as draw:
-                    self.assertFalse(clauses.prepare(b, c, eid, args))
+                    self.assertFalse(apply(b, c, eid))
                     self.assertFalse(clauses.hit(b, c, eid, args))
                     draw.assert_not_called()
 

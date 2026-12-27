@@ -24,16 +24,19 @@ def fixture(uid, sid, foe=2724, *, first=True, version=5, hp=1200, foe_hp=1200):
 def apply(b, c, eid):
     phase = clauses.RULES[eid][1]
     args = skill_args(c.id, eid, len(clauses.RULES[eid][2][c.id]))
-    return getattr(clauses, phase if isinstance(phase, str) else phase[0])(b, c, eid, args)
+    name = phase if isinstance(phase, str) else phase[0]
+    if name == 'before_damage':
+        return clauses.before_damage(b, c.user, c.target, c.id, eid, args, c)
+    return getattr(clauses, name)(b, c, eid, args)
 
 
 class ClauseDispatch(unittest.TestCase):
     def test_original_combinations_only_and_no_change_to_rules_one_to_four(self):
         self.assertEqual(set(clauses.TAGS), set(clauses.RULES))
-        self.assertEqual(sum(len(row[2]) for row in clauses.RULES.values()), 63)
+        self.assertEqual(sum(len(row[2]) for row in clauses.RULES.values()), 65)
         for eid, (tag, phase, sources) in clauses.RULES.items():
             self.assertEqual(clauses.TAGS[eid], trigger_tag(eid))
-            self.assertEqual(tag, 'iconInherent' if phase == 'priority' else 'iconHit')
+            self.assertEqual(tag, 'iconInherent' if phase in ('priority', 'enter') else 'iconHit')
             names = (phase,) if isinstance(phase, str) else phase
             self.assertEqual(len(set(names)), len(names))
             for name in names:
@@ -41,8 +44,10 @@ class ClauseDispatch(unittest.TestCase):
             for sid, args in sources.items():
                 with self.subTest(eid=eid, sid=sid):
                     slot = references()['skills'][str(sid)].index([eid, list(args)])
-                    self.assertTrue(trial_effects.covered(sid, rules_version=5)[slot])
-                    self.assertEqual(clauses.compile_clause(sid, eid, args), phase)
+                    supported = eid != 2416 or clauses.lotus.available()
+                    registered = 'before_damage' not in names or 'before_damage' in trial_effects.EXTRA_EVENTS
+                    self.assertEqual(trial_effects.covered(sid, rules_version=5)[slot], supported and registered)
+                    self.assertEqual(clauses.compile_clause(sid, eid, args), phase if supported else None)
                     for version in range(1, 5):
                         self.assertFalse(trial_effects.covered(sid, rules_version=version)[slot])
                     for wrong in (args + (0,), list(args), None, tuple(float(x) for x in args) or (False,)):
@@ -57,9 +62,9 @@ class ClauseDispatch(unittest.TestCase):
         pending = (
             (10057, 8), (11000, 28), (12009, 112), (28883, 156), (35021, 421),
             (28585, 464), (34595, 482), (28833, 533), (24740, 658), (30749, 750),
-            (37741, 1212), (37750, 1212), (33695, 1501), (33698, 1505), (37917, 1653),
+            (37741, 1212), (37750, 1212), (33695, 1501), (33698, 1505),
             (36997, 1775),
-            (37512, 2208), (38147, 2358), (29268, 2416),
+            (37512, 2208), (38147, 2358),
         )
         for sid, eid in pending:
             with self.subTest(sid=sid, eid=eid):
@@ -70,7 +75,7 @@ class ClauseDispatch(unittest.TestCase):
         for flag in ('invalid', 'missed', 'hit_muted'):
             for uid, sid, fn, args in (
                 (4765, 37916, clauses.hit, (1468, (300, 1))),
-                (4586, 37000, clauses.prepare, (1701, (50,))),
+                (4586, 37000, apply, (1701,)),
                 (4126, 34598, clauses.verdict, (1607, (3,), False)),
             ):
                 b, c = fixture(uid, sid)
@@ -82,7 +87,7 @@ class ClauseDispatch(unittest.TestCase):
         b, c = fixture(4586, 37000, first=False)
         self.assertIs(clauses.hit(b, c, 1701, (50,)), False)
         c.hit_muted = c.bypass = True
-        self.assertIs(clauses.prepare(b, c, 1701, (50,)), True)
+        self.assertIs(apply(b, c, 1701), True)
 
     def test_direct_calls_isolate_old_versions_and_standard_units(self):
         for version in range(1, 5):
@@ -137,7 +142,8 @@ class AttackAndRecovery(unittest.TestCase):
                 c.target.status['中毒'] = 3
                 self.assertIs(apply(b, c, 64), doubled)
                 self.assertEqual(c.multiplier, 2 if doubled else 1)
-                b.strike(c)
+                strike = Cast(c.user, c.target, c.move, True, power=c.move.power)
+                b.strike(strike)
                 formula = b.ledger.report(b)['events'][-1]['formula']
                 self.assertEqual(formula['power'], 55 if '烧伤' in statuses else 110)
 
@@ -328,7 +334,7 @@ class AttackAndRecovery(unittest.TestCase):
             b, c = fixture(4586, 37000, first=first, foe=4586, hp=1202, foe_hp=1503)
             c.multiplier, c.power = 1.5, 110
             with patch.object(b.rng, 'random', return_value=roll) as draw:
-                self.assertIs(clauses.prepare(b, c, 1701, (50,)), success)
+                self.assertIs(apply(b, c, 1701), success)
                 self.assertEqual(draw.call_count, int(first))
             self.assertEqual((c.multiplier, c.power), (3 if success else 1.5, 110))
 

@@ -69,6 +69,13 @@ def _trial_handler(b, u, phase):
         return getattr(trial_effects, phase, None)
 
 
+def equipped_event(b, u, phase, *payload):
+    """Skill-only reactions. Skip a dispatch if no active slot has the clause."""
+    if (u.trial_only and eligible(b, u, phase)
+            and next(trial_effects.listeners(u, phase, b.rules_version), None) is not None):
+        return trial_event(b, u, phase, *payload)
+
+
 def trial_event(b, u, phase, *payload):
     """Only a departure listener may receive a defeated trial front."""
     if u.trial_only and eligible(b, u, phase):
@@ -292,6 +299,7 @@ def after_ko(b, c):
             or v.hp or v.reserve or v.temp['主动退场'] or v is not b.enemy(u)
             or u.entries != c.user_entry or v.entries != c.target_entry):
         return
+    equipped_event(b, u, 'after_ko', c)
     handler = _trial_handler(b, u, 'after_ko')
     if handler:
         handler(b, c)

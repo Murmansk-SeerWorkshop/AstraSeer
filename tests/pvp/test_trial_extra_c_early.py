@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import trial_extra_c as clauses
+from pvp import registry, trial_effects, trial_extra_c as clauses
 from pvp.state import Cast
 from tests.pvp.test_trial_extra_c import fixture
 
@@ -47,28 +47,42 @@ class EndOfAction(unittest.TestCase):
 
 
 class ConditionalDamage(unittest.TestCase):
-    def test_600_male_bonus_is_ordinary_additive_pure_and_scoped_to_the_hit(self):
+    def test_600_male_bonus_is_ordinary_additive_and_scoped_to_the_hit(self):
         b, c = fixture(3986, 33891, foe=3378, foe_hp=5000)
         u, v = c.user, c.target
         other = Cast(u, v, u.skills[33893], True)
-        for cast, muted, expected in ((other, False, 0), (c, True, 0), (c, False, 1)):
+        for cast, muted, expected in ((other, False, False), (c, True, False), (c, False, True)):
             cast.hit_muted = muted
             before = b.snapshot(), b.ledger.report(b), b.rng.getstate()
             for _ in range(2):
-                self.assertEqual(clauses.damage_bonus(b, u, v, c.id, 600, (1, 100, 50, 7), cast), expected)
+                self.assertEqual(registry.damage_bonus(b, cast), 0)
+            self.assertIs(clauses.before_damage(b, u, v, c.id, 600, (1, 100, 50, 7), cast), expected)
+            self.assertEqual(cast.multiplier, 2 if expected else 1)
             self.assertEqual((b.snapshot(), b.ledger.report(b), b.rng.getstate()), before)
+        self.assertFalse(clauses.hit(b, c, 600, (1, 100, 50, 7)))
+
+    @unittest.skipUnless('before_damage' in trial_effects.EXTRA_EVENTS, '需要技能伤害前回调')
+    def test_600_adds_to_soul_and_star_without_scaling_the_floor_or_extra_rate(self):
+        b, c = fixture(3986, 33891, foe=3378, foe_hp=5000)
+        u = c.user
         u.give('增伤', 1, .5)
         u.give('必中', 1)
         result = b.execute(u, c.id, True)
         self.assertEqual(result.multiplier, 2.5)
         self.assertFalse(u.attempts)
+        u.status['星赐'] = 3
+        u.give('额外增伤', 1, .25)
+        u.give('最低伤害', 1, 2500)
+        result = b.execute(u, c.id, True)
+        self.assertAlmostEqual(result.multiplier, 2.8 * 1.25)
+        self.assertEqual(result.raw, 2500)
 
     def test_600_other_gender_only_rolls_for_fatigue_after_landing(self):
         b, c = fixture(3986, 33891)
         u, v = c.user, c.target
         args = (1, 100, 50, 7)
         with patch.object(b.rng, 'random', side_effect=[.5, .499]) as draw:
-            self.assertEqual(clauses.damage_bonus(b, u, v, c.id, 600, args, c), 0)
+            self.assertFalse(clauses.before_damage(b, u, v, c.id, 600, args, c))
             c.missed = True
             self.assertFalse(clauses.hit(b, c, 600, args))
             draw.assert_not_called()

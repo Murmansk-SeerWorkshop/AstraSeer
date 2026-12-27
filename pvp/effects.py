@@ -329,7 +329,8 @@ class Effects:
             as_status = team_rules.reflect_as(self, dst, src, status) if self.experimental else None
             if (as_status or dst.value('弹控') or dst.value('余晖弹控') or dst.spend('反弹异常')
                     or (self.rules_version >= 5 and dst.trial_only and src is self.enemy(dst)
-                        and self.trigger('reflect_status', dst, status))):
+                        and (self.trigger('reflect_status', dst, status)
+                             or registry.equipped_event(self, dst, 'reflect_status', status)))):
                 # Glossary 409: immunity can stop a reflection, not send it back again.
                 message = '免疫' if reflected and self.rules_version >= 2 else '免疫并反弹'
                 self.note(dst, message + status)
@@ -673,7 +674,7 @@ class Effects:
                 if event:
                     event['adjusted'] = amount
                 amount = passives.share_damage(self, dst, amount, event)
-                return self._lose_hp(src, dst, amount, kind, cast, silent, event)
+                return self._lose_hp(src, dst, amount, kind, cast, silent, event, reflected)
             if dst.value('易伤'):
                 amount *= 2
             # SeerAPI config-sources/unity/helper.json 174–181. Extra damage
@@ -813,6 +814,8 @@ class Effects:
                     dst.shield -= absorb
                     amount -= absorb
                     if absorb:
+                        if self.rules_version >= 5 and dst.trial_only:
+                            dst.temp['本回合护盾承伤'] += absorb
                         self.note(dst, f'护盾抵挡 {absorb}')
                         if not dst.shield:
                             self._barrier_broken(dst, '盾')
@@ -829,9 +832,9 @@ class Effects:
             amount = min(amount, dst.hp - 1)
         else:
             registry.incoming_damage(self, dst, kind, amount, cast)
-        return self._lose_hp(src, dst, amount, kind, cast, silent, event)
+        return self._lose_hp(src, dst, amount, kind, cast, silent, event, reflected)
 
-    def _lose_hp(self, src, dst, amount, kind, cast, silent, event):
+    def _lose_hp(self, src, dst, amount, kind, cast, silent, event, reflected=False):
         # Glossaries 363 and 366. Test lethality on actual incoming HP loss,
         # after absorption and sharing. Retention also applies to true damage.
         amount = max(0, int(amount))
@@ -883,4 +886,7 @@ class Effects:
             passives.after_loss(self, src, dst, loss, kind, silent)
             if self.rules_version >= 5 and dst.trial_only and kind in ('固定', '百分比') and dst.hp and not silent:
                 self.trigger('after_extra_damage', dst, kind, loss)
+            if (self.rules_version >= 5 and dst.trial_only and dst.hp and not silent
+                    and src is self.enemy(dst)):
+                registry.equipped_event(self, dst, 'after_damage', kind, loss, cast, reflected)
         return loss

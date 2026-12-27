@@ -210,7 +210,8 @@ class Battle(Effects):
 
     def free_pp(self, u, mid):
         return (field_rules.free_pp(u, mid) or bool(trial.invoke(self, u, 'allow_zero_pp', mid))
-                or bool(trial.invoke(self, u, 'free_pp', mid)))
+                or bool(trial.invoke(self, u, 'free_pp', mid))
+                or bool(registry.equipped_event(self, u, 'allow_zero_pp', mid)))
 
     def switch(self, side, slot, *, entering=False, replacement=False, during_start=False):
         self._switch_group([(side, slot)], entering=entering, replacement=replacement,
@@ -358,6 +359,11 @@ class Battle(Effects):
         """One window after vetoes and before the move's direct damage."""
         if c.bonus or c.segment or self.rules_version < 5 or not self.experimental:
             return True
+        if c.move.attack and c.target.trial_only and registry._active_pair(self, c):
+            registry.equipped_event(self, c.target, 'before_opponent_damage', c)
+            if not registry._active_pair(self, c):
+                c.interrupted, c.raw = True, 0
+                return False
         if c.user.soul == 1718:
             self.trigger('before_impact', c.user, c)
             if not registry._active_pair(self, c):
@@ -549,6 +555,8 @@ class Battle(Effects):
             next_sure = True
         personal = bool(team_grants and m.attack and u.charges['个人下次必暴'])
         next_crit = personal or bool(team_grants and m.attack and self.party[u.side].get('下次命中必暴'))
+        if u.trial_only:
+            registry.equipped_event(self, u, 'use', c)
         if not registry.soul_use(self, c):
             c.invalid = True
             return c

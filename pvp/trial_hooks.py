@@ -9,14 +9,15 @@ from math import isfinite
 from . import trial_souls
 
 _DEPARTING = frozenset(('leave', 'defeated'))
-_OWN_CAST = frozenset(('used', 'after_attack', 'missed', 'damage_bonus', 'before_damage'))
-_ENEMY_CAST = frozenset(('opponent_use', 'opponent_used', 'on_attack'))
+_OWN_CAST = frozenset(('use', 'after_ko', 'used', 'after_attack', 'missed', 'damage_bonus', 'before_damage'))
+_ENEMY_CAST = frozenset(('before_opponent_damage', 'opponent_use', 'opponent_used', 'on_attack'))
 # Only these new soul interfaces share the secondary skill event payload.
 # Used, opponent_used, after_attack and all primary clocks already have hooks.
-_SOUL_EVENTS = frozenset(('opponent_use', 'on_attack', 'incoming_damage', 'shield_broken',
+_SOUL_EVENTS = frozenset(('status_removed', 'opponent_use', 'on_attack', 'incoming_damage', 'shield_broken',
                           'boosts_cleared', 'purged', 'status_immunity', 'enemy_entry',
                           'action_end', 'leave', 'missed', 'damage_bonus'))
 _NAMES = {
+    'before_opponent_damage': '对手攻击伤害前', 'after_damage': '受到伤害后', 'reflect_status': '反弹异常', 'after_ko': '击败后', 'allow_zero_pp': '零次数可用', 'use': '用招时',
     'enemy_heal': '对手恢复后', 'segment_hit': '分段命中', 'status_removed': '异常移除',
     'enter': '登场', 'start': '回合开始', 'finish': '战斗阶段结束', 'turn_end': '回合结束',
     'after_turn': '回合结束后', 'leave': '离场', 'action_end': '行动结束', 'defeated': '阵亡',
@@ -41,6 +42,10 @@ def _valid(b, u, v, phase, args):
         if (c.bonus or c.user is not user or c.target is not target
                 or c.user_entry != user.entries or c.target_entry != target.entries):
             return False
+        if phase == 'before_opponent_damage':
+            return b._current_attack(c, user, target) and not c.segment
+        if phase == 'after_ko':
+            return not (c.invalid or c.missed or c.interrupted or v.hp or v.reserve or v.temp['主动退场'])
         if phase == 'missed':
             return c.missed and not c.invalid
         if phase == 'before_damage':
@@ -110,6 +115,10 @@ def dispatch(b, u, phase, *payload):
         if not extra and value is None:
             continue
         called = True
+        if phase == 'allow_zero_pp':
+            if value:
+                return True  # Legal-action queries never change the ledger.
+            continue
         if additive:
             if type(value) not in (int, float) or not isfinite(value) or value < 0:
                 raise ValueError('试验增伤比例应为非负有限值')
@@ -125,5 +134,7 @@ def dispatch(b, u, phase, *payload):
         if extra and triggered and b.ledger is not None:
             b.ledger.rule(b, u, '试验·' + _NAMES[phase], True, source_skill=sid,
                           seerapi=[dict(effect_id=extra.eid, args=list(extra.args))])
+        if phase == 'reflect_status' and triggered:
+            return True
     if called and (incoming or additive):
         return amount

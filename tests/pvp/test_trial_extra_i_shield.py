@@ -19,6 +19,35 @@ def react(b, c, eid, *payload):
 
 
 class ReceivedAttack(unittest.TestCase):
+    def test_1626_reflects_only_current_turn_shield_absorption_and_cannot_bounce(self):
+        for taken, reflected in ((0, 0), (2, 0), (3, 1), (503, 201)):
+            with self.subTest(absorbed=taken):
+                b, c = fixture(3516, 38010, first=False)
+                u, v = c.user, c.target
+                u.shield, u.cover = 600, 250
+                u.temp['本回合护盾承伤'] = taken
+                self.assertEqual(apply(b, c, 1626), bool(reflected))
+                self.assertEqual((u.hp, v.hp), (u.maxhp, v.maxhp-reflected))
+                self.assertEqual((u.shield, u.cover, u.temp['本回合护盾承伤']), (600, 250, taken))
+        b, c = fixture(3516, 38010, first=False)
+        c.user.temp['本回合护盾承伤'] = 500
+        c.target.give('弹粉', 2)
+        self.assertFalse(apply(b, c, 1626))
+        self.assertEqual([e['reason'] for e in b.ledger.report(b)['events']], ['免疫百分比'])
+        self.assertEqual((c.user.hp, c.target.hp), (1200, 1200))
+
+    def test_1626_requires_late_valid_hit_and_respects_target_cover_and_resistance(self):
+        for flag in ('first', 'invalid', 'missed', 'bonus', 'hit_muted', 'old', 'current'):
+            with self.subTest(flag=flag):
+                b, c = fixture(3516, 38010, first=False, version=4 if flag == 'old' else 5)
+                if flag not in ('old', 'current'):
+                    setattr(c, flag, True)
+                c.user.temp['本回合护盾承伤'] = 500
+                c.target.cover, c.target.resist['百分比'] = 50, 25
+                self.assertEqual(apply(b, c, 1626), flag == 'current')
+                self.assertEqual((c.target.cover, c.target.maxhp-c.target.hp),
+                                 (0, 100) if flag == 'current' else (50, 0))
+
     def test_817_first_or_late_three_or_one_turns_and_zero_loss(self):
         for uid, sid, turns in ((4648, 28737, 3), (4808, 29127, 1)):
             for late in (False, True):

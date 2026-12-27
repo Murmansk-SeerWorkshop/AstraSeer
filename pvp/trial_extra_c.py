@@ -3,7 +3,7 @@
 The trial compiler owns clause order, native coverage, tags and trigger logs.
 Each registration covers all required phases of its original row.
 """
-from . import trial_extra_c_early as early, trial_extra_c_late as late
+from . import trial_extra_c_early as early, trial_extra_c_late as late, trial_extra_c_lotus as lotus
 from .catalog import STAGES, effectiveness
 from .peak_terms import stage_change
 from .terms import status_name
@@ -15,12 +15,12 @@ from .trial_extra_i_common import acted, actual_cast
 RULES = {
     36: ('iconHit', 'hit', {10210: (100,)}),
     53: ('iconHit', 'hit', {21305: (2, 2), 28647: (2, 2)}),
-    64: ('iconHit', 'prepare', {14623: ()}),
+    64: ('iconHit', 'before_damage', {14623: ()}),
     89: ('iconHit', 'hit', {24184: (2, 3), 25572: (3, 2)}),
     131: ('iconHit', 'hit', {29231: (1,)}),
     137: ('iconHit', 'hit', {22663: ()}),
     186: ('iconHit', 'hit', {13118: (1, 50, 1), 14271: (4, 100, 1)}),
-    193: ('iconHit', 'prepare', {13154: (5,)}),
+    193: ('iconHit', 'before_damage', {13154: (5,)}),
     404: ('iconHit', 'hit', {21699: ()}),
     436: ('iconHit', 'hit', {14104: (20,), 37003: (40,)}),
     458: ('iconHit', 'hit', {38213: (100,)}),
@@ -49,12 +49,12 @@ RULES = {
     1574: ('iconHit', 'hit', {37356: (10, 15, 40)}),
     1607: ('iconHit', 'verdict', {34598: (3,)}),
     1632: ('iconHit', 'hit', {36669: (200, 2, 200)}),
-    1701: ('iconHit', 'prepare', {37000: (50,)}),
+    1701: ('iconHit', 'before_damage', {37000: (50,)}),
     1925: ('iconHit', 'hit', {36995: (4,)}),
     2025: ('iconInherent', 'priority', {36669: ()}),
 }
 _CALLBACKS = {}
-for _group in (early, late):
+for _group in (early, late, lotus):
     for _eid, _row in _group.RULES.items():
         if _eid in RULES:
             raise ValueError(f'重复的 C 组试验词条 {_eid}')
@@ -70,6 +70,8 @@ def compile_clause(sid, eid, args: tuple):
             or any(type(x) is not int for x in args)):
         return None
     rule = RULES.get(eid)
+    if eid == 2416 and not lotus.available():
+        return None
     return rule[1] if rule and rule[2].get(sid) == args else None
 
 
@@ -81,7 +83,7 @@ def _eligible(b, u, sid, eid, args, phase):
 
 
 def _active(b, c, eid, args, phase):
-    # All non-priority effects in this group are iconHit (glossary 246).
+    # All cast-bound effects in this group are iconHit (glossary 246).
     return (actual_cast(c, c.user, b.enemy(c.user))
             and (c.bypass or not (c.invalid or c.missed or c.hit_muted))
             and _eligible(b, c.user, c.id, eid, args, phase))
@@ -98,14 +100,17 @@ def priority(b, u, mid, eid, args):
     return int(eid == 2025 and not u.status)
 
 
-def prepare(b, c, eid, args):
-    if not c.move.attack or not _active(b, c, eid, args, 'prepare'):
+def before_damage(b, u, v, sid, eid, args, c):
+    # An earlier draw or multiplier would leak into a veto such as 武道抵挡.
+    if (not _eligible(b, u, sid, eid, args, 'before_damage') or not v.hp
+            or not actual_cast(c, u, v) or c.id != sid or not c.allows(eid) or getattr(c, 'segment', 0)
+            or not b._current_attack(c, u, v)):
         return False
-    if callback := _CALLBACKS.get((eid, 'prepare')):
-        return callback(b, c, eid, args)
+    if callback := _CALLBACKS.get((eid, 'before_damage')):
+        return callback(b, u, v, sid, eid, args, c)
     # Glossary 3 halves power for a burn. These multiply damage once.
-    if ((eid == 64 and {'烧伤', '冻伤', '中毒'}.intersection(c.user.status))
-            or (eid == 193 and status_name(args[0]) in c.target.status)
+    if ((eid == 64 and {'烧伤', '冻伤', '中毒'}.intersection(u.status))
+            or (eid == 193 and status_name(args[0]) in v.status)
             or (eid == 1701 and b.chance(args[0] * (1 if c.first else 2) / 100))):
         c.multiplier *= 2
         return True
@@ -293,24 +298,21 @@ def hit(b, c, eid, args):
 def _listener(phase):
     """Separate a real cast in this slot from the skill that armed the reaction."""
     def dispatch(b, u, v, sid, eid, args, *payload):
-        fallback = 0 if phase == 'damage_bonus' else False
         if not _eligible(b, u, sid, eid, args, phase) or b.enemy(u) is not v:
-            return fallback
+            return False
         if phase == 'boosts_cleared':
             removed, = payload
             if (not isinstance(removed, dict) or not removed
                     or not all(k in STAGES and type(n) is int and 1 <= n <= 6 for k, n in removed.items())):
                 return False
-        elif phase not in ('action_end', 'turn_end'):
+        elif phase not in ('enter', 'action_end', 'turn_end'):
             c, = payload
             attacker, target = (v, u) if phase in ('opponent_use', 'opponent_used', 'on_attack') else (u, v)
             if not actual_cast(c, attacker, target):
-                return fallback
-            if phase in ('on_attack', 'after_attack', 'damage_bonus'):
+                return False
+            if phase in ('on_attack', 'after_attack'):
                 if not c.move.attack or c.invalid or c.missed:
-                    return fallback
-                if phase == 'damage_bonus' and (c.id != sid or not c.allows(eid)):
-                    return 0
+                    return False
                 if phase == 'after_attack' and not c.damage:
                     return False
             if phase == 'missed' and (c.id != sid or c.invalid or not c.missed):
@@ -320,11 +322,11 @@ def _listener(phase):
     return dispatch
 
 
+enter = _listener('enter')
 action_end = _listener('action_end')
 boosts_cleared = _listener('boosts_cleared')
 turn_end = _listener('turn_end')
 after_attack = _listener('after_attack')
-damage_bonus = _listener('damage_bonus')
 on_attack = _listener('on_attack')
 used = _listener('used')
 missed = _listener('missed')

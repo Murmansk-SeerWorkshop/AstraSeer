@@ -39,13 +39,14 @@ def incoming(b, c, eid, damage, kind='攻击', attack=None):
 class Contract(unittest.TestCase):
     def test_each_registered_row_has_its_real_slot_arguments_and_callbacks(self):
         self.assertEqual(set(clauses.TAGS), set(clauses.RULES))
-        self.assertEqual(len(clauses.RULES), 41)
-        self.assertEqual(sum(len(row[2]) for row in clauses.RULES.values()), 62)
+        self.assertEqual(len(clauses.RULES), 54)
+        self.assertEqual(sum(len(row[2]) for row in clauses.RULES.values()), 76)
+        inherent = {2006: 'invalid', 2345: 'allow_zero_pp', 2346: 'allow_zero_pp', 2347: 'allow_zero_pp'}
         for eid, (tag, phases, sources) in clauses.RULES.items():
-            self.assertEqual(tag, 'iconHit')
+            self.assertEqual(tag, 'iconInherent' if eid in inherent else 'iconHit')
             self.assertEqual(clauses.TAGS[eid], trigger_tag(eid))
             names = (phases,) if isinstance(phases, str) else phases
-            self.assertEqual(names[0], 'hit')
+            self.assertEqual(names[0], inherent.get(eid, 'hit'))
             self.assertEqual(len(set(names)), len(names))
             for name in names:
                 self.assertTrue(callable(getattr(clauses, name)))
@@ -53,6 +54,10 @@ class Contract(unittest.TestCase):
                 with self.subTest(sid=sid, eid=eid):
                     rows = references()['skills'][str(sid)]
                     slot = rows.index([eid, list(args)])
+                    if tag == 'iconInherent':
+                        self.assertEqual(trial_effects._INHERENT_SEQUENCES[(sid, eid, args)], names)
+                    else:
+                        self.assertTrue(set(names) <= trial_effects._EXTRA_PHASES[tag])
                     self.assertTrue(trial_effects.covered(sid, rules_version=5)[slot])
                     for version in range(1, 5):
                         self.assertFalse(trial_effects.covered(sid, rules_version=version)[slot])
@@ -68,11 +73,9 @@ class Contract(unittest.TestCase):
 
     def test_unresolved_rows_do_not_compile(self):
         for sid, eid in (
-            (29128, 545), (29026, 1228), (25678, 1236),
-            (32662, 1296), (37119, 1296), (25898, 1300), (38010, 1626), (29055, 1687),
-            (29188, 1932), (37087, 2006), (28906, 2243), (28989, 2271), (29464, 2271),
-            (38087, 2344), (38086, 2345), (29149, 2346), (29150, 2347),
-            (29330, 2441), (38455, 2456), (29371, 2497), (29399, 2542), (29399, 2543),
+            (32662, 1296), (37119, 1296), (28906, 2243),
+            (38087, 2344),
+            (29330, 2441), (29371, 2497), (29399, 2542), (29399, 2543),
             (38624, 2570),
         ):
             args, = (a for e, a in references()['skills'][str(sid)] if e == eid)
