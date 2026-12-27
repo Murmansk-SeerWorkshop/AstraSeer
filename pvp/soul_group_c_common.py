@@ -22,6 +22,13 @@ def current_cast(b, c):
             and c.user.entries == c.user_entry and c.target.entries == c.target_entry)
 
 
+def landed(c, *, allow_bypass=False):
+    # A pre-impact reaction may end an otherwise valid move. It still
+    # counts as a use and can secure a KO, but no hit took place.
+    return (not getattr(c, 'interrupted', False)
+            and ((allow_bypass and c.bypass) or not (c.invalid or c.missed)))
+
+
 def recorder(marks):
     def record(b, u, label):
         b.note(u, f'试验 · 魂印 {u.soul} 部分接入 · {label}')

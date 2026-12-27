@@ -1,12 +1,14 @@
 """Rule 5 trial callbacks for seven soulmarks, SeerAPI 4c7b35c4."""
 from dataclasses import replace
-from .soul_group_c_common import active, attack_bonus, current_cast, members, recorder
-from .state import CONTROL, Cast
+from .catalog import effectiveness
+from .soul_group_c_common import active, attack_bonus, current_cast, landed, members, recorder
+from .soul_terms import _verified
+from .state import CONTROL
 
 
 _OPHELIA = '唯一存活时登场限一次回满体力和 PP，第五转为本系特攻'
 _STARS = '，转化后被击败消回合。晨星授予免控制类异常，每层攻伤增减及固定、百分比减伤 10%，回合结束时减一层'
-_MISSING = '场下及其余支援、晨星免控同名叠加及狂信、固定和百分比增伤、免秒杀及第五技能词条'
+_MISSING = '后备星命之愿、击败后支援回血及固定、百分比增伤待队伍入口，其余支援、免控同名叠加、免秒杀及第五技能词条'
 _STAR_LIMIT = {1901: 4, 1940: 5}
 MARKS = {
     1839: (4633, 2238, (1, 3, 1, 1, 200, 1),
@@ -17,13 +19,13 @@ MARKS = {
            '必暴与同名效果并存、期间下场再入及回合初阵亡计时'),
     1845: (4644, 2231, (1, 0),
            '先手命中按四种构造去重，守备缺项减伤与攻击回气，激发增伤与攻击先制。选招无法行动时守备麻痹加盾、激发按最优克制造成伤害',
-           '核威强袭的伤害类型与克制算法暂定，构造原技能效果与实际生效判据'),
+           '核威强袭并列系别待核，构造实际生效判据与其余词条'),
     1847: (4647, 2235, (3, 3, 50, 35, 25, 50, 100),
-           '天敌登场与用攻击后挂星芳之缠，已缠时自身攻击追加百分比伤害，回合初比体力减伤或回合结束后回血',
-           '星芳之缠输出降幅原参和文字有异，队友与火系解缠待受击入口，双系和逐段判定待核'),
+           '天敌登场与用攻击后挂星芳之缠，受缠者攻伤减半、受击追加百分比伤害，纯火系解缠真伤，回合初比体力减伤或回合结束后回血',
+           '星芳之缠输出降幅按文字暂取 50%，第五参数 25 含义、双系和逐段判定待核'),
     1898: (4697, 2298, (100, 100, 350, 1),
-           '命中无异常目标附加失明或失神，已有异常且结算时满 PP 转睡眠，回合结束后回血 350、回复后低于半血下回合先制 +1',
-           '高体力下回合使用技能时固伤、已异常且 PP 非满的有争议分支'),
+           '命中无异常目标附加失明或失神，已有异常且结算时满 PP 转睡眠，回合结束后回血 350、低于半血下回合先制 +1，高于半血下回合用招时固伤 350',
+           '满 PP 的读取时点、已异常且 PP 非满的有争议分支'),
     1901: (4706, 2291, (1, 0), _OPHELIA + '（初始威力 0）' + _STARS, _MISSING),
     1940: (4706, 2344, (1, 0), _OPHELIA + '（初始威力 160），转化后暴击增伤 35% 并叠晨星、被击败随机清一槽 PP'
            + _STARS + '并按余层回血', _MISSING),
@@ -91,7 +93,6 @@ def enter(b, u, v):
     if u.soul in _STAR_LIMIT and u.memory['命运晨星']:
         _star_bonuses(u)
     if u.soul == 1847 and v.hp:
-        from .catalog import effectiveness
         if effectiveness(u.element, v.element) > 1:
             v.give('星芳之缠', MARKS[1847][2][0], removable=False)
             _record(b, u, '天敌登场附加星芳之缠')
@@ -181,24 +182,91 @@ def defeated(b, u, v):
             granted += 1
         _record(b, u, f'西塔伦被击败，{granted} 名队友获得 {turns} 回合必暴')
     elif v.hp and _self_support(u):
-        # 1901's formatted description names only the purge. The PP clear
-        # in glossary 346 is also explicit on 1940, not on the base mark.
-        entry = v.entries
-        b.purge(v)
-        if u.soul == 1940 and v.hp and v is b.enemy(u) and v.entries == entry:
-            b.pp(v, -99, [b.rng.choice(tuple(v.skills))])
-        _record(b, u, '星命之愿')
+        _wish(b, u, u, v)
+
+
+def _wish(b, owner, fallen, v):
+    # A purge may itself notify both teams. Decide once before any nested
+    # response or support check, including one denied by 五行 or 隔绝.
+    if fallen.temp['星命之愿判定']:
+        return
+    fallen.temp['星命之愿判定'] = 1
+    if owner is not fallen and not b.bench_target(owner, fallen):
+        return
+    entry = v.entries
+    b.purge(v)
+    # 1901's formatted description names only the purge. The PP clear
+    # in glossary 346 is also explicit on 1940, not on the base mark.
+    if owner.soul == 1940 and v.hp and v is b.enemy(fallen) and v.entries == entry:
+        b.pp(v, -99, [b.rng.choice(tuple(v.skills))])
+    _support_star(b, owner)
+    _record(b, owner, '星命之愿')
+
+
+def _support_star(b, owner):
+    if (not owner.hp or owner.out or owner.memory['消逝']
+            or (owner.soul == 1901 and owner.memory['赫星黎明转化'])):
+        return
+    owner.memory['命运晨星'] = min(_STAR_LIMIT[owner.soul], owner.memory['命运晨星'] + 1)
+    if owner is b.front(owner.side):
+        _star_bonuses(owner)
+
+
+def _supporter(b, u):
+    for owner in members(b, u.side):
+        if (not owner.trial_only or not owner.hp or owner.out or owner.soul not in _STAR_LIMIT
+                or owner.memory['命运晨星'] >= _STAR_LIMIT[owner.soul]
+                or (owner is u and not _self_support(u))):
+            continue
+        uid, eid, args, *_ = MARKS[owner.soul]
+        if (owner.uid, owner.soul_eid) == (uid, eid):
+            _verified(owner.soul, eid, args)
+            return owner
+
+
+def carrier_defeated(b, u, v):
+    """Glossaries 342, 346, 413. The fallen teammate can be a standard unit."""
+    if (b.rules_version != 5 or not b.experimental or b.done or u is not b.front(u.side)
+            or v is not b.enemy(u) or u.hp or not u.out or u.reserve or not v.hp
+            or u.memory['消逝'] or v.memory['消逝'] or u.temp['主动退场']
+            or u.temp['不触发遗愿'] or u.temp['星命之愿判定']):
+        return
+    if owner := _supporter(b, u):
+        _wish(b, owner, u, v)
+
+
+def carrier_victory(b, u, v):
+    """345, 349, 414. After final wishes, before replacing the defeated foe."""
+    if (b.rules_version != 5 or not b.experimental or b.done or u is not b.front(u.side)
+            or v is not b.enemy(u) or not u.hp or u.out or v.hp or not v.out or v.reserve
+            or u.memory['消逝'] or v.memory['消逝'] or v.temp['主动退场']
+            or v.temp['不触发遗愿'] or v.temp['终命支援判定']):
+        return
+    owner = _supporter(b, u)
+    if owner is None:
+        return
+    # A heal may trigger nested effects. Another opponent can fall in this turn.
+    v.temp['终命支援判定'] = 1
+    if owner is not u and not b.bench_target(owner, u):
+        return
+    label, percent = ('终命之辉', 30) if owner.soul == 1901 else ('终命之璨', 35)
+    b.heal(u, u.maxhp * percent // 100, skill=False)
+    # Provisionally count the support attempt even when recovery is zero.
+    _support_star(b, owner)
+    _record(b, owner, label)
 
 
 def action_end(b, u, v):
-    if (u.soul != 1845 or not active(b, u, MARKS) or not v.hp or v is not b.enemy(u)
+    if (u.soul != 1845 or b.done or not active(b, u, MARKS)
+            or not v.hp or v is not b.enemy(u) or v.memory['消逝']
             or not u.acted or not u.temp['行动开始'] or not u.temp['选择技能']
             or u.temp['选择编号'] not in u.skills or u.temp['使用技能'] or u.temp['德莱赫默追击']):
         return
     from . import move_rules
     # Match Battle._execute's inability test. Empty PP alone is a different
     # reason for a chosen skill to go unused. A forced switch clears selection.
-    if not (set(CONTROL).intersection(u.status) or u.value('停动') or move_rules.bound(u, v)):
+    if not (set(CONTROL).intersection(u.status) or u.value('停动')
+            or b.annihilated(u) or move_rules.bound(u, v)):
         return
     u.temp['德莱赫默追击'] = 1
     if _structures(u) < 2:
@@ -207,13 +275,18 @@ def action_end(b, u, v):
             u.shield += 300
         _record(b, u, '激鸣雷封')
     else:
-        from .catalog import best_type
-        # Glossaries 320, 331, 489. best_type includes both components.
-        # A provisional typed flat hit, without a second skill or STAB roll.
-        factor = best_type(('电机械',), v.element)
-        extra = Cast(u, v, u.skills[u.temp['选择编号']], b.initiative[0] == u.side, bonus=True)
-        b.damage(u, v, int(300 * factor), '固定', cast=extra, reason='核威强袭')
-        _record(b, u, f'核威强袭，暂按固定伤害 ×{factor:g}')
+        # Glossaries 267, 331, 489. Resolve ties in description order.
+        # The engine applies the matchup to the original 300 exactly once.
+        element = max(('电', '机械', '电机械'), key=lambda name: effectiveness(name, v.element))
+        b.element_damage(u, v, 300, element, reason='核威强袭')
+        _record(b, u, f'核威强袭，{element}系属性伤害')
+
+
+def extra_damage_bonus(b, u, v, kind):
+    """Glossary 351. The caller excludes reflected and bonus-action packets."""
+    if (u.soul in _STAR_LIMIT and active(b, u, MARKS) and not b.done and v is b.enemy(u)
+            and v.hp and not v.memory['消逝'] and kind in ('固定', '百分比')):
+        return u.memory['命运晨星'] / 10
 
 
 def before_extra_damage(b, u, v, kind, amount):
@@ -291,7 +364,6 @@ def tangle_hit(b, u, v, c):
                   and (p.uid, p.soul_eid) == (uid, eid)), None)
     if owner is None:
         return
-    from .soul_terms import _verified
     _verified(1847, eid, args)
     c._tangle_checked = True
     old = u.effects['星芳之缠']
@@ -308,7 +380,7 @@ def used(b, c):
     u, v = c.user, c.target
     if not active(b, u, MARKS) or not current_cast(b, c):
         return
-    hit = c.bypass or not (c.invalid or c.missed)
+    hit = landed(c, allow_bypass=True)
     if u.soul == 1845 and c.first and c.id in _STRUCTURES and hit and (c.bypass or not c.hit_muted):
         key = _STRUCTURES[c.id]
         if not u.charges[key]:

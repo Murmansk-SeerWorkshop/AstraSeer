@@ -1,6 +1,8 @@
 """Focused callback checks and end-to-end rule 5 battles for the late C group."""
 import unittest
+from unittest.mock import patch
 
+from pvp import soul_group_c as group
 from pvp import soul_group_c_late as souls
 from pvp.engine import Battle
 from pvp.state import Cast
@@ -351,22 +353,61 @@ class LateCBattle(unittest.TestCase):
             self.assertEqual('麻痹' in v.status, not immune)
             self.assertEqual(u.hp, u.maxhp)
 
-    def test_1845_activated_extra_action_type_cover_and_no_second_skill(self):
-        for enemy, raw in ((4648, 600), (4647, 300), (4706, 375)):
-            b, u, v = live(1845, enemy)
-            u.charges.update(构造I=1, 构造IV=1)
+    def test_1845_annihilation_prevents_skill_but_not_external_action(self):
+        b, u, v = live(1845, 4648)
+        u.charges.update(构造I=1, 构造IV=1)
+        u.give('湮灭', 1, removable=False)
+        u.give('威怯', 1)
+        v.give('停动', 1)
+        b.step(28725, 28737)
+        events = [e for e in b.ledger.report(b)['events'] if e['reason'] == '核威强袭']
+        self.assertEqual(len(events), 1)
+        event, = events
+        self.assertEqual((event['phase'], event['raw'], event['loss']), ('行动结束', 600, 240))
+        self.assertEqual((u.shield, u.uses[28725], u.charges['构造II']), (0, 0, 0))
+
+    def test_1845_declares_300_once_and_does_not_spend_attack_or_fixed_guards(self):
+        # 4633 ties all three choices. A temporary type overrides the chart.
+        for rival, temporary, element, factor in ((4648, None, '电', 2), (4647, None, '机械', 1),
+                                                  (4706, None, '机械', 1.25), (4633, None, '电', 1.5),
+                                                  (4648, '草', '机械', 1)):
+            b, u, v = live(1845, rival)
+            if temporary:
+                b.override_element(v, temporary)
+            u.charges.update(构造I=1, 构造II=1)
             u.give('停动', 1)
             v.give('停动', 1)
-            v.cover = 100
-            b.step(28725, next(iter(v.skills)))
-            events = b.ledger.report(b)['events']
-            attacks = [x for x in events if x['reason'] == '核威强袭']
-            self.assertEqual(len(attacks), 1)
-            event = attacks[0]
-            self.assertEqual((event['phase'], event['raw'], event['cover'], event['loss']),
-                             ('行动结束', raw, 100, raw - 100))
-            self.assertTrue(event['bonus'])
-            self.assertEqual((u.shield, u.uses[28725], u.charges['构造II']), (0, 0, 0))
+            v.shield, v.cover = 1000, 1000
+            for key in ('免固定', '免攻击', '弹粉', '转化'):
+                v.give(key, 1)
+            initial_pp = u.pp.copy()
+            b.step(28725, 28737 if rival == 4648 else next(iter(v.skills)))
+            self.assertEqual((u.pp, v.shield, v.cover), (initial_pp, 1000, 1000))
+            events = [e for e in b.ledger.report(b)['events'] if e['reason'] == '核威强袭']
+            self.assertEqual(len(events), 1)
+            event, = events
+            self.assertEqual(event['formula'], dict(base=300, element=element, factor=factor))
+            self.assertEqual((event['kind'], event['skill'], event['loss']), ('属性', None, int(300 * factor)))
+            self.assertFalse(any(row['residual'] for row in b.ledger.report(b)['net']))
+
+    def test_1845_retains_single_action_on_reentry_and_even_if_attribute_immune(self):
+        b, u, v = live(1845, 4648)
+        u.charges.update(构造I=1, 构造II=1)
+        u.temp.update(选择编号=37354, 选择技能=True, 行动开始=1)
+        u.acted = True
+        v.give('免属性', 1)
+        u.give('停动', 1, removable=False)
+        native = b.element_damage
+
+        def nested(*args, **kwargs):
+            souls.action_end(b, u, v)
+            return native(*args, **kwargs)
+
+        with patch.object(b, 'element_damage', side_effect=nested) as typed:
+            b.action_end(u)
+            b.action_end(u)
+            typed.assert_called_once_with(u, v, 300, '电', reason='核威强袭')
+        self.assertEqual(v.hp, v.maxhp)
 
     def test_1845_first_strikes_unlock_counter_and_departure_resets_it(self):
         b, u, v = live(1845, 4648, bench=(4636,))
@@ -431,7 +472,7 @@ class LateCBattle(unittest.TestCase):
             extra = [e for e in b.ledger.report(b)['events'] if e['reason'] == '星芳之缠']
             self.assertEqual(len(extra), int(marked))
 
-    def test_pending_tangle_recipient_query_distinguishes_pure_and_dual_fire(self):
+    def test_tangle_recipient_distinguishes_pure_and_dual_fire(self):
         for ally, mid, pure in ((4649, 37388, True), (4622, 37218, False)):
             b, owner, target = live(1847, 4648, bench=(ally,))
             b.switch(0, 1, entering=True)
@@ -439,6 +480,7 @@ class LateCBattle(unittest.TestCase):
             attacker.give('必中', 1)
             c = b.execute(attacker, mid, True)
             self.assertGreater(c.damage, 0)
+            self.assertTrue(c._tangle_checked)
             for _ in range(2):
                 souls.tangle_hit(b, target, attacker, c)
             extra = [(e['kind'], e['raw']) for e in b.ledger.report(b)['events']
@@ -449,6 +491,16 @@ class LateCBattle(unittest.TestCase):
             self.assertEqual(extra, expected)
             self.assertEqual(bool(target.value('星芳之缠')), not pure)
             self.assertIsNot(owner, attacker)
+
+    def test_1847_tangle_only_halves_attack_output_until_departure(self):
+        b, u, v = live(1847, 4648, other=(4647,))
+        self.assertTrue(v.value('星芳之缠'))
+        self.assertEqual(b.damage(v, u, 201, '攻击'), 100)
+        for kind in ('固定', '百分比', '真实'):
+            self.assertEqual(b.damage(v, u, 201, kind), 201)
+        b.switch(1, 1, entering=True)
+        b.switch(1, 0, entering=True)
+        self.assertEqual(b.damage(v, u, 201, '攻击'), 201)
 
     def test_tangle_rejects_unverified_source_stale_extra_or_blocked_attack(self):
         b, owner, target = live(1847, 4648, bench=(4649,))
@@ -481,6 +533,23 @@ class LateCBattle(unittest.TestCase):
             b.execute(u, mid, True)
             self.assertEqual(set(v.status), {name})
 
+    def test_1898_high_hp_use_precedes_invalidation_and_stops_a_lethal_cast(self):
+        for mid in (37683, 28907):
+            for lethal in (True, False):
+                b, u, v = live(1898)
+                v.give('停动', 1)
+                b.step(28907, 37325)
+                self.assertEqual(u.value('华光附伤'), 350)
+                if lethal:
+                    b.set_hp(v, 250, '消耗')
+                else:
+                    u.give('技能无效', 1)
+                before = u.pp[mid]
+                c = b.execute(u, mid, True)
+                self.assertEqual((c.invalid, c.damage, u.pp[mid]), (True, 0, before - 1))
+                extra = [e for e in b.ledger.report(b)['events'] if e['reason'] == '华光附伤']
+                self.assertEqual([e['loss'] for e in extra], [250 if lethal else 350])
+
     def test_star_reduction_after_resistance_before_cover_and_only_in_front(self):
         for mark in (1901, 1940):
             b, u, v = live(mark, bench=(4647,))
@@ -495,22 +564,242 @@ class LateCBattle(unittest.TestCase):
             b.switch(0, 0, entering=True)
             self.assertEqual(b.damage(v, u, 100, '攻击'), 70)
 
-    def test_pending_star_control_query_is_pure_and_excludes_other_statuses(self):
-        # The engine's actual immunity check is a separate integration step.
-        from pvp import soul_group_c
+    def test_star_outgoing_rates_are_pure_and_front_only(self):
+        for mark, count in ((1901, 4), (1940, 5)):
+            b, u, v = live(mark, bench=(4647,), other=(4644,))
+            u.memory['命运晨星'] = count
+            before = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+            for kind in ('固定', '百分比'):
+                self.assertFalse(group.extra_damage_bonus(b, u, v, kind))
+                for _ in range(2):
+                    self.assertEqual(group.extra_damage_bonus(b, u, v, kind, direct=True), count / 10)
+            for kind in ('真实', '攻击', '属性'):
+                self.assertFalse(group.extra_damage_bonus(b, u, v, kind, direct=True))
+            for other in (u, b.teams[1][1]):
+                self.assertFalse(group.extra_damage_bonus(b, u, other, '固定', direct=True))
+            self.assertEqual(before, (b.snapshot(), b.rng.getstate(), b.ledger.report(b)))
+            b.switch(0, 1, entering=True)
+            self.assertFalse(group.extra_damage_bonus(b, u, v, '固定', direct=True))
+
+    def test_star_bonus_rejects_reflected_self_extra_and_bench_packets(self):
+        for mark in (1901, 1940):
+            b, u, v = live(mark, other=(4644,))
+            u.memory['命运晨星'] = 3
+            self.assertEqual(b.damage(u, v, 100, '固定', reflected=True), 100)
+            self.assertEqual(b.damage(u, b.teams[1][1], 100, '百分比'), 100)
+            extra = cast(u, v, 37641, bonus=True)
+            self.assertEqual(b.damage(u, v, 100, '百分比', cast=extra), 100)
+            # Incoming reduction still applies to the owner's self-damage.
+            self.assertEqual(b.damage(u, u, 100, '固定'), 70)
+
+    def test_wish_from_living_bench_for_standard_and_trial_falls(self):
+        for mark, cap in ((1901, 4), (1940, 5)):
+            for uid in (3056, 4647):
+                b = Battle([uid, dict(uid=4706, soul=mark), 3407], [4644],
+                           experimental=True, rules_version=5, audit=True)
+                fallen, owner = b.teams[0][:2]
+                v = b.front(1)
+                owner.memory['命运晨星'] = cap - 1
+                v.give('增伤', 4, .3)
+                b.damage(v, fallen, fallen.hp, '真实')
+                b.resolve_ko()
+                self.assertTrue(b.pending and fallen.out)
+                group.carrier_defeated(b, fallen, v)
+                self.assertFalse(v.value('增伤'))
+                self.assertEqual(sum(n == 0 for n in v.pp.values()), int(mark == 1940))
+                self.assertEqual(owner.memory['命运晨星'], cap)
+                self.assertFalse(owner.value('免控制类异常'))
+                self.assertEqual(sum(rule.get('soul') == mark for rule in b.ledger.report(b)['rules']), 1)
+                b.step('switch:1', 'wait')
+                self.assertTrue(owner.value('免控制类异常'))
+                self.assertEqual(group.extra_damage_bonus(b, owner, v, '百分比', direct=True), cap / 10)
+
+    def test_bench_wish_denials_and_source_validation(self):
+        for case in ('cap', 'absent', 'dead', 'wrong_eid', 'protected', 'sacrifice', 'isolated', 'old'):
+            b = Battle([3056, 4706, 3407], [4644], experimental=True, rules_version=4 if case == 'old' else 5)
+            fallen, owner = b.teams[0][:2]
+            v = b.front(1)
+            v.give('增伤', 4, .3)
+            b.damage(v, fallen, fallen.hp, '真实')
+            fallen.out = True
+            if case == 'cap':
+                owner.memory['命运晨星'] = 5
+            elif case == 'absent':
+                owner.memory['消逝'] = 1
+            elif case == 'dead':
+                owner.hp = 0
+            elif case == 'wrong_eid':
+                owner.soul_eid = 2291
+            elif case == 'protected':
+                fallen.temp['不触发遗愿'] = 1
+            elif case == 'sacrifice':
+                fallen.temp['主动退场'] = 1
+            elif case == 'isolated':
+                b.party[0]['隔绝'] = b.turn
+            before = owner.memory.copy(), v.info(), b.rng.getstate()
+            group.carrier_defeated(b, fallen, v)
+            self.assertEqual(before, (owner.memory, v.info(), b.rng.getstate()), case)
+
+    def test_bench_wish_does_not_chain_on_purge(self):
+        b = Battle([3056, 4706], [4644], experimental=True, rules_version=5)
+        fallen, owner = b.teams[0]
+        v = b.front(1)
+        v.give('增伤', 3, .3)
+        b.damage(v, fallen, fallen.hp, '真实')
+        fallen.out = True
+        purge = b.purge
+
+        def nested(target):
+            souls.carrier_defeated(b, fallen, target)
+            return purge(target)
+
+        with patch.object(b, 'purge', side_effect=nested) as clear:
+            group.carrier_defeated(b, fallen, v)
+            souls.carrier_defeated(b, fallen, v)
+            clear.assert_called_once_with(v)
+        self.assertEqual(owner.memory['命运晨星'], 1)
+        self.assertEqual(sum(n == 0 for n in v.pp.values()), 1)
+
+    def test_bench_wish_does_not_clear_pp_of_a_replacement(self):
+        b = Battle([3056, 4706], [4644, 4647], experimental=True, rules_version=5)
+        fallen, owner = b.teams[0]
+        v = b.front(1)
+        v.give('增伤', 3, .3)
+        b.damage(v, fallen, fallen.hp, '真实')
+        fallen.out = True
+        purge = b.purge
+        before = [x.pp.copy() for x in b.teams[1]], b.rng.getstate()
+
+        def swap(target):
+            changed = purge(target)
+            b.switch(1, 1, entering=True)
+            return changed
+
+        with patch.object(b, 'purge', side_effect=swap):
+            group.carrier_defeated(b, fallen, v)
+        self.assertEqual(owner.memory['命运晨星'], 1)
+        self.assertIsNot(b.front(1), v)
+        self.assertEqual(before, ([x.pp for x in b.teams[1]], b.rng.getstate()))
+
+    def test_victory_after_retirement_supports_either_side_once(self):
+        for mark, percent in ((1901, 30), (1940, 35)):
+            for side, uid in enumerate((3056, 4647)):
+                teams = [[dict(uid=uid, panel={'hp': 2003}), dict(uid=4706, soul=mark)],
+                         [4636, 4644, 4648]]
+                if side:
+                    teams.reverse()
+                b = Battle(*teams, experimental=True, rules_version=5, audit=True)
+                u, owner = b.teams[side]
+                v = b.enemy(u)
+                b.damage(v, u, 1000, '真实')
+                u.give('增伤', 3, .3)
+                b.damage(u, v, v.hp, '真实')
+                before = u.hp
+                group.carrier_victory(b, u, v)
+                self.assertEqual((u.hp, owner.memory['命运晨星']), (before, 0))
+                b.resolve_ko()
+                self.assertTrue(b.pending and v.out and not u.value('增伤'))
+                group.carrier_victory(b, u, v)
+                group.carrier_victory(b, u, v)
+                self.assertEqual((u.hp, owner.memory['命运晨星']), (before + u.maxhp * percent // 100, 1))
+                self.assertFalse(owner.value('免控制类异常'))
+                report = b.ledger.report(b)
+                self.assertEqual(sum(r['soul'] == mark for r in report['rules'] if 'soul' in r), 1)
+                self.assertFalse(any(x['residual'] for x in report['net']))
+
+    def test_transformed_victory_heal_and_star_are_independent(self):
+        for mark, percent in ((1901, 30), (1940, 35)):
+            for condition in ('normal', 'full', 'blocked', 'skill_only', 'untransformed', 'cap'):
+                b, u, v = live(mark, rival=4644, bench=(3056,) if condition == 'untransformed' else ())
+                if condition != 'full':
+                    b.damage(v, u, 2500, '真实')
+                if condition == 'blocked':
+                    u.give('湮灭', 1)
+                if condition == 'skill_only':
+                    u.give('禁疗', 1)
+                if condition == 'cap':
+                    u.memory['命运晨星'] = 4 if mark == 1901 else 5
+                before, stars = u.hp, u.memory['命运晨星']
+                b.damage(u, v, v.hp, '真实')
+                v.out = True
+                group.carrier_victory(b, u, v)
+                gain = u.maxhp * percent // 100 if condition in ('normal', 'skill_only') else 0
+                self.assertEqual(u.hp, before + gain, (mark, condition))
+                earns = mark == 1940 and condition not in ('cap', 'untransformed')
+                self.assertEqual(u.memory['命运晨星'], stars + earns, (mark, condition))
+                if earns:
+                    self.assertTrue(u.value('免控制类异常'))
+                    self.assertEqual(u.value('减伤'), .1)
+
+    def test_victory_rejects_non_kos_denied_support_and_departure(self):
+        for case in ('cap', 'absent', 'dead', 'wrong_eid', 'protected', 'sacrifice', 'isolated',
+                     'old', 'double', 'reserve', 'replaced'):
+            b = Battle([3056, 4706], [4644, 4647], experimental=True, rules_version=4 if case == 'old' else 5)
+            u, owner = b.teams[0]
+            v = b.enemy(u)
+            b.damage(v, u, 400, '真实')
+            b.damage(u, v, v.hp, '真实')
+            v.out = True
+            if case == 'cap':
+                owner.memory['命运晨星'] = 5
+            elif case == 'absent':
+                owner.memory['消逝'] = 1
+            elif case == 'dead':
+                owner.hp = 0
+            elif case == 'wrong_eid':
+                owner.soul_eid = 2291
+            elif case == 'protected':
+                v.temp['不触发遗愿'] = 1
+            elif case == 'sacrifice':
+                v.temp['主动退场'] = 1
+            elif case == 'isolated':
+                b.party[0]['隔绝'] = b.turn
+            elif case == 'double':
+                u.hp = 0
+            elif case == 'reserve':
+                v.reserve = v._body('副位')
+            elif case == 'replaced':
+                b.switch(1, 1, entering=True)
+            before = owner.memory.copy(), u.hp, b.rng.getstate()
+            group.carrier_victory(b, u, v)
+            self.assertEqual(before, (owner.memory, u.hp, b.rng.getstate()), case)
+
+    def test_victory_is_per_fallen_opponent_and_prevents_nested_healing(self):
+        b, u, v = live(1940, rival=4644, other=(4636,))
+        b.damage(v, u, 4200, '真实')
+        heal = b.heal
+
+        def nested(target, amount, **kw):
+            group.carrier_victory(b, u, b.enemy(u))
+            return heal(target, amount, **kw)
+
+        with patch.object(b, 'heal', side_effect=nested) as recover:
+            for slot, foe in enumerate(b.teams[1]):
+                if slot:
+                    b.switch(1, slot, entering=True)
+                b.damage(u, foe, foe.hp, '真实')
+                foe.out = True
+                group.carrier_victory(b, u, foe)
+                group.carrier_victory(b, u, foe)
+                self.assertEqual((recover.call_count, u.memory['命运晨星']), (slot + 1, slot + 1))
+
+    def test_star_control_query_is_pure_and_excludes_other_statuses(self):
         from pvp.state import CONTROL
         for mark in (1901, 1940):
             b, u, v = live(mark, bench=(4647,))
-            self.assertFalse(soul_group_c.blocks_status(b, u, v, '麻痹'))
+            self.assertFalse(group.blocks_status(b, u, v, '麻痹'))
             u.memory['命运晨星'] = 1
             before = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
             for status in (*CONTROL, '狂信'):
-                self.assertIs(soul_group_c.blocks_status(b, u, v, status), True)
+                self.assertIs(group.blocks_status(b, u, v, status), True)
             for status in ('中毒', '失明', '失神', '凝滞', '流血'):
-                self.assertIs(soul_group_c.blocks_status(b, u, v, status), False)
+                self.assertIs(group.blocks_status(b, u, v, status), False)
             self.assertEqual(before, (b.snapshot(), b.rng.getstate(), b.ledger.report(b)))
+            for status in (*CONTROL, '狂信'):
+                self.assertFalse(b.inflict(v, u, status))
+            self.assertTrue(b.inflict(v, u, '失神'))
             b.switch(0, 1, entering=True)
-            self.assertFalse(soul_group_c.blocks_status(b, u, v, '睡眠'))
+            self.assertFalse(group.blocks_status(b, u, v, '睡眠'))
 
     def test_1940_crit_support_queries_are_pure_and_commit_once(self):
         from pvp import registry

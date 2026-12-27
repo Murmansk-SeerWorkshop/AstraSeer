@@ -1,6 +1,7 @@
 """Rule 5 trial soulmarks for owners 4364–4706. Registration lives upstream."""
 from . import soul_group_c_early, soul_group_c_late, soul_group_c_middle, soul_group_c_special
-from .soul_group_c_common import active, current_cast, recorder
+from .soul_group_c_common import active, current_cast, members, recorder
+from .soul_terms import _verified
 
 
 _GROUPS = (soul_group_c_early, soul_group_c_middle, soul_group_c_late)
@@ -26,8 +27,22 @@ def _phase(name, b, u, v, *payload):
         return handler(b, u, v, *payload)
 
 
+def initialize(b, u, v):
+    """Before either entry, including a verified owner on the bench."""
+    handler = _handler(u, 'initialize')
+    if (handler and b.experimental and b.rules_version == 5 and b.phase == '开局'
+            and u.trial_only and not u.entries and u.hp and not u.memory['消逝']
+            and u in b.teams[u.side] and b.enemy(u) is v
+            and (u.uid, u.soul_eid) == MARKS[u.soul][:2]):
+        return handler(b, u, v)
+
+
 def enter(b, u, v):
     _phase('enter', b, u, v)
+
+
+def enemy_entry(b, u, v):
+    return _phase('enemy_entry', b, u, v)
 
 
 def start(b, u, v):
@@ -75,6 +90,11 @@ def before_extra_damage(b, u, v, kind, amount):
     return _phase('before_extra_damage', b, u, v, kind, amount)
 
 
+def selected(b, u, v, command, opposing_command):
+    if u.soul == 1764:
+        soul_group_c_special.selected(b, u, v, command, opposing_command)
+
+
 def priority_bonus(b, u, mid):
     handler = _handler(u, 'priority_bonus')
     return handler(b, u, mid) if handler else 0
@@ -101,15 +121,15 @@ def verdict(b, c, ko):
         handler(b, c, ko)
 
 
-# Additional events for the engine integrator. Never run them at used() or
-# prepare(): both are too late to affect eligibility, PP or locked priority.
 def pending_damage(b, u, v, kind, amount, c):
-    """Final pending HP loss. incoming_damage precedes shields and conversion."""
+    """Final loss after shields and conversion. True damage keeps its old behavior."""
     return _phase('pending_damage', b, u, v, kind, amount, c)
 
 
 def blocks_status(b, u, v, status):
     """Pure pre-application check. status_immunity is an after-the-fact event."""
+    if u.soul == 1764:
+        return (active(b, u, MARKS) and b.enemy(u) is v and u.memory['形态'] == 0)
     return _phase('blocks_status', b, u, v, status)
 
 
@@ -121,8 +141,24 @@ def blocks_heal(b, u, v):
 
 def marked_attack(b, u, v, c):
     """After aggregate attack damage, before refreshing marks of this hit."""
+    soul_group_c_early.marked_attack(b, u, v, c)
     soul_group_c_special.marked_attack(b, u, v, c)
     soul_group_c_late.tangle_hit(b, u, v, c)
+
+
+def prevent_removal(b, u, v, kind, opponent_selected=None):
+    """A real removal attempt, not a damage preview. The choice is side-specific."""
+    return soul_group_c_special.prevent_removal(b, u, v, kind, opponent_selected)
+
+
+def sure_hit(b, u, v, c):
+    return _phase('sure_hit', b, u, v, c)
+
+
+def extra_damage_bonus(b, u, v, kind, direct=False):
+    """Old dispatch lacks the real recipient and reflection flag. Fail closed."""
+    if direct is True and kind in ('固定', '百分比') and v.hp and not v.memory['消逝']:
+        return _phase('extra_damage_bonus', b, u, v, kind)
 
 
 def priority_cap(b, u, v, own_priority):
@@ -177,3 +213,64 @@ def switch_transfer(b, u, v, reason, successor):
         if delta:
             b.pp(successor, delta, (target,))
     _record(b, u, f'主动换下，按 {levels} 级未来链接同步给{successor.name}')
+
+
+# These events concern transferable markers. A carrier may be a standard
+# unit in a trial battle. Never resolve it as the owner of the original soul.
+def _carrier(b, u, v, event, *args):
+    if (b.rules_version != 5 or not b.experimental or b.done or u is not b.front(u.side)
+            or v is not b.enemy(u) or u.memory['消逝'] or not u.entries):
+        return
+    if event == 'carrier_defeated':
+        if u.hp or not u.out or u.reserve or u.temp['主动退场'] or u.temp['不触发遗愿']:
+            return
+    elif event == 'carrier_victory':
+        if (not u.hp or u.out or v.hp or not v.out or v.reserve
+                or v.memory['消逝'] or v.temp['主动退场']):
+            return
+    elif event == 'carrier_leave':
+        # 1805. Take the snapshot here for standard teammates too, before
+        # reset_field clears their ailments. Replace even an empty snapshot.
+        for owner in members(b, u.side):
+            if (owner is not u and owner.soul == 1805 and owner.trial_only and owner.hp
+                    and (owner.uid, owner.soul_eid) == MARKS[1805][:2]):
+                _verified(1805, owner.soul_eid, MARKS[1805][2])
+                u.marks['离场异常'] = tuple(u.status)
+                break
+    elif not u.hp or u.out:
+        return
+    entries = u.entries, v.entries
+    for group in _GROUPS:
+        handler = getattr(group, event, None)
+        if handler is None:
+            continue
+        if (b.done or u is not b.front(u.side) or v is not b.enemy(u)
+                or entries != (u.entries, v.entries) or u.memory['消逝']
+                or (event in ('carrier_enter', 'carrier_used') and not u.hp)):
+            break
+        handler(b, u, v, *args)
+
+
+def carrier_enter(b, u, v):
+    _carrier(b, u, v, 'carrier_enter')
+
+
+def carrier_leave(b, u, v, reason):
+    _carrier(b, u, v, 'carrier_leave', reason)
+
+
+def carrier_defeated(b, u, v):
+    _carrier(b, u, v, 'carrier_defeated')
+
+
+def carrier_victory(b, u, v):
+    _carrier(b, u, v, 'carrier_victory')
+
+
+def carrier_used(b, u, v, c):
+    if (c.user is not u or c.target is not v or not current_cast(b, c)
+            or c.id not in u.skills or getattr(c, '_c_carrier_used', False)
+            or b.rules_version != 5 or not b.experimental):
+        return
+    c._c_carrier_used = True
+    _carrier(b, u, v, 'carrier_used', c)
