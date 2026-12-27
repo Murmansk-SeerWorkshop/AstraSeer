@@ -65,6 +65,99 @@ class Desktop(unittest.TestCase):
         self.assertEqual(v.teams[0].health(0)[0],'KO')
         self.assertEqual(v.teams[0].health(1),('',''))
 
+    def test_turn_damage_by_recipient_keeps_repeated_hits_and_manual_events(self):
+        from concurrent.futures import Future
+        from test_session import frame
+        v = self.view
+        v.session.push(frame(2), (None, None), 'image')
+
+        def pair(hp, hits):
+            result = Future()
+            result.set_result((dict(frame(3, hp=hp), popups=hits), (None, None), 8, 2, False))
+            for _ in range(2):
+                v._finish(result, v.generation, 'live')
+
+        pair(350, [
+            dict(side='me', kind='red', amount=125),
+            dict(side='enemy', kind='pink', amount=125),
+            dict(side='enemy', kind='pink', amount=125),
+        ])
+        pair(350, [])  # Two clear frames before a second identical red hit.
+        pair(300, [
+            dict(side='me', kind='red', amount=125),
+            dict(side='me', kind='pink', amount=131),
+            dict(side='me', kind='true', amount=83),
+        ])
+        v.session.mark_state('enemy', 'immune')
+        # A late popup updates the log without a change to the HP or skill readings.
+        pair(300, [dict(side='enemy', kind='true', amount=99)])
+        self.assertEqual(v.log.count(), 2)
+        recent = v.log.item(0)
+        self.assertIn('免控', recent.toolTip())
+        self.assertIn('受伤', recent.data(self.d.Qt.ItemDataRole.UserRole)[1])
+        self.assertIn('我方受伤  红伤 125 + 125 = 250', recent.toolTip())
+        self.assertIn('粉伤 131', recent.toolTip())
+        self.assertIn('真实伤害 83', recent.toolTip())
+        self.assertIn('对方受伤  粉伤 125 + 125 = 250', recent.toolTip())
+        self.assertIn('真实伤害 99', recent.toolTip())
+        self.assertIn('净扣血', recent.toolTip())
+        self.assertFalse(v.loss_btn.isEnabled())
+        role = self.d.Events.DAMAGE_ROLE
+        self.assertEqual(recent.data(role), {'me': {'red':250, 'pink':131, 'true':83},
+                                            'enemy': {'pink':250, 'true':99}})
+        self.assertIsNone(v.log.item(1).data(role))
+        v.show()
+        for width, height in [(900, 570), (1920, 1080)]:
+            v.resize(width, height)
+            self.app.processEvents()
+            self.assertGreater(v.log.sizeHintForRow(0), v.log.sizeHintForRow(1))
+            self.assertEqual(v.log.horizontalScrollBar().maximum(), 0)
+
+    def test_narrow_rail_keeps_all_three_damage_labels_and_digits_visible(self):
+        from PySide6.QtGui import QImage, QPainter
+        width = 243  # 276 px rail minus padding and scrollbar
+        image = QImage(width, 22, QImage.Format.Format_RGB32)
+        painter = QPainter(image)
+        labels = []
+
+        def capture(rect, flags, label):
+            labels.append(label)
+            bounds = painter.worldTransform().mapRect(rect)
+            self.assertGreaterEqual(bounds.left(), 0)
+            self.assertLessEqual(bounds.right(), width)
+            self.assertGreaterEqual(rect.width(), painter.fontMetrics().horizontalAdvance(label))
+
+        try:
+            with patch.object(painter, 'drawText', side_effect=capture):
+                self.view.log.itemDelegate()._damage_line(painter, width, 0, '我方', self.d.GOLD,
+                                                          {'red':99777, 'pink':99999, 'true':112344})
+        finally:
+            painter.end()
+        self.assertEqual(labels, ['我方受伤', '红伤 99777', '粉伤 99999', '真实伤害 112344'])
+
+    def test_percent_conflict_and_weak_drop_do_not_claim_an_estimate(self):
+        from concurrent.futures import Future
+        from test_health import shot
+        v = self.view
+        conflict = shot(100)
+        conflict['enemy'].update(pct=None, digits=None, percent_conflict=True)
+        result = Future()
+        result.set_result((conflict, (None, None), 8, 14, False))
+        v._finish(result, v.generation, 'image')
+        self.assertIn('百分比', v.message.text())
+        self.assertEqual(v.teams[1].health(0), ('—', ''))
+        for data in (shot(100), shot(99.9, loss=1)):
+            for _ in range(2):
+                result = Future()
+                result.set_result((data, (None, None), 8, 14, False))
+                v._finish(result, v.generation, 'live')
+        self.assertEqual(v.session.last['enemy_drop']['state'], 'weak')
+        self.assertIn('未用于估血', v.message.text())
+        self.assertEqual(v.teams[1].health(0), ('99.9%', ''))
+        dialog = self.d.LossDialog(v, v.session.rows)
+        self.addCleanup(dialog.close)
+        self.assertIn('未用于估血', dialog.choice.currentText())
+
     def test_noisy_names_show_pending_instead_of_full_and_do_not_inflate_counts(self):
         from concurrent.futures import Future
         from test_session import hud
@@ -335,6 +428,79 @@ class Desktop(unittest.TestCase):
         target.geometry.return_value = (20, 30, 816, 489), (798, 448)
         self.view.check_game()
         self.assertIn('798 × 448', self.view.badge.text())
+
+    def test_cached_frames_repaint_only_changed_portraits(self):
+        from concurrent.futures import Future
+        from PIL import Image
+        from test_session import hud
+        v = self.view
+        frame = hud(3, '无极圣武')
+
+        def finish(color):
+            # The OCR cache ignores portraits. Each capture still produces new crops.
+            pics = (Image.new('RGB', (127, 127), color), Image.new('RGB', (127, 127), 'red'))
+            result = Future()
+            result.set_result((frame, pics, 8, 2, True))
+            v._finish(result, v.generation, 'live')
+
+        finish('blue')
+        finish('blue')
+        self.assertEqual(v.seen.counts, (1, 1))
+        with patch.object(v.teams[0], 'refresh', wraps=v.teams[0].refresh) as ours, \
+                patch.object(v.teams[1], 'refresh', wraps=v.teams[1].refresh) as theirs, \
+                patch.object(v.seen, 'update') as count, \
+                patch.object(v.message, 'setStyleSheet') as restyle:
+            finish('blue')
+            ours.assert_not_called()
+            finish('green')
+            finish('green')
+            ours.assert_called_once()
+            theirs.assert_not_called()
+            count.assert_not_called()
+            restyle.assert_not_called()
+        self.assertEqual(len(v.session.rows), 1)
+        self.assertEqual(v.teams[0]._images[0].toImage().pixelColor(0, 0).name(), '#008000')
+
+    def test_slow_pending_read_coalesces_missed_ticks_into_one_fresh_confirmation(self):
+        from concurrent.futures import Future
+        from test_session import hud
+        v = self.view
+        self._attach()
+        v.tick.setInterval(60000)  # Trigger ticks explicitly, including on slow test hosts.
+        frame = hud(3, '无极圣武')
+        pending, confirmation = Future(), Future()
+        with patch.object(v.worker, 'submit', side_effect=[pending, confirmation]) as submit:
+            for _ in range(4):
+                v._sample()
+            submit.assert_called_once()
+            pending.set_result((frame, (None, None), 12, 310, False))
+            self.app.processEvents()
+            self.assertEqual(submit.call_count, 2)
+            self.assertTrue(v.busy)
+            self.assertIsNone(v.session.last)
+            confirmation.set_result((frame, (None, None), 8, 3, True))
+            self.app.processEvents()
+            self.assertFalse(v.busy)
+            self.assertEqual(len(v.session.rows), 1)
+            self.assertEqual(submit.call_count, 2)
+
+    def test_pause_cancels_missed_tick_and_ignores_late_result(self):
+        from concurrent.futures import Future
+        from test_session import hud
+        v = self.view
+        self._attach()
+        v.tick.setInterval(60000)
+        pending = Future()
+        with patch.object(v.worker, 'submit', return_value=pending) as submit:
+            v._sample()
+            v._sample()
+            v.toggle_pause()
+            pending.set_result((hud(3, '无极圣武'), (None, None), 15, 118, False))
+            self.app.processEvents()
+            submit.assert_called_once()
+            self.assertIsNone(v.session.last)
+            self.assertFalse(v.busy)
+            self.assertIn('已暂停', v.message.text())
 
     def test_cover_follows_attach_pause_suspend_and_windowed_mode(self):
         v = self.view

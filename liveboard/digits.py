@@ -76,8 +76,10 @@ def amounts(rgb):
             red,green,blue = box.transpose(2,0,1)
             warm = (red-green>35)&(green<124)&(blue<116)&(red>73)
             if dark_score >= 17 and warm.mean() > .25:
+                kind = 'red'
                 bands = [255-green-np.maximum(110-red,0),2*(255-green)+red]
             elif white_score >= 66 and (np.minimum(np.minimum(red,green),blue)>130).mean() > .22:
+                kind = 'true'
                 bands = [np.minimum(np.minimum(red,green),blue),green]
             else:
                 continue
@@ -88,4 +90,4 @@ def amounts(rgb):
                 continue
             if (min(a[1],b[1]) >= .58 and min(a[2],b[2]) >= .50
                     and min(a[3],b[3]) >= .035 and max(a[3],b[3]) >= .065):
-                yield a[0]
+                yield kind, a[0]

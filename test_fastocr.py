@@ -84,7 +84,7 @@ class NativeHUD(unittest.TestCase):
                     for y,shade in ((12,'#a480b6'),(21,'#f8ce91'),(26,'#bac4d6')):
                         draw.line((x,y,x+395,y),fill=shade)
                         draw.line((x+80,y,x+83,y),fill='#f3f7f8')
-                    tiles,_,layout,_ = fastocr._regions(self.frame,True)
+                    tiles,_,layout,_,_ = fastocr._regions(self.frame,True)
                     for y in (12,21,26):
                         row = y-layout[side][1]
                         self.assertLess(tiles[side].getpixel((10,row)),50)
@@ -131,13 +131,12 @@ class NativeHUD(unittest.TestCase):
             draw.rectangle((w//16,h//4,w//8,3*h//4),fill='white')
             self.assertGreater(fastocr._contrast(bar,3).getpixel((w//16,h//2)),180)
 
-    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
-    def test_real_ocr_recognizes_both_names_on_decorated_bars_in_one_pass(self):
+    def decorated(self, width=1680, phase=None, *, swapped=False, covered=False, turn=19, pp=5):
         from PIL import ImageDraw, ImageFont
-        from liveboard.session import Session
         if not self.ocr.helper.is_file():
             self.skipTest('Build WindowsOCR.exe first')
-        draw = ImageDraw.Draw(self.frame)
+        frame = Image.new('RGB', (1680, 945), '#121827')
+        draw = ImageDraw.Draw(frame)
         def put(x,y,text,size):
             draw.text((x,y),text,fill='#f3f7f8',font=ImageFont.truetype('C:/Windows/Fonts/msyh.ttc',size))
         for x,w in ((197,417),(1100,404)):
@@ -145,23 +144,41 @@ class NativeHUD(unittest.TestCase):
             draw.rectangle((x,22,x+w,33),fill='#daa44a')
             draw.line((x,22,x+w,22),fill='#ffcf68')
             draw.line((x,32,x+w,32),fill='#ffe19b',width=2)
+            if phase is not None:
+                left = x + (phase*21 if x == 197 else 175-phase*21)
+                y = 6+phase*3
+                draw.rectangle((left,y,left+215,y+3),fill='#ffe2a8')
         draw.rectangle((190,34,670,65),fill='#ca491c')
-        draw.rectangle((1050,34,1500,65),fill='#ca491c')
+        draw.rectangle((1043,34,1500,65),fill='#ca491c')
+        if phase is not None:
+            for x in (190,1043):
+                draw.rectangle((x,34,x+440,36),fill='#ffe8bf')
+            draw.polygon([(648,46),(638-phase,62),(648,62)],fill='#ffefd4')
+            draw.polygon([(1033,46),(1041+phase,62),(1033,62)],fill='#ffefd4')
         put(490,31,'1078/1078',25)
         put(1060,31,'100.0%',26)
-        put(788,73,'第19回合',22)
-        put(204,1,'Lv.100   圣光莫妮卡',23)
-        name = 'Lv.100   混沌地王莱茵哈特'
+        put(788,73,f'第{turn}回合',22)
+        put(204,1,'Lv.100   '+('无极圣武' if swapped else '圣光莫妮卡'),23)
+        name = 'Lv.100   '+('圣光莫妮卡' if swapped else '混沌地王莱茵哈特')
         font = ImageFont.truetype('C:/Windows/Fonts/msyh.ttc',23)
         put(1482-int(draw.textlength(name,font=font)),1,name,23)
+        if covered:
+            draw.rectangle((197,0,615,33),fill='#182135')
+            draw.rectangle((1100,0,1504,33),fill='#182135')
         for i,x in enumerate((405,674,944,1215)):
             draw.rectangle((x-85,757,x+105,857),fill='#184271')
-            put(x-36,776,'神泣',25)
-            put(x+39,823,str(i+1)+'/5',24)
+            put(x-36,776,'神灵涤荡' if i == 0 and not swapped else '神泣',25)
+            put(x+39,823,str(pp if i == 0 else i+1)+'/5',24)
+        return frame if width == 1680 else frame.resize((width,round(width*9/16)))
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_real_ocr_recognizes_both_names_on_decorated_bars_in_one_pass(self):
+        from liveboard.session import Session
+        frame = self.decorated(pp=1)
         session = Session()
         with patch.object(self.ocr,'_recognize',wraps=self.ocr._recognize) as worker:
             for _ in range(2):
-                session.push(*self.ocr.read(self.frame))
+                session.push(*self.ocr.read(frame))
             self.assertEqual(worker.call_count,1)
         row = session.last
         self.assertIsNotNone(row)
@@ -169,6 +186,62 @@ class NativeHUD(unittest.TestCase):
         self.assertEqual((row['me']['source'],row['enemy']['source']),('ocr','ocr'))
         self.assertEqual((row['me']['hp'],row['enemy']['pct'],row['turn']),(1078,100.,19))
         self.assertEqual([s['pp'] for s in row['skills'][1:]],[1,2,3,4])
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_moving_rims_resize_interruption_switch_and_return(self):
+        from liveboard.session import Session
+        session = Session()
+
+        def observe(width, phase, **kw):
+            data, pics = self.ocr.read(self.decorated(width, phase, **kw))
+            if not kw.get('covered'):
+                ids = data['me']['id'], data['enemy']['id']
+                self.assertEqual(ids, (4800, 3711) if kw.get('swapped') else (3711, 3516), data['raw'])
+                self.assertEqual((data['me']['hp'], data['enemy']['pct']), (1078, 100.), data['raw'])
+            return session.push(data, pics)
+
+        self.assertEqual(observe(1680, 0), 'pending')
+        self.assertEqual(observe(1680, 1), 'added')
+        self.assertEqual(observe(1280, 2, covered=True), 'invalid')
+        self.assertEqual(observe(1280, 3, pp=4), 'pending')
+        self.assertEqual(observe(1280, 4, pp=4), 'added')
+        self.assertIn('神灵涤荡 PP -1', session.last['summary'])
+        self.assertEqual(observe(960, 5, turn=20, swapped=True), 'pending')
+        self.assertEqual(observe(960, 6, turn=20, swapped=True), 'added')
+        self.assertEqual(session.last['events'], {'me':'换上 无极圣武','enemy':'换上 圣光莫妮卡'})
+        self.assertEqual(observe(1680, 7, turn=21, pp=4), 'pending')
+        self.assertEqual(observe(1680, 0, turn=21, pp=4), 'added')
+        for side in ('me', 'enemy'):
+            self.assertEqual([r[side]['slot'] for r in session.rows], [1, 1, 2, 1])
+            self.assertEqual(len(session.teams[side]), 2)
+        self.assertFalse(any('enemy_drop' in r for r in session.rows))
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_small_window_wide_tip_does_not_leave_a_trailing_mark(self):
+        for phase in (6,7):
+            data,_ = self.ocr.read(self.decorated(800,phase))
+            self.assertEqual((data['me']['hp'],data['me']['max']), (1078,1078), data['raw'])
+            self.assertEqual(data['enemy']['pct'], 100.)
+
+    def test_visible_decimal_vetoes_two_identical_integer_reads(self):
+        from PIL import ImageDraw
+        draw = ImageDraw.Draw(self.frame)
+        # Tall strokes on either side of a small, low, detached decimal point.
+        for x in (1061, 1082, 1104, 1124):
+            draw.rectangle((x,40,x+12,58), fill='white')
+        for text in ('3%', '33%'):
+            words = [dict(text=text,x=.63,y=.14,w=.06,h=.04),
+                     dict(text=text,x=.31,y=.28,w=.06,h=.04)]
+            with patch.object(self.ocr, '_recognize', return_value=words):
+                draw.rectangle((1076,56,1078,58), fill='black')
+                got, _ = self.ocr.read(self.frame)
+                self.assertEqual(got['enemy']['pct'], float(text[:-1]))
+                draw.rectangle((1076,56,1078,58), fill='white')
+                got, _ = self.ocr.read(self.frame)
+                self.assertIsNone(got['enemy']['pct'])
+                self.assertIsNone(got['enemy']['digits'])
+                self.assertTrue(got['enemy']['percent_conflict'])
+                self.assertEqual(got['raw']['percent_check'], text)
 
     def test_cache_uses_all_hud_tiles_but_refreshes_portraits(self):
         with patch.object(self.ocr, '_recognize', return_value=[]) as read:
@@ -188,14 +261,16 @@ class NativeHUD(unittest.TestCase):
             self.ocr.read(self.frame, force=True)
             self.assertEqual(read.call_count, 2 + len(fastocr._TILES))
 
-    def test_only_enemy_damage_invalidates_cache_and_never_fills_pp(self):
+    def test_both_sides_invalidate_cache_but_only_enemy_damage_can_inform_hp(self):
         with patch.object(self.ocr, '_recognize', return_value=[
                 dict(text='一250',x=.72,y=.27,w=.1,h=.055)]) as engine:
             first,_ = self.ocr.read(self.frame)
             self.assertFalse(first.get('damage'))
             popup(self.frame,x=340)
-            self.ocr.read(self.frame)
-            self.assertTrue(self.ocr.cache_hit)
+            ours,_ = self.ocr.read(self.frame)
+            self.assertFalse(self.ocr.cache_hit)
+            self.assertEqual(ours['popups'], [dict(side='me',kind='red',amount=250)])
+            self.assertNotIn('damage',ours)
             popup(self.frame)
             got,_ = self.ocr.read(self.frame)
             self.assertFalse(self.ocr.cache_hit)
@@ -203,7 +278,67 @@ class NativeHUD(unittest.TestCase):
             self.assertIsNone(got['skills'][0]['pp'])
             self.ocr.read(self.frame)
             self.assertTrue(self.ocr.cache_hit)
-            self.assertEqual(engine.call_count,2)
+            self.assertEqual(engine.call_count,3)
+
+    def test_identical_number_different_color_and_unchanged_frame_preprocessing(self):
+        from liveboard import popup as numbers
+        with patch.object(numbers,'detect',wraps=numbers.detect) as scan, \
+                patch.object(self.ocr,'_recognize',return_value=[
+                    dict(text='250',x=.72,y=.27,w=.1,h=.055)]):
+            for color,kind in [('#f34432','red'),('#fa63ca','pink'),('#ffffff','true')]:
+                frame = self.frame.copy()
+                popup(frame,color=color)
+                data,_ = self.ocr.read(frame)
+                self.assertFalse(self.ocr.cache_hit)
+                self.assertEqual(data['popups'], [dict(side='enemy',kind=kind,amount=250)])
+                calls = scan.call_count
+                self.ocr.read(frame)
+                self.assertTrue(self.ocr.cache_hit)
+                self.assertEqual(scan.call_count,calls)
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_simultaneous_colors_on_both_sides_keep_pp_and_net_loss_separate(self):
+        for width in (1680,1280,960):
+            frame = self.decorated()
+            popup(frame,'-250','#f34432',y=385)
+            popup(frame,'-192','#fa63ca',y=441)
+            frame.paste(sign_demo('185',white=True),(200,379))
+            with patch.object(self.ocr,'_recognize',wraps=self.ocr._recognize) as worker:
+                data,_ = self.ocr.read(frame.resize((width,round(width*9/16))))
+                worker.assert_called_once()
+            self.assertCountEqual(data['popups'], [
+                dict(side='enemy',kind='red',amount=250),
+                dict(side='enemy',kind='pink',amount=192),
+                dict(side='me',kind='true',amount=185),
+            ], (width,data['raw']))
+            self.assertTrue(data.get('damage_ambiguous'))
+            self.assertNotIn('damage',data)
+            self.assertEqual([s['pp'] for s in data['skills'][1:]], [5,2,3,4])
+            self.assertEqual(data['turn'],19)
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_six_persistent_lines_across_resizes_count_once_and_do_not_replace_skills(self):
+        from liveboard.session import Session
+        session = Session()
+        frame = self.decorated()
+        lines = [(380,250,'red','#f34432'), (435,192,'pink','#fa63ca'), (488,185,'true','#ffffff')]
+        expected = []
+        for x,side in [(340,'me'), (1220,'enemy')]:
+            for y,amount,kind,color in lines:
+                popup(frame,'-'+str(amount),color,x=x,y=y)
+                expected.append(dict(side=side,kind=kind,amount=amount))
+        for size in [(1680,945),(1280,720),(960,540),(800,450)]:
+            image = frame.resize(size)
+            for _ in range(2):
+                data,pics = self.ocr.read(image)
+                self.assertCountEqual(data.get('popups',[]), expected, size)
+                self.assertEqual(data['skills'][1]['name'], '神灵涤荡')
+                self.assertEqual([s['pp'] for s in data['skills'][1:]], [5,2,3,4])
+                self.assertEqual(data['enemy']['pct'],100., (size,data['raw']))
+                session.push(data,pics)
+        events = [e for row in session.rows for e in row.get('damage_events',[])]
+        self.assertCountEqual(events,expected)
+        self.assertFalse(any('enemy_drop' in row for row in session.rows))
 
     def test_mixed_loss_or_heal_block_inference(self):
         for text,color in [('-221','#fa63ca'),('+125','#69ff00')]:
@@ -222,18 +357,21 @@ class NativeHUD(unittest.TestCase):
             with patch.object(self.ocr,'_recognize',return_value=[]):
                 got,_ = self.ocr.read(frame)
             self.assertEqual(got.get('damage'),int(value),value)
+            self.assertEqual(got['popups'],[dict(side='enemy',kind='true' if white else 'red',amount=int(value))])
             self.assertEqual(got.get('damage_method'),'glyph')
             self.assertFalse(got['raw'].get('damage'))
             self.assertIsNone(got['skills'][0]['pp'])
 
     def test_damage_readers_in_disagreement_are_never_averaged(self):
         from liveboard import popup as numbers
-        with patch.object(numbers,'detect',return_value=(Image.new('L',(75,48)),False,170)), \
+        readings = [('red',Image.new('L',(75,48)),170)]
+        with patch.object(numbers,'detect',side_effect=[(readings,False),([],False)]), \
                 patch.object(self.ocr,'_recognize',return_value=[
                     dict(text='110',x=.72,y=.27,w=.1,h=.055)]):
             got,_ = self.ocr.read(self.frame)
         self.assertTrue(got.get('damage_ambiguous'))
         self.assertFalse(got.get('damage'))
+        self.assertFalse(got.get('popups'))
         self.assertEqual(got['raw']['damage'],'110')
 
     def test_missing_minus_or_intersecting_heal_does_not_count(self):
@@ -286,7 +424,7 @@ class NativeHUD(unittest.TestCase):
                     self.assertTrue(got['raw']['percent'])
                     self.assertTrue(got['raw']['percent_check'])
 
-    def test_real_windows_ocr_damage_only_enemy_side_and_at_different_sizes(self):
+    def test_real_windows_ocr_damage_at_different_sizes(self):
         if not self.ocr.helper.is_file() or sys.platform != 'win32':
             self.skipTest('Build WindowsOCR.exe first')
         for value,color in [(250,'#f34432'), (192,'#fa63ca'),(425,'#a12b11')]:
@@ -295,10 +433,13 @@ class NativeHUD(unittest.TestCase):
             for wh in [(1680,945),(1280,720),(960,540)]:
                 got,_ = self.ocr.read(frame.resize(wh))
                 self.assertEqual(got.get('damage'),value,(value,wh,got.get('raw')))
-        for text,color in [('+300','#43ef16'),('300','#f34432'),('3/5','#f34432')]:
+        for text,color in [('+300','#43ef16'),('300','#f34432'),('3/5','#f34432'),
+                           ('+185','#ffffff'),('185','#ffffff'),('+192','#fa63ca')]:
             frame = self.frame.copy()
             popup(frame,text,color)
-            self.assertFalse(self.ocr.read(frame)[0].get('damage'))
+            data,_ = self.ocr.read(frame)
+            self.assertFalse(data.get('damage'))
+            self.assertFalse(data.get('popups'))
 
     def test_lower_skill_layout_and_contrast_on_colored_bars(self):
         from PIL import ImageDraw, ImageFont

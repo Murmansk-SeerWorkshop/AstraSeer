@@ -167,7 +167,7 @@ def read_skill(slot, raw, raw_pp, owner):
                       'matched' if name else 'unverified' if text else 'missing'}
 
 
-def decode(lines, *, check_percent=False):
+def decode(lines, *, check_percent=False, visible_decimal=False):
     tokens, checks = [], []
     for line in lines:
         x = (line['x'] + .5 * line['w']) * WIDTH
@@ -204,6 +204,9 @@ def decode(lines, *, check_percent=False):
                 enemy.update(pct=value, digits=digits)
             if _percent_conflict(partial, enemy['pct'], enemy['digits']):
                 enemy.update(pct=None, digits=None, percent_conflict=True)
+        # Both OCR crops may lose the same decimal, e.g. 3.3% -> 33%.
+        if visible_decimal and enemy['digits'] == 0:
+            enemy.update(pct=None, digits=None, percent_conflict=True)
     skills = [read_skill(slot, field(y, False, 65 if slot == 5 else 39),
                          field(y, True), me['name']) for slot, y in zip(SLOTS, SKILL_ROWS)]
     fields = [turn, me['name'], me['hp'], enemy['name'], enemy['pct']]

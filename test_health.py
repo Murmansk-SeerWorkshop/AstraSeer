@@ -38,6 +38,22 @@ class Inference(unittest.TestCase):
                        dict(loss=100000),dict(to_digits=-1),dict(before=float('nan')),dict(after=None)):
             self.assertFalse(health.possible(dict(sample,**change)))
 
+    def test_mixed_precision_keeps_both_display_rules_even_for_wide_ranges(self):
+        sample = dict(before=75,after=74.4,from_digits=0,to_digits=1,loss=4)
+        choices = health.possible(sample)
+        self.assertIn(('round',1000),choices)  # 748 -> 744
+        self.assertIn(('floor',720),choices)   # 540 -> 536
+        self.assertNotIn(('floor',1000),choices)
+
+    def test_interval_estimate_keeps_only_compatible_hp_within_each_maximum(self):
+        # The two display rules overlap on some maxima. Count each once.
+        row = dict(enemy=dict(slot=1,pct=60,digits=1),
+                   enemy_drop=dict(before=80,after=60,from_digits=1,to_digits=1,loss=240))
+        health.Estimates().apply(row)
+        self.assertEqual(row['enemy']['estimate'],
+                         dict(current=720,capacity=1200,min=1195,max=1205,
+                              low=717,high=724,candidates=10,samples=1))
+
 
 class HealthLog(unittest.TestCase):
     def setUp(self):
@@ -230,6 +246,22 @@ class HealthLog(unittest.TestCase):
         self.pair(25,3,loss=250)
         self.assertEqual(self.session.last['enemy']['estimate']['samples'],2)
 
+    def test_equal_damage_needs_same_enemy_color_even_if_our_popup_changes(self):
+        colors = ('red','pink','true')
+        for first in colors:
+            for second in colors:
+                with self.subTest(first=first,second=second):
+                    self.session.clear()
+                    self.pair(100)
+                    for mine,theirs in (('pink',first),('red',second)):
+                        data = shot(75,loss=250)
+                        data['popups'] = [dict(side='me',kind=mine,amount=250),
+                                          dict(side='enemy',kind=theirs,amount=250)]
+                        self.session.push(data,self.pics)
+                    row = self.session.last
+                    self.assertEqual(row['enemy_drop']['loss'],250 if first == second else None)
+                    self.assertEqual('estimate' in row['enemy'],first == second)
+
     def test_no_crossing_interrupt_and_late_damage_does_not_span_a_new_drop(self):
         self.pair(100)
         self.session.interrupt()
@@ -262,6 +294,38 @@ class HealthLog(unittest.TestCase):
         self.pair(99.9)
         self.pair(74.9,2,loss=250)
         self.assertIn('estimate',self.session.last['enemy'])
+
+    def test_mixed_precision_small_loss_checks_previous_fit_without_false_conflict(self):
+        self.pair(100)
+        self.pair(75,loss=252,digits=0)
+        self.pair(75,digits=0)
+        row = self.pair(74.4,loss=4)
+        self.assertEqual(row['enemy_drop']['state'],'accepted')
+        self.assertIn(('round',1000),self.session.estimates.fits[1][0])
+        self.assertEqual(row['enemy']['estimate']['samples'],2)
+        self.assertFalse(self.session.set_loss(row,80))
+        self.assertEqual(row['enemy']['estimate_state'],'conflict')
+        self.assertTrue(self.session.set_loss(row,4))
+
+    def test_overly_broad_first_sample_does_not_poison_next_fit(self):
+        self.pair(75,digits=0)
+        row = self.pair(74.4,loss=4)
+        self.assertEqual(row['enemy_drop']['state'],'weak')
+        self.assertNotIn('estimate',row['enemy'])
+        self.pair(74.4)
+        fitted = self.pair(54.4,loss=200)['enemy']['estimate']
+        self.assertEqual((fitted['current'],fitted['capacity']),(544,1000))
+
+    def test_transient_drop_then_recovery_does_not_apply_full_popup_as_net_loss(self):
+        self.pair(100)
+        self.pair(75,loss=250)
+        self.pair(75)
+        self.session.push(shot(50,loss=250),self.pics)
+        row = self.pair(55,loss=250)
+        self.assertIsNone(row['enemy_drop']['loss'])
+        self.assertEqual(row['enemy']['estimate']['samples'],1)
+        self.assertTrue(self.session.set_loss(row,200))
+        self.assertEqual(row['enemy']['estimate']['current'],550)
 
     def test_status_upgrade_enables_calibration_and_persists_raw_text(self):
         data = shot(100)

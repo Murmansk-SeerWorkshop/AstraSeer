@@ -277,6 +277,7 @@ class Dock:
         self._lock = threading.Lock()
         self._saved = None
         self._pending = None
+        self._last_size = None
         self._id, game = _identity(self.hwnd)
         if not game:
             raise OSError('请选择赛尔号游戏窗口。')
@@ -365,7 +366,18 @@ class Dock:
             l, t, r, b = box
             if not (0 <= l < r <= w and 0 <= t < b <= h):
                 raise OSError('采集区域超出游戏窗口。')
-            return self._snapshot(box, client)
+            image = self._snapshot(box, client)
+            if roi is None:
+                # PrintWindow can render only the old extent into a larger
+                # bitmap even after GetClientRect is stable. That partial HUD
+                # can still yield a valid turn and our HP, but no opponent.
+                old = self._last_size
+                if old and (w > old[0] or h > old[1]):
+                    visible = image.getbbox()
+                    if visible and visible[2:] == (min(w,old[0]), min(h,old[1])):
+                        raise WindowUnavailable('窗口正在重绘，跳过本帧。')
+                self._last_size = w,h
+            return image
 
     def restore(self):
         with self._lock:

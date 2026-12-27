@@ -98,6 +98,29 @@ class TestSession(unittest.TestCase):
         self.assertEqual(exported[-1]['source'], 'live')
         self.assertTrue(exported[-1]['at'])
 
+    def test_typed_name_without_separator_reuses_same_side_slot_on_reentry(self):
+        name = '天奔流·东辉'
+        first = hud(1,name)
+        first['enemy'].update(read_pet(name))
+        self.confirm(first)
+        obscured = hud(2,'无')
+        obscured['enemy'].update(read_pet('无'))
+        self.confirm(obscured)
+        for side in ('me','enemy'):
+            self.assertTrue(self.s.correct(side,'天奔流东辉'))
+            self.assertEqual(self.s.last[side]['slot'],1)
+            self.assertEqual(self.s.last[side]['id'],first[side]['id'])
+            self.assertEqual(self.s.last[side]['raw_name'],'无')
+            self.assertNotIn('换上',self.s.last['events'][side])
+        self.confirm(hud(3,'帝皇之戎'))
+        self.confirm(dict(first,turn=4))
+        for side in ('me','enemy'):
+            self.assertEqual(self.s.last[side]['slot'],1)
+            self.assertEqual(self.s.last['events'][side],'换上 '+name)
+            self.assertEqual(len(self.s.teams[side]),2)
+        self.assertIs(self.s.teams['me'][name],self.pics[0])
+        self.assertIs(self.s.teams['enemy'][name],self.pics[1])
+
     def test_name_correction_is_local_and_preserves_original(self):
         data = frame(name='误读')
         data['enemy']['name'] = '误读'
@@ -364,6 +387,70 @@ class TestSession(unittest.TestCase):
         self.assertNotIn('357',str(self.s.last['events']))
         self.assertIn('技能甲',self.s.last['events']['me'])
 
+    def test_late_damage_and_skill_change_confirm_on_same_frame(self):
+        self.confirm(frame())
+        drop = frame()
+        drop['enemy']['pct'] = 75.
+        self.confirm(drop)
+        evidence = self.s.last
+        simultaneously = dict(frame(pp=4),damage=250)
+        simultaneously['enemy']['pct'] = 75.
+        self.confirm(simultaneously)
+        self.assertEqual(evidence['enemy_drop']['loss'],250)
+        self.assertEqual(evidence['skills'][0]['pp'],5)
+        self.assertNotIn('enemy_drop',self.s.last)
+        self.assertEqual(self.s.last['enemy']['estimate']['samples'],1)
+        self.assertEqual(self.s.last['skills'][0]['pp'],4)
+        self.assertIn('技能甲 PP -1',self.s.last['summary'])
+        self.push(simultaneously,'same')
+
+    def test_pp_settling_after_turn_change_keeps_gap_and_reports_one_delta(self):
+        self.confirm(frame())
+        self.push(frame(turn=4),'pending')
+        self.push(frame(turn=4,pp=4),'added')
+        gap = self.s.last
+        self.push(frame(turn=4,pp=4),'added')
+        self.assertIsNone(gap['skills'][0]['pp'])
+        self.assertNotIn('PP',gap['summary'])
+        self.assertIn('技能甲 PP -1',self.s.last['summary'])
+        self.assertEqual(self.s.last['events']['me'],'技能甲 · 次数减少')
+        self.push(frame(turn=4,pp=4),'same')
+        self.assertEqual(len(self.s.rows),3)
+
+    def test_pp_comparison_cannot_bridge_switch_skill_change_or_missing_name(self):
+        for middle in (frame(turn=4,name='替补',pp=None), frame(turn=4,name=None,pp=None),
+                       frame(turn=4,skill='技能乙',pp=None), frame(turn=4,skill=None,pp=None)):
+            with self.subTest(middle=middle):
+                self.s.clear()
+                self.confirm(frame())
+                self.confirm(middle)
+                self.confirm(frame(turn=4,pp=4))
+                self.assertNotIn('PP',self.s.last['summary'])
+                self.assertNotIn('次数',self.s.last['events']['me'])
+
+    def test_uncertain_skill_drop_stays_marked_not_a_confirmed_move(self):
+        for first, last in (('candidate','ocr'), ('ocr','matched'), ('unverified','unverified')):
+            with self.subTest(first=first,last=last):
+                self.s.clear()
+                for pp, source in ((5,first),(4,last)):
+                    data = frame(pp=pp)
+                    data['skills'][0]['source'] = source
+                    self.confirm(data)
+                self.assertEqual(self.s.last['skills'][0]['name'],'技能甲')
+                self.assertIn('待核',self.s.last['events']['me'])
+                self.assertIn('次数减少',self.s.last['events']['me'])
+                self.assertIn('PP -1',self.s.last['summary'])
+                self.assertNotIn('出招',self.s.last['summary'])
+
+    def test_several_counters_cleared_while_healing_are_visible_together(self):
+        for turn, hp, pp in ((3,400,5),(4,450,0)):
+            data = frame(turn=turn,hp=hp,pp=pp)
+            data['skills'].append(dict(data['skills'][0],slot=1,name='技能乙'))
+            self.confirm(data)
+        self.assertIn('回复',self.s.last['events']['me'])
+        self.assertIn('多项技能变化',self.s.last['events']['me'])
+        self.assertEqual(self.s.last['summary'].count('PP -5'),2)
+
     def test_manual_conditions_are_per_visible_member_and_current_turn_only(self):
         self.assertFalse(self.s.mark_state('me','immune'))
         self.confirm(frame())
@@ -408,6 +495,130 @@ class TestSession(unittest.TestCase):
         self.assertFalse(readiness(data)[2])
         data['skills'][1].update(slot=1,pp=4)
         self.assertFalse(readiness(data)[2])
+
+
+class PopupLog(unittest.TestCase):
+    red = dict(side='enemy',kind='red',amount=250)
+    pink = dict(side='enemy',kind='pink',amount=50)
+    white = dict(side='me',kind='true',amount=50)
+
+    def setUp(self):
+        self.s = Session()
+
+    def push(self, *popups, source='live', **kwargs):
+        row = dict(frame(),**kwargs,popups=list(popups))
+        return self.s.push(row,(None,None),source)
+
+    def events(self):
+        return [p for row in self.s.rows for p in row.get('damage_events',[])]
+
+    def test_first_visible_needs_two_reads_and_does_not_become_net_loss(self):
+        items = (self.red,self.pink,self.white)
+        self.assertEqual(self.push(*items,damage_ambiguous=True),'pending')
+        self.assertEqual(self.events(),[])
+        self.assertEqual(self.push(*items,damage_ambiguous=True),'added')
+        self.assertEqual(self.events(),list(items))
+        self.assertNotIn('popups',self.s.last)
+        self.assertNotIn('250',str(self.s.last['events']))
+        for _ in range(2):
+            self.push(*items,enemy=dict(name='对手',pct=70.,digits=1))
+        self.assertEqual(self.events(),list(items))
+        self.assertFalse(self.s.last.get('damage_events'))
+        self.assertIsNone(self.s.last['enemy_drop']['loss'])
+        self.assertNotIn('estimate',self.s.last['enemy'])
+
+    def test_same_amount_on_two_lines_and_repeated_hits_without_core_change(self):
+        self.push()
+        self.push()
+        self.push(self.pink,self.pink)
+        self.assertEqual(self.push(self.pink),'updated')
+        self.assertEqual(self.events(),[self.pink])
+        self.push(self.pink,self.pink)
+        self.assertEqual(self.push(self.pink,self.pink),'updated')
+        self.push(self.pink)
+        self.push(self.pink,self.pink)
+        self.assertEqual(self.push(self.pink,self.pink),'same')
+        self.assertEqual(self.events(),[self.pink]*2)
+        self.push()
+        self.push()
+        self.push(self.pink,self.pink)
+        self.assertEqual(self.push(self.pink,self.pink),'updated')
+        self.assertEqual(self.events(),[self.pink]*4)
+        self.assertEqual(len(self.s.rows),1)
+        self.s.mark_state('me','immune')
+        self.s.correct('enemy','帝皇之御')
+        self.assertEqual(self.events(),[self.pink]*4)
+        json.dumps(self.s.rows,allow_nan=False)
+
+    def test_multiple_readable_lines_can_change_while_net_loss_stays_ambiguous(self):
+        for pair in ((self.red,self.pink),(self.pink,self.pink),(self.red,self.pink)):
+            self.push(*pair,damage_ambiguous=True)
+            self.push(*reversed(pair),damage_ambiguous=True)
+        self.assertCountEqual(self.events(),[self.red,self.pink]*2)
+        self.assertNotIn('estimate',self.s.last['enemy'])
+
+    def test_persistent_hits_do_not_follow_switch_turn_or_interruption(self):
+        for _ in range(2):
+            self.push(self.red)
+        self.push()
+        self.push(self.red)
+        self.s.interrupt()
+        for _ in range(3):
+            self.push(self.red,turn=4)
+        self.s.push(None,(None,None))
+        for _ in range(2):
+            self.push(turn=4,enemy=dict(name=None,source='missing'))
+        for _ in range(3):
+            self.push(self.red,turn=4,enemy=dict(name='新对手'))
+        self.assertEqual(self.events(),[self.red])
+        self.assertFalse(self.s.last.get('damage_events'))
+        self.s.clear()
+        for _ in range(2):
+            self.push(self.red)
+        self.assertEqual(self.events(),[self.red])
+
+    def test_occluded_or_switched_target_does_not_gain_a_pending_hit(self):
+        self.push(self.red,self.white)
+        other = dict(name='替补')
+        for _ in range(2):
+            self.push(self.red,self.white,enemy=other)
+        self.assertEqual(self.events(),[self.white])
+        for _ in range(2):
+            self.push(self.pink,enemy=dict(name='替补',source='matched'))
+        for _ in range(2):
+            self.push(self.pink,enemy=other)
+        self.assertEqual(self.events(),[self.white])
+
+    def test_stable_number_survives_changing_bar_and_simultaneous_pp(self):
+        self.push(self.red)
+        changed = frame(hp=300,pp=4)
+        self.push(self.red,**changed)
+        self.assertEqual(self.push(**changed),'added')
+        self.assertEqual(self.events(),[self.red])
+        for _ in range(2):
+            self.push(self.white,**frame(hp=300,pp=3))
+        self.assertEqual(self.s.last['skills'][0]['pp'],3)
+        self.assertEqual(self.s.last['damage_events'],[self.white])
+        self.assertEqual(self.events(),[self.red,self.white])
+
+    def test_turn_end_number_does_not_wait_for_an_unstable_bar(self):
+        self.push()
+        self.push()
+        self.push(self.white)
+        self.assertEqual(self.push(self.white,**frame(hp=350)),'updated')
+        self.assertEqual(self.s.last['me']['hp'],400)
+        self.assertEqual(self.s.last['damage_events'],[self.white])
+        for _ in range(2):
+            self.push(self.white,**frame(turn=4,hp=300))
+        self.assertFalse(self.s.last.get('damage_events'))
+        self.assertEqual(self.events(),[self.white])
+
+    def test_still_image_only_records_valid_values_once(self):
+        bad = [None,{},dict(self.red,kind='heal'),dict(self.red,side='other'),
+               *(dict(self.red,amount=v) for v in (None,-1,0,True,1.2,'50'))]
+        for _ in range(2):
+            self.push(*bad,self.white,source='image')
+        self.assertEqual(self.events(),[self.white])
 
 
 if __name__ == '__main__':
