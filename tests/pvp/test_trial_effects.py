@@ -327,7 +327,8 @@ class TrialClauses(unittest.TestCase):
 
     def test_unknown_prefix_does_not_hide_two_different_instances_of_one_id(self):
         b, c = fixture(36744)
-        self.assertEqual(trial.covered(36744), (False, False, False, True, True))
+        self.assertEqual(trial.covered(36744, rules_version=4), (False, False, False, True, True))
+        self.assertEqual(trial.covered(36744), (False, True, True, True, True))
         trial.hit(b, c)
         self.assertEqual(c.user.attempts, [('害怕', 1), ('烧伤', 1)])
         terms = [term for row in b.ledger.report(b)['rules'] for term in row.get('seerapi', [])]
@@ -418,13 +419,14 @@ class TrialClauses(unittest.TestCase):
         self.assertEqual(set(c.user.stages.values()), {2})
 
     def test_trial_user_with_partial_skill_logs_only_missing_terms(self):
-        b = Battle([dict(uid=3724, moves=[36744, 28381, 28380, 14816, 36745])],
-                   [3378], experimental=True, seed=2)
-        u, v = b.front(0), b.front(1)
-        u.give('必中', 1)
-        b.execute(u, 36744, True)
-        self.assertTrue({'害怕', '烧伤'} <= v.status.keys())
-        self.assertTrue(any('2028、2055、604' in text and '1605' not in text for text in b.log))
+        for version, expected in ((4, '2028、2055、604'), (5, '2028')):
+            b = Battle([dict(uid=3724, moves=[36744, 28381, 28380, 14816, 36745])],
+                       [3378], experimental=True, seed=2, rules_version=version)
+            u, v = b.front(0), b.front(1)
+            u.give('必中', 1)
+            b.execute(u, 36744, True)
+            self.assertTrue({'害怕', '烧伤'} <= v.status.keys())
+            self.assertTrue(any(f'未实现效果 {expected}，已跳过' in text for text in b.log))
 
     def test_trial_engine_executes_shared_drain_once_and_inherent_pierce(self):
         b = Battle([dict(uid=3378, panel={'hp': 1200})],
@@ -1807,7 +1809,9 @@ class TrialConditionalHitsV5(unittest.TestCase):
             self.assertEqual((u.up, v.down, v.hp), (0, 0, 1200-10*rate))
 
     def test_405_and_1066_first_strike_and_strict_damage_gate(self):
-        for uid, sid, damage, first, loss in ((3491, 14769, 0, True, 75), (3389, 30854, 0, False, 0),
+        # 30854 has both 405 (first) and 1189 (second). Only one applies.
+        for uid, sid, damage, first, loss in ((3491, 14769, 0, True, 75), (3491, 14769, 0, False, 0),
+                                              (3389, 30854, 0, False, 300), (3389, 30854, 0, True, 300),
                                               (3237, 30134, 300, True, 0), (3237, 30134, 299, True, 450),
                                               (4187, 34906, 299, False, 300)):
             b, c = self.cast(uid, sid)

@@ -69,6 +69,22 @@ def after_turn(b, u):
             handler(b, u, b.enemy(u))
 
 
+def action_end(b, u):
+    """Glossary 426. Each action has its own boundary, including a switch."""
+    if b.rules_version >= 5:
+        handler = _trial_handler(b, u, 'action_end')
+        if handler:
+            handler(b, u, b.enemy(u))
+
+
+def leave(b, u, *, reason):
+    """Departure cleanup alone accepts a dead trial owner."""
+    if b.rules_version >= 5 and u.trial_only and u is b.front(u.side):
+        handler = getattr(trial_effects, 'leave', None)
+        if handler:
+            handler(b, u, b.enemy(u), reason=reason)
+
+
 def on_attack(b, c):
     """Glossary 466. A landed attack triggers the recipient once, even at zero loss."""
     if b.rules_version >= 5 and c.target.trial_only and b._current_attack(c, c.user, c.target):

@@ -9,6 +9,8 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from . import primitives as fx, skill_terms as shared, trial_souls
+from . import (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
+               trial_extra_e, trial_extra_f)
 from .catalog import DEFAULT, STAGES, effectiveness, parts
 from .peak_terms import stage_change
 from .state import CURRENT_RULES
@@ -613,7 +615,8 @@ def _effect(sid, eid, a):
 
 # The release integrator explicitly registers reviewed modules. Never discover
 # handlers from the file system or trust an EID alone as evidence of coverage.
-EXTRAS = ()
+EXTRAS = (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
+          trial_extra_e, trial_extra_f)
 _EXTRA_PHASES = {'iconHit': ('hit', 'prepare', 'verdict'),
                  'iconInherent': ('priority', 'invalid', 'prepare'),
                  'unmarked': ('hit',)}
