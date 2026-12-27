@@ -105,6 +105,7 @@ _HIT_PENALTIES_5 = {
 }
 _OWNER_HITS_5 = {
     **owners.SIGIL_HITS,
+    2355: {29211: (4, 10, 3), 38228: (3, 23, 2)},
     2059: {28441: (2, 200), 28659: (2, 200), 29269: (2, 99)},
     2391: {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)},
     2392: {29242: ()},
@@ -134,7 +135,12 @@ _RECEIVE_5 = {
     1322: {26810: (3, 100, 19, 1), 27900: (3, 100, 2, 1)},
 }
 _RECEIVE_KEYS = {164: '受击附异常', 1188: '受击异常或吸取', 1322: '受击异常或弱化'}
-_BEFORE_5 = {1949: {36696: (2,)}, 1959: {36696: (100, 8), 38524: (100, 15)}}
+_BEFORE_5 = {
+    1481: {37388: (50,)},
+    1949: {36696: (2,)},
+    1959: {36696: (100, 8), 38524: (100, 15)},
+    2498: {38420: (2, 5, 1, 1), 38494: (28, 31, 1, 1)},
+}
 _PURGE_5 = {28439: (5, 2, 50), 28976: (3, 2, 50), 29502: (3, 1, 100)}
 _RETIRE_5 = {574: {28297: (), 28384: ()}, 753: {23975: (5,), 25861: (5,)}, 754: {23976: (2,)}}
 _CONVERT_5 = {24639: (1,), 35913: (1,), 37392: (1,)}
@@ -877,6 +883,15 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             elif rules5 and a == _BEFORE_5.get(eid, {}).get(sid):
                 if eid == 1959:
                     status_name(a[1])
+                elif eid == 2498:
+                    for code in a[:2]:
+                        status_name(code)
+                elif (eid == 1481 and i == 1 and hits and isinstance(hits[-1], fx.Effect)
+                      and hits[-1].terms == ((867, (3,)),)):
+                    # 37388. Preserve the preceding purge's position, and
+                    # leave it in hit() in older rules or if 1481 is invalid.
+                    hits.pop()
+                    before.append((0, 867, (3,)))
                 before.append((i, eid, a))
             elif rules5 and eid == 128 and a == _CONVERT_5.get(sid):
                 marker = fx.give('攻击转化', a[0], start=fx.ON_ACTION)
@@ -884,6 +899,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             elif rules5 and (a == _RETIRE_5.get(eid, {}).get(sid)
                              or a == _OWNER_HITS_5.get(eid, {}).get(sid)
                              or a == _HIT_PENALTIES_5.get(eid, {}).get(sid)):
+                if eid == 2355:
+                    status_name(a[1])
                 hits.append((eid, a))
             elif rules5 and a == _AFTER_TURN_5.get(eid, {}).get(sid):
                 if eid == 2068:
@@ -942,9 +959,10 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     flush()
     # 1949 shares 1959's engine dispatch, and must not claim coverage without it.
     if before and not any(eid == 1959 for _, eid, _ in before):
-        for index, _, _ in before:
-            flags[index] = False
-        before.clear()
+        for index, eid, _ in before:
+            if eid == 1949:
+                flags[index] = False
+        before = [row for row in before if row[1] != 1949]
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
                  tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority),
                  tuple(deferred), tuple(receive), tuple((eid, a) for _, eid, a in before), tuple(events),
@@ -970,7 +988,8 @@ def has(sid, eid, *, rules_version=CURRENT_RULES):
     if type(sid) is not int or type(eid) is not int:
         return False
     plan = _plan(sid, rules_version)
-    return eid in plan.inherent or (eid == 1959 and bool(plan.before_damage))
+    return eid in plan.inherent or (eid in (1481, 1959, 2498)
+                                     and any(code == eid for code, _ in plan.before_damage))
 
 
 def hidden_covered(sid):
@@ -1244,6 +1263,17 @@ def on_use(b, c):
             _source_record(b, u, '圣邪吸取', sid, 2077, args, changed)
 
 
+def on_opponent_purge(b, u, v, removed):
+    """2355. One attempt per enemy purge, regardless of removed marker count."""
+    if (b.rules_version < 5 or not removed or not u.trial_only or not u.hp or not v.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v):
+        return
+    sid = u.value('对手消回合附异常')
+    if args := _source_hit(b, u, sid, 2355):
+        changed = b.inflict(u, v, status_name(args[1]), turns=args[2])
+        _source_record(b, u, '对手消回合附异常', sid, 2355, args, changed)
+
+
 def _react_to_use(b, u, v, eid, args):
     if eid == 1165:
         v.give('属性命中失效', args[1], later=True)
@@ -1312,11 +1342,32 @@ def damage_bonus(b, c):
 def before_damage(b, c):
     """Return a multiplier after critical vetoes. The engine owns rolls and damage."""
     u, v = c.user, c.target
-    if not u.trial_only or not _landed(b, c) or not c.allows(1959) or c.id not in u.skills:
+    if not u.trial_only or not _landed(b, c) or c.id not in u.skills:
         return 1
     multiplier = 1
     for eid, args in _plan(c.id, b.rules_version).before_damage:
-        if eid == 1949:
+        if not c.allows(eid):
+            continue
+        if eid == 867:
+            purged = b.purge(v)
+            if purged:
+                v.give('降先制', 1, args[0], later=True)
+            _record(b, c, '试验·消回合后降先制', eid, args, purged)
+        elif eid == 1481:
+            chance = args[0]*(2 if v.down else 1)/100
+            if b.chance(chance):
+                multiplier = 2
+            _record(b, c, '试验·概率伤害翻倍', eid, args, multiplier == 2)
+        elif eid == 2498:
+            # As for 1959, a failed purge provisionally leaves both statuses
+            # untriggered. Never stop after the first success or resistance.
+            applied = 0
+            if b.purge(v):
+                for code in args[:2]:
+                    applied += int(_applied(b, u, v, status_name(code), 1))
+            multiplier = 2**((2-applied)//args[2]*args[3])
+            _record(b, c, f'试验·附加异常 {applied} 种，伤害 ×{multiplier}', eid, args, True)
+        elif eid == 1949:
             copied = False
             for key, value in v.stages.items():
                 if value > 0:
@@ -1520,6 +1571,10 @@ def _cast_effect(b, c, eid, a):
         return _hit_penalty(b, u, v, eid, a)
     if eid in owners.SIGIL_HITS:
         return owners.sigil_hit(b, c, eid, a)
+    if eid == 2355:
+        # The same attack may already have scheduled 2068 for this turn.
+        u.give('对手消回合附异常', a[0], c.id)
+        return True
     if eid == 2059:
         u.charges['免异常吸取'] = a[0]
         u.charges['免异常吸取来源'] = c.id

@@ -3277,6 +3277,130 @@ class TrialHitPenaltiesV5(unittest.TestCase):
             self.assertFalse(v.value('威怯'))
 
 
+class TrialBeforeDamageV5(unittest.TestCase):
+    doubles = ((4000, 38420, '烧伤', '冻伤'), (4933, 38494, '束缚', '臣服'))
+    reactions = ((3739, 29211, 4, '混乱', 3), (4861, 38228, 3, '诅咒', 2))
+
+    def test_2498_counts_each_failed_status_only_after_a_successful_purge(self):
+        for uid, sid, first, second in self.doubles:
+            for blocked, purged, expected in ((0, True, 1), (1, True, 2), (2, True, 4),
+                                              (0, False, 4), (1, False, 4)):
+                b, c = TrialEngineClausesV5.cast(uid, sid)
+                u, v = c.user, c.target
+                if purged:
+                    v.give('必中', 1)
+                v.charges['免异常'] = blocked
+                before = b.rng.getstate()
+                self.assertEqual(trial.before_damage(b, c), expected)
+                self.assertFalse(v.value('必中'))
+                self.assertEqual(tuple(v.status), (first, second)[blocked:] if purged else ())
+                self.assertEqual(v.charges['免异常'], 0 if purged else blocked)
+                self.assertEqual((b.rng.getstate(), c.multiplier, c.raw), (before, 1, 0))
+                v.give('锁回合', 2, removable=False)
+                v.give('增伤', 1)
+                self.assertEqual(trial.before_damage(b, c), 4)
+                self.assertTrue(v.value('增伤'))
+
+    def test_2498_and_1481_do_not_run_on_old_muted_invalid_bonus_or_outgoing_stays(self):
+        for uid, sid, eid in ((4000, 38420, 2498), (4933, 38494, 2498), (4649, 37388, 1481)):
+            b, c = TrialEngineClausesV5.cast(uid, sid)
+            c.target.give('必中', 1)
+            i = next(i for i, (e, _) in enumerate(references()['skills'][str(sid)]) if e == eid)
+            for version in (1, 2, 3, 4, 5):
+                b.rules_version = version
+                self.assertEqual(trial.covered(sid, rules_version=version)[i], version == 5)
+                self.assertEqual(trial.has(sid, eid, rules_version=version), version == 5)
+                self.assertFalse(trial.has(sid, 1959, rules_version=version))
+                before = b.snapshot(), b.rng.getstate()
+                for flags in (dict(hit_muted=True), dict(missed=True), dict(invalid=True), dict(bonus=True)):
+                    self.assertEqual(trial.before_damage(b, replace(c, **flags)), 1)
+                if version < 5:
+                    self.assertEqual(trial.before_damage(b, c), 1)
+                self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+            c.user.entries += 1
+            self.assertEqual(trial.before_damage(b, c), 1)
+            self.assertTrue(c.target.value('必中'))
+
+    def test_1481_defers_867_until_after_veto_and_does_not_purge_again_on_hit(self):
+        for down, roll, expected in ((True, .99, 2), (False, .49, 2), (False, .50, 1)):
+            b, c = TrialEngineClausesV5.cast(4649, 37388)
+            v = c.target
+            v.stages['spe'] = -int(down)
+            v.give('必中', 1)
+            with patch.object(b.rng, 'random', return_value=roll) as random:
+                self.assertEqual(trial.before_damage(b, c), expected)
+                self.assertEqual(random.call_count, int(not down))
+            self.assertFalse(v.value('必中'))
+            order = [r['seerapi'][0]['effect_id'] for r in b.ledger.report(b)['rules'] if r.get('seerapi')]
+            self.assertEqual(order[-2:], [867, 1481])
+            v.give('免暴', 1)
+            trial.hit(b, c)
+            self.assertTrue(v.value('免暴'))
+            v.turn += 1
+            self.assertEqual(v.value('降先制'), 3)
+
+    def test_867_still_runs_at_hit_if_1481_is_malformed_or_using_rule_four(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for version, bad in ((4, 50), (5, 49)):
+            with patch.dict(references()['skills'], {'37388': [[867, [3]], [1481, [bad]]]}):
+                trial._plan.cache_clear()
+                b, c = TrialEngineClausesV5.cast(4649, 37388, version)
+                c.target.give('必中', 1)
+                self.assertEqual(trial.covered(37388, rules_version=version), (True, False))
+                self.assertEqual(trial.before_damage(b, c), 1)
+                self.assertTrue(c.target.value('必中'))
+                trial.hit(b, c)
+                self.assertFalse(c.target.value('必中'))
+
+    def test_unknown_double_and_reaction_parameters_do_not_enable_a_dispatch(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for eid, sid, wrong in ((2498, 38420, [28, 31, 1, 1]), (2498, 38494, [28, 31, 1, 2]),
+                                (2355, 29211, [3, 23, 2]), (2355, 38228, [4, 10, 3])):
+            with patch.dict(references()['skills'], {str(sid): [[eid, wrong]]}):
+                trial._plan.cache_clear()
+                self.assertEqual(trial.covered(sid, rules_version=5), (False,))
+                self.assertFalse(trial.has(sid, eid, rules_version=5))
+            trial._plan.cache_clear()
+
+    def test_2355_is_one_response_per_enemy_purge_even_with_several_removed_markers(self):
+        for uid, sid, turns, status, duration in self.reactions:
+            for version in (4, 5):
+                b, c = TrialEngineClausesV5.cast(uid, sid, version)
+                u, v = c.user, c.target
+                i = next(i for i, (e, _) in enumerate(references()['skills'][str(sid)]) if e == 2355)
+                self.assertEqual(trial.covered(sid, rules_version=version)[i], version == 5)
+                args = tuple(references()['skills'][str(sid)][i][1])
+                if version == 5:
+                    trial._cast_effect(b, c, 2355, args)
+                trial.on_opponent_purge(b, u, v, {})
+                self.assertFalse(v.status)
+                u.turn += turns-1
+                trial.on_opponent_purge(b, u, v, {'必中': 1, '增伤': .5})
+                self.assertEqual(v.status.get(status), v.turn+duration if version == 5 else None)
+                self.assertEqual(len(v.attempts), 0)
+                self.assertEqual(len(u.attempts), int(version == 5))
+                v.status.clear()
+                u.turn += 1
+                trial.on_opponent_purge(b, u, v, {'必中': 1})
+                self.assertFalse(v.status)
+
+    def test_2355_can_react_to_this_turn_2068_and_is_lost_with_its_own_marker(self):
+        for uid, sid, _, status, _ in self.reactions:
+            for purge_own in (False, True):
+                b, c = TrialEngineClausesV5.cast(uid, sid)
+                u, v = c.user, c.target
+                v.acted = True
+                v.give('免异常', 1)
+                trial.hit(b, c)
+                self.assertTrue(u.value('回合后消回合'))
+                if purge_own:
+                    b.purge(u)
+                removed = {'免异常': 1}
+                v.effects.pop('免异常')
+                trial.on_opponent_purge(b, u, v, removed)
+                self.assertEqual(status in v.status, not purge_own)
+
+
 class TrialCurtainV5(unittest.TestCase):
     colors = {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)}
     primary = (1 << 2) | (1 << 3) | (1 << 4)
