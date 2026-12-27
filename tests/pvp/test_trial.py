@@ -18,13 +18,14 @@ class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report()
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
-        for row in ('默认配招 | 898 / 1682 | 1170 / 1682 | +272',
-                    '默认第五技能 | 160 / 352 | 227 / 352 | +67',
-                    '全部可选招式 | 2022 / 3380 | 2627 / 3380 | +605',
-                    '部分接入魂印 | 11 | 122 | +111',
+        for row in ('默认配招 | 898 / 1682 | 1200 / 1682 | +302',
+                    '默认第五技能 | 160 / 352 | 232 / 352 | +72',
+                    '全部可选招式 | 2022 / 3380 | 2664 / 3380 | +642',
+                    '部分接入魂印 | 11 | 126 | +115',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
             self.assertIn(f'| {row} |', report)
+        self.assertIn('列有普通效果的属性技能共 195 招，195 招至少有一个处理分支', report)
         for uid, sid in ((3437, 31117), (4717, 37752)):
             self.assertTrue(missing(uid, sid, rules_version=4))
             self.assertFalse(missing(uid, sid, rules_version=5))
@@ -46,7 +47,7 @@ class TrialReport(unittest.TestCase):
                         self.assertTrue(new)
                         changed.append((sid, eid))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (605, 472, 365))
+                         (642, 490, 379))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report()
@@ -821,6 +822,139 @@ class TrialV5Souls(unittest.TestCase):
             self.assertEqual(u.cover, 400)
             for mid in u.skills:
                 self.assertEqual(b.priority(0, mid), u.skills[mid].priority)
+
+    def test_canglan_entry_adds_to_shield_and_finish_reflects_only_actual_recovery(self):
+        for soul, ordinary, kind in ((1014, 250, '固定'), (1932, 375, '百分比')):
+            for left in (0, 50, 800):
+                b, u, v = self.battle(3740, soul)
+                u.shield = 7
+                u.hp = u.maxhp - left
+                v.resist[kind] = 50
+                trial_souls.enter(b, u, v)
+                self.assertEqual(u.shield, 407)
+                self.assertEqual(trial_souls.priority_bonus(b, u, next(iter(u.pp))), 1)
+                u.temp['受到伤害'] = 1
+                trial_souls.finish(b, u, v)
+                gain = min(ordinary, left)
+                self.assertEqual((u.hp, v.hp), (u.maxhp - left + gain, 3000 - gain//2))
+
+    def test_canglan_attack_damage_selects_distinct_next_attack_guards(self):
+        for soul in (1014, 1932):
+            b, u, v = self.battle(3740, soul)
+            u.temp['技能承伤'] = 1
+            with patch.object(b, 'grant_attack_immunity', create=True) as grant:
+                trial_souls.finish(b, u, v)
+                if soul == 1014:
+                    grant.assert_called_once_with(u, 1)
+                    self.assertFalse(u.charges['免攻'])
+                else:
+                    grant.assert_not_called()
+                    self.assertEqual(u.charges['免攻'], 1)
+                self.assertEqual((u.hp, v.hp), (700, 3000))
+
+    def test_821_first_entry_immunity_survives_purge_but_expires_and_never_restarts(self):
+        b, u, v = self.battle(3512, 821)
+        trial_souls.enter(b, u, v)
+        b.purge(u)
+        for turn in (1, 2, 3):
+            u.turn = turn
+            self.assertEqual(b.immune(u, '异常'), turn < 3)
+            self.assertFalse(b.immune(u, '弱化'))
+        u.entries, u.turn, u.stay = 2, 4, 1
+        trial_souls.enter(b, u, v)
+        self.assertFalse(b.immune(u, '异常'))
+
+    def test_1690_entry_and_cleanse_require_no_remaining_positive_stage(self):
+        b, u, v = self.battle(4163, 1690)
+        trial_souls.enter(b, u, v)
+        self.assertEqual({k for k, n in u.stages.items() if n}, {'def', 'spd'})
+        self.assertEqual(sum(u.stages.values()), 2)
+        u.status.update(石化=3, 烧伤=3)
+        trial_souls.finish(b, u, v)
+        self.assertEqual(set(u.status), {'石化', '烧伤'})
+        b.clear_stages(u)
+        u.stages['spe'] = -1
+        trial_souls.finish(b, u, v)
+        self.assertFalse(u.status)
+
+    def test_1690_shield_drain_and_failed_petrification_precede_fixed_extra_damage(self):
+        for immune in (False, True):
+            b, u, v = self.battle(4163, 1690)
+            u.shield = 101
+            v.resist['百分比'] = 50
+            if immune:
+                v.give('免异常', 1)
+            with patch.object(b, 'chance', side_effect=lambda p: p > 0) as roll:
+                used(b, Cast(u, v, u.skills[34774], True, damage=1))
+                roll.assert_any_call(.7)
+            self.assertEqual((u.hp, u.shield), (735, 101))
+            self.assertEqual('石化' in v.status, not immune)
+            self.assertEqual(u.up, 6 if immune else 0)
+            self.assertEqual(v.hp, 3000 - 35 - 30*u.up)
+
+    def test_jetro_three_comparisons_control_heal_priority_purge_and_enhanced_pp_transfer(self):
+        for soul in (1583, 1905):
+            for failed in range(4):
+                with self.subTest(soul=soul, failed=failed):
+                    b, u, v = self.battle(4358, soul)
+                    u.hp = v.hp = 500
+                    for i, pair in enumerate((('spe', 'acc'), ('atk', 'spa'), ('def', 'spd'))):
+                        u.base[pair[0]] = v.base[pair[0]] - (i >= failed)
+                        if i:
+                            u.base[pair[1]] = v.base[pair[1]]
+                    b.pp(u, -1)
+                    v.pp[next(iter(v.pp))] = 0
+                    before = tuple(u.pp.values()), tuple(v.pp.values())
+                    v.give('必中', 1)
+                    trial_souls.start(b, u, v)
+                    self.assertEqual(tuple(v.stages[k] for k in ('spe', 'acc', 'atk', 'spa', 'def', 'spd')),
+                                     (0, 0)*failed + (-1, -1)*(3-failed))
+                    self.assertEqual(bool(v.value('必中')), failed < 3)
+                    advanced = soul == 1905
+                    charge = int(advanced and failed == 3)
+                    self.assertEqual(tuple(v.pp.values()), tuple(max(0, n-charge) for n in before[1]))
+                    self.assertEqual(tuple(u.pp.values()), tuple(n+charge*(0 < i < 4)
+                                                                 for i, n in enumerate(before[0])))
+                    state = b.snapshot(), b.rng.getstate()
+                    for mid in u.skills:
+                        expected = (failed if advanced else 1) if failed >= 2 else 0
+                        self.assertEqual(trial_souls.priority_bonus(b, u, mid), expected)
+                    self.assertEqual((b.snapshot(), b.rng.getstate()), state)
+                    b.purge(u)
+                    trial_souls.finish(b, u, v)
+                    gain = 1501*failed*20//100 if advanced else (500 if failed else 0)
+                    self.assertEqual(u.hp, 500 + gain)
+                    u.turn += 1
+                    self.assertEqual(trial_souls.priority_bonus(b, u, next(iter(u.pp))), 0)
+
+    def test_jetro_failed_weakening_counts_even_when_lower(self):
+        b, u, v = self.battle(4358, 1905)
+        for key in ('spe', 'atk', 'spa', 'def', 'spd'):
+            u.base[key] = 1
+        v.give('免弱化', 1)
+        trial_souls.start(b, u, v)
+        self.assertFalse(v.down)
+        self.assertFalse(v.value('免弱化'))
+        self.assertEqual(trial_souls.priority_bonus(b, u, next(iter(u.pp))), 3)
+
+    def test_new_soul_phases_reject_old_versions_unverified_marks_dead_and_inactive_users(self):
+        for uid, soul in ((3740, 1014), (3740, 1932), (3512, 821), (4163, 1690),
+                          (4358, 1583), (4358, 1905)):
+            for reject in ('old', 'bad', 'dead', 'bench'):
+                b, u, v = self.battle(uid, soul)
+                if reject == 'old':
+                    b.rules_version = 4
+                elif reject == 'bad':
+                    u.soul_eid = 0
+                elif reject == 'dead':
+                    u.hp = 0
+                else:
+                    b.switch(0, 1)
+                u.status['石化'] = 3
+                before = b.snapshot(), b.rng.getstate(), list(b.log)
+                for callback in (trial_souls.enter, trial_souls.start, trial_souls.finish):
+                    callback(b, u, v)
+                self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
 
     def test_1727_both_weapon_forms_guarantee_critical_attacks_but_do_not_pierce_immunity(self):
         for mid in (36656, 36654):

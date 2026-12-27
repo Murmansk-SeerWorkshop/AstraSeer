@@ -100,7 +100,8 @@ class Battle(Effects):
                 self.timeline.append(dict(turn=self.turn, phase=self.phase, hook=phase,
                                           side=u.side, slot=u.slot, uid=u.uid, soul=u.soul))
             if u.trial_only and phase != 'opponent_used':
-                return func(self, u, self.enemy(u))
+                payload = args if phase in registry.GROUP_SOUL_PHASES else ()
+                return func(self, u, self.enemy(u), *payload)
             return func(self, u, *args)
 
     def snapshot(self):
@@ -147,6 +148,7 @@ class Battle(Effects):
             u.field_turns += 1
             field_rules.before_start(self, u)
             self.trigger('start', u)
+            registry.trial_event(self, u, 'start')
         # Start-of-turn clearing, drains and forced switches can already be lethal.
         self.resolve_ko(during_start=True)
         if not self.done and not self.pending:
@@ -250,6 +252,8 @@ class Battle(Effects):
                 return move_rules.opposed_priority(0, mid, self.enemy(u), against)
             return 0
         value = m.priority + u.value('先制') - u.value('降先制') + u.value('登场先制')
+        if self.rules_version >= 5 and u.charges['后继技能强化']:
+            value += u.marks['后继技能先制']
         value += u.temp['先制'] + ('超频' in u.status) + bool(u.value('觉醒'))
         if m.attack:
             value += u.value('攻击先制') + u.temp['攻击先制']
@@ -414,7 +418,8 @@ class Battle(Effects):
         u.temp['使用技能'] += 1
         u.streak = u.streak + 1 if mid == u.last_move else 1
         u.last_move = mid
-        c = Cast(u, v, m, first, power=m.power, bypass=force)
+        inherited = field_rules.successor_multiplier(self, u, m)
+        c = Cast(u, v, m, first, power=m.power, bypass=force, multiplier=inherited)
         # 574. Reaching actual use spends the first grant even on an invalid
         # move. Its second grant requires a landed attack, possibly much later.
         team_grants = self.rules_version >= 5 and u is self.front(u.side)
@@ -423,8 +428,11 @@ class Battle(Effects):
         move_rules.on_use(self, c)
         if c.invalid:
             return c
+        if not registry.opponent_use(self, c):
+            c.invalid = True
+            return c
         team_seal = not m.attack and self.rules_version >= 5 and self.party[u.side].get('全队封属截止', 0) >= self.turn
-        c.invalid = bool(u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
+        c.invalid = bool(c.invalid or u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
                          or (m.fifth and '沉默' in u.status) or team_seal
                          or (not m.attack and self.chance(u.value('概率封属'))))
         locked = move_rules.locked(u)
@@ -439,7 +447,10 @@ class Battle(Effects):
         if move_rules.dream_blocked(self, c):
             c.invalid = c.blocked = True
         u.temp['限制攻效'] = bool(locked and m.attack)
-        c.pierce = m.attack and move_rules.pierces(u, mid, rules_version=self.rules_version)
+        # 1508 is inherent. Short-circuit before the usual one-use pierce charge.
+        c.pierce = m.attack and (
+            (first and registry.trial_attack_has(c, 1508, rules_version=self.rules_version))
+            or move_rules.pierces(u, mid, rules_version=self.rules_version))
         mute_hit = u.spend('首招附加失效')
         mute_hit |= u.spend('命中失效') if m.attack else bool(u.value('属性命中失效'))
         suppression = move_rules.suppression(c)
@@ -454,7 +465,10 @@ class Battle(Effects):
                       or self.chance(m.crit, cast=c, check='crit'))
             c.bypass = c.bypass or (c.crit and u.spend('暴击强制命中'))
         sure = next_sure or m.sure or u.value('觉醒') or u.value('必中') or c.bypass or move_rules.sure_hit(u, mid)
-        accuracy = scaled(round(m.accuracy*100), u.stage('acc')) / 100
+        accuracy_stage = u.stage('acc')
+        if accuracy_stage < 0 and registry.trial_attack_has(c, 1750, rules_version=self.rules_version):
+            accuracy_stage = 0
+        accuracy = scaled(round(m.accuracy*100), accuracy_stage) / 100
         if m.attack and '混乱' in u.status:
             accuracy *= .2
         if m.attack and '易燃' in u.status:
@@ -496,7 +510,7 @@ class Battle(Effects):
                 if c.invalid or not u.hp or not v.hp:
                     break
                 segment = Cast(u, v, m, first, power=c.power, crit=next_crit, damage_guard=c.damage_guard,
-                               ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
+                               multiplier=inherited, ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
                                immunity_guard=c.immunity_guard, hit_multiplier=c.hit_multiplier,
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
@@ -542,6 +556,8 @@ class Battle(Effects):
         move_rules.used(self, c)
         if v.hp and v is self.enemy(u):
             self.trigger('opponent_used',v,c)
+            if not c.bonus and v.entries == c.target_entry:
+                registry.trial_event(self, v, 'opponent_used', c)
         move_rules.after_use(self, c)
 
     def action_start(self, u, action):
@@ -585,6 +601,9 @@ class Battle(Effects):
             self.trigger('acted', u)
         field_rules.action_end(self, u)
         registry.action_end(self, u)
+        if self.rules_version >= 5 and u is self.front(u.side) and self.enemy(u).trial_only:
+            # 841 can reset HP before a fall interrupts the second action.
+            self.trigger('opponent_action_end', self.enemy(u))
 
     def end_phase(self, *, interrupted=False):
         # A fall at the first action boundary cancels only the battle-end window.
@@ -596,6 +615,7 @@ class Battle(Effects):
                 if u.hp:
                     self.trigger('battle_end', u, self.enemy(u))
                     field_rules.battle_end(self, u)
+                    registry.trial_event(self, u, 'finish')
                 elif not u.temp['不触发遗愿'] and not u.memory['消逝']:
                     self.trigger('fallen_at_end', u, self.enemy(u))
         self._phase('回合结束')
@@ -652,6 +672,7 @@ class Battle(Effects):
             self.note(u, '退场')
             if not u.temp['不触发遗愿'] and not u.memory['消逝']:
                 self.trigger('defeated', u)
+                registry.trial_event(self, u, 'defeated')
             # Cleanup also applies on the last KO or while awaiting a manual choice.
             registry.leave(self, u, reason='献祭' if u.temp['主动退场'] else '阵亡')
         live = [any(u.hp for u in team) for team in self.teams]

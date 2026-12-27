@@ -9,6 +9,10 @@ def initialize_team(b, side):
 
 
 def entered(b, u):
+    party = b.party[u.side]
+    if b.rules_version >= 5 and (uses := party.pop('后继技能强化', 0)):
+        u.charges['后继技能强化'] = uses
+        u.marks.update(后继技能先制=party.pop('后继技能先制'), 后继攻击倍率=party.pop('后继攻击倍率'))
     if b.rules_version >= 5 and (turns := b.party[u.side].pop('后继必先必暴必中', 0)):
         for key in ('必先', '必暴', '必中'):
             u.give(key, turns)
@@ -36,6 +40,16 @@ def entered(b, u):
         b.cleanse(b.enemy(u))
         u.give('固有免控', 2, removable=False)
         u.give('登场先制', 2, 2, removable=False)
+
+
+def successor_multiplier(b, u, move):
+    """707 counts actual skill uses, including attributes, but never bonus segments."""
+    if b.rules_version < 5 or u is not b.front(u.side) or not u.spend('后继技能强化'):
+        return 1
+    multiplier = u.marks['后继攻击倍率']
+    if not u.charges['后继技能强化']:
+        del u.marks['后继技能先制'], u.marks['后继攻击倍率']
+    return multiplier if move.attack else 1
 
 
 def expire_blessing(b, u):

@@ -48,18 +48,25 @@ def source_hash(paths):
 
 def manifest():
     """Fail closed on resolver, public feature, season, core data and partition changes."""
-    exclusions = {'__main__', 'advice', 'cli', 'evidence', 'imitation', 'session'}
+    from .env import member
+
+    exclusions = {'__main__', 'advice', 'cli', 'evidence', 'imitation', 'session', 'trial'}
+    # Trial-only resolvers are gated by registry.py, which remains fingerprinted.
     paths = [p for p in PACKAGE.parent.glob('*.py')
-             if p.stem not in exclusions and not p.stem.startswith('trial')]
+             if p.stem not in exclusions and not p.stem.startswith(('trial_', 'soul_group_'))]
     paths += [PACKAGE/name for name in ('actions.py', 'env.py', 'model.py', 'observation.py',
                                        'reports.py', 'season.py')]
     paths += [DATA.parent / 'sampler.py', DATA/'abnormal.json',
               ROOT/'combat.json', ROOT/'effect_refs.json']
-    partition = {}
+    partition, assignments = {}, {}
     for split in SPLITS:
         sampler = Sampler(standard_only=True, split=split)
         partition[split] = [sampler.build(uid, gid) for uid in sorted(DEFAULT)
                             for gid in sampler.group_ids(uid)]
+        for row in partition[split]:
+            # Distinct share codes can still collapse to an identical playable build.
+            if assignments.setdefault(digest(member(row)), split) != split:
+                raise ValueError('同一实际面板及抗性配置不能出现在两个分组')
     return dict(schema='seer-observation/2', rules=CURRENT_RULES, pool='standard-core',
                 seerapi=source_versions(), season=Season.load().fingerprint,
                 resolver=source_hash(paths), builds=digest(partition),

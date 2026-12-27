@@ -160,12 +160,15 @@ class MiddleClauses(unittest.TestCase):
                 self.assertEqual(len(c.user.attempts), n*2)
 
     def test_786_reflection_still_allows_the_second_status(self):
-        b, c = cast(3532, 24507)
-        c.target.charges['反弹异常'] = 1
-        with patch.object(b.rng, 'sample', return_value=['睡眠', '中毒']):
-            self.assertTrue(hit(b, c, 786))
-        self.assertIn('睡眠', c.user.status)
-        self.assertEqual(set(c.target.status), {'中毒'})
+        for roll in (.49, .5):
+            b, c = cast(3532, 24507)
+            c.target.charges['反弹异常'] = 1
+            # 841 may resist the returned sleep but cannot send it back twice.
+            with patch.object(b.rng, 'sample', return_value=['睡眠', '中毒']), \
+                    patch.object(b.rng, 'random', return_value=roll):
+                self.assertTrue(hit(b, c, 786))
+            self.assertEqual('睡眠' in c.user.status, roll >= .5)
+            self.assertEqual(set(c.target.status), {'中毒'})
 
     def test_808_counts_positive_stats_not_total_levels(self):
         b, c = cast(3407, 30952)

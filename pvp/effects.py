@@ -39,6 +39,17 @@ class Effects:
         return (type(percent) is int and 0 < percent <= 100
                 and self._grant_attack_charge(u, '下次忽略双防', percent))
 
+    def grant_successor_boost(self, u, count, priority, multiplier):
+        """707. The next entrant can be a standard or trial owner."""
+        if (self.rules_version < 5 or self.done or self.pending or not u.trial_only
+                or u is not self.front(u.side) or u.hp or u.reserve or not self.choices(u.side)
+                or any(type(n) is not int or n <= 0 for n in (count, priority, multiplier))
+                or multiplier <= 1 or '后继技能强化' in self.party[u.side]):
+            return False
+        self.party[u.side].update(后继技能强化=count, 后继技能先制=priority, 后继攻击倍率=multiplier)
+        self.note(u, f'下只出战精灵前 {count} 次技能先制 +{priority}，攻击伤害 ×{multiplier}')
+        return True
+
     def grant_attack_reflect(self, u, count):
         """816. Count incoming attack skills, not individual damage segments."""
         return self._grant_attack_charge(u, '免伤反真', count)
@@ -268,7 +279,9 @@ class Effects:
         if src is not dst:
             if passives.blocks_incoming_status(self, src, dst, status):
                 return False
-            if dst.value('弹控') or dst.spend('反弹异常'):
+            if (dst.value('弹控') or dst.spend('反弹异常')
+                    or (self.rules_version >= 5 and dst.trial_only and src is self.enemy(dst)
+                        and self.trigger('reflect_status', dst, status))):
                 # Glossary 409: immunity can stop a reflection, not send it back again.
                 message = '免疫' if reflected and self.rules_version >= 2 else '免疫并反弹'
                 self.note(dst, message + status)
@@ -475,7 +488,10 @@ class Effects:
                 amount *= 2
             if kind == '攻击' and dst.spend('古龙减伤'):
                 dst.temp['心盾'] = 1
-            amount = max(0, amount - dst.value('抵减') - dst.charges.pop('抵减', 0))
+            # Helper 176. Flat reductions precede percentage reductions.
+            outgoing = (src.value('攻击伤害减少') if self.rules_version >= 5 and self.experimental
+                        and kind == '攻击' else 0)
+            amount = max(0, amount - outgoing - dst.value('抵减') - dst.charges.pop('抵减', 0))
             if dst.temp['心盾']:
                 amount //= 2
             if kind in ('固定', '百分比'):
@@ -490,6 +506,12 @@ class Effects:
                     amount = amount*(100-dst.value('奔流减粉'))//100
                 if dst.spend('粉减半'):
                     amount //= 2
+                if self.rules_version >= 5 and dst.trial_only and amount > 0 and not silent:
+                    reduced = self.trigger('before_extra_damage', dst, kind, amount)
+                    if reduced is not None:
+                        if type(reduced) is not int or not 0 <= reduced <= amount:
+                            raise ValueError('魂印减伤后的伤害应为不超过原值的非负整数')
+                        amount = reduced
                 if dst.value('粉伤上限'):
                     amount = min(amount, dst.value('粉伤上限'))
                 absorb = min(amount, dst.cover)
@@ -593,4 +615,6 @@ class Effects:
             if kind == '真实' and '砥砺' in dst.status and not dst.attempts:
                 self.heal(dst, loss*8//10, skill=False)
             passives.after_loss(self, src, dst, loss, kind, silent)
+            if self.rules_version >= 5 and dst.trial_only and kind in ('固定', '百分比') and dst.hp and not silent:
+                self.trigger('after_extra_damage', dst, kind, loss)
         return loss

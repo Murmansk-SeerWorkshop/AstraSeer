@@ -3,8 +3,11 @@
 Standard owners keep their reviewed rules inside a trial match. Trial-only
 owners never inherit standard callbacks, even when IDs overlap.
 """
+from math import isfinite
+
 from .peak_terms import SOULS
 from .terms import references
+from .trial_hooks import eligible
 from . import (ancient, armor, basic, blade, captain, chaos, constellation, dragon,
                forest, guardian, ice, machines, monica, mystic, radiance, rong, sand,
                serpent, star, thunder, tide, trial_effects, trial_souls, warriors, wuwei)
@@ -30,11 +33,20 @@ def soul_handler(u, phase):
 
 
 _TRIAL_SOUL_PHASES = {'enter': 'enter', 'start': 'start', 'battle_end': 'finish', 'after_turn': 'after_turn'}
+GROUP_SOUL_PHASES = frozenset(('defeated', 'opponent_action_end', 'reflect_status',
+                               'before_extra_damage', 'after_extra_damage'))
 
 
 def trial_soul_handler(b, u, phase):
-    """Lifecycle hooks take the other front. opponent_used takes the original Cast."""
-    if b.rules_version >= 5 and u.trial_only and u.hp and u is b.front(u.side):
+    """Only death and opposing action end can find an owner at zero HP."""
+    if b.rules_version < 5 or not u.trial_only or u is not b.front(u.side):
+        return
+    if phase in GROUP_SOUL_PHASES:
+        allow_dead = phase in ('defeated', 'opponent_action_end')
+        resolve = getattr(trial_souls, 'get_hook', None)
+        if resolve and (u.hp or allow_dead):
+            return resolve(b, u, phase, allow_dead=allow_dead)
+    elif u.hp:
         if phase == 'opponent_used':
             return trial_souls.get_hook(b, u, phase)
         if phase == 'end':
@@ -49,6 +61,53 @@ def _trial_handler(b, u, phase):
         return getattr(trial_effects, phase, None)
 
 
+def trial_event(b, u, phase, *payload):
+    """Only a departure listener may receive a defeated trial front."""
+    if u.trial_only and eligible(b, u, phase):
+        handler = getattr(trial_effects, 'events', None)
+        if handler:
+            return handler(b, u, phase, *payload)
+
+
+def _active_pair(b, c):
+    u, v = c.user, c.target
+    return (u.hp and v.hp and u is b.front(u.side) and v is b.enemy(u)
+            and u.entries == c.user_entry and v.entries == c.target_entry)
+
+
+def opponent_use(b, c):
+    """An actual use, before accuracy and invalidation. A reaction may end the cast."""
+    if b.rules_version < 5 or not c.target.trial_only or c.bonus:
+        return True
+    if not _active_pair(b, c):
+        return False
+    handler = _trial_handler(b, c.target, 'on_opponent_use')
+    if handler:
+        handler(b, c)
+        if not _active_pair(b, c):
+            return False
+    trial_event(b, c.target, 'opponent_use', c)
+    return _active_pair(b, c)
+
+
+def damage_bonus(b, c):
+    """Helper 174. Read-only ordinary rates add. Extra modifiers use c.multiplier."""
+    u = c.user
+    if (b.rules_version < 5 or not u.trial_only or not u.hp or not c.target.hp
+            or not b._current_attack(c, u, c.target)):
+        return 0
+    handler = _trial_handler(b, u, 'damage_bonus')
+    direct = handler(b, c) if handler else None
+    grouped = trial_event(b, u, 'damage_bonus', c)
+    total = 0
+    for rate in (direct, grouped):
+        if rate is not None:
+            if type(rate) not in (int, float) or not isfinite(rate) or rate < 0:
+                raise ValueError('普通增伤应为非负有限数值')
+            total += rate
+    return total
+
+
 def priority_bonus(b, u, mid):
     """Read-only delta. Previews may query it again before either side spends PP."""
     handler = _trial_handler(b, u, 'priority_bonus')
@@ -59,6 +118,7 @@ def turn_end(b, u):
     handler = _trial_handler(b, u, 'turn_end')
     if handler:
         handler(b, u, b.enemy(u))
+    trial_event(b, u, 'turn_end')
 
 
 def after_turn(b, u):
@@ -67,6 +127,7 @@ def after_turn(b, u):
         handler = _trial_handler(b, u, 'after_turn')
         if handler:
             handler(b, u, b.enemy(u))
+        trial_event(b, u, 'after_turn')
 
 
 def action_end(b, u):
@@ -75,11 +136,13 @@ def action_end(b, u):
         handler = _trial_handler(b, u, 'action_end')
         if handler:
             handler(b, u, b.enemy(u))
+        trial_event(b, u, 'action_end')
 
 
 def leave(b, u, *, reason):
     """Departure cleanup alone accepts a dead trial owner."""
     if b.rules_version >= 5 and u.trial_only and u is b.front(u.side):
+        trial_event(b, u, 'leave', reason)
         handler = getattr(trial_effects, 'leave', None)
         if handler:
             handler(b, u, b.enemy(u), reason=reason)
@@ -91,6 +154,7 @@ def on_attack(b, c):
         handler = _trial_handler(b, c.target, 'on_attack')
         if handler:
             handler(b, c)
+        trial_event(b, c.target, 'on_attack', c)
 
 
 def before_damage(b, c):
@@ -115,9 +179,11 @@ def before_damage(b, c):
 
 def trial_attack_has(c, eid, *, rules_version):
     """Versioned, argument-free inherent clauses on trial attacks only."""
-    minimum = 5 if eid == 195 else 4
+    minimum = 5 if eid in (195, 494, 1508, 1750, 2554) else 4
     if rules_version < minimum or c is None or not c.user.trial_only or not c.move.attack:
         return False
+    if c.bonus and eid in (494, 1508, 1750, 2554):
+        return False  # Glossary 331. These clauses belong to the original skill.
     # Do not accept 36391's parameterized 1767 as a zero-argument clause.
     return (trial_effects.has(c.id, eid, rules_version=rules_version)
             and [eid, []] in references()['skills'].get(str(c.id), ()))
@@ -129,6 +195,8 @@ def on_purge(b, u, removed):
         handler = _trial_handler(b, u, 'on_purge')
         if handler:
             handler(b, u, b.enemy(u), removed)
+    if removed:
+        trial_event(b, u, 'purged', removed)
 
 
 def prepare(b, c):
@@ -161,6 +229,12 @@ def move_hook(b, phase, c, *args):
         if (phase in ('used', 'verdict') and not c.bonus and u.entries == c.user_entry
                 and (hook := trial_souls.get_hook(b, u, phase))):
             hook(b, c, *args)
+        if phase == 'used' and not c.bonus and u.entries == c.user_entry:
+            if c.damage > 0 and b._current_attack(c, u, c.target):
+                trial_event(b, u, 'after_attack', c)
+            if c.missed and not c.invalid:
+                trial_event(b, u, 'missed', c)
+            trial_event(b, u, 'used', c)
         return
     if u.uid in WARRIOR_HITS:
         if phase == 'verdict':

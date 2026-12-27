@@ -90,7 +90,8 @@ def version_review(trial, owners, fifths, moves, version):
                    (753, '献祭后封锁对手全队属性技能'), (754, '献祭后增强下只精灵'),
                    (1655, '回合结束后结算 PP'), (1909, '重设体力并按条件重复'),
                    (2068, '异常未触发则回合结束后消回合'), (2255, '变为龙系与下次技能无效'),
-                   (972, '出手时低体力免下次攻击伤害'), (1886, '消回合后降低对手输出'))
+                   (972, '出手时低体力免下次攻击伤害'), (1886, '消回合后降低对手输出'),
+                   (2391, '改变幕色并记录'), (2392, '三色齐备召唤虚之彩'))
         lines += ['', '以下为本批部分共用词条，均已包含在规则 5 增量中。'
                   '1709 命中附伤和未击败回复按同一条计。195、761、67、840、886、883、816 共用引擎接口。']
     lines += ['', '| 效果 | 默认配招 | 其中第五 | 全部招式 |', '|---|---:|---:|---:|']
@@ -107,6 +108,14 @@ def version_review(trial, owners, fifths, moves, version):
                   '1959 暂按抵暴未判无效后、扣血前处理，36696 先清旧睡眠再附加新睡眠，'
                   '空消或异常未触发时伤害翻倍，待实战确认。'
                   '龙琰「龙契·苦」37742 的 883 [20, 100] 按用户确认跳过，保留未实现提示。']
+    if version == 5:
+        status = {m['id'] for pet in trial.values() for m in pet['skills']
+                  if m['kind'] == '属性攻击' and m['id'] in owners and new[m['id']]}
+        lines += ['', f'默认配招中列有普通效果的属性技能共 {len(status)} 招，'
+                  f'{sum(any(new[s]) for s in status)} 招至少有一个处理分支，'
+                  f'{sum(all(new[s]) for s in status)} 招的普通条均有处理分支。'
+                  '处理分支可能有前置条件。涂蝶 29242 要求己方出现过红、黄、蓝三种幕，'
+                  '驱逐后暂按保留召唤数量、离场时暂停行动结算处理。']
     complete = {s for s in owners if all(new[s]) and not all(old[s])}
     names = [f"{trial[uid]['name']} {s}" for s in sorted(complete & fifths) for uid in sorted(owners[s])]
     lines += ['', f'新增 {len(complete)} 招默认配招的普通效果均有处理分支。其中默认第五为'
@@ -117,7 +126,7 @@ def version_review(trial, owners, fifths, moves, version):
     if CURRENT_RULES < version:
         lines += ['', '| 精灵 | 候选魂印 | EID | 待联调分支 | 未实现 |', '|---|---|---|---|---|']
         for sid, mark in after.items():
-            if sid not in before:
+            if before.get(sid) != mark:
                 lines.append(f"| {trial[mark.owner]['name']} | [{sid}](https://api.seerapi.com/v1/soulmark/{sid}) "
                              f"| {mark.eid} | {mark.active} | {mark.missing} |")
     return lines

@@ -77,14 +77,24 @@ def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
     u, v = c.user, c.target
     # Project stages for this segment only. Preserve the owner's panel rules
     # and leave real stages intact for subsequent actions and critical hits.
-    attack_stage = abs if registry.trial_attack_has(c, 1874, rules_version=rules_version) else None
+    attack_stage = None
+    if registry.trial_attack_has(c, 1874, rules_version=rules_version):
+        attack_stage = abs
+    elif registry.trial_attack_has(c, 1750, rules_version=rules_version):
+        attack_stage = lambda n: max(0, n)
     defense_stage = (lambda n: -abs(n)) if registry.trial_attack_has(c, 1767, rules_version=rules_version) else None
-    attack = (max(u.stat('atk'), u.stat('spa')) if c.id == 37920
-              else u.stat(offense, map_stage=attack_stage))
+    if registry.trial_attack_has(c, 2554, rules_version=rules_version):
+        # Each attack stat carries its own stage and integer rounding.
+        attack = sum(u.stat(k, map_stage=attack_stage) for k in ('atk', 'spa'))
+    elif c.id == 37920:
+        attack = max(u.stat('atk'), u.stat('spa'))
+    else:
+        attack = u.stat(offense, map_stage=attack_stage)
     if c.id == 38484 and u.stages[offense] < 0:
         attack = scaled(u.base[offense], -u.stages[offense])
     ignore = (c.crit or (c.id == 38074 and c.allows(2327)) or u.value('无视强化')
-              or registry.trial_attack_has(c, 195, rules_version=rules_version))
+              or registry.trial_attack_has(c, 195, rules_version=rules_version)
+              or registry.trial_attack_has(c, 494, rules_version=rules_version))
     defense_stat = v.stat(defense, ignore_boost=ignore, map_stage=defense_stage)
     if c.id == 38393 and v.stages[defense] > 0:
         defense_stat = scaled(v.base[defense], -v.stages[defense])
@@ -145,6 +155,8 @@ def damage_bonus(b, c, increase):
         increase += rong.first_bonus(u.entries)
     if m.id in (36142, 36143) and not u.up and c.allows(1152):
         increase += special_args(m.id, 1152)[0]/100
+    if u.trial_only:
+        increase += registry.damage_bonus(b, c)
     return increase
 
 
