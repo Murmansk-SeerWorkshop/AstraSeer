@@ -41,6 +41,7 @@ CORE_TESTS = (
     "tests.liveboard.test_dock",
     "tests.liveboard.test_session",
     "tests.liveboard.test_health",
+    "tests.liveboard.test_battle_report",
 )
 DESKTOP_TESTS = (
     "tests.pvp.test_draft_panel",
@@ -50,6 +51,7 @@ DESKTOP_TESTS = (
 
 # Discovered in a checkout only. Never import training datasets into the app.
 SOURCE_ONLY_TESTS = (
+    "tests.liveboard.test_battle_report_replay",
     "tests.pvp.test_draft_cli",
     "tests.pvp.test_field_audit",
     "tests.pvp.test_field_timing",
