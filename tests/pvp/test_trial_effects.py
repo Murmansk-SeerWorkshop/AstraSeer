@@ -1803,14 +1803,25 @@ class TrialConditionalHitsV5(unittest.TestCase):
                 self.assertEqual(set(v.pp.values()), {threshold-1})
                 self.assertEqual((u.hp, v.hp), (100+amount, 1200-amount))
 
+    def test_28941_removes_purgeable_locks_before_1209_counts_stages(self):
+        b, c = self.cast(4717, 28941)
+        u, v = c.user, c.target
+        u.stages.update(atk=2, spa=-3)
+        v.stages.update(spe=4, acc=-1)
+        u.give('锁强化', 1)
+        v.give('锁弱化', 1)
+        trial.hit(b, c)
+        self.assertEqual((u.up, u.down, v.up, v.down, v.hp), (0, 0, 0, 0, 1200-10*35))
+
     def test_1209_counts_only_cleared_positive_and_negative_levels_on_both_sides(self):
         for uid, sid, rate in ((4355, 35794, 50), (4717, 28941, 35)):
             b, c = self.cast(uid, sid)
             u, v = c.user, c.target
             u.stages.update(atk=2, spa=-3)
             v.stages.update(spe=4, acc=-1)
-            u.give('锁强化', 1)
-            v.give('锁弱化', 1)
+            # On 28941, 1139 purges ordinary timers before 1209.
+            u.give('锁强化', 1, removable=False)
+            v.give('锁弱化', 1, removable=False)
             trial.hit(b, c)
             self.assertEqual((u.up, u.down, v.up, v.down, v.hp), (1, 0, 0, 1, 1200-7*rate))
             trial.hit(b, c)
@@ -2334,7 +2345,8 @@ class TrialExtraDispatchV5(unittest.TestCase):
     def test_complete_event_sets_compile_once_without_activating_callbacks(self):
         from unittest.mock import Mock
         b, c = TrialTimedEffectsV5.cast(4126, 34594)
-        events = ('before_guard', 'before_damage',
+        events = ('enemy_heal', 'segment_hit', 'status_removed',
+                  'before_guard', 'before_damage',
                   'enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end',
                   'defeated', 'enemy_entry', 'used', 'missed', 'after_attack', 'on_attack',
                   'opponent_use', 'opponent_used', 'damage_bonus', 'incoming_damage',

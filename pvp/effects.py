@@ -240,12 +240,18 @@ class Effects:
             self.note(v, '强化被反转')
         return turned
 
+    def status_removed(self, u, status, reason):
+        if u.trial_only and self.rules_version >= 5:
+            registry.trial_event(self, u, 'status_removed', status, reason)
+
     def cleanse(self, u, keys=None):
         gone = [k for k in u.status if keys is None or k in keys]
         for key in gone:
             del u.status[key]
         if gone:
             self.note(u, '解除' + '、'.join(gone))
+            for key in gone:
+                self.status_removed(u, key, '解除')
         return len(gone)
 
     def convert_status(self, u, to, keys=None, *, turns=1, later=False):
@@ -260,6 +266,8 @@ class Effects:
         for key in gone:
             del u.status[key]
         u.status[to] = expires
+        for key in gone:
+            self.status_removed(u, key, '转化')
         self.note(u, '、'.join(gone) + '转化为' + to)
         return True
 
@@ -437,7 +445,10 @@ class Effects:
             self.ledger.end(event, u, recovered=gain)
         # Credit the actual recovery even if its reaction drains HP again.
         if gain and self.experimental and self.rules_version >= 5:
+            entry = u.entries
             trial.after_heal(self, u, gain)
+            if gain > 0 and u.hp and u is self.front(u.side) and entry == u.entries:
+                registry.trial_event(self, self.enemy(u), 'enemy_heal', gain)
         return gain
 
     def annihilated(self, u):

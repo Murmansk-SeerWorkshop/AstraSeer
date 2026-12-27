@@ -8,10 +8,10 @@ def actual_use(u, v, c):
                 and not c.bonus and c.id in u.skills)
 
 
-def landed_attack(u, v, c):
-    """A landed attack can deal zero damage (431, 433)."""
-    return (actual_use(u, v, c) and c.move.attack
-            and (c.bypass or not (c.invalid or c.missed or c.hit_muted)))
+def landed_attack(u, v, c, *, require_effects=True):
+    """An interrupted attack never landed. A landed attack may deal zero damage."""
+    return (actual_use(u, v, c) and c.move.attack and not getattr(c, 'interrupted', False)
+            and (c.bypass or not (c.invalid or c.missed or (require_effects and c.hit_muted))))
 
 
 def applied(b, u, v, status, chance):

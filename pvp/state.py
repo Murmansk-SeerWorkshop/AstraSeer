@@ -247,9 +247,21 @@ class Cast:
     target_entry: int = field(init=False)
     pp_before_use: int | None = field(init=False, default=None)
 
+    user_hp_at_use: int = field(init=False, default=0)
+    target_hp_at_use: int = field(init=False, default=0)
+    user_maxhp_at_use: int = field(init=False, default=0)
+    target_maxhp_at_use: int = field(init=False, default=0)
+    user_up_at_use: int = field(init=False, default=0)
+    damage_taken_at_use: int = field(init=False, default=0)
+
     def __post_init__(self):
         self.user_entry = self.user.entries
         self.target_entry = self.target.entries
+        u, v = self.user, self.target
+        self.user_hp_at_use, self.target_hp_at_use = u.hp, v.hp
+        self.user_maxhp_at_use, self.target_maxhp_at_use = u.maxhp, v.maxhp
+        self.user_up_at_use = u.up
+        self.damage_taken_at_use = u.temp.get('实受攻击伤害', u.temp['技能承伤'])
 
     def allows(self, eid):
         """For reviewed clauses that run outside the regular hit handler."""

@@ -397,7 +397,10 @@ def hit(b, c, eid, args) -> bool:
         count = len(v.status)
         for name, expiry in v.status.items():
             u.status[name] = max(u.status.get(name, 0), expiry)
+        old = tuple(v.status)
         v.status.clear()
+        for name in old:
+            b.status_removed(v, name, '转移')
         b.drain(u, v, count*args[0], '固定')
         return True
     if eid == 2176:

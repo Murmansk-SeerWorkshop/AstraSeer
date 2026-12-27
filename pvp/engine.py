@@ -440,7 +440,8 @@ class Battle(Effects):
         # 2240/2336 may change power or an independent factor after the
         # last veto. Reuse the roll and projected stats. Re-entering stats()
         # would spend one-use penetration twice.
-        if u.trial_only and self.rules_version >= 5 and not c.bonus and not c.segment:
+        if (u.trial_only and self.rules_version >= 5 and not c.segment
+                and self._current_attack(c, u, v) and registry._active_pair(self, c)):
             previous = c.power, c.multiplier
             registry.trial_event(self, u, 'before_damage', c)
             if not registry._active_pair(self, c):
@@ -650,6 +651,8 @@ class Battle(Effects):
             else:
                 self._before_impact(c)
             self.strike(c)
+            if m.attack and u.trial_only:
+                registry.trial_event(self, u, 'segment_hit', c, 0)
             if next_crit and self._current_attack(c, u, v):
                 self.party[u.side].pop('下次命中必暴', None)
                 if personal:
@@ -668,6 +671,8 @@ class Battle(Effects):
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
                 self.strike(segment)
+                if u.trial_only:
+                    registry.trial_event(self, u, 'segment_hit', segment, index)
                 c.damage_guard |= segment.damage_guard
                 c.ignored_positive_defense |= segment.ignored_positive_defense
                 c.reflect_guard |= segment.reflect_guard

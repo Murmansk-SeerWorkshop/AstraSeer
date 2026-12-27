@@ -94,7 +94,10 @@ def hit(b, c, eid, args):
 
 def used(b, u, v, sid, eid, args, c):
     if eid == 2035:
-        if not landed_attack(u, v, c) or not u.spend(f'命中耗尽PP·{sid}'):
+        # 431, 433 and 246. The grant is already active. Suppressing the
+        # next move's own hit clauses does not invalidate its attack.
+        if (not landed_attack(u, v, c, require_effects=False)
+                or not u.spend(f'命中耗尽PP·{sid}')):
             return False
         # The regular cast cost has already been paid. Spend only what
         # remains, without invoking the separate PP-clearing reaction.
@@ -106,7 +109,7 @@ def used(b, u, v, sid, eid, args, c):
         return False
     if eid == 2054 and u.value('暴击后免异常') == sid:
         # Suppressing hit clauses does not cancel a critical strike (113).
-        if c.move.attack and c.crit and not c.invalid and not c.missed:
+        if c.crit and b._current_attack(c, u, v):
             u.charges['免异常'] = max(u.charges['免异常'], args[1])
             return True
     if eid == 2193 and u.value('狂暴后随招强化') == sid:

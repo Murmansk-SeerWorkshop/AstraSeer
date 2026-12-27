@@ -25,7 +25,6 @@ CLAUSES = {
     }),
     1036: ('iconHit', _USED, {37136: (2, 260), 38227: (2, 300)}),
     1105: ('iconHit', _USED, {28740: (3, 50)}),
-    # 1139 also needs an immediate status removal listener.
     1162: ('iconHit', ('hit', 'used', 'incoming_damage'), {
         25939: (2, 80, 6, 6, 1, 300), 28533: (3, 50, 6, 6, 1, 300), 29016: (3, 100, 6, 6, 1, 300),
     }),
@@ -126,6 +125,9 @@ def used(b, u, v, sid, eid, args, c):
     if eid == 427:
         return b.change(v, args[1], ('def', 'spd'))
     if eid == 584 and b.chance(args[1]/100):
+        # 354. The generic KO operation also serves non-instant-KO effects.
+        if b.immune(v, '秒杀'):
+            return False
         b.ko(u, v)
         return True
     if eid == 1035:

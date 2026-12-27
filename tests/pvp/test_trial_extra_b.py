@@ -22,8 +22,23 @@ def cast(uid, sid, *, version=5):
 
 
 class TrialExtraBContract(unittest.TestCase):
+    def test_1504_curse_reads_seed_presence_including_level_zero(self):
+        for level, roll, expected in ((None, .399, True), (None, .4, False),
+                                      (0, .799, True), (5, .8, False)):
+            with self.subTest(level=level, roll=roll):
+                b, c = cast(3941, 33697)
+                c.user.memory['黑暗之种'] = 5
+                c.target.memory['晦暗之因'] = 1
+                if level is not None:
+                    c.target.memory['黑暗之种'] = level
+                with patch.object(b.rng, 'random', return_value=roll) as draw:
+                    self.assertIs(extra.hit(b, c, 1504, ()), expected)
+                draw.assert_called_once_with()
+                self.assertEqual('诅咒' in c.target.status, expected)
+                self.assertEqual(c.target.memory.get('黑暗之种'), level)
+
     def test_status_replaced_by_star_is_not_a_successful_infliction(self):
-        for uid, sid, eid in ((3389, 13604, 20), (3954, 26948, 155), (3237, 16963, 181),
+        for uid, sid, eid in ((3941, 33697, 1504), (3389, 13604, 20), (3954, 26948, 155), (3237, 16963, 181),
                               (4706, 37646, 640), (3532, 24507, 786), (4444, 24700, 771)):
             with self.subTest(eid=eid):
                 b, c = cast(uid, sid)
@@ -61,6 +76,8 @@ class TrialExtraBContract(unittest.TestCase):
                     for version in range(1, 5):
                         self.assertFalse(trial_effects.covered(sid, rules_version=version)[index])
                     self.assertEqual(extra.compile_clause(sid, eid, args), phase)
+                    complete = set(phases) <= trial_effects.EXTRA_EVENTS | {'hit', 'prepare', 'priority', 'verdict'}
+                    self.assertEqual(trial_effects.covered(sid, rules_version=5)[index], complete)
                     self.assertIsNone(extra.compile_clause(-sid, eid, args))
                     self.assertIsNone(extra.compile_clause(sid, eid, args+(0,)))
                     self.assertIsNone(extra.compile_clause(sid, eid, list(args)))
@@ -74,16 +91,20 @@ class TrialExtraBContract(unittest.TestCase):
                     (33460, 831, (20,)), (38147, 831, (30,)),
                     (14486, 500, (50,)), (37118, 1538, (0,)), (16961, 714, (3,)),
                     (28739, 1028, (3, -2, 0, -2, 0, -2, -2, 2)),
-                    (28881, 1911, (350,)), (38102, 1911, (240,)), (29267, 2415, ())):
+                    (28881, 1911, (350,)), (38102, 1911, (240,)), (29268, 2415, ())):
             with self.subTest(row=row):
                 self.assertIsNone(extra.compile_clause(*row))
 
-    def test_rejects_clauses_missing_the_required_timing_data(self):
+    def test_only_compile_use_time_checks_with_the_required_hp_snapshot(self):
         # An on-use reaction may lower HP before hit.
         for eid, sid in ((1652, 37002), (1672, 28724), (1672, 34897),
                          (1672, 37642), (1762, 28935)):
             args = tuple(dict(references()['skills'][str(sid)])[eid])
-            self.assertIsNone(extra.compile_clause(sid, eid, args))
+            phase = 'prepare' if eid == 1652 else 'hit'
+            ready = 'user_hp_at_use' in Cast.__dataclass_fields__
+            self.assertEqual(extra.compile_clause(sid, eid, args), phase if ready else None)
+            index = references()['skills'][str(sid)].index([eid, list(args)])
+            self.assertEqual(trial_effects.covered(sid, rules_version=5)[index], ready)
 
     def test_rejects_standard_owner_or_unequipped_trial_move(self):
         move = skill(4921, 35392, experimental=True)
@@ -94,6 +115,17 @@ class TrialExtraBContract(unittest.TestCase):
             before = b.snapshot(), b.rng.getstate()
             self.assertFalse(extra.hit(b, c, 1148, (150, 250)))
             self.assertEqual(before, (b.snapshot(), b.rng.getstate()))
+
+    def test_wrong_target_entry_cannot_arm_or_consume_an_old_cast(self):
+        for uid, sid, eid in ((3941, 33697, 1504), (13311, 16688, 609)):
+            b, c = cast(uid, sid)
+            c.target.status['疲惫'] = 2
+            c.target_entry -= 1
+            before = b.snapshot(), b.rng.getstate(), c.power
+            args = tuple(dict(references()['skills'][str(sid)])[eid])
+            phase = extra.prepare if eid == 609 else extra.hit
+            self.assertFalse(phase(b, c, eid, args))
+            self.assertEqual(before, (b.snapshot(), b.rng.getstate(), c.power))
 
     def test_ineligible_hits_do_not_roll_or_heal(self):
         for version in range(1, 6):

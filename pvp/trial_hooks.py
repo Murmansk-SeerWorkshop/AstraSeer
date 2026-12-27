@@ -17,6 +17,7 @@ _SOUL_EVENTS = frozenset(('opponent_use', 'on_attack', 'incoming_damage', 'shiel
                           'boosts_cleared', 'purged', 'status_immunity', 'enemy_entry',
                           'action_end', 'leave', 'missed', 'damage_bonus'))
 _NAMES = {
+    'enemy_heal': '对手恢复后', 'segment_hit': '分段命中', 'status_removed': '异常移除',
     'enter': '登场', 'start': '回合开始', 'finish': '战斗阶段结束', 'turn_end': '回合结束',
     'after_turn': '回合结束后', 'leave': '离场', 'action_end': '行动结束', 'defeated': '阵亡',
     'enemy_entry': '对手登场', 'used': '出招后', 'missed': '未命中', 'after_attack': '造成攻击伤害后',
@@ -46,6 +47,10 @@ def _valid(b, u, v, phase, args):
             return b._current_attack(c, u, v) and not c.segment and c.id in u.skills
         if phase in ('after_attack', 'on_attack', 'damage_bonus'):
             return b._current_attack(c, user, target) and (phase != 'after_attack' or c.damage > 0)
+    elif phase == 'segment_hit':
+        c, index = args
+        return (type(index) is int and index >= 0 and c.segment == index
+                and b._current_attack(c, u, v) and c.id in u.skills)
     elif phase in ('incoming_damage', 'before_guard'):
         kind, amount, c = args
         return (kind in ('攻击', '固定', '百分比', '属性') and type(amount) is int and amount > 0

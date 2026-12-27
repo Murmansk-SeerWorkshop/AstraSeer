@@ -4,9 +4,12 @@ The caller verifies the learnset and trigger tag, preserves source order and
 records the result. Only the exact observed skill / EID / argument triples
 below are eligible. No import of the compiler from its extension modules.
 """
-from . import (trial_extra_b_clock as clock, trial_extra_b_early as early, trial_extra_b_late as late,
-               trial_extra_b_middle as middle, trial_extra_b_reactions as reactions)
+from . import (soul_group_d_forms as forms, trial_extra_b_clock as clock, trial_extra_b_early as early,
+               trial_extra_b_late as late, trial_extra_b_middle as middle,
+               trial_extra_b_reactions as reactions, trial_extra_b_snapshot as snapshot)
+from .state import Cast
 from .terms import status_name
+from .trial_extra_h_common import applied
 
 
 _CLAUSES = {
@@ -14,14 +17,23 @@ _CLAUSES = {
     1072: ('iconHit', 'hit', {37120: (20, 5, 50)}),
     1148: ('iconHit', 'hit', {35392: (150, 250)}),
     1174: ('iconInherent', 'priority', {35811: ()}),
+    1504: ('iconHit', 'hit', {33697: ()}),
     1694: ('iconHit', 'hit', {35072: (200, 300, 300, 400)}),
     1911: ('iconHit', ('hit', 'leave'), {28881: (240,), 38102: (350,)}),
     2022: ('iconHit', 'hit', {38207: (22, 2)}),
     2171: ('iconHit', 'hit', {37302: (66,)}),
 }
+# The soul owns both the timer and the later form decision. A build without
+# its paired implementation cannot certify just the duration half of 2415.
+if callable(getattr(forms, '_lotuses', None)):
+    _CLAUSES[2415] = ('iconInherent', 'enter', {29267: ()})
+
+_HP_SNAPSHOT = {'user_hp_at_use', 'target_hp_at_use', 'user_maxhp_at_use'}
 _HANDLERS = {}
-for _group in (early, middle, late, clock, reactions):
+for _group in (early, middle, late, clock, reactions, snapshot):
     for _eid, _row in _group.CLAUSES.items():
+        if _eid in (1652, 1672, 1762) and not _HP_SNAPSHOT <= Cast.__dataclass_fields__.keys():
+            continue
         if _eid in _CLAUSES:
             raise ValueError(f'重复的 B 组试验词条 {_eid}')
         _CLAUSES[_eid] = _row
@@ -57,6 +69,7 @@ def priority(b, u, mid, eid, args):
 
 def prepare(b, c, eid, args):
     if (not c.move.attack or c.invalid or c.missed or c.bonus or c.user_entry != c.user.entries
+            or c.target_entry != c.target.entries or c.target is not b.enemy(c.user)
             or not _active(b, c.user, c.id, eid, args, 'prepare')
             or (c.hit_muted and not c.bypass and TAGS[eid] != 'iconInherent')):
         return False
@@ -76,7 +89,8 @@ def verdict(b, c, eid, args, ko):
 
 def hit(b, c, eid, args):
     u, v = c.user, c.target
-    if (c.bonus or c.user_entry != u.entries or not _active(b, u, c.id, eid, args, 'hit')
+    if (c.bonus or c.user_entry != u.entries or c.target_entry != v.entries or v is not b.enemy(u)
+            or not _active(b, u, c.id, eid, args, 'hit')
             or ((c.invalid or c.missed or c.hit_muted) and not c.bypass)):
         return False
     if (eid, 'hit') in _HANDLERS:
@@ -88,6 +102,9 @@ def hit(b, c, eid, args):
         # an interval of absolute points produces fixed damage and a drain.
         bounds = args[2:] if eid == 1694 and u.up else args[:2]
         return bool(b.drain(u, v, b.rng.randint(*bounds), '固定'))
+    if eid == 1504:
+        # Glossary 116 and soul 1204. An initial seed has level zero.
+        return applied(b, u, v, '诅咒', .8 if '黑暗之种' in v.memory else .4)
     if eid == 1911:
         # Ordinary field charges survive purge and are discarded on departure.
         u.charges['主动切换后继护罩'] = c.id
@@ -100,6 +117,15 @@ def hit(b, c, eid, args):
         levels = sum(-n for n in u.stages.values() if n < 0)
         return bool(b.drain(u, v, levels*args[0]*(2 if v.up else 1), '固定'))
     return False
+
+
+def enter(b, u, v, sid, eid, args):
+    # registry.trial_entries follows soul entry. Never double the extension.
+    if (eid != 2415 or not _active(b, u, sid, eid, args, 'enter') or not u.hp
+            or (u.uid, u.soul, u.soul_eid) != (4872, 2059, 2478) or b.enemy(u) is not v):
+        return False
+    anger, mercy = forms._lotuses(u)
+    return anger and u.charges['百天浮世络'] == 4 + mercy
 
 
 def leave(b, u, v, sid, eid, args, reason):
@@ -132,3 +158,4 @@ used = _listener('used')
 opponent_use = _listener('opponent_use')
 opponent_used = _listener('opponent_used')
 on_attack = _listener('on_attack')
+enemy_heal = _listener('enemy_heal')

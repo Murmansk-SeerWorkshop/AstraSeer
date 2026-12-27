@@ -81,6 +81,7 @@ def hit(b, c, eid, args):
         moved = bool(v.status)
         for key in tuple(v.status):
             u.status[key] = max(u.status.get(key, 0), v.status.pop(key))
+            b.status_removed(v, key, '转移')
             b.note(u, '转移' + key)
             b.pp(v, -99, b.rng.sample(list(v.pp), args[0]))
         return moved

@@ -57,10 +57,12 @@ def battle_end(b, u, v):
         stop = v.status.pop(k)
         if i < u.memory['弥沦之镜']:
             u.status[k] = max(u.status.get(k, 0), stop)
+            b.status_removed(v, k, '转移')
             b.note(u, '转移' + k)
             b.heal(u, u.maxhp*3//10, skill=False)
             b.pp(u, 1)
         else:
+            b.status_removed(v, k, '解除')
             b.note(v, '解除' + k)
 
 

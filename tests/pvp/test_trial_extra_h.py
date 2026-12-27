@@ -3,7 +3,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, registry, trial_effects, trial_extra_h as extra
+from pvp import Battle, registry, soul_group_d_late, trial_effects, trial_extra_h as extra
 from pvp.catalog import DEFAULT, loadout
 from pvp.session import Match
 from pvp.state import Cast
@@ -24,6 +24,40 @@ def fixture(uid=4444, sid=38383, *, enemies=(4422,), version=5):
 
 
 class HContract(unittest.TestCase):
+    @unittest.skipUnless(hasattr(soul_group_d_late, 'immune'), 'Requires soul 2144 instant-KO immunity')
+    def test_584_cannot_bypass_active_2144_immunity_on_a_zero_damage_hit(self):
+        left = dict(uid=4762, panel={'hp': 8000, 'spe': 1800})
+        right = dict(uid=4995, panel={'hp': 16000, 'spe': 200})
+        game = Match([left], [right], experimental=True, rules_version=5, seed=5)
+        game.play(29047, 38548)
+        b = game.battle
+        self.assertTrue(b.front(0).value('攻击概率秒杀'))
+        self.assertTrue(b.immune(b.front(1), '秒杀'))
+        game.play(37912, 38548)
+        events = game.steps[-1]['trace']['events']
+        self.assertEqual([(e['kind'], e['loss']) for e in events if e['skill'] == 37912], [('攻击', 0)])
+        self.assertTrue(b.front(1).hp)
+        self.assertTrue(_replay(game))
+
+    def test_2035_granted_before_switch_spends_even_if_new_hit_clauses_are_muted(self):
+        # 4421's 1638 suppresses hit clauses on entry. 4422 is the control.
+        for enemy in (4421, 4422):
+            owner = dict(uid=4902, moves=[10006, 29349, 29350, 38389, 38390],
+                         panel={'hp': 8000, 'spe': 100})
+            rival = dict(uid=3056, panel={'hp': 16000, 'spe': 1100})
+            game = Match([owner], [rival, dict(uid=enemy, panel={'hp': 16000})],
+                         seed=7, experimental=True, rules_version=5)
+            game.play(29349, 24780)
+            u = game.battle.front(0)
+            self.assertEqual(u.charges['命中耗尽PP·29349'], 1)
+            game.play(10006, 'switch:1')
+            trace = game.steps[-1]['trace']
+            self.assertTrue(any(e['skill'] == 10006 and e['loss'] for e in trace['events']))
+            self.assertEqual([(e['before'], e['after']) for e in trace['pp'] if e['skill'] == 10006],
+                             [(5, 4), (4, 0)])
+            self.assertFalse(u.charges['命中耗尽PP·29349'])
+            self.assertTrue(_replay(game))
+
     def test_exact_skill_tag_args_and_all_callbacks(self):
         sources = {sid for key, pet in trial_table()['pets'].items() if int(key) not in DEFAULT
                    for sid, *_ in pet['moves']}
@@ -42,7 +76,11 @@ class HContract(unittest.TestCase):
                     slot = references()['skills'][str(sid)].index([eid, list(args)])
                     for n in range(1, 5):
                         self.assertFalse(trial_effects.covered(sid, rules_version=n)[slot])
-                    self.assertEqual(extra.compile_clause(sid, eid, args), result)
+                    expected = None if eid == 2388 and not hasattr(Battle, 'element_damage') else result
+                    self.assertEqual(extra.compile_clause(sid, eid, args), expected)
+                    complete = set(phases) <= trial_effects.EXTRA_EVENTS | {'hit', 'prepare', 'verdict'}
+                    self.assertEqual(trial_effects.covered(sid, rules_version=5)[slot],
+                                     expected is not None and complete)
                     for bad in ((-sid, eid, args), (float(sid), eid, args),
                                 (sid, float(eid), args), (sid, eid, list(args)),
                                 (sid, eid, args+(0,))):
@@ -76,6 +114,8 @@ class HContract(unittest.TestCase):
                 self.assertIs(extra.hit(b, c, 2471, (100, 31, 14)), False)
                 self.assertIs(extra.verdict(b, c, 2440, (100, 1), False), False)
                 setattr(c, flag, False)
+            c.target_entry -= 1
+            self.assertFalse(extra.hit(b, c, 2471, (100, 31, 14)))
             self.assertEqual(extra.incoming_damage(b, u, v, c.id, 2470, (), '攻击', 473, c), 473)
             self.assertEqual(extra.damage_bonus(b, u, v, c.id, 2470, (), c), 0)
             self.assertEqual(before, (b.snapshot(), b.rng.getstate()))
