@@ -155,6 +155,8 @@ def damage_bonus(b, c, increase):
         increase += rong.first_bonus(u.entries)
     if m.id in (36142, 36143) and not u.up and c.allows(1152):
         increase += special_args(m.id, 1152)[0]/100
+    if u.trial_only:
+        increase += registry.damage_bonus(b, c)
     return increase
 
 

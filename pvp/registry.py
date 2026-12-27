@@ -3,6 +3,8 @@
 Standard owners keep their reviewed rules inside a trial match. Trial-only
 owners never inherit standard callbacks, even when IDs overlap.
 """
+from math import isfinite
+
 from .peak_terms import SOULS
 from .terms import references
 from . import (ancient, armor, basic, blade, captain, chaos, constellation, dragon,
@@ -52,6 +54,53 @@ def _trial_handler(b, u, phase):
     """Rule 3 extensions belong to the active trial owner, never to its slot."""
     if b.rules_version >= 3 and u.trial_only and u.hp and u is b.front(u.side):
         return getattr(trial_effects, phase, None)
+
+
+def trial_event(b, u, phase, *payload):
+    """Optional skill listeners, limited to a live trial owner and this entry."""
+    if b.rules_version >= 5 and b.experimental and u.trial_only and u.hp and u is b.front(u.side):
+        handler = getattr(trial_effects, 'events', None)
+        if handler:
+            return handler(b, u, phase, *payload)
+
+
+def _active_pair(b, c):
+    u, v = c.user, c.target
+    return (u.hp and v.hp and u is b.front(u.side) and v is b.enemy(u)
+            and u.entries == c.user_entry and v.entries == c.target_entry)
+
+
+def opponent_use(b, c):
+    """An actual use, before accuracy and invalidation. A reaction may end the cast."""
+    if b.rules_version < 5 or not c.target.trial_only or c.bonus:
+        return True
+    if not _active_pair(b, c):
+        return False
+    handler = _trial_handler(b, c.target, 'on_opponent_use')
+    if handler:
+        handler(b, c)
+        if not _active_pair(b, c):
+            return False
+    trial_event(b, c.target, 'opponent_use', c)
+    return _active_pair(b, c)
+
+
+def damage_bonus(b, c):
+    """Helper 174. Read-only ordinary rates add. Extra modifiers use c.multiplier."""
+    u = c.user
+    if (b.rules_version < 5 or not u.trial_only or not u.hp or not c.target.hp
+            or not b._current_attack(c, u, c.target)):
+        return 0
+    handler = _trial_handler(b, u, 'damage_bonus')
+    direct = handler(b, c) if handler else None
+    grouped = trial_event(b, u, 'damage_bonus', c)
+    total = 0
+    for rate in (direct, grouped):
+        if rate is not None:
+            if type(rate) not in (int, float) or not isfinite(rate) or rate < 0:
+                raise ValueError('普通增伤应为非负有限数值')
+            total += rate
+    return total
 
 
 def priority_bonus(b, u, mid):

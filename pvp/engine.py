@@ -425,8 +425,11 @@ class Battle(Effects):
         move_rules.on_use(self, c)
         if c.invalid:
             return c
+        if not registry.opponent_use(self, c):
+            c.invalid = True
+            return c
         team_seal = not m.attack and self.rules_version >= 5 and self.party[u.side].get('全队封属截止', 0) >= self.turn
-        c.invalid = bool(u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
+        c.invalid = bool(c.invalid or u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
                          or (m.fifth and '沉默' in u.status) or team_seal
                          or (not m.attack and self.chance(u.value('概率封属'))))
         locked = move_rules.locked(u)
