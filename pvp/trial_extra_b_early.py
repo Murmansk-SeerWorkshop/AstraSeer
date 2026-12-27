@@ -1,5 +1,6 @@
 """Rules 5 trial hit clauses, verified against SeerAPI 4c7b35c4."""
 from .terms import status_name
+from .trial_extra_a_common import inflict
 
 
 CLAUSES = {
@@ -18,17 +19,17 @@ def hit(b, c, eid, args):
     u, v = c.user, c.target
     if eid == 20:
         # Unlike 22, the duration is literal. Self-control starts after this action.
-        return b.inflict(u, u, '疲惫', args[1], chance=args[0]/100, later=True)
+        return inflict(b, u, u, '疲惫', turns=args[1], chance=args[0]/100, later=True)
     if eid == 155:
         restored = b.heal(u, u.maxhp)
         cleared = b.clear_stages(u, False)
-        slept = b.inflict(u, u, '睡眠', args[0], later=True)
+        slept = inflict(b, u, u, '睡眠', turns=args[0], later=True)
         return bool(restored or cleared or slept)
     if eid == 181:
         # Battle increments the same-move streak before hit. Param 1 maps 2 to 烧伤.
         base, code, step, cap = args
         chance = min(cap, base + max(0, u.streak-1)*step)
-        return b.inflict(u, v, status_name(code), chance=chance/100)
+        return inflict(b, u, v, status_name(code), chance=chance/100)
     if eid == 403:
         chance, step = args
         amount = step * (2 if u.element == v.element else 1)

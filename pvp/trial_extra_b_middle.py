@@ -3,6 +3,7 @@ from .catalog import effectiveness
 from .peak_terms import stage_change
 from .state import CONTROL, WEAK
 from .terms import status_name
+from .trial_extra_a_common import inflict
 
 
 CLAUSES = {
@@ -53,7 +54,7 @@ def hit(b, c, eid, args):
         return bool(b.damage(u, v, base*args[-1]//100, '百分比'))
     if eid == 640:
         chance = args[0]*(2 if effectiveness(v.element, u.element) > 1 else 1)
-        return b.inflict(u, v, status_name(args[1]), args[2], chance=chance/100)
+        return inflict(b, u, v, status_name(args[1]), turns=args[2], chance=chance/100)
     if eid == 656 and b.chance(args[0]/100):
         ids = b.rng.sample(list(v.pp), min(args[1], len(v.pp)))
         return bool(b.pp(v, -99, ids))
@@ -67,7 +68,7 @@ def hit(b, c, eid, args):
     if eid == 786 and v.hp:
         applied = False
         for status in b.rng.sample(_STATUS_POOL, args[0]):
-            applied |= b.inflict(u, v, status)
+            applied |= inflict(b, u, v, status)
         return applied
     if eid == 808 and u.up:
         return bool(b.damage(u, v, u.up*args[0], '固定'))
