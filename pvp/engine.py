@@ -371,6 +371,11 @@ class Battle(Effects):
             c.next_attack_bonus = next_bonus
             if next_bonus:
                 u.charges.pop('下次攻击增伤', None)
+        # Soul 2005 needs the attack to land. Damage immunity may still
+        # reduce this attack to zero after the once-per-skill trigger.
+        if (self.rules_version >= 5 and v.soul == 2005 and not c.segment
+                and self._current_attack(c, u, v) and v.spend('古龙减伤')):
+            v.give('古龙非真减半', 1, removable=False)
         if c.hit_multiplier is None:
             c.hit_multiplier = registry.before_damage(self, c)
         if c.hit_multiplier and c.hit_multiplier > 1:
@@ -547,10 +552,11 @@ class Battle(Effects):
             self.strike(c)
             if next_crit and not c.invalid:
                 self.party[u.side].pop('下次命中必暴', None)
-            for _ in range(c.hits-1):
+            for index in range(1, c.hits):
                 if c.invalid or not u.hp or not v.hp:
                     break
-                segment = Cast(u, v, m, first, power=c.power, crit=next_crit, damage_guard=c.damage_guard,
+                segment = Cast(u, v, m, first, power=c.power, segment=index,
+                               crit=next_crit, damage_guard=c.damage_guard,
                                multiplier=inherited, ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
                                immunity_guard=c.immunity_guard, half_guards=c.half_guards,
                                next_attack_bonus=c.next_attack_bonus, ignored_shield=c.ignored_shield,

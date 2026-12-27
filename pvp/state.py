@@ -237,6 +237,7 @@ class Cast:
     ignored_shield: int = 0  # Cumulative bypassed capacity, never subtracted from the shield.
     next_attack_bonus: int | None = None  # 2383, percentage points committed on a landed attack.
     hit_multiplier: int | None = None  # Hit clauses resolved once after all invalidation checks.
+    segment: int = 0  # Zero-based index in a multi-hit attack.
     user_entry: int = field(init=False)
     target_entry: int = field(init=False)
 

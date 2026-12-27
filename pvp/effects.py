@@ -616,6 +616,8 @@ class Effects:
                 # Helper 169 and glossaries 111/112. Attack-only modifiers,
                 # attack shields and fixed/percentage covers do not apply.
                 amount = self._outgoing_amount(src, amount, kind)
+                if self.rules_version >= 5 and dst.value('古龙非真减半'):
+                    amount //= 2
                 amount = registry.incoming_damage(self, dst, kind, amount, cast)
                 if event:
                     event['adjusted'] = amount
@@ -627,7 +629,7 @@ class Effects:
             # (fixed/percentage) has separate resistance and cover rules.
             if kind == '攻击' and dst.spend('下击易伤'):
                 amount *= 2
-            if kind == '攻击' and dst.spend('古龙减伤'):
+            if self.rules_version < 5 and kind == '攻击' and dst.spend('古龙减伤'):
                 dst.temp['心盾'] = 1
             if kind == '攻击':
                 amount = self._outgoing_amount(src, amount, kind)
@@ -639,7 +641,7 @@ class Effects:
                 outgoing = src.value('攻击伤害减少') if self.experimental else 0
                 once = (dst.charges.pop('抵减', 0) if not cast or self._current_attack(cast, src, dst) else 0)
                 amount = max(0, amount - outgoing - dst.value('抵减') - once)
-            if dst.temp['心盾']:
+            if self.rules_version < 5 and dst.temp['心盾']:
                 amount //= 2
             if kind in ('固定', '百分比'):
                 amount = passives.extra_damage(self, src, amount)
@@ -648,21 +650,7 @@ class Effects:
                 amount = self._outgoing_amount(src, amount, kind)
                 resist = passives.damage_resistance(self, dst, kind)
                 amount = amount * max(0, 100-resist) // 100
-                rate = dst.value('减粉')
-                percent = 0
-                if self.rules_version >= 5 and self.experimental:
-                    # 1810 and 821 are ordinary rates. Combine before truncating.
-                    percent = dst.value('固定百分比承伤降低')
-                    if kind == '固定' and dst.value('后继攻击固定减伤'):
-                        percent += 50
-                if percent:
-                    amount = amount*max(0, 100-percent-round(100*rate))//100
-                elif rate:
-                    amount = int(amount*(1-rate))
-                if dst.value('奔流减粉'):
-                    amount = amount*(100-dst.value('奔流减粉'))//100
-                if dst.spend('粉减半'):
-                    amount //= 2
+                amount = passives.reduce_extra_damage(self, dst, kind, amount)
                 if self.rules_version >= 5 and dst.trial_only and amount > 0 and not silent:
                     reduced = self.trigger('before_extra_damage', dst, kind, amount)
                     if reduced is not None:

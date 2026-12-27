@@ -6,10 +6,10 @@ from pvp.catalog import DEFAULT
 from pvp.state import Cast
 
 
-def pair(target=3056, *, attacker=4422, version=5, trial=False, **options):
+def pair(target=3056, *, attacker=4422, version=5, trial=False, seed=2, **options):
     b = Battle([dict(uid=attacker, panel={'hp': 12000})],
-               [dict(uid=target, panel={'hp': 16000}, **options), 4946],
-               rules_version=version, experimental=trial, seed=2, audit=True)
+               [dict(uid=target, panel={'hp': 16000}, **options), 4946 if target != 4946 else 3056],
+               rules_version=version, experimental=trial, seed=seed, audit=True)
     return b, b.front(0), b.front(1)
 
 
@@ -83,3 +83,148 @@ class FlatReductions(unittest.TestCase):
             self.assertEqual(b.damage(u, v, 325, '攻击'), 275)
             self.assertNotIn('造成攻击伤害', u.temp)
             self.assertNotIn('实受攻击伤害', v.temp)
+
+
+class HitAndUseCounts(unittest.TestCase):
+    def check_segments(self, b, user, expected):
+        start = len(b.ledger.report(b)['events'])
+        c = b.execute(user, 36147, True)
+        events = [e for e in b.ledger.report(b)['events'][start:] if e['kind'] == '攻击']
+        self.assertEqual((c.hits, len(events), c.invalid, c.missed), (14, 14, False, False))
+        self.assertEqual([e['adjusted'] for e in events], [expected(e['raw']) for e in events])
+
+    def test_1096_rage_extra_reduction_applies_to_two_whole_attacks(self):
+        b, u, v = pair(3291, seed=1)
+        b.execute(v, 25295, True)
+        self.assertEqual(v.charges['减半'], 2)
+        v.give('减伤', 1, .5)
+        for remaining in (1, 0):
+            self.check_segments(b, u, lambda n: n//4)
+            self.assertEqual(v.charges['减半'], remaining)
+        self.check_segments(b, u, lambda n: n//2)
+
+    def test_1434_after_xin_falls_adds_to_ordinary_reduction_for_one_attack(self):
+        b, u, v = pair(3788)
+        v.memory['辛'] = 0
+        b.execute(v, 26543, True)
+        self.assertEqual(v.charges['减半'], 1)
+        v.give('减伤', 1, .5)
+        v.give('免攻', 1)
+        self.assertTrue(b.execute(u, 36147, True).invalid)
+        self.assertEqual(v.charges['减半'], 1)
+        v.effects.pop('免攻')
+        self.check_segments(b, u, lambda n: 0)
+        self.assertFalse(v.charges['减半'])
+        self.check_segments(b, u, lambda n: n//2)
+
+    def test_832_on_attack_use_not_on_attribution_or_interruptions(self):
+        b, u, v = pair(3524, soul=832)
+        v.shield = 0
+        self.assertEqual(v.charges['减半'], 2)
+        b.execute(u, 28090, True)
+        u.status['睡眠'] = b.turn+1
+        self.assertIsNone(b.execute(u, 36147, True))
+        u.status.clear()
+        u.pp[36147] = 0
+        self.assertIsNone(b.execute(u, 36147, True))
+        self.assertEqual(v.charges['减半'], 2)
+        u.pp[36147] = 3
+        u.charges['技能无效'] = 1
+        self.assertTrue(b.execute(u, 36147, True).invalid)
+        self.assertEqual(v.charges['减半'], 1)
+        self.assertEqual(b.damage(u, v, 200, '攻击'), 100)
+        self.assertEqual(b.damage(u, v, 200, '固定'), 200)
+        v.turn += 1
+        self.assertEqual(b.damage(u, v, 200, '攻击'), 200)
+        u.stages['atk'] = 1  # 1860 otherwise makes this attack sure.
+        v.temp['闪避'] = 1
+        self.assertTrue(b.execute(u, 36141, True).missed)
+        self.assertFalse(v.charges['减半'])
+        self.assertEqual(b.damage(u, v, 200, '攻击'), 100)
+
+    def test_832_ordinary_reduction_is_turn_scoped_and_cannot_stack_with_itself(self):
+        b, u, v = pair(3524, soul=832)
+        v.shield = 0
+        self.check_segments(b, u, lambda n: n//2)
+        self.assertEqual(v.charges['减半'], 1)
+        self.check_segments(b, u, lambda n: n//2)
+        self.assertFalse(v.charges['减半'])
+        v.give('减伤', 1, .5)
+        self.assertEqual(b.damage(u, v, 200, '攻击'), 0)
+        b.purge(v)
+        self.assertEqual(b.damage(u, v, 200, '攻击'), 100)
+        b.switch(1, 1)
+        b.switch(1, 0)
+        v.shield = 0
+        self.assertEqual(b.damage(u, v, 200, '攻击'), 200)
+        self.assertEqual(v.charges['减半'], 2)
+
+    def test_2005_landed_hit_halves_all_non_true_damage_once_per_cast(self):
+        b, u, v = pair(3524, soul=2005)
+        v.charges['古龙减伤'] = 2
+        v.give('免攻', 1)
+        self.assertTrue(b.execute(u, 36147, True).invalid)
+        self.assertEqual(v.charges['古龙减伤'], 2)
+        v.effects.clear()
+        v.give('减伤', 1, .5)
+        self.check_segments(b, u, lambda n: n//4)
+        self.assertEqual(v.charges['古龙减伤'], 1)
+        for kind in ('固定', '百分比', '真实'):
+            self.assertEqual(b.damage(u, v, 201, kind), 201 if kind == '真实' else 100)
+        v.turn += 1
+        self.assertEqual(b.damage(u, v, 200, '固定'), 200)
+        self.check_segments(b, u, lambda n: n//2)
+        self.assertFalse(v.charges['古龙减伤'])
+
+    def test_2005_not_a_crit_veto_but_a_landed_attack_at_zero_damage(self):
+        b, u, v = pair(3524, soul=2005, trial=True, attacker=2724)
+        v.charges['古龙减伤'] = v.charges['抵暴'] = 1
+        move = next(m for m in u.skills.values() if m.attack)
+        before = b.element_damage(u, v, 200, '普通')
+        c = Cast(u, v, move, True, crit=True, checked_crit=True, power=100)
+        b.strike(c)
+        self.assertTrue(c.invalid)
+        self.assertEqual(v.charges['古龙减伤'], 1)
+        v.give('免攻击', 1)
+        c = Cast(u, v, move, True, checked_crit=True, power=100)
+        b.strike(c)
+        self.assertFalse(c.invalid or c.damage or v.charges['古龙减伤'])
+        self.assertGreater(before, 0)
+        self.assertEqual(b.element_damage(u, v, 200, '普通'), before//2)
+
+    def test_1878_failed_stage_drop_grants_ordinary_reduction_only_to_three_kinds(self):
+        b, u, v = pair(4676)
+        u.give('免弱化', 1)
+        v.give('减伤', 1, .5)
+        v.give('减粉', 1, .25)
+        self.check_segments(b, u, lambda n: 0)
+        for kind in ('固定', '百分比'):
+            self.assertEqual(b.damage(u, v, 201, kind), 50)
+        self.assertEqual(b.damage(u, v, 201, '真实'), 201)
+
+    def test_1121_and_1639_are_additive_ordinary_percentages(self):
+        b, u, v = pair(4946, moves=[25581, *DEFAULT[4946][1:]])
+        b.execute(v, 25581, True)
+        self.assertEqual(v.charges['粉减半'], 1)
+        v.give('减粉', 1, .25)
+        self.assertEqual(b.damage(u, v, 400, '真实'), 400)
+        self.assertEqual(b.damage(u, v, 400, '固定'), 100)
+        self.assertEqual(b.damage(u, v, 400, '百分比'), 300)
+        b, u, v = pair(4422, attacker=3056, trial=True)
+        v.give('奔流减粉', 1, 40, removable=False)
+        v.give('后继攻击固定减伤', 1, .5, removable=False)
+        self.assertEqual(b.damage(u, v, 400, '固定'), 40)
+        self.assertEqual(b.damage(u, v, 400, '百分比'), 240)
+
+    def test_older_versions_keep_per_segment_consumption_and_multiplication(self):
+        for version in range(1, 5):
+            b, u, v = pair(3524, soul=832, version=version)
+            c = b.execute(u, 36147, True)
+            self.assertFalse(v.charges['减半'])
+            hits = [e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
+            self.assertEqual(len(hits), c.hits)
+            self.assertEqual([e['adjusted'] for e in hits],
+                             [e['raw']//(2 if i < 2 else 1) for i, e in enumerate(hits)])
+            v.give('减粉', 1, .25)
+            v.charges['粉减半'] = 1
+            self.assertEqual(b.damage(u, v, 400, '固定'), 150)
