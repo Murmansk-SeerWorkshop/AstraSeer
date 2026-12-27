@@ -107,6 +107,7 @@ _OWNER_HITS_5 = {
     **owners.SIGIL_HITS,
     **owners.PAGE_HITS,
     **owners.SONG_HITS,
+    **owners.BLADE_HITS,
     **owners.WATER_HITS,
     2355: {29211: (4, 10, 3), 38228: (3, 23, 2)},
     2059: {28441: (2, 200), 28659: (2, 200), 29269: (2, 99)},
@@ -127,6 +128,7 @@ _USE_KEYS = {1165: '对手攻击封属性命中', 716: '对手攻击清PP', 663:
              2060: '对手用属性附异常或回血', 1717: '对手用属性降低攻击伤害'}
 _DAMAGE_5 = {
     **owners.PAGE_DAMAGE,
+    2011: {36655: (100,), 36656: (100,)},
     2178: {37382: (75,), 37391: (75,)},
     2179: {37381: (75,)},
     2180: {37380: (75,)},
@@ -169,6 +171,8 @@ _ATTACK_5 = {
 }
 _HEAL_REDUCTION_5 = {33206: (3, 50), 36386: (1, 100), 37094: (3, 100), 37557: (3, 30)}
 _ENTRY_5 = {
+    2012: {36655: (), 38550: ()},
+    2013: {36656: ()},
     67: {10778: (3,), 30791: (2,), 34598: (3,), 36389: (3,)},
     840: {30955: (3,), 33208: (3,), 34900: (3,), 37295: (2,)},
 }
@@ -1112,6 +1116,14 @@ def verdict(b, c, ko):
         elif eid == 1128 and ko:
             b.party[c.target.side]['下一攻击无效'] = args[0]
             result = True
+        elif (eid in (2012, 2013) and ko and not v.hp and not v.reserve and not v.temp['主动退场']
+              and not c.bonus and c.id in u.skills and u.entries == c.user_entry
+              and v is b.enemy(u) and v.entries == getattr(c, 'target_entry', v.entries)):
+            # 38550 belongs to 4995. Both owners seal a single calendar
+            # turn, never an unlimited next attack or attribute use.
+            key = '攻击失效回合' if eid == 2012 else '属性失效回合'
+            b.party[v.side][key] = b.turn+1
+            result = True
         elif eid == 1960 and ko:
             u.give('锁强化', args[0], later=True)
             result = True
@@ -1311,6 +1323,13 @@ def on_use(b, c):
         if args := _source_hit(b, u, sid, 2077):
             changed = owners.sigil_use(b, u, v, args)
             _source_record(b, u, '圣邪吸取', sid, 2077, args, changed)
+    elif owners.general(u):
+        sid = u.value('北冥附控')
+        if args := _source_hit(b, u, sid, 2016):
+            # 36657 carries [5, 100, 1]. Use the engine's ordered random
+            # control pool so previews never roll and replays remain stable.
+            changed = b.inflict(u, v, b.rng.choice(CONTROL), chance=args[1]/100)
+            _source_record(b, u, '北冥附控', sid, 2016, args, changed)
 
 
 def on_opponent_purge(b, u, v, removed):
@@ -1382,6 +1401,8 @@ def damage_bonus(b, c):
             # Same timing as 38019. The purge itself belongs to hit().
             if any(effect.removable for effect in v.effects.values()):
                 increase += args[0]/100
+        elif eid == 2011 and owners.empowered_blade(b, u):
+            increase += args[0]/100
         elif eid == 2073:
             increase += len(v.status)*args[0]/100
         elif eid == 2094 and owners.poet(u):
@@ -1660,6 +1681,8 @@ def _cast_effect(b, c, eid, a):
         return owners.page_hit(b, c, eid, a)
     if eid in owners.SONG_HITS:
         return owners.song_hit(b, c, eid, a)
+    if eid in owners.BLADE_HITS:
+        return owners.blade_hit(b, c, eid, a)
     if eid in owners.WATER_HITS:
         return owners.water_hit(b, c, eid, a)
     if eid == 2355:

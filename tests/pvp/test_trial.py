@@ -18,9 +18,9 @@ class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report()
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
-        for row in ('默认配招 | 898 / 1682 | 1125 / 1682 | +227',
-                    '默认第五技能 | 160 / 352 | 215 / 352 | +55',
-                    '全部可选招式 | 2022 / 3380 | 2350 / 3380 | +328',
+        for row in ('默认配招 | 898 / 1682 | 1130 / 1682 | +232',
+                    '默认第五技能 | 160 / 352 | 217 / 352 | +57',
+                    '全部可选招式 | 2022 / 3380 | 2358 / 3380 | +336',
                     '部分接入魂印 | 11 | 19 | +8',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
@@ -47,7 +47,7 @@ class TrialReport(unittest.TestCase):
                         self.assertTrue(new)
                         changed.append((sid, eid))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (328, 253, 141))
+                         (336, 256, 147))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report()
@@ -1698,3 +1698,183 @@ class TrialOscarV5(unittest.TestCase):
         b.rules_version = 5
         u.soul_eid = 1024
         self.assertFalse(self.react(b, u, v))
+
+
+class TrialBladesV5(unittest.TestCase):
+    @staticmethod
+    def battle(version=5):
+        owner = dict(uid=4515, moves=(36655, 36656, 28334, 28335, 36657), panel={'hp': 3000})
+        b = Battle([owner, 4586], [dict(uid=2724, panel={'hp': 5000}), 4358],
+                   experimental=True, rules_version=4, audit=True)
+        b.rules_version = version
+        u, v = b.front(0), b.front(1)
+        return b, u, v
+
+    def test_strike_form_critical_bonus_and_empowered_skill_damage_are_separate(self):
+        for form in (0, 1, 2):
+            for upgraded in (False, True):
+                for mid in (36655, 36656, 36657):
+                    b, u, v = self.battle()
+                    u.memory['霍光形态'] = form
+                    u.memory['北冥狂刃截止'] = b.turn if upgraded else b.turn-1
+                    c = Cast(u, v, u.skills[mid], True, crit=True)
+                    expected = (1 if upgraded else .5) if form == 0 else 0
+                    before = b.snapshot(), b.rng.getstate(), list(b.log)
+                    for _ in range(2):
+                        self.assertEqual(trial_souls.original_damage_bonus(b, u, v, c), expected)
+                        self.assertEqual(trial_effects.damage_bonus(b, c), int(upgraded and mid != 36657))
+                        c.hit_muted = True
+                        self.assertEqual(trial_souls.original_damage_bonus(b, u, v, c), expected)
+                        self.assertFalse(trial_effects.damage_bonus(b, c))
+                        c.hit_muted = False
+                    self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
+                    c.crit = False
+                    self.assertFalse(trial_souls.original_damage_bonus(b, u, v, c))
+
+    def test_final_ko_records_lost_attack_hp_and_three_following_turns(self):
+        b, u, v = self.battle()
+        c = Cast(u, v, u.skills[36656], True, raw=1000, damage=247, hit_muted=True)
+        trial_souls.original_used(b, c)
+        self.assertEqual(v.hp, 5000)
+        v.hp = 0
+        trial_souls.original_verdict(b, c, True)
+        self.assertEqual((u.memory['北冥狂刃截止'], u.memory['北冥狂刃伤害']), (4, 247))
+        b.switch(0, 1)
+        b.switch(0, 0)
+        v.hp, v.shield, v.cover = 5000, 500, 600
+        for turn, hp in ((2, 4753), (3, 4506), (4, 4259), (5, 4259)):
+            u.turn = v.turn = b.turn = turn
+            attack = Cast(u, v, u.skills[36656], False, damage=177)
+            trial_souls.original_used(b, attack)
+            trial_souls.original_used(b, attack)
+            self.assertEqual((v.hp, v.shield, v.cover), (hp, 500, 600))
+        items = [e for e in b.ledger.report(b)['events'] if e['kind'] == '真实']
+        self.assertEqual([e['raw'] for e in items], [247]*3)
+
+    def test_renewal_uses_prior_damage_then_replaces_even_with_zero_actual_damage(self):
+        b, u, v = self.battle()
+        u.memory.update({'北冥狂刃截止': 2, '北冥狂刃伤害': 100})
+        v.hp = 70
+        c = Cast(u, v, u.skills[36655], True)
+        trial_souls.original_used(b, c)
+        self.assertFalse(v.hp)
+        trial_souls.original_verdict(b, c, True)
+        self.assertEqual((u.memory['北冥狂刃截止'], u.memory['北冥狂刃伤害']), (4, 0))
+        v.hp = 200
+        trial_souls.original_used(b, Cast(u, v, u.skills[36656], True))
+        self.assertEqual(v.hp, 200)
+
+    def test_verdict_does_not_upgrade_a_non_ko_sacrifice_bonus_or_wrong_stay(self):
+        for case in ('无击败', '仍有体力', '献祭', '额外', '退场', '无效', '未中', '错配', '旧版'):
+            b, u, v = self.battle(4 if case == '旧版' else 5)
+            c = Cast(u, v, u.skills[36655], False, damage=123, invalid=case == '无效',
+                     missed=case == '未中', bonus=case == '额外')
+            if case != '仍有体力':
+                v.hp = 0
+            if case == '献祭':
+                v.temp['主动退场'] = 1
+            if case == '退场':
+                u.entries += 1
+            if case == '错配':
+                u.soul_eid = 0
+            trial_souls.original_verdict(b, c, case != '无击败')
+            self.assertNotIn('北冥狂刃截止', u.memory)
+
+    def test_form_switches_are_exclusive_and_persist_on_reentry(self):
+        for version in (4, 5):
+            b, u, v = self.battle(version)
+            for mid, expected in ((28334, 1), (28335, 2), (28335, 0), (28334, 1), (28334, 0), (28335, 2)):
+                c = Cast(u, v, u.skills[mid], True, hit_muted=True)
+                old = u.memory['霍光形态']
+                trial_effects.hit(b, c)
+                self.assertEqual(u.memory['霍光形态'], old)
+                c.hit_muted = False
+                trial_effects.hit(b, c)
+                self.assertEqual(u.memory['霍光形态'], expected if version == 5 else 0)
+            b.switch(0, 1)
+            b.switch(0, 0)
+            self.assertEqual(u.memory['霍光形态'], 2 if version == 5 else 0)
+
+    def test_threat_form_applies_only_to_a_chosen_switch_and_only_once(self):
+        for form in (0, 1, 2):
+            for reason in ('主动', '补位', '驱逐', '旧出场'):
+                for upgraded in (False, True):
+                    b, u, v = self.battle()
+                    u.memory['霍光形态'] = form
+                    u.memory['北冥狂刃截止'] = 4*upgraded
+                    # Isolate the direct callback from a fully wired registry.
+                    b.rules_version = 4
+                    b.switch(1, 1, entering=reason == '驱逐', replacement=reason == '补位')
+                    b.rules_version = 5
+                    new = b.enemy(u)
+                    if reason == '旧出场':
+                        new.stay = 2
+                    with patch.object(b, 'inflict', wraps=b.inflict) as apply:
+                        for _ in range(2):
+                            trial_souls.original_enemy_entry(b, u, new)
+                    active = form == 2 and reason == '主动'
+                    self.assertEqual(apply.call_count, int(active))
+                    if active:
+                        self.assertEqual(new.status['害怕' if upgraded else '束缚'], new.turn+2)
+                    self.assertFalse(v.status)
+
+    def test_2012_and_2013_only_seal_the_exact_round_following_a_valid_ko(self):
+        for uid, mid, kind in ((4515, 36655, '攻击'), (4515, 36656, '属性'), (4995, 38550, '攻击')):
+            for case in ('击败', '未击败', '未中', '命中失效', '额外', '献祭', '旧版'):
+                if uid == 4515:
+                    b, u, v = self.battle()
+                else:
+                    b = Battle([uid], [2724, 4586], experimental=True, rules_version=4)
+                    u, v = b.front(0), b.front(1)
+                b.rules_version = 4 if case == '旧版' else 5
+                b.turn = 8
+                c = Cast(u, v, u.skills[mid], False, missed=case == '未中', hit_muted=case == '命中失效',
+                         bonus=case == '额外')
+                v.hp = 0
+                v.temp['主动退场'] = int(case == '献祭')
+                trial_effects.verdict(b, c, case != '未击败')
+                self.assertEqual(b.party[1].get(kind+'失效回合'), 9 if case == '击败' else None)
+                self.assertNotIn('下一'+kind+'无效', b.party[1])
+
+    def test_2016_valid_source_uses_control_pool_and_is_removable(self):
+        from pvp.state import CONTROL
+        for later in (False, True):
+            b, u, v = self.battle()
+            v.acted = later
+            grant = Cast(u, v, u.skills[36657], True)
+            trial_effects.hit(b, grant)
+            effect = u.effects['北冥附控']
+            self.assertEqual((effect.start, effect.stop, effect.value), (1+later, 6+later, 36657))
+            u.turn = effect.start
+            for i, mid in enumerate((36656, 28335)):
+                c = Cast(u, v, u.skills[mid], True)
+                with patch.object(b.rng, 'choice', return_value=CONTROL[i]) as choose:
+                    trial_effects.on_use(b, c)
+                    choose.assert_called_once_with(CONTROL)
+                self.assertIn(CONTROL[i], v.status)
+            b.purge(u)
+            self.assertNotIn('北冥附控', u.effects)
+            with patch.object(b.rng, 'choice') as choose:
+                trial_effects.on_use(b, Cast(u, v, u.skills[36656], True))
+                u.give('北冥附控', 5, 36655)
+                trial_effects.on_use(b, Cast(u, v, u.skills[36656], True))
+                choose.assert_not_called()
+
+    def test_only_exact_hit_rows_for_verified_users_enter_the_plan(self):
+        tuples = ((36655, 2011, [100]), (36656, 2011, [100]), (36655, 2012, []), (38550, 2012, []),
+                  (36656, 2013, []), (28334, 2014, []), (28335, 2015, []), (36657, 2016, [5, 100, 1]))
+        self.addCleanup(trial_effects._plan.cache_clear)
+        for sid, eid, args in tuples:
+            index = references()['skills'][str(sid)].index([eid, args])
+            self.assertEqual(trigger_tag(eid), 'iconHit')
+            for version in (5, 4, 3, 2, 1, 5):
+                self.assertEqual(covered(sid, rules_version=version)[index], version == 5)
+            wrong = [1] if not args else [*args[:-1], args[-1]+1]
+            with patch.dict(references()['skills'], {str(sid): [[eid, wrong]], '36654': [[eid, args]]}):
+                trial_effects._plan.cache_clear()
+                for source in (sid, 36654):
+                    self.assertFalse(covered(source, rules_version=5)[0])
+            with patch.object(trial_effects, 'trigger_tag', return_value='iconInherent'):
+                trial_effects._plan.cache_clear()
+                self.assertFalse(covered(sid, rules_version=5)[index])
+            trial_effects._plan.cache_clear()
