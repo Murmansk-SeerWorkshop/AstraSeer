@@ -2,13 +2,246 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, trial_effects, trial_souls
+from pvp import Battle, registry, trial_effects, trial_souls
 from pvp.advice import fork
+from pvp.catalog import loadout, skill
 from pvp.state import Cast
 
 
 def panel(uid, hp=12000, **options):
     return dict(uid=uid, panel={'hp': hp}, **options)
+
+
+def attack_pair(uid, sid, version=5):
+    moves = [m.id for m in loadout(uid, experimental=True)]
+    if sid not in moves:
+        moves[-1 if skill(uid, sid, experimental=True).fifth else 0] = sid
+    b = Battle([dict(uid=uid, moves=moves, panel={'hp': 12000, 'atk': 401, 'spa': 301})],
+               [dict(uid=2724, panel={'hp': 30000, 'def': 401, 'spd': 451})],
+               experimental=True, audit=True, seed=1, rules_version=version)
+    return b, b.front(0), b.front(1)
+
+
+class InherentAttacks(unittest.TestCase):
+    def setUp(self):
+        # Even a false positive in the trial catalogue must require a matching source row.
+        self.enterContext(patch.object(trial_effects, 'has',
+                                       side_effect=lambda sid, eid, **kw: eid in (494, 1750, 2554, 1508)))
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.enterContext(patch.object(trial_effects, 'prepare'))
+        self.enterContext(patch.object(trial_effects, 'hit'))
+
+    @staticmethod
+    def formula(b, sid, *, bonus=False):
+        u, v = b.front(0), b.front(1)
+        c = Cast(u, v, u.skills[sid], True, power=70, hit_muted=True, checked_crit=True, bonus=bonus)
+        b.strike(c)
+        return b.ledger.report(b)['events'][-1]['formula']
+
+    def test_494_projects_positive_defenses_only_and_never_clears_stages(self):
+        for uid, mid in ((4258, 35288), (4421, 36130), (4329, 36696), (4765, 37917), (3994, 38676)):
+            b, u, v = attack_pair(uid, mid)
+            base = 451 if u.skills[mid].special else 401
+            for stage, expected in ((2, base), (0, base), (-2, base//2)):
+                v.stages.update({'def': stage, 'spd': stage, 'acc': 2, 'spe': 3})
+                prev = v.stages.copy()
+                self.assertEqual(self.formula(b, mid)['defense'], expected)
+                self.assertEqual(v.stages, prev)
+
+    def test_1750_preserves_positive_stages_and_applies_to_accuracy(self):
+        for uid, mid, base in ((4329, 35664, 301), (3994, 38677, 401)):
+            b, u, v = attack_pair(uid, mid)
+            for stage, expected in ((-2, base), (0, base), (2, 2*base)):
+                u.stages.update(atk=stage, spa=stage)
+                self.assertEqual(self.formula(b, mid)['attack'], expected)
+                self.assertEqual((u.stages['atk'], u.stages['spa']), (stage, stage))
+        b, u, v = attack_pair(4329, 35664)
+        u.stages.update(acc=-2, spa=-2, spe=-2)
+        u.charges['命中失效'] = 1
+        c = b.execute(u, 35664, True)
+        self.assertTrue(c.hit_muted and not c.missed)
+        self.assertEqual(c._formula['accuracy']['probability'], .97)
+        self.assertEqual((c._formula['attack'], u.stage('acc'), u.stage('spe')), (301, -2, -2))
+
+    def test_2554_sums_individually_scaled_stats_but_keeps_original_damage_type(self):
+        for mid in (38492, 38493, 38494):
+            b, u, v = attack_pair(4933, mid)
+            u.stages.update(atk=2, spa=-2)
+            first = self.formula(b, mid)
+            self.assertEqual((first['attack'], first['defense']), (802+150, 451 if mid == 38493 else 401))
+            u.give('强化失效', 1)
+            self.assertEqual(self.formula(b, mid)['attack'], 401+150)
+            self.assertEqual((u.base['atk'], u.base['spa']), (401, 301))
+
+    def test_1508_first_only_neither_spends_nor_removes_a_guard(self):
+        for uid, mid in ((4125, 34590), (4355, 35796), (4749, 37881)):
+            b, u, v = attack_pair(uid, mid)
+            u.give('必中', 1)
+            u.charges['命中失效'] = 3
+            u.charges['穿免攻'] = v.charges['免攻'] = 1
+            c = b.execute(u, mid, True)
+            self.assertTrue(c.pierce and c.broke_guard and c.hit_muted)
+            self.assertEqual((u.charges['穿免攻'], v.charges['免攻']), (1, 1))
+            self.assertTrue(b.execute(u, mid, False).pierce)
+            self.assertFalse(u.charges['穿免攻'])
+            self.assertTrue(b.execute(u, mid, False).blocked)
+            self.assertFalse(v.charges['免攻'])
+
+    def test_new_intrinsics_exclude_old_rules_bonus_and_missing_rows(self):
+        for version in range(1, 5):
+            b, u, v = attack_pair(3994, 38676, version)
+            u.stages['atk'], v.stages['def'] = -2, 2
+            self.assertEqual(self.formula(b, 38676)['defense'], 802)
+            self.assertEqual(self.formula(b, 38677)['attack'], 200)
+            b, u, v = attack_pair(4933, 38493, version)
+            self.assertEqual(self.formula(b, 38493)['attack'], 301)
+            b, u, v = attack_pair(4749, 37881, version)
+            v.charges['免攻'] = 1
+            self.assertTrue(b.execute(u, 37881, True).blocked)
+        b, u, v = attack_pair(3994, 38676)
+        u.stages['atk'], v.stages['def'] = -2, 2
+        self.assertEqual(self.formula(b, 38676)['attack'], 200)
+        self.assertEqual(self.formula(b, 38677)['defense'], 802)
+        self.assertEqual(self.formula(b, 38676, bonus=True)['defense'], 802)
+        with patch.object(trial_effects, 'has', return_value=False):
+            self.assertEqual(self.formula(b, 38676)['defense'], 802)
+
+
+class TrialSkillEvents(unittest.TestCase):
+    """Supply listeners without importing any particular skill group."""
+
+    def setUp(self):
+        self.handlers = {}
+
+        def dispatch(game, owner, phase, *args):
+            self.assertTrue(owner.trial_only and game.experimental and owner.hp)
+            self.assertIs(owner, game.front(owner.side))
+            self.assertGreaterEqual(game.rules_version, 5)
+            if phase in self.handlers:
+                return self.handlers[phase](game, owner, *args)
+
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.enterContext(patch.object(trial_effects, 'events', dispatch, create=True))
+        self.enterContext(patch.object(trial_effects, 'prepare'))
+        self.enterContext(patch.object(trial_effects, 'hit'))
+        self.enterContext(patch.multiple(trial_effects, create=True, on_opponent_use=None, damage_bonus=None))
+
+    def test_event_gate_only_allows_live_active_trial_owners_in_new_rules(self):
+        self.handlers['probe'] = lambda b, u, *payload: (u, payload)
+        for version in range(1, 6):
+            b = Battle([3541, 3022], [3586], experimental=True, rules_version=version)
+            u, spare = b.teams[0]
+            self.assertIsNone(registry.trial_event(b, b.front(1), 'probe'))
+            self.assertIsNone(registry.trial_event(b, spare, 'probe'))
+            self.assertEqual(registry.trial_event(b, u, 'probe', 1, 'a'),
+                             (u, (1, 'a')) if version >= 5 else None)
+            u.hp = 0
+            self.assertIsNone(registry.trial_event(b, u, 'probe'))
+        with patch.object(trial_effects, 'events', None):
+            b = Battle([3541], [2724], experimental=True)
+            self.assertIsNone(registry.trial_event(b, b.front(0), 'probe'))
+
+    def test_opponent_use_once_after_pp_before_invalid_and_accuracy_checks(self):
+        seen = []
+
+        def watch(game, owner, c):
+            self.assertIs(owner, c.target)
+            self.assertFalse(c.missed or c.invalid)
+            seen.append(('group', c.id, c.user.pp[c.id]))
+
+        self.handlers['opponent_use'] = watch
+        with patch.object(trial_effects, 'on_opponent_use',
+                          side_effect=lambda b, c: seen.append(('direct', c.id, c.user.pp[c.id]))):
+            for mid, reason in ((31661, 'missed'), (31663, 'invalid'), (29016, 'attribute')):
+                b, u, v = attack_pair(3541, mid)
+                old_pp = u.pp[mid]
+                if reason == 'missed':
+                    v.temp['闪避'] = 1
+                if reason == 'invalid':
+                    u.charges['技能无效'] = 1
+                c = b.execute(u, mid, True)
+                self.assertEqual((c.missed, c.invalid), (reason == 'missed', reason == 'invalid'))
+                self.assertEqual(seen, [('direct', mid, old_pp-1), ('group', mid, old_pp-1)])
+                seen.clear()
+
+    def test_opponent_use_can_invalidate_the_cast_or_end_it_through_a_fall(self):
+        for mode in ('invalid', 'ko', 'switch'):
+            b = Battle([3541, 3586], [2724], experimental=True)
+            u = b.front(0)
+
+            def reply(game, owner, c):
+                if mode == 'invalid':
+                    c.invalid = True
+                elif mode == 'ko':
+                    game.ko(owner, c.user)
+                else:
+                    game.switch(c.user.side, 1)
+
+            self.handlers['opponent_use'] = reply
+            with patch.object(b, 'after_use', wraps=b.after_use) as after:
+                c = b.execute(u, 31663, True)
+            self.assertTrue(c.invalid)
+            self.assertEqual((c.damage, after.call_count), (0, int(mode == 'invalid')))
+        b, u, v = attack_pair(3541, 31663)
+        self.handlers['opponent_use'] = lambda *args: self.fail('stale listener')
+        with patch.object(trial_effects, 'on_opponent_use', side_effect=lambda b, c: b.ko(c.target, c.user)):
+            self.assertTrue(b.execute(u, 31663, True).invalid)
+
+    def test_no_use_event_for_unavailable_actions_or_supplementary_strikes(self):
+        self.handlers['opponent_use'] = lambda *args: self.fail('not a skill use')
+        b, u, v = attack_pair(3541, 31663)
+        u.status['睡眠'] = u.turn+2
+        self.assertIsNone(b.execute(u, 31663, True))
+        u.status.clear()
+        u.pp[31663] = 0
+        self.assertIsNone(b.execute(u, 31663, True))
+        b.strike(Cast(u, v, u.skills[31663], True, power=60, bonus=True))
+        b = Battle([3541, 2724], [3577, 3022], experimental=True)
+        b.step('switch:1', 'switch:1')
+
+    def test_ordinary_damage_bonus_is_additive_before_extra_multipliers(self):
+        def direct(b, c):
+            c.multiplier *= 1.5
+            return .25
+
+        def group(b, u, c):
+            self.assertIs(u, c.user)
+            return .5 if c.crit else 0
+
+        self.handlers['damage_bonus'] = group
+        with patch.object(trial_effects, 'damage_bonus', direct):
+            b, u, v = attack_pair(3541, 31663)
+            u.give('增伤', 1, .25)
+            u.give('额外增伤', 1, 1)
+            u.give('必暴', 1)
+            c = b.execute(u, 31663, True)
+            self.assertTrue(c.crit)
+            self.assertEqual((c.multiplier, c._formula['multiplier']), (6, 6))
+            bonus = Cast(u, v, c.move, True, power=60, bonus=True)
+            b.strike(bonus)
+            self.assertEqual(bonus.multiplier, 2.5)
+
+    def test_bonus_hooks_reject_negative_nonfinite_and_nonnumeric_results(self):
+        for bad in (-.1, True, '1', float('nan'), float('inf')):
+            self.handlers['damage_bonus'] = lambda *args: bad
+            b, u, v = attack_pair(3541, 31663)
+            with self.assertRaisesRegex(ValueError, '增伤'):
+                b.execute(u, 31663, True)
+
+    def test_1717_is_outgoing_attack_only_before_percent_reduction(self):
+        for version in (4, 5):
+            b = Battle([3586], [panel(2724)], experimental=True, rules_version=version)
+            u, v = b.front(0), b.front(1)
+            u.give('攻击伤害减少', 1, 80, later=True)
+            v.give('减伤', 2, .5)
+            self.assertEqual(b.damage(u, v, 200, '攻击'), 100)
+            u.turn += 1
+            self.assertEqual(b.damage(u, v, 200, '攻击'), 60 if version == 5 else 100)
+            self.assertEqual(b.damage(u, v, 50, '攻击'), 0 if version == 5 else 25)
+            for kind in ('固定', '百分比', '真实'):
+                self.assertEqual(b.damage(u, v, 200, kind), 200)
+            b.purge(u)
+            self.assertEqual(b.damage(u, v, 200, '攻击'), 100)
 
 
 class SoulEvents(unittest.TestCase):
