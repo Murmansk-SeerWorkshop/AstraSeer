@@ -15,13 +15,15 @@ from .terms import references, status_name, trigger_tag
 _INHERENT = {881, 699, 760}  # priority, pierce and effectiveness live in Battle
 _SHARED = {3, 10, 11, 14, 15, 29, 33, 42, 43, 46, 48, 54, 58, 191, 417, 570, 749}
 _PREPARE = {2: 0, 30: 0, 31: 2, 37: 2, 40: 0, 88: 2, 447: 1, 511: 3, 567: 0,
-            645: 2, 795: 2, 1048: 1, 1129: 2, 1568: 0, 1930: 3}
+            645: 2, 769: 1, 795: 2, 925: 1, 1048: 1, 1129: 2, 1568: 0, 1930: 3}
 _ON_HIT = {1: 0, 52: 1, 101: 1, 475: 2, 499: 1, 700: 1, 792: 0, 821: 1, 877: 1,
-           1082: 2, 1258: 2, 1283: 1, 1284: 1, 1355: 1}
+           1082: 2, 1083: 0, 1106: 3, 1120: 2, 1214: 1, 1249: 1, 1258: 2, 1283: 1,
+           1284: 1, 1355: 1, 1613: 2, 2619: 1}
 _STATUS = {12: '烧伤', 16: '睡眠', 99: '混乱'}
 _TIMED = {47: ('免弱化', fx.ON_ACTION, False), 478: ('封属', fx.ON_ACTION, True),
           486: ('无视强化', fx.NEXT, False), 679: ('禁疗', fx.ON_ACTION, True),
-          1683: ('锁强化', fx.ON_ACTION, False), 1684: ('锁弱化', fx.ON_ACTION, True)}
+          922: ('反馈', fx.NOW, False), 1683: ('锁强化', fx.ON_ACTION, False),
+          1684: ('锁弱化', fx.ON_ACTION, True)}
 _CHARGES = {1440: '免异常', 1926: '穿免攻'}
 _PAIRED = {77: ('用招回复', fx.NOW, False), 125: ('承伤上限', fx.ON_ACTION, False),
            408: ('抵减', fx.ON_ACTION, False), 440: ('耗竭', fx.ON_ACTION, True),
@@ -71,6 +73,16 @@ def _chance(b, u, v, percent):
 @fx.primitive('对手异常判定')
 def _has_status(b, u, v, status):
     return status in v.status
+
+
+@fx.primitive('自身未免疫')
+def _not_immune(b, u, v, kind):
+    return not b.immune(u, kind)
+
+
+@fx.primitive('按对手体力上限附伤')
+def _foe_damage(b, u, v, percent):
+    return b.damage(u, v, v.maxhp*percent//100, '百分比')
 
 
 @fx.primitive('附加自身状态或强化')
@@ -124,10 +136,19 @@ def _hp(b, u, v, eid, base, threshold):
     return b.heal(u, n) or damage
 
 
+def _percent(u, sid, base, step, limit):
+    return min(limit, base+step*max(0, u.uses[sid]-1))
+
+
+@fx.primitive('累计百分比附伤')
+def _rising_damage(b, u, v, sid, eid, base, step, limit):
+    basis = u.stat('spa')+u.stat('spe') if eid == 1163 else u.maxhp
+    return b.damage(u, v, basis*_percent(u, sid, base, step, limit)//100, '百分比')
+
+
 @fx.primitive('累计吸取')
 def _drain(b, u, v, sid, base, step, limit):
-    percent = min(limit, base+step*max(0, u.uses[sid]-1))
-    return b.drain(u, v, v.maxhp*percent//100)
+    return b.drain(u, v, v.maxhp*_percent(u, sid, base, step, limit)//100)
 
 
 def _shared_effect(sid, eid, a):
@@ -214,8 +235,18 @@ def _effect(sid, eid, a):
         return _hp(eid, a[0], 1)
     if eid in (852, 1239, 1241) and len(a) == 2 and min(a) > 0:
         return _hp(eid, *a)
-    if eid == 1233 and len(a) == 3 and 0 < a[0] <= a[2] <= 100 and a[1] > 0:
-        return _drain(sid, *a)
+    if eid in (1163, 1206, 1233) and len(a) == 3 and 0 < a[0] <= a[2] <= 100 and a[1] > 0:
+        return _drain(sid, *a) if eid == 1233 else _rising_damage(sid, eid, *a)
+    # 神念净世斩: skill_effect_param 4/35, 0 = 自身, 1 = 不处于.
+    if len(a) == 3 and a[:2] == (0, 1):
+        if eid == 2606:
+            return _not_immune('异常').then(fx.inflict(status_name(a[2])))
+        if eid == 2607 and 1 <= a[2] <= 6:
+            return _not_immune('弱化').then(fx.change(-a[2]))
+        if eid == 2608 and a[2] > 0:
+            return _not_immune('固定').then(fx.fixed(a[2]))
+        if eid == 2609 and 0 < a[2] <= 100:
+            return _not_immune('百分比').then(_foe_damage(a[2]))
     if eid in (756, 1187, 1482, 1605) and len(a) == 2 and 0 < a[0] <= 100:
         status = fx.inflict(status_name(a[1]), a[0]/100)
         if eid == 1187:
@@ -230,12 +261,27 @@ def _effect(sid, eid, a):
         return _chance(a[0]).then(action[eid])
     if eid == 572 and len(a) == 3 and 0 < a[1] <= 100:
         return _has_status(status_name(a[0])).then(fx.inflict(status_name(a[2]), a[1]/100))
-    if eid == 937 and len(a) == 4 and 0 < a[0] <= 100 and min(a[2:]) > 0:
-        return fx.inflict(status_name(a[1]), a[0]/100).otherwise(
+    if eid in (937, 2095) and len(a) == 4 and 0 < a[0] <= 100 and min(a[2:]) > 0:
+        attempt = fx.inflict(status_name(a[1]), a[0]/100).otherwise(
             fx.give('降先制', *a[2:], start=fx.NEXT, foe=True))
-    if eid == 936 and len(a) == 3 and 0 < a[0] <= 100 and a[2] > 0:
-        return fx.inflict(status_name(a[1]), a[0]/100).otherwise(
-            fx.give('封属', a[2], start=fx.ON_ACTION, foe=True))
+        return fx.full().then(attempt) if eid == 2095 else attempt
+    if eid in (936, 966, 1058, 1471, 2533) and len(a) == 3 and 0 < a[0] <= 100 and a[2] > 0:
+        attempt = fx.inflict(status_name(a[1]), a[0]/100)
+        if eid == 1471:
+            fallback = fx.heal(a[2])
+            return fx.clear().then(attempt.otherwise(fallback)).otherwise(fallback)
+        if eid == 2533:
+            return attempt.otherwise(fx.pp(a[2]))
+        if eid == 966:
+            return attempt.otherwise(fx.change(a[2])) if a[2] <= 6 else None
+        key = '封攻' if eid == 1058 else '封属'
+        return attempt.otherwise(fx.give(key, a[2], start=fx.ON_ACTION, foe=True))
+    if eid == 1122 and len(a) == 2 and 1 <= a[0] <= 6:
+        return fx.change(-a[0]).otherwise(fx.inflict(status_name(a[1])))
+    if eid == 1119 and len(a) == 2 and min(a) > 0:
+        return fx.clear_both().then(fx.give('先制', *a, start=fx.NEXT))
+    if eid == 2158 and len(a) == 1:
+        return fx.cleanse().then(fx.inflict(status_name(a[0])))
     if eid == 636 and len(a) == 2 and a[0] == 0:
         return fx.clear().then(fx.inflict(status_name(a[1])))
     if eid in (1297, 1399) and len(a) == 2 and a[1] > 0:
@@ -244,6 +290,16 @@ def _effect(sid, eid, a):
     if len(a) == 1 and a[0] >= 0 and eid in (733, 889, 1054):
         return (fx.purge() if eid == 889 else _reverse()).then(fx.inflict(status_name(a[0])))
     if len(a) == 1 and a[0] > 0:
+        if eid == 856:
+            return fx.purge().then(fx.heal(a[0]))
+        if eid == 872:
+            return fx.steal().then(fx.give('封属', a[0], start=fx.ON_ACTION, foe=True))
+        if eid == 905:
+            return fx.clear().then(fx.give('禁疗', a[0], start=fx.ON_ACTION, foe=True))
+        if eid == 1099:
+            return fx.clear().then(fx.charges('免异常', a[0]))
+        if eid == 2097:
+            return fx.full().otherwise(fx.give('封属', a[0], start=fx.ON_ACTION, foe=True))
         if eid == 847:
             return fx.shield(a[0])
         if eid == 1955:
@@ -316,6 +372,9 @@ def _valid(eid, a, schema):
         return a[0] <= 100
     if eid == 511:
         return a[0]+a[2] <= 100
+    if eid == 1106:
+        status_name(a[2])
+        return a[1] <= 100
     if eid == 1930:
         return a[2] <= 10
     if eid in (877, 1283):
@@ -433,7 +492,9 @@ def prepare(b, c):
             c.multiplier *= 2
         elif eid == 795:
             c.multiplier *= 1 + min(a[1], a[0]*u.uses[c.id])/100
-        elif eid == 1048 and v.status:
+        elif eid == 925 and u.hp == u.maxhp:
+            c.power = c.power*(100+a[0])//100
+        elif (eid == 1048 and v.status) or (eid == 769 and not v.status):
             c.multiplier *= 1 + a[0]/100
         elif eid == 1568:
             c.ignore_shield = True
@@ -462,6 +523,24 @@ def _cast_effect(b, c, eid, a):
         return True
     if eid == 1082 and c.damage < a[0]:
         return b.damage(u, v, u.maxhp*a[1]//100, '百分比')
+    if eid == 1083 and not c.first:
+        return b.purge(v)
+    if eid == 1106 and c.damage > a[0]:
+        return b.inflict(u, v, status_name(a[2]), chance=a[1]/100)
+    if eid == 1120 and c.damage < a[0]:
+        u.shield += a[1]
+        return True
+    if eid == 1214 and v.status:
+        return b.drain(u, v, a[0], '固定')
+    if eid == 1249:
+        amount = c.damage*a[0]//100
+        gain = b.heal(u, amount)
+        damage = b.damage(u, v, amount, '百分比') if v.status else 0
+        return gain or damage
+    if eid == 1613 and not u.up:
+        return b.drain(u, v, a[0]+(a[1] if c.first else 0), '固定')
+    if eid == 2619 and not c.crit:
+        return b.heal(u, u.maxhp//a[0])
     if (eid == 1258 and c.damage > a[0]) or (eid == 1355 and c.crit):
         u.charges['免异常'] = a[-1]
         return True

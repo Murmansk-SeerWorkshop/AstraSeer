@@ -16,6 +16,164 @@ def fixture(sid, **options):
     return b, Cast(u, v, move, True, power=100, **options)
 
 
+class TrialHitBranches(unittest.TestCase):
+    def test_2533_only_restores_pp_on_failed_status_including_fifth(self):
+        for sid, status in ((29502, '疲惫'), (38522, '冻伤')):
+            with self.subTest(sid=sid):
+                b, c = fixture(sid)
+                u, v = c.user, c.target
+                u.pp[36141] = 0
+                u.pp[36147] -= 1
+                before = u.pp.copy()
+                trial.hit(b, c)
+                self.assertIn(status, v.status)
+                self.assertEqual(u.pp, before)
+                b.cleanse(v)
+                v.give('免异常', 1)
+                trial.hit(b, c)
+                self.assertNotIn(status, v.status)
+                self.assertEqual(u.pp, {k: min(n+2, u.skills[k].pp) for k, n in before.items()})
+
+    def test_1471_requires_clearance_and_heals_once_on_either_failure(self):
+        for boost, immune, hp in ((1, False, 400), (0, False, 800), (1, True, 800)):
+            with self.subTest(boost=boost, immune=immune):
+                b, c = fixture(38492)
+                u, v = c.user, c.target
+                u.hp, v.stages['spe'] = 400, boost
+                if immune:
+                    v.give('免异常', 1)
+                trial.hit(b, c)
+                self.assertEqual((v.up, u.hp), (0, hp))
+                self.assertEqual(u.attempts, [('害怕', 1)] if boost else [])
+                self.assertEqual('害怕' in v.status, bool(boost and not immune))
+
+    def test_966_probability_boundary_and_immunity_grant_the_configured_boost(self):
+        for roll, step in ((.799, 0), (.8, 1)):
+            b, c = fixture(27347)
+            with patch.object(b.rng, 'random', return_value=roll) as draw:
+                trial.hit(b, c)
+                draw.assert_called_once_with()
+            self.assertEqual('麻痹' in c.target.status, not step)
+            self.assertEqual(set(c.user.stages.values()), {step})
+        b, c = fixture(28936)
+        c.target.give('免异常', 1)
+        trial.hit(b, c)
+        self.assertEqual(set(c.user.stages.values()), {2})
+
+    def test_1122_status_requires_no_stage_to_change(self):
+        for immune, spe, status in ((False, 0, False), (False, -6, True), (True, 0, True)):
+            with self.subTest(immune=immune, spe=spe):
+                b, c = fixture(27680)
+                v = c.target
+                v.stages.update(dict.fromkeys(v.stages, -6), spe=spe)
+                if immune:
+                    v.give('免弱化', 1)
+                trial.hit(b, c)
+                self.assertEqual(v.stages['spe'], spe if immune else max(-6, spe-1))
+                self.assertEqual('麻痹' in v.status, status)
+
+    def test_1058_failed_control_delays_attack_lock_if_target_already_acted(self):
+        b, c = fixture(28211)
+        trial.hit(b, c)
+        self.assertIn('臣服', c.target.status)
+        self.assertNotIn('封攻', c.target.effects)
+        for acted in (False, True):
+            b, c = fixture(28211)
+            v = c.target
+            v.acted = acted
+            v.give('免异常', 1)
+            trial.hit(b, c)
+            self.assertNotIn('臣服', v.status)
+            self.assertEqual(v.value('封攻'), int(not acted))
+            v.turn += int(acted) + 1
+            self.assertEqual(v.value('封攻'), 1)
+            v.turn += 1
+            self.assertEqual(v.value('封攻'), 0)
+
+    def test_905_clear_and_872_steal_only_lock_on_success(self):
+        for sid, key, gain in ((31847, '禁疗', 0), (36998, '封属', 2)):
+            for strength, locked in ((2, False), (0, False), (2, True)):
+                with self.subTest(sid=sid, strength=strength, locked=locked):
+                    b, c = fixture(sid)
+                    u, v = c.user, c.target
+                    v.stages['atk'] = strength
+                    if locked:
+                        v.give('锁强化', 1)
+                    trial.hit(b, c)
+                    success = bool(strength and not locked)
+                    self.assertEqual(v.stages['atk'], strength if locked else 0)
+                    self.assertEqual(u.stages['atk'], gain if success else 0)
+                    self.assertEqual(bool(v.value(key)), success)
+                    v.turn += 2
+                    self.assertFalse(v.value(key))
+
+    def test_856_only_heals_after_removing_a_round_effect(self):
+        for active, locked, hp in ((True, False, 900), (False, False, 500), (True, True, 500)):
+            with self.subTest(active=active, locked=locked):
+                b, c = fixture(38548)
+                u, v = c.user, c.target
+                u.hp = 500
+                v.give('停动', 1, removable=False)
+                if active:
+                    v.give('先制', 2)
+                if locked:
+                    v.give('锁回合', 1)
+                trial.hit(b, c)
+                self.assertEqual((u.hp, v.value('先制'), v.value('停动')), (hp, int(locked), 1))
+
+    def test_1119_clear_both_grants_one_next_turn_bonus_for_either_side(self):
+        for mine, theirs in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            with self.subTest(mine=mine, theirs=theirs):
+                b, c = fixture(38548)
+                u, v = c.user, c.target
+                u.stages['atk'], v.stages['spe'] = mine, theirs
+                trial.hit(b, c)
+                self.assertEqual((u.up, v.up, u.value('先制')), (0, 0, 0))
+                u.turn += 1
+                self.assertEqual(u.value('先制'), 2 if mine or theirs else 0)
+                u.turn += 1
+                self.assertFalse(u.value('先制'))
+
+    def test_1099_clearance_protects_the_user_from_one_status(self):
+        for boost in (0, 1):
+            b, c = fixture(38419)
+            u, v = c.user, c.target
+            v.stages['atk'] = boost
+            trial.hit(b, c)
+            self.assertEqual((v.up, u.charges['免异常']), (0, boost))
+            self.assertEqual(b.inflict(v, u, '烧伤'), not boost)
+            self.assertTrue(b.inflict(v, u, '冻伤'))
+
+    def test_2158_cleanse_once_and_respect_foe_immunity(self):
+        for affected, immune in ((True, False), (False, False), (True, True)):
+            with self.subTest(affected=affected, immune=immune):
+                b, c = fixture(37386)
+                u, v = c.user, c.target
+                if affected:
+                    u.status.update(烧伤=3, 中毒=2)
+                if immune:
+                    v.give('免异常', 1)
+                trial.hit(b, c)
+                self.assertFalse(u.status)
+                self.assertEqual(u.attempts, [('冰封', 1)] if affected else [])
+                self.assertEqual('冰封' in v.status, affected and not immune)
+
+    def test_922_feedback_transfers_only_debuffs_before_expiration(self):
+        for elapsed, locked, transfer in ((0, False, True), (3, False, True),
+                                          (4, False, False), (0, True, False)):
+            with self.subTest(elapsed=elapsed, locked=locked):
+                b, c = fixture(27949)
+                u, v = c.user, c.target
+                trial.hit(b, c)
+                u.turn += elapsed
+                u.stages.update(atk=1, spe=-2)
+                if locked:
+                    u.give('锁弱化', 1)
+                b.end_phase()
+                self.assertEqual(u.stages['atk'], 1)
+                self.assertEqual((u.stages['spe'], v.stages['spe']), (0, -2) if transfer else (-2, 0))
+
+
 class TrialClauses(unittest.TestCase):
     def test_recurring_clauses_require_a_landed_setup_and_known_shape(self):
         for sid, eid in ((29016, 717), (38421, 1892), (37513, 1674),
@@ -268,3 +426,170 @@ class TrialClauses(unittest.TestCase):
         action = b.execute(v, 19102, False)
         self.assertTrue(action.pierce)
         self.assertFalse(action.invalid)
+
+
+class TrialFinishers(unittest.TestCase):
+    def test_38626_checks_each_of_the_users_immunities_independently(self):
+        for immunity in (None, '异常', '弱化', '百分比', '固定'):
+            with self.subTest(immunity=immunity):
+                b, c = fixture(38626)
+                if immunity:
+                    c.user.give('免'+immunity, 1)
+                trial.hit(b, c)
+                self.assertEqual('疲惫' in c.target.status, immunity != '异常')
+                self.assertEqual(c.target.down, 0 if immunity == '弱化' else 6)
+                expected = 1200 - (0 if immunity == '百分比' else 240) - (0 if immunity == '固定' else 200)
+                self.assertEqual(c.target.hp, expected)
+        b, c = fixture(38626)
+        c.target.give('免固定', 1)
+        c.target.give('免异常', 1)
+        trial.hit(b, c)
+        self.assertFalse(c.target.status)
+        self.assertEqual(c.target.hp, 960)
+        self.assertEqual([r['kind'] for r in b.ledger.report(b)['events'] if r['kind'] != '恢复'],
+                         ['百分比', '固定'])
+        for code in (2606, 2607, 2608, 2609):
+            self.assertIsNone(trial._effect(38626, code, (1, 1, 1)))
+            self.assertIsNone(trial._effect(38626, code, (0, 0, 1)))
+
+    def test_2619_requires_noncritical_landed_attack(self):
+        for crit, muted, expected in ((False, False, 900), (True, False, 500), (False, True, 500)):
+            b, c = fixture(38625, crit=crit, hit_muted=muted)
+            c.user.hp = 500
+            trial.hit(b, c)
+            self.assertEqual(c.user.hp, expected)
+
+    def test_accumulating_damage_reads_the_current_move_and_caps_the_percentage(self):
+        for sid, values in ((31663, [100, 140, 180, 180]), (38372, [100, 140, 180, 180]),
+                            (37381, [240, 360, 480, 480])):
+            for uses, amount in enumerate(values, 1):
+                with self.subTest(sid=sid, uses=uses):
+                    b, c = fixture(sid)
+                    c.user.base.update(spa=300, spe=100)
+                    c.user.uses[31663] = 5
+                    c.user.uses[sid] = uses
+                    trial.hit(b, replace(c, hit_muted=True))
+                    self.assertEqual(c.target.hp, 1200)
+                    trial.hit(b, c)
+                    self.assertEqual(c.target.hp, 1200-amount)
+
+    def test_37005_full_hp_status_fallback_and_injured_seal_are_exclusive(self):
+        b, c = fixture(37005)
+        trial.hit(b, c)
+        self.assertIn('束缚', c.target.status)
+        self.assertNotIn('降先制', c.target.effects)
+        self.assertNotIn('封属', c.target.effects)
+        b, c = fixture(37005)
+        c.target.give('免异常', 1)
+        trial.hit(b, c)
+        self.assertFalse(c.target.value('降先制'))
+        c.target.turn += 1
+        self.assertEqual(c.target.value('降先制'), 1)
+        b, c = fixture(37005)
+        c.user.hp -= 1
+        c.target.acted = True
+        trial.hit(b, c)
+        self.assertFalse(c.user.attempts)
+        self.assertNotIn('降先制', c.target.effects)
+        self.assertEqual(c.target.effects['封属'].start, c.target.turn+1)
+
+
+class TrialConditionalHits(unittest.TestCase):
+    def test_769_no_status_bonus_and_1048_never_stack(self):
+        for sid, status, muted, expected in (
+                (37133, False, False, 1.5), (37133, True, False, 1),
+                (31846, False, False, 1.5), (31846, True, False, 1.5), (31846, False, True, 1)):
+            with self.subTest(sid=sid, status=status, muted=muted):
+                b, c = fixture(sid, hit_muted=muted)
+                if status:
+                    c.target.status['烧伤'] = 3
+                trial.prepare(b, c)
+                self.assertEqual((c.power, c.multiplier), (100, expected))
+
+    def test_925_full_hp_power_uses_skill_percentage(self):
+        for sid, hp, expected in ((31844, 1200, 200), (31844, 1199, 100),
+                                  (38274, 1200, 199), (19857, 1200, 150)):
+            with self.subTest(sid=sid, hp=hp):
+                b, c = fixture(sid)
+                c.user.hp = hp
+                trial.prepare(b, c)
+                self.assertEqual((c.power, c.multiplier), (expected, 1))
+
+    def test_1083_second_action_purges_only_removable_unlocked_effects(self):
+        for first, locked, remaining in ((True, False, 2), (False, False, 0), (False, True, 2)):
+            with self.subTest(first=first, locked=locked):
+                b, c = fixture(35813)
+                c.first = first
+                c.target.give('先制', 2, 2)
+                c.target.give('停动', 1, removable=False)
+                if locked:
+                    c.target.give('锁回合', 1)
+                trial.hit(b, c)
+                self.assertEqual(c.target.value('先制'), remaining)
+                self.assertEqual(c.target.value('停动'), 1)
+
+    def test_1106_requires_strictly_greater_damage_and_respects_immunity(self):
+        for sid, damage, status in ((33463, 301, '瘫痪'), (33463, 300, None),
+                                    (33463, 299, None), (31480, 281, '冰封')):
+            with self.subTest(sid=sid, damage=damage):
+                b, c = fixture(sid, damage=damage)
+                trial.hit(b, c)
+                self.assertEqual(set(c.target.status), {status} if status else set())
+        b, c = fixture(33463, damage=301)
+        c.target.charges['免异常'] = 1
+        trial.hit(b, c)
+        self.assertNotIn('瘫痪', c.target.status)
+        self.assertFalse(c.target.charges['免异常'])
+
+    def test_1249_extra_damage_uses_calculated_recovery_even_when_capped(self):
+        for status, hp, gain, damage in ((False, 500, 150, 0), (True, 500, 150, 150),
+                                         (True, 1199, 1, 150), (True, 1200, 0, 150)):
+            with self.subTest(status=status, hp=hp):
+                b, c = fixture(34593, damage=301)
+                c.user.hp = hp
+                if status:
+                    c.target.status['烧伤'] = 3
+                trial.hit(b, c)
+                self.assertEqual((c.user.hp, c.target.hp), (hp+gain, 1200-damage))
+        b, c = fixture(34593, damage=300)
+        c.target.status['烧伤'] = 3
+        c.target.resist['百分比'] = 50
+        trial.hit(b, c)
+        self.assertEqual(c.target.hp, 1125)
+
+    def test_1120_low_damage_adds_to_existing_shield_below_threshold_only(self):
+        for sid, damage, gain in ((31613, 249, 200), (31613, 250, 0), (31613, 251, 0),
+                                  (38548, 299, 300)):
+            with self.subTest(sid=sid, damage=damage):
+                b, c = fixture(sid, damage=damage)
+                c.user.shield = 17
+                trial.hit(b, c)
+                self.assertEqual(c.user.shield, 17+gain)
+
+    def test_1214_fixed_drain_requires_target_status_and_heals_only_actual_loss(self):
+        b, c = fixture(33462)
+        c.user.hp = 400
+        trial.hit(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (400, 1200))
+        c.target.status['烧伤'] = 3
+        c.target.resist['固定'] = 25
+        trial.hit(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (550, 1050))
+        c.target.give('免固定', 1)
+        trial.hit(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (550, 1050))
+
+    def test_1613_both_fixed_drain_parts_require_no_positive_stages(self):
+        for first, stage, loss in ((True, 0, 520), (False, 0, 260), (True, 1, 0), (True, -1, 520)):
+            with self.subTest(first=first, stage=stage):
+                b, c = fixture(38417)
+                c.first = first
+                c.user.hp = 300
+                c.user.stages['spe'] = stage
+                trial.hit(b, c)
+                self.assertEqual((c.user.hp, c.target.hp), (300+loss, 1200-loss))
+        b, c = fixture(38417)
+        c.user.hp = 300
+        c.target.give('免固定', 1)
+        trial.hit(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (300, 1200))
