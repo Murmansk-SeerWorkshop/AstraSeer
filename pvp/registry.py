@@ -110,17 +110,31 @@ def _active_pair(b, c):
 
 def opponent_use(b, c):
     """An actual use, before accuracy and invalidation. A reaction may end the cast."""
-    if b.rules_version < 5 or not c.target.trial_only or c.bonus:
+    if b.rules_version < 5 or c.bonus or not (c.user.trial_only or c.target.trial_only):
         return True
     if not _active_pair(b, c):
         return False
-    handler = _trial_handler(b, c.target, 'on_opponent_use')
-    if handler:
-        handler(b, c)
-        if not _active_pair(b, c):
-            return False
+    for owner, phase in ((c.user, 'on_use'), (c.target, 'on_opponent_use')):
+        handler = _trial_handler(b, owner, phase)
+        if handler:
+            handler(b, c)
+            if not _active_pair(b, c):
+                return False
     trial_event(b, c.target, 'opponent_use', c)
     return _active_pair(b, c)
+
+
+def spend_status_guard(b, u, v, status):
+    """2059. Only a status that would otherwise apply can spend this charge."""
+    if b.rules_version < 5 or u.charges['免异常吸取'] <= 0 or not v.hp or v is not b.enemy(u):
+        return False
+    handler = _trial_handler(b, u, 'spend_status_guard')
+    if not handler:
+        return False
+    blocked = handler(b, u, v, status)
+    if type(blocked) is not bool:
+        raise ValueError('2059 必须返回是否实际免疫')
+    return blocked
 
 
 def damage_bonus(b, c):
