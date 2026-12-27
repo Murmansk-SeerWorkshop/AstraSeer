@@ -95,6 +95,14 @@ _GRANTS_5 = {
     883: {34898: (10, 30), 35441: (20, 40), 19230: (13, 52)},
     816: {29463: (1,), 37134: (1,), 27496: (1,), 25848: (1,), 26919: (1,), 29135: (2,)},
 }
+_RETIRE_5 = {574: {28297: (), 28384: ()}, 753: {23975: (5,), 25861: (5,)}, 754: {23976: (2,)}}
+_CONVERT_5 = {24639: (1,), 35913: (1,), 37392: (1,)}
+_AFTER_TURN_5 = {
+    1655: {28834: (3, 0, 2), 29197: (3, 1, 1), 29345: (4, 1, 1), 36657: (5, 1, 1)},
+    1909: {28334: (100, 50), 28335: (100, 50), 28586: (100, 50)},
+    2068: {28441: (100, 6), 29211: (100, 8), 38228: (100, 16)},
+}
+_AFTER_KEYS = {1655: '回合后恢复PP', 1909: '回合后重设体力', 2068: '回合后消回合'}
 _PRIORITY_5 = {1117: (), 2192: (), 2242: ()}
 _ATTACK_5 = {195: {13178, 33950, 37883}}
 _HEAL_REDUCTION_5 = {33206: (3, 50), 36386: (1, 100), 37094: (3, 100), 37557: (3, 30)}
@@ -648,6 +656,7 @@ class _Plan:
     per_turn: tuple = ()
     on_purge: tuple = ()
     priority: tuple = ()
+    after_turn: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -686,7 +695,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
         return _Plan(tuple(flags), frozenset(), (), (), ())
     rules5 = rules_version >= 5 and sid in _trial_moves()
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
-    verdicts, per_turn, priority = [], [], []
+    verdicts, per_turn, priority, deferred = [], [], [], []
     on_purge = ()
     stage_rows, indices = [], set()
 
@@ -770,6 +779,16 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                 if eid == 1395:
                     inherent.add(eid)
                 prep.append((eid, a))
+            elif rules5 and eid == 128 and a == _CONVERT_5.get(sid):
+                marker = fx.give('攻击转化', a[0], start=fx.ON_ACTION)
+                hits.append(replace(marker, terms=((eid, a),)))
+            elif rules5 and a == _RETIRE_5.get(eid, {}).get(sid):
+                hits.append((eid, a))
+            elif rules5 and a == _AFTER_TURN_5.get(eid, {}).get(sid):
+                if eid == 2068:
+                    status_name(a[1])
+                hits.append((eid, a))
+                deferred.append((eid, a))
             elif rules5 and eid == 761 and a == _HEAL_REDUCTION_5.get(sid):
                 marker = fx.give('受疗降低', *a, start=fx.ON_ACTION, foe=True)
                 hits.append(replace(marker, terms=((eid, a),)))
@@ -819,7 +838,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
         flags[i] = True
     flush()
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
-                 tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority))
+                 tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority), tuple(deferred))
 
 
 def covered(sid, *, rules_version=CURRENT_RULES):
@@ -1024,6 +1043,38 @@ def turn_end(b, u, v):
                               seerapi=[dict(effect_id=eid, args=list(args))])
 
 
+def _assign_hp(b, u, percent):
+    before = u.hp
+    if before:
+        b.set_hp(u, u.maxhp*percent//100, '恢复', reason='试验·重设体力')
+    return before != u.hp
+
+
+def after_turn(b, u, v):
+    """Glossary 329. Conditions have resolved, and the opponent may have changed."""
+    if (b.rules_version < 5 or not u.trial_only or not u.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v):
+        return
+    for eid, key in _AFTER_KEYS.items():
+        sid = u.value(key)
+        if type(sid) is not int or sid not in u.skills:
+            continue
+        args = next((a for code, a in _plan(sid, b.rules_version).after_turn if code == eid), None)
+        if args is None:
+            continue
+        if eid == 1655:
+            # Parameter table 25. Zero omits the enemy PP loss altogether.
+            loss = b.pp(v, -args[1]) if v.hp and args[1] else 0
+            changed = bool(b.pp(u, args[2]) or loss)
+        else:
+            # 1909 and 2068 schedule a single action, not a purgeable buff.
+            u.effects.pop(key)
+            changed = _assign_hp(b, u, args[0]) if eid == 1909 else bool(v.hp and b.purge(v))
+        if b.ledger is not None:
+            b.ledger.rule(b, u, '试验·回合结束后', changed, source_skill=sid,
+                          seerapi=[dict(effect_id=eid, args=list(args))])
+
+
 def prepare(b, c):
     """Attack preparation for trial users only, in place of basic.prepare."""
     u, v = c.user, c.target
@@ -1083,6 +1134,20 @@ def prepare(b, c):
 
 def _cast_effect(b, c, eid, a):
     u, v = c.user, c.target
+    if eid in _RETIRE_5:
+        return b.sacrifice_with_effect(u, eid, *a)
+    if eid == 1655:
+        u.give(_AFTER_KEYS[eid], a[0], c.id)
+        return True
+    if eid == 1909:
+        repeat = u.hp*100 > u.maxhp*a[1]
+        if repeat:
+            u.give(_AFTER_KEYS[eid], 1, c.id, removable=False)
+        return _assign_hp(b, u, a[0]) or repeat
+    if eid == 2068:
+        if not _applied(b, u, v, status_name(a[1]), a[0]/100):
+            u.give(_AFTER_KEYS[eid], 1, c.id, removable=False)
+        return True
     if eid == 886:
         return b.grant_next_ignore_defense(u, *a)
     if eid == 883:

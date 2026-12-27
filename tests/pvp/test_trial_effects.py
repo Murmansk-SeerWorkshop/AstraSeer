@@ -2258,3 +2258,203 @@ class TrialExtraDispatchV5(unittest.TestCase):
         self.install(self.provider(37742, 883, 'hit', lambda *_: True))
         index = references()['skills']['37742'].index([883, [20, 100]])
         self.assertFalse(trial.covered(37742, rules_version=5)[index])
+
+
+class TrialLatePhasesV5(unittest.TestCase):
+    cast = staticmethod(TrialEngineClausesV5.cast)
+    costs = {28297: (4502, 574), 28384: (4532, 574), 23975: (2724, 753, 5),
+             25861: (3512, 753, 5), 23976: (2724, 754, 2)}
+    casts = {24639: (2987, 128, 1), 35913: (4377, 128, 1), 37392: (4649, 128, 1)}
+    pp = {28834: (4677, 1655, 3, 0, 2), 29197: (4840, 1655, 3, 1, 1),
+          29345: (4444, 1655, 4, 1, 1), 36657: (4515, 1655, 5, 1, 1)}
+    recovery = {28334: (4515, 1909, 100, 50), 28335: (4515, 1909, 100, 50),
+                28586: (4600, 1909, 100, 50)}
+    status = {28441: (4554, 2068, 100, 6), 29211: (3739, 2068, 100, 8),
+              38228: (4861, 2068, 100, 16)}
+
+    def test_all_sources_require_exact_shapes_tags_and_versions(self):
+        from pvp.terms import trigger_tag
+        self.addCleanup(trial._plan.cache_clear)
+        for group in (self.costs, self.casts, self.pp, self.recovery, self.status):
+            for sid, (uid, eid, *args) in group.items():
+                with self.subTest(sid=sid):
+                    _, c = self.cast(uid, sid)
+                    self.assertEqual(c.id, sid)
+                    i = references()['skills'][str(sid)].index([eid, args])
+                    self.assertEqual(trigger_tag(eid), 'iconHit')
+                    self.assertEqual([trial.covered(sid, rules_version=v)[i] for v in (5, 1, 2, 3, 4)],
+                                     [True, False, False, False, False])
+                    with patch.dict(references()['skills'], {str(sid): [[eid, args+[1]]]}):
+                        trial._plan.cache_clear()
+                        self.assertEqual(trial.covered(sid, rules_version=5), (False,))
+                    with patch.object(trial, 'trigger_tag', return_value='iconInherent'):
+                        trial._plan.cache_clear()
+                        self.assertFalse(trial.covered(sid, rules_version=5)[i])
+                    trial._plan.cache_clear()
+
+    def test_sacrifice_is_one_atomic_call_only_on_effective_hits(self):
+        for sid, (uid, eid, *args) in self.costs.items():
+            with self.subTest(sid=sid):
+                b, c = self.cast(uid, sid)
+                with patch.object(b, 'sacrifice_with_effect', create=True, return_value=False) as retire:
+                    for flag in ('missed', 'invalid', 'hit_muted'):
+                        trial.hit(b, replace(c, **{flag: True}))
+                    b.rules_version = 4
+                    trial.hit(b, c)
+                    retire.assert_not_called()
+                    b.rules_version = 5
+                    trial.hit(b, c)
+                    retire.assert_called_once_with(c.user, eid, *args)
+                    self.assertEqual(c.user.hp, c.user.maxhp)
+                    self.assertFalse(b.ledger.report(b)['rules'][-1]['triggered'])
+
+    def test_sacrifice_uses_the_actual_engine_when_activated(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(4, min(5, CURRENT_RULES)+1):
+            for sid, (uid, eid, *args) in self.costs.items():
+                with self.subTest(version=version, sid=sid):
+                    _, template = self.cast(uid, sid)
+                    b = Battle([dict(uid=uid, moves=list(template.user.skills)), 4422], [2724],
+                               experimental=True, rules_version=version, audit=True)
+                    u = b.front(0)
+                    b.execute(u, sid, True)
+                    self.assertEqual(u.hp, 0 if version == 5 else u.maxhp)
+                    if version == 5:
+                        if eid == 574:
+                            self.assertEqual(b.party[0]['下招必先必中'], 1)
+                            self.assertEqual(b.party[0]['下次命中必暴'], 1)
+                        elif eid == 753:
+                            self.assertEqual(b.party[1]['全队封属截止'], b.turn+5)
+                        else:
+                            self.assertEqual(b.party[0]['后继必先必暴必中'], 2)
+                        b.resolve_ko()
+                        self.assertEqual(b.front(0).uid, 4422)
+                        if eid == 754:
+                            for key in ('必先', '必暴', '必中'):
+                                self.assertEqual(b.front(0).value(key), 1)
+
+    def test_128_timed_conversion_never_uses_charges(self):
+        for sid, (uid, *_) in self.casts.items():
+            for late in (False, True):
+                with self.subTest(sid=sid, late=late):
+                    b, c = self.cast(uid, sid)
+                    u = c.user
+                    c.target.acted = late
+                    trial.hit(b, replace(c, hit_muted=True))
+                    self.assertNotIn('攻击转化', u.effects)
+                    trial.hit(b, c)
+                    self.assertEqual(u.charges['攻击转化'], 0)
+                    self.assertEqual(bool(u.value('攻击转化')), not late)
+                    u.turn += int(late)
+                    self.assertTrue(u.value('攻击转化'))
+                    u.turn += 1
+                    self.assertFalse(u.value('攻击转化'))
+                    trial.hit(b, c)
+                    b.purge(u)
+                    self.assertNotIn('攻击转化', u.effects)
+
+    def test_1655_checks_the_whole_kit_including_the_fifth_after_each_turn(self):
+        for sid, (uid, _, turns, loss, gain) in self.pp.items():
+            with self.subTest(sid=sid):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                trial.hit(b, c)
+                for index in range(turns+1):
+                    for mid in u.pp:
+                        u.pp[mid] = 0
+                    for mid in v.pp:
+                        v.pp[mid] = 2
+                    trial.turn_end(b, u, v)
+                    self.assertEqual(set(u.pp.values()), {0})
+                    self.assertEqual(set(v.pp.values()), {2})
+                    trial.after_turn(b, u, v)
+                    self.assertEqual(set(u.pp.values()), {gain if index < turns else 0})
+                    self.assertEqual(set(v.pp.values()), {2-loss if index < turns else 2})
+                    u.turn += 1
+                    v.turn += 1
+
+    def test_1655_cannot_trigger_after_purge_or_from_an_unowned_source(self):
+        for sid, (uid, *_) in self.pp.items():
+            b, c = self.cast(uid, sid)
+            u, v = c.user, c.target
+            trial.hit(b, c)
+            b.purge(u)
+            u.pp[sid] = 0
+            trial.after_turn(b, u, v)
+            self.assertEqual(u.pp[sid], 0)
+            u.give('回合后恢复PP', 2, next(mid for mid in self.pp if mid not in u.skills))
+            trial.after_turn(b, u, v)
+            self.assertEqual(u.pp[sid], 0)
+
+    def test_1909_measures_before_assignment_and_repeats_once_above_half(self):
+        for sid, (uid, *_) in self.recovery.items():
+            for value in (599, 600, 601, 1200):
+                with self.subTest(sid=sid, value=value):
+                    b, c = self.cast(uid, sid)
+                    u, v = c.user, c.target
+                    u.give('禁疗', 2)
+                    u.hp = value
+                    trial.hit(b, replace(c, invalid=True))
+                    self.assertEqual(u.hp, value)
+                    trial.hit(b, c)
+                    self.assertEqual(u.hp, 1200)
+                    u.hp = 17
+                    b.purge(u)
+                    trial.turn_end(b, u, v)
+                    self.assertEqual(u.hp, 17)
+                    trial.after_turn(b, u, v)
+                    self.assertEqual(u.hp, 1200 if value > 600 else 17)
+                    u.hp = 20
+                    trial.after_turn(b, u, v)
+                    self.assertEqual(u.hp, 20)
+
+    def test_2068_only_failed_status_defers_one_purge(self):
+        for sid, (uid, *_) in self.status.items():
+            for immune in (False, True):
+                with self.subTest(sid=sid, immune=immune):
+                    b, c = self.cast(uid, sid)
+                    u, v = c.user, c.target
+                    status = {28441: '害怕', 29211: '睡眠', 38228: '流血'}[sid]
+                    if immune:
+                        v.charges['免异常'] = 1
+                    v.give('先制', 2)
+                    trial.hit(b, c)
+                    self.assertEqual(status in v.status, not immune)
+                    self.assertTrue(v.value('先制'))
+                    b.purge(u)
+                    trial.turn_end(b, u, v)
+                    self.assertTrue(v.value('先制'))
+                    trial.after_turn(b, u, v)
+                    self.assertEqual(bool(v.value('先制')), not immune)
+                    v.give('先制', 2)
+                    trial.after_turn(b, u, v)
+                    self.assertTrue(v.value('先制'))
+
+    def test_after_turn_skips_inactive_users_and_older_rules(self):
+        for uid, sid in ((4600, 28586), (4554, 28441), (4840, 29197)):
+            for reason in ('early', 'leave', 'ko', 'old'):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                v.charges['免异常'] = 1
+                trial.hit(b, replace(c, missed=reason == 'early'))
+                if reason == 'leave':
+                    u.reset_field()
+                if reason == 'old':
+                    b.rules_version = 4
+                u.hp = 0 if reason == 'ko' else 1
+                u.pp[sid] = 0
+                v.give('先制', 2)
+                before = b.snapshot()
+                trial.after_turn(b, u, v)
+                self.assertEqual(before, b.snapshot())
+
+    def test_engine_calls_after_turn_only_after_conditions(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(4, min(5, CURRENT_RULES)+1):
+            b, c = self.cast(4600, 28586, version)
+            u, v = c.user, c.target
+            trial.hit(b, c)
+            u.hp = 900
+            self.assertTrue(b.inflict(v, u, '沉默'))
+            b.finish_conditions(with_hooks=True)
+            self.assertEqual(u.hp, 1200 if version == 5 else 750)
