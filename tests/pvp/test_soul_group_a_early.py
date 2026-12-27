@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import soul_group_a as group, soul_group_a_early as souls
+from pvp import registry, soul_group_a as group, soul_group_a_early as souls
 from pvp.engine import Battle
 from pvp.soul_terms import _verified
 from pvp.state import Cast
@@ -43,6 +43,7 @@ class EntryAndHp(unittest.TestCase):
                 self.assertEqual(dragon.maxhp, hp)
                 butterfly.give('幻影留命', 2)
                 self.assertIsNone(group.lethal_damage(b, butterfly, v, '真实', 10000, None))
+                self.assertIsNone(group.lethal_damage(b, butterfly, v, '属性', 10000, None))
                 b.switch(0, 1)
                 self.assertIsNone(group.incoming_damage(b, dragon, v, '攻击', 100, None))
                 b.switch(0, 2)
@@ -92,7 +93,7 @@ class EntryAndHp(unittest.TestCase):
         attack.bonus = True
         self.assertIsNone(souls.lethal_damage(b, u, v, '攻击', 100, attack))
         advance(b)
-        for kind in ('固定', '百分比', '真实'):
+        for kind in ('属性', '固定', '百分比', '真实'):
             self.assertEqual(souls.lethal_damage(b, u, v, kind, 1, None), 0)
         advance(b)
         self.assertIsNone(souls.lethal_damage(b, u, v, '固定', 1, None))
@@ -103,6 +104,58 @@ class EntryAndHp(unittest.TestCase):
         b.switch(0, 1)
         b.switch(0, 0)
         self.assertIsNone(souls.lethal_damage(b, u, v, '固定', u.hp, None))
+
+    def test_128_pending_damage_is_retained_each_time_even_after_healing(self):
+        b = Battle([2724], [2987], experimental=True, rules_version=5, audit=True)
+        u, v = b.front(0), b.front(1)
+        b.set_hp(u, 45, '测试')
+        for kind in ('属性', '真实', '攻击', '固定', '百分比'):
+            with self.subTest(kind=kind):
+                self.assertIsNone(group.lethal_damage(b, u, v, kind, u.hp - 1, None))
+                retained = group.lethal_damage(b, u, v, kind, u.hp, None)
+                self.assertEqual(retained, u.hp - 1)
+                b.set_hp(u, u.hp - retained, '测试')
+                self.assertEqual(group.lethal_damage(b, u, v, kind, 999, None), 0)
+                self.assertEqual(b.heal(u, 50), 50)
+        self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_128_does_not_intercept_direct_assignment_ko_or_silent_damage(self):
+        for mode in ('体力降低', '归零', '额外行动'):
+            with self.subTest(mode=mode):
+                b = Battle([2724], [2987], experimental=True, rules_version=5)
+                u, v = b.front(0), b.front(1)
+                self.assertTrue(u.value('幻影留命'))
+                self.assertIsNone(souls.lethal_damage(b, u, v, mode, u.hp, None))
+                if mode == '体力降低':
+                    b.set_hp(u, 0, mode, src=v)
+                elif mode == '归零':
+                    b.ko(v, u)
+                else:
+                    silent = cast(v, u, 19100, bonus=True)
+                    self.assertIsNone(souls.lethal_damage(b, u, v, '真实', u.hp, silent))
+                    b.damage(v, u, u.hp, '真实', cast=silent)
+                    self.assertTrue(u.temp['不触发遗愿'])
+                self.assertEqual(u.hp, 0)
+                b.resolve_ko()
+                self.assertTrue(u.out and b.done)
+
+    def test_128_replacement_clock_covers_two_turns_and_both_immunities_expire(self):
+        b = Battle([2987, 2724], [2987], experimental=True, rules_version=5)
+        v = b.front(1)
+        b.ko(v, b.front(0))
+        b.resolve_ko()
+        u = b.front(0)
+        self.assertEqual((u.uid, u.entries, u.turn), (2724, 1, b.turn + 1))
+        u.charges['免异常'] = 1
+        for turn in (2, 3, 4):
+            advance(b)
+            self.assertEqual(u.turn, turn)
+            self.assertEqual(b.immune(u, '异常'), turn < 4)
+            self.assertFalse(b.inflict(v, u, '烧伤'))
+            self.assertEqual(u.charges['免异常'], int(turn < 4))
+            self.assertEqual(group.lethal_damage(b, u, v, '真实', u.hp, None),
+                             u.hp - 1 if turn < 4 else None)
+        self.assertTrue(b.inflict(v, u, '烧伤'))
 
     def test_396_cap_applies_once_before_first_entry_including_bench(self):
         for sid, expected in ((395, 1004), (396, 1204)):
@@ -131,7 +184,7 @@ class EntryAndHp(unittest.TestCase):
                     remaining = souls.incoming_damage(b, u, v, '攻击', 100, c)
                     self.assertEqual(remaining, loss if sid == 395 else loss * 80 // 100)
             u.hp = 1000
-            for kind in ('固定', '百分比', '真实'):
+            for kind in ('属性', '固定', '百分比', '真实'):
                 self.assertIsNone(souls.incoming_damage(b, u, v, kind, 100, None))
             c.ignore_reduction = 1
             self.assertEqual(souls.incoming_damage(b, u, v, '攻击', 100, c), 100)
@@ -150,6 +203,20 @@ class EntryAndHp(unittest.TestCase):
             u.hp -= loss
         for kw in ('missed', 'invalid', 'bonus'):
             self.assertIsNone(souls.incoming_damage(b, u, v, '攻击', 400, cast(v, u, 19100, **{kw: True})))
+
+    def test_396_fractional_hp_boundary_muted_hit_and_stale_cast(self):
+        b, u, v = duel(396)
+        b.limit_hp(u, 1201)
+        c = cast(v, u, 19100, hit_muted=True)
+        for hp, expected in ((1081, 200), (1080, 320), (601, 680), (600, 800)):
+            u.hp = hp
+            self.assertEqual(group.incoming_damage(b, u, v, '攻击', 1000, c), expected)
+        u.hp = u.maxhp
+        c.ignore_reduction = .5
+        self.assertEqual(group.incoming_damage(b, u, v, '攻击', 1000, c), 562)
+        b.switch(0, 1)
+        b.switch(0, 0)
+        self.assertIsNone(group.incoming_damage(b, u, v, '攻击', 1000, c))
 
     def test_395_396_low_hp_is_sampled_at_start(self):
         for sid in (395, 396):
@@ -438,6 +505,8 @@ class Rebirth(unittest.TestCase):
         self.assertEqual(u.memory['神耀能量'], 6)
         v.hp = 0
         souls.verdict(b, fifth, True)
+        v.out = True
+        souls.post_ko(b, u, v)
         self.assertEqual(u.memory['神耀能量'], 0)
         self.assertFalse(b.immune(u, '异常'))
         self.assertEqual(souls.priority_bonus(b, u, 19103), 0)
@@ -542,6 +611,80 @@ class Artic(unittest.TestCase):
 
 
 class WingSkillIntegration(unittest.TestCase):
+    def test_2105_removes_only_one_of_two_revival_candidates(self):
+        b = Battle([2724, 3237, dict(uid=2987, soul=574, panel={'hp': 9999})], [4995],
+                   experimental=True, rules_version=5, audit=True)
+        butterfly, monk, wings = b.teams[0]
+        enemy = b.front(1)
+        b.ko(enemy, butterfly)
+        b.resolve_ko(during_start=True)
+        b.step('switch:1', 'wait')
+        b.ko(enemy, monk)
+        b.resolve_ko(during_start=True)
+        self.assertEqual(enemy.hp, 1)
+        self.assertIs(b.front(0), wings)
+        c = b.execute(enemy, 38550, True)
+        b.verdict(c)
+        self.assertEqual((butterfly.memory['消逝'], butterfly.maxhp), (1, 0))
+        before = b.rng.getstate()
+        b.ko(enemy, wings)
+        b.resolve_ko()
+        self.assertIs(b.front(0), monk)
+        self.assertEqual((butterfly.hp, monk.hp, monk.entries), (0, monk.maxhp, 2))
+        self.assertEqual(b.rng.getstate(), before)
+        self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_post_ko_follows_defeated_and_keeps_immunity_during_reversal(self):
+        b = Battle([dict(uid=2987, soul=574)], [3237, 2724], experimental=True,
+                   rules_version=5, audit=True)
+        u, v = b.front(0), b.front(1)
+        souls._set_energy(b, u, 4)
+        u.stages['atk'] = 3
+        u.give('必中', 1)
+        b.set_hp(v, 1, '测试')
+        c = b.execute(u, 19102, True)
+        with patch.object(registry, 'GROUP_SOUL_PHASES', registry.GROUP_SOUL_PHASES | {'post_ko'}):
+            b.verdict(c)
+        self.assertEqual((v.hp, u.memory['神耀能量']), (0, 6))
+        v.out = True
+        group.defeated(b, v, u)
+        self.assertEqual((u.hp, u.stages['atk']), (1, 3))
+        self.assertTrue(b.immune(u, '弱化'))
+        group.post_ko(b, u, v)
+        self.assertEqual(u.memory['神耀能量'], 0)
+        self.assertFalse(b.immune(u, '弱化') or b.immune(u, '固定'))
+        self.assertEqual(souls.priority_bonus(b, u, 24640), 0)
+        advance(b)
+        self.assertEqual(souls.priority_bonus(b, u, 24640), 3)
+        self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_post_ko_needs_a_living_winner_and_final_retirement(self):
+        for reason in ('五层', '待判', '替身', '存活', '双亡', '消逝', '主动退场', '不触发遗愿', '已补位'):
+            with self.subTest(reason=reason):
+                b, u, v = duel(574)
+                if reason == '替身':
+                    b = Battle([dict(uid=2987, soul=574)], [4950], experimental=True, rules_version=5)
+                    u, v = b.front(0), b.front(1)
+                    self.assertIsNotNone(v.reserve)
+                layers = 5 if reason == '五层' else 6
+                souls._set_energy(b, u, layers)
+                v.hp, v.out = 0, True
+                if reason == '待判':
+                    v.out = False
+                elif reason == '存活':
+                    v.hp = 1
+                elif reason == '双亡':
+                    u.hp = 0
+                elif reason == '消逝':
+                    v.memory['消逝'] = 1
+                elif reason in ('主动退场', '不触发遗愿'):
+                    v.temp[reason] = 1
+                elif reason == '已补位':
+                    b.switch(1, 1, replacement=True)
+                group.post_ko(b, u, v)
+                self.assertEqual(u.memory['神耀能量'], layers)
+                self.assertNotIn('神耀先制', u.effects)
+
     def test_real_skill_layer_changes_keep_fixed_immunity_in_sync(self):
         for sid in (372, 574):
             with self.subTest(mark=sid):

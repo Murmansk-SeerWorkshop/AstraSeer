@@ -1,5 +1,6 @@
 """Scope and callback contract for the optional rule-5 A group."""
 import unittest
+from unittest.mock import patch
 
 from pvp import Battle, soul_group_a as group, trial_souls
 from pvp.catalog import DEFAULT, profile
@@ -14,7 +15,210 @@ def fixture(mark=968):
     return b, b.front(0), b.front(1)
 
 
+class RecoveryWindows(unittest.TestCase):
+    def test_1985_gross_heal_then_once_per_parasite_with_new_layers(self):
+        b, u, v = fixture(1985)
+        b.set_hp(u, 100, '消耗')
+        b.set_hp(v, 100, '消耗')
+        v.shield, v.cover = 400, 400
+        v.memory['留魂之蛊'] = 2
+        query = trial_souls.get_hook(b, u, 'after_heal')
+        query(b, u, v, v, 0)
+        self.assertEqual((u.hp, v.hp), (100, 100))
+        query(b, u, v, v, b.heal(v, 10))
+        self.assertEqual((u.hp, v.hp), (180, 30))
+        query(b, u, v, v, b.heal(v, 110))
+        self.assertEqual((u.hp, v.hp), (180, 140))
+        v.memory['留魂之蛊'] = 3
+        query(b, u, v, v, b.heal(v, 1))
+        self.assertEqual((u.hp, v.hp), (220, 101))
+        b.turn += 1
+        u.turn = v.turn = b.turn
+        query(b, u, v, v, b.heal(v, 2))
+        self.assertEqual((u.hp, v.hp), (323, 0))
+        self.assertEqual((v.shield, v.cover), (400, 400))
+        report = b.ledger.report(b)
+        self.assertEqual([e['loss'] for e in report['events'] if e['kind'] == '汲取'],
+                         [80, 40, 103])
+        self.assertTrue(all(row['residual'] == 0 for row in report['net']))
+
+    def test_1985_no_return_when_on_bench_or_fallen_and_no_vanished_source(self):
+        for state in ('后备', '阵亡', '消逝', '旧版', '异侧', '已消逝目标'):
+            with self.subTest(state=state):
+                b, u, v = fixture(1985)
+                p = b.teams[1][1]
+                b.index[0] = 1
+                p.memory['留魂之蛊'] = 1
+                u.hp = 100
+                if state == '旧版':
+                    b.rules_version = 4
+                if state in ('阵亡', '消逝'):
+                    u.hp, u.out = 0, True
+                    u.memory['消逝'] = int(state == '消逝')
+                if state == '已消逝目标':
+                    p.memory['消逝'] = 1
+                if state == '异侧':
+                    p = b.front(0)
+                    p.memory['留魂之蛊'] = 1
+                before = u.hp, p.hp
+                group.after_heal(b, u, v, p, 50)
+                self.assertEqual((u.hp, p.hp), (before[0], before[1]-40*int(state in ('后备', '阵亡'))))
+
+    def test_1985_chain_cannot_reuse_a_parasite_during_a_return_heal(self):
+        b = Battle([3516], [3516], experimental=True, rules_version=4)
+        b.rules_version = 5
+        u, v = b.front(0), b.front(1)
+        for p in (u, v):
+            p.memory['留魂之蛊'] = 1
+            p.hp = 100
+        heal = b.heal
+        def post_heal(p, amount, **kwargs):
+            gain = heal(p, amount, **kwargs)
+            group.after_heal(b, b.enemy(p), p, p, gain)
+            return gain
+        with patch.object(b, 'heal', side_effect=post_heal) as mock:
+            self.assertEqual(b.heal(v, 50), 50)
+            self.assertEqual((u.hp, v.hp), (100, 150))
+            self.assertEqual(mock.call_count, 3)
+
+    def test_1985_bench_siphon_handles_revive_and_preserves_waiting_second_body(self):
+        for uid, revive in ((3389, False), (3389, True), (4950, False)):
+            with self.subTest(uid=uid, revive=revive):
+                b = Battle([3516], [3532, uid], experimental=True, rules_version=4, audit=True)
+                b.rules_version = 5
+                u, v, p = b.front(0), b.front(1), b.teams[1][1]
+                for target in (u, p):
+                    b.set_hp(target, 25, '消耗')
+                p.temp['无圣显'] = int(revive)
+                p.memory['留魂之蛊'] = 1
+                group.after_heal(b, u, v, p, 1)
+                self.assertEqual(u.hp, 25 if uid == 4950 else 50)
+                self.assertEqual(p.hp, p.maxhp if revive else 25 if uid == 4950 else 0)
+                self.assertEqual(p.out, not p.hp)
+                self.assertEqual(1 in b.choices(1), bool(p.hp))
+                self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_849_heal_query_only_during_last_opponents_action(self):
+        b, u, v = fixture(849)
+        reserve = b.teams[1][1]
+        query = trial_souls.get_hook(b, u, 'blocks_opponent_heal')
+        v.temp['行动开始'] = 1
+        self.assertFalse(query(b, u, v))
+        reserve.hp, reserve.out = 0, True
+        before = b.snapshot(), b.rng.getstate()
+        self.assertTrue(query(b, u, v))
+        self.assertTrue(query(b, u, v))
+        self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+        self.assertFalse(query(b, u, reserve))
+        v.acted = True  # End-of-action effects still belong to this action.
+        self.assertTrue(query(b, u, v))
+        v.temp['行动结束'] = 1
+        self.assertFalse(query(b, u, v))
+        v.reset_turn()
+        self.assertFalse(query(b, u, v))
+        reserve.memory['消逝'] = 1
+        v.temp['行动开始'] = 1
+        self.assertTrue(query(b, u, v))
+        b.rules_version = 4
+        self.assertFalse(query(b, u, v))
+
+
 class SoulGroupA(unittest.TestCase):
+    @unittest.skipUnless(hasattr(Battle, 'element_damage'), '需要引擎属性伤害入口')
+    def test_element_damage_real_packet_is_clamped_only_in_survival_window(self):
+        for sid in (128, 782):
+            for enabled in (True, False):
+                with self.subTest(mark=sid, enabled=enabled):
+                    b = Battle([group.MARKS[sid][0]], [3389], experimental=True, rules_version=5,
+                               audit=True, seed=1)
+                    u, v = b.front(0), b.front(1)
+                    if sid == 128 and not enabled:
+                        u.turn = b.turn = 3
+                        u.reset_turn()
+                    v.temp['使用技能'] = int(enabled)
+                    v.acted = not enabled
+                    u.shield, u.cover = 100, 200
+                    full = u.hp
+                    for _ in range(2):
+                        b.element_damage(v, u, 2000, '普通', reason='试验属性伤害')
+                    self.assertEqual((u.hp, u.shield, u.cover), (int(enabled), 100, 200))
+                    self.assertEqual(u.temp['技能承伤'], 0)
+                    report = b.ledger.report(b)
+                    hits = [e for e in report['events'] if e['kind'] == '属性']
+                    self.assertEqual(sum(e['loss'] for e in hits), full-int(enabled))
+                    if enabled:
+                        self.assertEqual(u.temp['属性承伤'], full-1)
+                        self.assertEqual([e['prevented'] for e in hits], [2001-full, 2000])
+                    self.assertTrue(all(row['residual'] == 0 for row in report['net']))
+
+    @unittest.skipUnless(hasattr(Battle, 'element_damage'), '需要引擎属性伤害入口')
+    def test_attribute_packet_ignores_wings_reflection_and_reinhardt_heal(self):
+        for sid in (372, 574, 1985, 849):
+            with self.subTest(mark=sid):
+                b = Battle([dict(uid=group.MARKS[sid][0], soul=sid)], [3389],
+                           experimental=True, rules_version=5, audit=True, seed=2)
+                u, v = b.front(0), b.front(1)
+                u.shield = u.cover = 400
+                if sid in (372, 574):
+                    u.memory['神耀能量'] = 4
+                    u.give('免固定', 1)
+                amount = u.maxhp//3+1
+                u.give('弹粉', 1)
+                self.assertEqual(b.element_damage(v, u, amount, '普通'), amount)
+                self.assertEqual((u.hp, v.hp, u.shield, u.cover), (u.maxhp-amount, v.maxhp, 400, 400))
+                self.assertEqual([e['kind'] for e in b.ledger.report(b)['events']], ['属性'])
+
+    def test_roster_queries_use_current_members_including_ordinary_fallen(self):
+        for sid in (372, 574, 849, 1985, 1756):
+            with self.subTest(mark=sid):
+                b, u, v = fixture(sid)
+                # A one-pass roster can exclude a slot even if its physical
+                # history is still available. Do not fall back to raw indices.
+                allies = b.teams[u.side]
+                ally, foe = allies[1], b.teams[v.side][1]
+                ally.hp, ally.out = 0, True
+                foe.element = '龙'
+                foe.uid = 3809
+                foe.memory['留魂之蛊'] = v.memory['留魂之蛊'] = 1
+                with patch.object(b, 'members', side_effect=lambda s: iter([b.front(s)]),
+                                  create=True) as members:
+                    if sid in (372, 574, 1985):
+                        u.hp, u.out = 0, True
+                        group.defeated(b, u, v)
+                        self.assertEqual(ally.hp, 0)
+                        self.assertEqual(foe.memory['留魂之蛊'], 1)
+                        self.assertEqual(v.memory['留魂之蛊'], int(sid != 1985))
+                    elif sid == 849:
+                        group.enter(b, u, v)
+                        self.assertEqual(foe.hp, foe.maxhp)
+                        self.assertEqual(u.temp['魔君减伤'], 0)
+                    else:
+                        v.element = '龙'
+                        group.enter(b, u, v)
+                        self.assertEqual(u.memory['黯龙余恨'], 10)
+                    members.assert_called()
+
+    def test_elemental_lethal_does_not_imply_fixed_or_percentage_reactions(self):
+        for sid in (128, 782):
+            with self.subTest(mark=sid):
+                b, u, v = fixture(sid)
+                group.enter(b, u, v)
+                v.temp['使用技能'] = 1
+                hp = u.hp
+                query = trial_souls.get_hook(b, u, 'lethal_damage')
+                for kind, amount in (('属性', hp-1), ('消耗', hp), ('直接扣除', hp)):
+                    self.assertIsNone(query(b, u, v, kind, amount, None))
+                self.assertEqual(query(b, u, v, '属性', hp, None), hp-1)
+                u.hp = 1
+                self.assertEqual(query(b, u, v, '属性', 1, None), 0)
+                b.rules_version = 4
+                self.assertIsNone(query(b, u, v, '属性', 1, None))
+        b, u, v = fixture(1985)
+        u.shield = 400
+        u.hp = 1
+        group.after_extra_damage(b, u, v, '属性', u.maxhp)
+        self.assertEqual((u.hp, u.shield), (1, 400))
+
     def test_exact_reviewed_bindings_only(self):
         # 707 and 841 are separately registered in soul_group_a_special.
         self.assertEqual(set(group.MARKS), {
@@ -128,7 +332,7 @@ class SoulGroupA(unittest.TestCase):
             for layers in (3, 4, 5):
                 u.memory['神耀能量'] = layers
                 before = b.snapshot(), b.rng.getstate()
-                for kind in ('攻击', '真实', '固定', '百分比'):
+                for kind in ('攻击', '真实', '固定', '百分比', '属性'):
                     self.assertIs(hook(b, u, v, kind), kind == '固定' and layers >= 4)
                 self.assertEqual((b.snapshot(), b.rng.getstate()), before)
             b.rules_version = 4

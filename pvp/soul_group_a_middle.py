@@ -12,8 +12,8 @@ MARKS = {
           '回合初体力较高则攻击先制 +1、增伤 50%，对手异常则阶段末回血并按实回附伤。阶段末体力较低则麻痹，成功烧伤，失败后两次攻击先制 +2 并各尝试 80% 焚烬',
           '焚烬命中条件与时长、烧伤时长文本冲突、附伤基数待核'),
     2093: (3407, 2511, (1, 0),
-           '回合初高血攻击先制 +1 与用招雷解，阶段末低血麻痹，双印记累积、专属免疫、回合末转化与成对保留，结束后异常回血及低血对手未烧伤时下两次攻击先制 +2 和焚烬',
-           '印记即时替换与给下只精灵的效果、限制对手属性技、结束后比较顺序和焚烬时长'),
+           '回合初高体攻击先制 +1 与用招雷解，阶段末低体麻痹，双印记专属免疫、九劫弱化附真伤、回合末转化与成对保留。结束后异常回血，低体对手未烧伤则后两次攻击先制 +2 和焚烬，高体自身无雷解则记录对手属性限制次数',
+           '属性限制的先制和禁异常需引擎接入，原异常效果屏蔽、百炼即时烧伤、后继传承、比较顺序和焚烬时长待核'),
     752: (3437, 1035, (50, 25, 200, 50, 50),
           '用招固定吸取 200，攻击增伤 50%，低体额外增伤 25%，当回合无视双防提升，50% 附加攻击伤害一半的百分比伤害',
           _AIO_PENDING),
@@ -21,7 +21,7 @@ MARKS = {
            '用招固定吸取 200，攻击增伤 60%，低体额外增伤 25%，当回合无视双防提升，60% 附加攻击伤害一半的百分比伤害',
            _AIO_PENDING),
     782: (3467, 1067, (1, 2, 1, 2, 1),
-          '对手用招期间首次致死当回合保留 1 体力，消双方强化与回合并烧伤。回合初体力高则受击焚烬，失败消回合，阶段末体力低回已损一半',
+          '对手用招期间首次致死当回合各段保留 1 体力，含属性与真实伤害，消双方强化与回合并烧伤一次。回合初体力高则整招受击焚烬，失败消回合，阶段末体力低回已损一半',
           '对手出手窗口、焚烬时长及保命与其他响应的先后待核'),
     804: (3491, 1086, (3, 250, 2, 75, 300, 1),
           '回合初低于 1/3 免攻且阶段末恢复 250，高于 1/2 攻击减伤 75% 并在减伤前不足 300 时令对手睡眠',
@@ -168,9 +168,14 @@ def prepare(b, c):
     if u.soul == 718 and u.memory['圣霆·强化余次']:
         c.multiplier *= 2
         _record(b, u, '圣霆攻击翻倍')
-    elif u.soul == 2093 and u.value('格劳恩斯·攻击先制') and not getattr(c, '_thunder_attempted', False):
-        # Keep 522 on landed attacks in engines still lacking use().
-        _apply_leijie(b, u, v)
+    elif u.soul == 2093:
+        if u.value('格劳恩斯·攻击先制') and not getattr(c, '_thunder_attempted', False):
+            # Keep 522 on landed attacks in engines still lacking use().
+            _apply_leijie(b, u, v)
+        # Native 雷解 is paid before on_attacked, which can in turn clear
+        # 雷解 or add a weak ailment before the soul receives after_attack.
+        c._jiujie_weak = (WEAK.intersection(u.status)
+                          if u.charges['九劫之痕'] and '雷解' not in u.status else set())
     elif u.soul in (752, 1209) or (u.soul == 722 and u.value('格劳恩斯·攻击先制')):
         args = MARKS[u.soul][2]
         if u.soul == 722:
@@ -203,6 +208,13 @@ def after_attack(b, c):
         return
     if u.soul == 718:
         _leiyi_attack(b, u, v)
+    elif (u.soul == 2093 and u.charges['九劫之痕'] and '雷解' not in u.status
+          and getattr(c, '_jiujie_weak', WEAK).intersection(u.status)):
+        # 519/522. Weak ailments keep their names until turn_end. Native
+        # 雷解 already deals one packet on the whole attack in Battle.after_use.
+        c._jiujie_weak = set()
+        loss = b.damage(u, v, c.damage * 6 // 10, '真实', reason='九劫之痕·雷解')
+        _record(b, u, '九劫之痕·雷解', attack_damage=c.damage, loss=loss)
     elif u.soul in (752, 1209):
         chance, ratio = MARKS[u.soul][2][3:]
         if b.chance(chance / 100):
@@ -246,11 +258,15 @@ def on_attack(b, u, v, c):
 
 
 def lethal_damage(b, u, v, kind, amount, c):
-    """363/366. Clamp final HP loss, after shield, cover and damage sharing."""
+    """341/363/366/410. Check each final packet after shield, cover and sharing."""
     if (u.soul != 782 or not u.hp or amount < u.hp or u is not b.front(u.side)
+            or kind not in ('攻击', '属性', '固定', '百分比', '真实')
             or v is not b.enemy(u) or (c is not None and c.bonus)):
         return
-    if kind == '攻击' and c is not None and not b._current_attack(c, v, u):
+    if c is not None and kind in ('攻击', '属性') and (
+            c.user is not v or c.target is not u or c.user_entry != v.entries
+            or c.target_entry != u.entries or c.invalid or c.missed
+            or (kind == '攻击' and not c.move.attack)):
         return
     floor, burn = MARKS[782][2][:2]
     if not u.value('艾恩斯·保留'):
@@ -319,9 +335,16 @@ def turn_end(b, u, v):
 
 
 def after_turn(b, u, v):
-    if u.soul == 2093 and u.hp:
+    if u.soul == 2093 and u.hp and u is b.front(u.side) and v is b.enemy(u):
         if u.status or (v.hp and v.status):
             b.heal(u, u.maxhp // 3, skill=False)
+        if not u.hp or not v.hp or u is not b.front(u.side) or v is not b.enemy(u):
+            return
         if u.hp < v.hp and '烧伤' not in v.status:
             u.charges['格劳恩斯·攻击余次'] = 2
             _record(b, u, '下两次攻击先制 +2，使用后尝试焚烬')
+        elif u.hp > v.hp and '雷解' not in u.status:
+            # Buff 4557 belongs to the target. The engine owns consumption
+            # and application to status moves, including standard opponents.
+            v.charges['格劳恩斯·属性限制'] = 2
+            _record(b, u, '记录对手下两次属性技能限制')

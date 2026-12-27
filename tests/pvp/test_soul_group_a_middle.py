@@ -397,6 +397,128 @@ class MiddleAdditionalWindows(unittest.TestCase):
         self.assertFalse(u.memory['格劳恩斯·保留组数'])
         self.assertFalse(handler(b, u, v, '麻痹'))
 
+    def test_2093_weak_effect_is_one_true_packet_before_end_conversion(self):
+        for weak in ('中毒', '流血', '沉默', '冻伤'):
+            b, u, v = battle(2093)
+            u.charges['九劫之痕'] = 3
+            u.status.update({weak: 4, '烧伤': 2, '麻痹': 2})
+            original = u.status.copy()
+            v.cover, v.shield = 50, 60
+            c = cast(u, v, damage=103, raw=400, hits=3, hit_muted=True)
+            souls.after_attack(b, c)
+            souls.after_attack(b, c)
+            souls.used(b, c)
+            self.assertEqual((v.hp, v.cover, v.shield), (1139, 50, 60))
+            self.assertEqual(u.status, original)
+            events = b.ledger.report(b)['events']
+            self.assertEqual([(e['kind'], e['loss']) for e in events], [('真实', 61)])
+            souls.turn_end(b, u, v)
+            self.assertEqual(u.status, {'麻痹': 2, '雷解': 5})
+
+    def test_2093_native_thunder_is_not_duplicated_and_no_layer_means_no_effect(self):
+        for layers, status, loss in ((0, '中毒', 0), (1, '麻痹', 0), (1, '星哲', 0),
+                                     (1, '雷解', 60), (1, '中毒', 60)):
+            b, u, v = battle(2093)
+            u.charges['九劫之痕'] = layers
+            u.status[status] = 2
+            if status == '雷解':
+                u.status['中毒'] = 2
+            b.after_use(cast(u, v, damage=100))
+            self.assertEqual(v.hp, 1200-loss)
+
+    def test_2093_weak_effect_checks_current_pair_and_ailment_at_attack_end(self):
+        b, u, v = battle(2093)
+        u.charges['九劫之痕'] = 1
+        u.status['中毒'] = 2
+        for flags in ({'missed': True}, {'invalid': True}, {'bonus': True}, {'attack': False}):
+            souls.after_attack(b, cast(u, v, damage=100, **flags))
+        souls.after_attack(b, cast(u, v, raw=100, damage=0))
+        c = cast(u, v, damage=100)
+        souls.prepare(b, c)
+        b.cleanse(u)
+        souls.after_attack(b, c)
+        u.status['中毒'] = 2
+        v.entries += 1
+        souls.after_attack(b, c)
+        c = cast(u, v, damage=100)
+        v.hp = 0
+        souls.after_attack(b, c)
+        self.assertFalse(b.ledger.report(b)['events'])
+
+    def test_2093_a_post_hit_reaction_cannot_grant_retroactive_thunder(self):
+        for native, expected in ((True, 60), (False, 0)):
+            b, u, v = battle(2093)
+            u.charges['九劫之痕'] = 1
+            if native:
+                u.status.update(雷解=3, 中毒=2)
+            c = cast(u, v, damage=100)
+            souls.prepare(b, c)
+
+            def react(*_):
+                u.status.pop('雷解', None)
+                u.status['中毒'] = 2
+
+            with patch.object(b, 'on_attacked', side_effect=react):
+                b.after_use(c)
+            self.assertEqual(v.hp, 1200-expected)
+
+    def test_2093_attribute_restriction_after_heal_refreshes_on_the_target(self):
+        b, u, v = battle(2093)
+        key = '格劳恩斯·属性限制'
+        u.hp, v.hp = 500, 800
+        v.status['麻痹'] = 3
+        souls.after_turn(b, u, v)
+        self.assertEqual((u.hp, v.charges[key], u.charges[key]), (900, 2, 0))
+        self.assertFalse(u.charges['格劳恩斯·攻击余次'])
+        for _ in range(2):
+            souls.after_turn(b, u, v)
+            self.assertEqual(v.charges[key], 2)
+        v.spend(key)
+        u.status['雷解'] = 4
+        souls.after_turn(b, u, v)
+        self.assertEqual(v.charges[key], 1)
+        b.switch(0, 1)
+        self.assertEqual(v.charges[key], 1)
+        b.switch(1, 1)
+        self.assertFalse(v.charges[key] or b.front(1).charges[key])
+
+    def test_2093_restriction_ignores_tie_thunder_dead_and_displaced_foe(self):
+        for case in ('tie', 'thunder', 'dead', 'displaced'):
+            b, u, v = battle(2093)
+            if case != 'tie':
+                v.hp = 500
+            if case == 'thunder':
+                u.status['雷解'] = 3
+            if case == 'dead':
+                v.hp = 0
+            if case == 'displaced':
+                b.switch(1, 1)
+            souls.after_turn(b, u, v)
+            self.assertFalse(v.charges['格劳恩斯·属性限制'])
+            self.assertFalse(b.front(1).charges['格劳恩斯·属性限制'])
+
+    def test_2093_charges_do_not_require_enemy_use_or_consume_priority_on_preview(self):
+        for used in (0, 1):
+            b, u, v = battle(2093)
+            v.temp['使用技能'] = used
+            v.hp = 1100
+            souls.start(b, u, v)
+            c = cast(u, v)
+            for _ in range(2):
+                self.assertEqual(souls.priority_bonus(b, u, c.id), 1)
+            self.assertFalse(u.charges)
+            souls.use(b, u, v, c)
+            self.assertEqual(u.charges['九劫之痕'], 1)
+            u.hp = 500
+            v.resist['麻痹'] = 100
+            souls.finish(b, u, v)
+            self.assertEqual(u.charges['百炼之炎'], 1)
+            b.cleanse(u)
+            u.hp = 1200
+            souls.after_turn(b, u, v)
+            self.assertEqual(v.charges['格劳恩斯·属性限制'], 2)
+            self.assertEqual(v.temp['使用技能'], used)
+
     def test_722_752_1209_restore_prior_bonus_after_forced_return_before_used(self):
         for mark in (722, 752, 1209):
             b, u, v = battle(mark)
@@ -485,9 +607,9 @@ class MiddleAdditionalWindows(unittest.TestCase):
         self.assertFalse(v.status)
 
     def test_782_lethal_clamp_valid_for_residual_turn_once_only(self):
-        for kind in ('攻击', '固定', '百分比', '真实'):
+        for kind in ('攻击', '属性', '固定', '百分比', '真实'):
             b, u, v = battle(782)
-            c = cast(v, u) if kind == '攻击' else None
+            c = cast(v, u, attack=kind == '攻击') if kind in ('攻击', '属性') else None
             u.hp = 200
             for p in (u, v):
                 p.give('先制', 3)
@@ -530,6 +652,52 @@ class MiddleAdditionalWindows(unittest.TestCase):
             self.assertIsNone(souls.lethal_damage(b, u, v, '攻击', u.hp, c))
         self.assertFalse(u.memory['艾恩斯·已触发'])
         self.assertEqual(souls.lethal_damage(b, u, v, '攻击', u.hp, cast(v, u)), u.hp - 1)
+
+    def test_782_attribute_hit_requires_current_cast_and_ignores_non_damage(self):
+        b, u, v = battle(782)
+        v.temp['使用技能'] = 1
+        old = cast(v, u, attack=False)
+        u.entries += 1
+        for c in (old, cast(u, v, attack=False), cast(v, u, attack=False, invalid=True),
+                  cast(v, u, attack=False, missed=True), cast(v, u, attack=False, bonus=True)):
+            self.assertIsNone(souls.lethal_damage(b, u, v, '属性', 1400, c))
+        for kind in ('消耗', '扣除体力', '直接击败'):
+            self.assertIsNone(souls.lethal_damage(b, u, v, kind, 1400, None))
+        self.assertFalse(u.memory['艾恩斯·已触发'])
+        c = cast(v, u, attack=False)
+        self.assertEqual(souls.lethal_damage(b, u, v, '属性', 1400, c), u.hp-1)
+
+    def test_782_29246_attribute_damage_dispatch_not_an_attack_reaction(self):
+        # 2388 adds attribute damage. This checks its final incoming packet,
+        # separate from computing the attribute multiplier in the engine.
+        b = Battle([3467], [3741], experimental=True, rules_version=4)
+        u, v = b.front(0), b.front(1)
+        c = Cast(v, u, v.skills[29246], first=True)
+        self.assertFalse(c.move.attack)
+        self.assertIsNone(trial_souls.get_hook(b, u, 'lethal_damage'))
+        b.rules_version = 5
+        v.temp['使用技能'] = 1
+        u.hp = 100
+        handler = trial_souls.get_hook(b, u, 'lethal_damage')
+        self.assertEqual(handler(b, u, v, '属性', 100, c), 99)
+        souls.on_attack(b, u, v, c)
+        self.assertEqual(u.attempts, [('烧伤', 2)])
+
+    def test_782_floor_applies_per_segment_with_single_retaliation_and_expires_on_leave(self):
+        b, u, v = battle(782)
+        u.hp, v.temp['使用技能'] = 70, 1
+        for amount, expected in ((40, 40), (30, 29), (20, 0)):
+            c = cast(v, u)
+            adjusted = souls.lethal_damage(b, u, v, '攻击', amount, c)
+            self.assertEqual(b.damage(v, u, amount if adjusted is None else adjusted, '攻击', cast=c),
+                             expected)
+        self.assertEqual((u.hp, u.attempts), (1, [('烧伤', 2)]))
+        v.acted = True
+        self.assertEqual(souls.lethal_damage(b, u, v, '真实', 500, None), 0)
+        b.switch(0, 1)
+        b.switch(0, 0)
+        v.acted = False
+        self.assertIsNone(souls.lethal_damage(b, u, v, '真实', 500, None))
 
     def test_804_1736_sleep_uses_whole_raw_before_reduction(self):
         for mark in (804, 1736):

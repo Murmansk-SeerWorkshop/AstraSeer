@@ -1,5 +1,6 @@
 """Rule-5 trial soulmarks for 萨瑞卡、混沌魔尊、混沌·哈肯萨."""
 from .catalog import parts
+from .soul_group_a_roster import members
 from .state import CONTROL, WEAK
 
 
@@ -48,9 +49,11 @@ def enter(b, u, v):
         # Soul 1756 has opaque [1, 0]. Use its text and glossaries 230/231.
         # 239 excludes vanished units from both the count and the 3809
         # multiplier. Ordinary fallen units still belong to the backpack.
-        team = [p for p in b.teams[1-u.side] if not p.memory['消逝']]
-        dragons = sum('龙' in parts(p.element) for p in team)
-        step = 20 if any(p.uid == 3809 for p in team) else 10
+        dragons, step = 0, 10
+        for p in members(b, 1-u.side):
+            dragons += '龙' in parts(p.element)
+            if p.uid == 3809:
+                step = 20
         u.memory['黯龙余恨'] = min(50, dragons*step)
         _record(b, u, '黯龙余恨', dragons, layers=u.memory['黯龙余恨'])
 
@@ -109,11 +112,14 @@ def prepare(b, c):
     if u.soul == 968 and u.value('魔尊强攻'):
         c.crit = True
         _record(b, u, '魔尊强攻必暴')
-    elif u.soul == 1756 and u.memory['黯龙余恨'] and not u.temp['黯龙增伤']:
-        # Ordinary boost, shared by all attack segments. Apply once per turn.
-        u.temp['黯龙增伤'] = u.memory['黯龙余恨']*2
-        u.temp['增伤'] += u.temp['黯龙增伤']/100
-        _record(b, u, '黯龙增伤', percent=u.temp['黯龙增伤'])
+    elif u.soul == 1756 and u.memory['黯龙余恨']:
+        _record(b, u, '黯龙增伤', percent=u.memory['黯龙余恨']*2)
+
+
+def damage_bonus(b, u, v, c):
+    # 231. Query once per formula, never add a persistent combatant modifier.
+    if u.soul == 1756:
+        return u.memory['黯龙余恨']*2/100
 
 
 def _grant_next_attack(b, u, damage):

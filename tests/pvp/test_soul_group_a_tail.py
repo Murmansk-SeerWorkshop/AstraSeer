@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from pvp.engine import Battle
 from pvp.state import CONTROL, WEAK, Cast
-from pvp import soul_group_a as hooks, soul_group_a_tail as group
+from pvp import registry, trial_effects, soul_group_a as hooks, soul_group_a_tail as group
 from pvp.trial_souls import get_hook
 
 
@@ -23,6 +23,28 @@ def cast(u, v, *, attack=True, **options):
 
 
 class Sarika(unittest.TestCase):
+    @unittest.skipUnless(hasattr(trial_effects, 'events'), '当前引擎尚无受击事件')
+    def test_15966_real_segments_compare_the_sum_once_including_exact_thresholds(self):
+        for sid, limit in ((928, 350), (1474, 340)):
+            for stat, red in ((1100, 337), (1110, 340), (1145, 350), (1160, 354)):
+                with self.subTest(mark=sid, attack=stat):
+                    b = Battle([dict(uid=3637, soul=sid, panel={'hp': 5000})],
+                               [dict(uid=3056, panel={'hp': 5000, 'atk': stat, 'spa': stat},
+                                     moves=[15966, 24779, 24780, 19368])],
+                               experimental=True, rules_version=4, audit=True, seed=1)
+                    b.rules_version = 5  # Isolate the reaction from opening stat changes.
+                    u, v = b.front(0), b.front(1)
+                    v.give('必中', 1)
+                    c = b.execute(v, 15966, True)
+                    self.assertEqual((c.hits, c.damage), (3, red))
+                    tail = ['恢复'] if red > limit else ['百分比'] if red < limit else []
+                    report = b.ledger.report(b)
+                    self.assertEqual([e['kind'] for e in report['events']], ['攻击']*3+tail)
+                    self.assertTrue(all(e['loss'] < limit for e in report['events'][:3]))
+                    self.assertEqual(u.hp, u.maxhp if red > limit else u.maxhp-red)
+                    self.assertEqual(v.hp, v.maxhp-red//2 if red < limit else v.maxhp)
+                    self.assertTrue(all(row['residual'] == 0 for row in report['net']))
+
     def test_whole_hit_threshold_and_exact_half_against_resistance(self):
         for sid, threshold in ((928, 350), (1474, 340)):
             for delta in (-1, 0, 1):
@@ -158,6 +180,23 @@ class Demon(unittest.TestCase):
 
 
 class Hakensa(unittest.TestCase):
+    @unittest.skipUnless(hasattr(trial_effects, 'events'), '当前引擎尚无攻击增伤查询')
+    def test_1756_actual_formula_and_repeated_previews_share_only_the_current_attack(self):
+        for mark, rate in ((999, 0), (1756, .2)):
+            with self.subTest(mark=mark):
+                b = Battle([dict(uid=3724, soul=mark)], [dict(uid=3022, panel={'hp': 10000})],
+                           experimental=True, rules_version=5, audit=True, seed=4)
+                u, v = b.front(0), b.front(1)
+                c = Cast(u, v, u.skills[32587], True)
+                before = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+                for _ in range(3):
+                    self.assertEqual(registry.damage_bonus(b, c), rate)
+                self.assertEqual((b.snapshot(), b.rng.getstate(), b.ledger.report(b)), before)
+                result = b.execute(u, c.id, True)
+                self.assertAlmostEqual(result.multiplier, 1+rate)
+                self.assertEqual(u.temp['增伤'], 0)
+                self.assertEqual(registry.damage_bonus(b, Cast(u, v, c.move, True, bonus=True)), 0)
+
     def test_1756_first_entry_after_37460_ignores_vanished_dragon_and_non_dragon(self):
         for uid in (3524, 4500):
             with self.subTest(uid=uid):
@@ -238,7 +277,7 @@ class Hakensa(unittest.TestCase):
         group.start(b, u, v)
         self.assertEqual((u.memory['黯龙余恨'], u.memory['堕龙残怨']), (20, 30))
 
-    def test_dragon_cap_and_ordinary_damage_bonus_once_per_turn(self):
+    def test_dragon_cap_and_ordinary_damage_bonus_per_segment(self):
         b, u, v = battle(1756, enemies=(3022, 3724, 4186, 4288, 4618, 4712))
         group.enter(b, u, v)
         group.start(b, u, v)
@@ -247,13 +286,30 @@ class Hakensa(unittest.TestCase):
         group.prepare(b, cast(u, v, attack=False))
         group.prepare(b, cast(u, v, invalid=True))
         self.assertEqual(u.temp['增伤'], .25)
-        for _ in range(2):
-            group.prepare(b, cast(u, v))
-            self.assertAlmostEqual(u.temp['增伤'], 1.25)
+        c = cast(u, v)
+        hooks.prepare(b, c)
+        hooks.used(b, c)
+        self.assertEqual(u.temp['增伤'], .25)
+        read = get_hook(b, u, 'damage_bonus')
+        before = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+        for _ in range(3):
+            self.assertEqual(read(b, u, v, c), 1)
+            self.assertEqual(read(b, u, v, cast(u, v)), 1)
+        self.assertEqual((b.snapshot(), b.rng.getstate(), b.ledger.report(b)), before)
+        for flags in (dict(invalid=True), dict(missed=True), dict(bonus=True), dict(attack=False)):
+            self.assertIsNone(read(b, u, v, cast(u, v, **flags)))
+        v.entries += 1
+        self.assertIsNone(read(b, u, v, c))
+        u.memory['黯龙余恨'] = 17
+        self.assertAlmostEqual(read(b, u, v, cast(u, v)), .34)
+        for version in range(1, 5):
+            b.rules_version = version
+            self.assertIsNone(read(b, u, v, cast(u, v)))
         b, u, v = battle(999, enemies=(3022,))
         group.enter(b, u, v)
         group.start(b, u, v)
         group.prepare(b, cast(u, v))
+        self.assertIsNone(hooks.damage_bonus(b, u, v, cast(u, v)))
         self.assertEqual((u.memory['黯龙余恨'], u.memory['堕龙残怨'], u.temp['增伤']), (0, 0, 0))
 
     def test_heal_and_percentage_based_on_actual_gain(self):
