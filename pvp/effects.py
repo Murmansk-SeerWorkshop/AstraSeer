@@ -631,10 +631,14 @@ class Effects:
                 dst.temp['心盾'] = 1
             if kind == '攻击':
                 amount = self._outgoing_amount(src, amount, kind)
-            # Helper 176. Flat reductions precede percentage reductions.
-            outgoing = (src.value('攻击伤害减少') if self.rules_version >= 5 and self.experimental
-                        and kind == '攻击' else 0)
-            amount = max(0, amount - outgoing - dst.value('抵减') - dst.charges.pop('抵减', 0))
+            # Helpers 169/176. Unqualified flat reductions apply to attack
+            # damage, before percentage reductions. 811 is a single amount.
+            if self.rules_version < 5:
+                amount = max(0, amount - dst.value('抵减') - dst.charges.pop('抵减', 0))
+            elif kind == '攻击':
+                outgoing = src.value('攻击伤害减少') if self.experimental else 0
+                once = (dst.charges.pop('抵减', 0) if not cast or self._current_attack(cast, src, dst) else 0)
+                amount = max(0, amount - outgoing - dst.value('抵减') - once)
             if dst.temp['心盾']:
                 amount //= 2
             if kind in ('固定', '百分比'):
@@ -784,6 +788,11 @@ class Effects:
             if kind == '攻击':
                 dst.temp['技能承伤'] += amount
                 dst.memory['上次受击'] = amount
+                if self.rules_version >= 5:
+                    # Actual HP lost excludes shields and overkill. Keep the
+                    # all-kind totals and pre-overkill counters independent.
+                    src.temp['造成攻击伤害'] += loss
+                    dst.temp['实受攻击伤害'] += loss
             elif kind == '属性':
                 dst.temp['属性承伤'] += amount
             if kind == '固定':
