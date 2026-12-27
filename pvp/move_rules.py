@@ -262,6 +262,6 @@ def verdict(b, c, ko):
         if not b.inflict(u, v, status_name(code), chance=chance/100, later=True):
             b.change(u, boost)
     if (c.id == 38567 and c.allows(2584) and ko and not b.party[u.side].get('额外星皇')
-            and not any(p.uid == 3291 for p in b.teams[u.side])):
+            and not any(p.uid == 3291 for p in b.members(u.side))):
         b.party[u.side]['额外星皇'] = True
         b.note(u, '击败对手，获得额外星皇的星皇之赐（仅回血）')

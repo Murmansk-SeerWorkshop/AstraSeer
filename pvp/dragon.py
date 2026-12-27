@@ -34,7 +34,7 @@ def remove(b, v, i):
         b.clear_stages(v)
     else:
         b.clear_shield(v)
-        if v.trial_only and b.rules_version >= 5:
+        if b.rules_version >= 5:
             b.clear_cover(v)
         else:
             v.cover = 0

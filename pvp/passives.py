@@ -12,7 +12,7 @@ from .terms import status_name
 
 
 def protects_bench(b, u):
-    return monica.protects(b, u) or any(p.uid == 4500 for team in b.teams for p in team)
+    return monica.protects(b, u) or any(p.uid == 4500 for side in (0, 1) for p in b.members(side))
 
 
 def prevents_bench_loss(b, u, action):

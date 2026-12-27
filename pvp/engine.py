@@ -79,6 +79,21 @@ class Battle(Effects):
     def front(self, side):
         return self.teams[side][self.index[side]]
 
+    def present(self, u):
+        """Glossary 239. Ordinary defeat does not remove a member from the party."""
+        return self.rules_version < 5 or not u.memory['消逝']
+
+    def members(self, side):
+        """Current roster for passives. Preserve physical slots for history and replay."""
+        return (u for u in self.teams[side] if self.present(u))
+
+    def previous_member(self, side):
+        slot = self.previous[side]
+        if slot is not None:
+            old = self.teams[side][slot]
+            if self.present(old):
+                return old
+
     def enemy(self, u):
         return self.front(1-u.side)
 
@@ -142,6 +157,10 @@ class Battle(Effects):
             for u in team:
                 u.turn = self.turn
                 if u.memory['消逝']:
+                    # A skill used before vanishing still counts in its own turn.
+                    # Do not carry it (or its status attempts) into later turns.
+                    if self.rules_version >= 5:
+                        u.reset_turn()
                     continue
                 field_rules.expire_blessing(self, u)
                 u.reset_turn()

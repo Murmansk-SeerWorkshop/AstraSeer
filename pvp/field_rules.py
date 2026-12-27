@@ -137,7 +137,7 @@ def action_end(b, u):
     if b.enemy(u).temp.pop('初选', 0):
         ancient.gain(b, b.enemy(u))
     if u.hp and b.star_aid(u):
-        star_user = next((p for p in b.teams[u.side] if p.uid == 3291), None)
+        star_user = next((p for p in b.members(u.side) if p.uid == 3291), None)
         # The summoned emperor provides the passive, without a bench body.
         if star_user is None or star_user is u or b.bench_target(star_user, u):
             b.heal(u, u.maxhp*(2 if u.reserve else 1)//star.GIFT_DIVISOR, skill=False)

@@ -33,9 +33,9 @@ def enter(b, u):
         u.memory['自然祝福'] = _FIRST if u.entries == 1 else _REENTRY
         return
     give(u, 4, True)
-    if b.previous[u.side] is None:
+    old = b.previous_member(u.side)
+    if old is None:
         return
-    old = b.teams[u.side][b.previous[u.side]]
     restored = False
     for sid, mid in zip(u.pp, old.pp):
         if not old.pp[mid] and old.skills[mid].pp:
@@ -50,7 +50,7 @@ def enter(b, u):
 
 
 def protects(b, u):
-    return any(p.memory['宁界之律'] == 5 for p in b.teams[u.side])
+    return any(p.memory['宁界之律'] == 5 for p in b.members(u.side))
 
 
 def shelter(u):
@@ -76,8 +76,9 @@ def factor(b, c, original):
         original = min(effectiveness(name, k) for k in (v.element, *parts(v.element)))
     if u.value('择敌系') and not d:
         elements = [v.element]
-        if b.previous[v.side] is not None:
-            elements.append(b.teams[v.side][b.previous[v.side]].element)
+        old = b.previous_member(v.side)
+        if old is not None:
+            elements.append(old.element)
         original = max(effectiveness(name, k) for e in elements for k in (e, *parts(e)))
     return original
 
@@ -145,7 +146,7 @@ def hit(b, c):
     elif sid == 29299:
         b.change(u, params(29299, 1283)[0]*(2 if c.first else 1))
         u.give('吸取', *params(29299, 971)[:2])
-        shelter_count = sum(p.memory['琼华之庇'] for p in b.teams[u.side])
+        shelter_count = sum(p.memory['琼华之庇'] for p in b.members(u.side))
         if layers(u) < shelter_count:
             give(u, shelter_count, True)
         turns, bonus = params(29299, 1558)
