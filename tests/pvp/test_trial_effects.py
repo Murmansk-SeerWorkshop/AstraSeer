@@ -2911,10 +2911,27 @@ class TrialDamageBonusesV5(unittest.TestCase):
                     b, c = TrialEngineClausesV5.cast(uid, sid)
                     c.user.hp, c.target.hp = 500, 500 + difference
                     c.first, c.multiplier = first, 1.25
-                    before = b.snapshot(), b.rng.getstate()
-                    self.assertEqual(trial.damage_bonus(b, c), ordinary if first else 0)
+                    for _ in range(2):
+                        self.assertEqual(trial.damage_bonus(b, c), ordinary if first else 0)
+                        self.assertEqual(c.multiplier, 1.25)
+                    trial.prepare(b, c)
                     self.assertAlmostEqual(c.multiplier, 1.25*(extra if difference > 0 else 1))
-                    self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+                    before = b.snapshot(), b.rng.getstate(), list(b.log), vars(c).copy()
+                    for _ in range(2):
+                        self.assertEqual(trial.damage_bonus(b, c), ordinary if first else 0)
+                    self.assertEqual((b.snapshot(), b.rng.getstate(), b.log, vars(c)), before)
+
+    def test_1686_extra_multiplier_is_skipped_on_bonus_invalid_or_suppressed_hits(self):
+        for uid, sid in self.cases[1686]:
+            for version in (4, 5):
+                b, c = TrialEngineClausesV5.cast(uid, sid, version)
+                c.user.hp = 1
+                for flags in (dict(bonus=True), dict(invalid=True), dict(missed=True), dict(hit_muted=True)):
+                    copy = replace(c, **flags)
+                    trial.prepare(b, copy)
+                    self.assertEqual(copy.multiplier, 1)
+                trial.prepare(b, c)
+                self.assertEqual(c.multiplier > 1, version == 5)
 
     def test_wrong_parameters_and_sources_cannot_attach_on_use_or_damage_handlers(self):
         self.addCleanup(trial._plan.cache_clear)
