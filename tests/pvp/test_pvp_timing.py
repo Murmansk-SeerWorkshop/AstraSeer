@@ -294,6 +294,131 @@ class TrialDispatch(unittest.TestCase):
         verdict.assert_called_once_with(b, c, False)
 
 
+class TrialSoulDispatch(unittest.TestCase):
+    """Exercise the phase boundaries separately from individual trial soulmarks."""
+
+    def observe(self):
+        calls = []
+
+        def record(name):
+            def callback(b, u, v):
+                self.assertIs(u, b.front(u.side))
+                self.assertIs(v, b.enemy(u))
+                self.assertTrue(u.hp)
+                calls.append((name, b.phase, b.turn, u.side, u.slot, v.slot))
+            return callback
+
+        self.enterContext(patch.multiple(trial_souls, create=True, enter=record('enter'),
+                                         start=record('start'), finish=record('finish'),
+                                         after_turn=record('soul')))
+        self.enterContext(patch.object(trial_effects, 'after_turn', record('skill'), create=True))
+        return calls
+
+    def test_older_rules_and_standard_owners_do_not_dispatch(self):
+        calls = self.observe()
+        for version in range(1, 5):
+            b = Battle([2724], [2724], experimental=True, rules_version=version)
+            b.step(23977, 23977)
+        for trial in (False, True):
+            b = Battle([3586], [3586], experimental=trial)
+            b.step(26056, 26056)
+        self.assertEqual(calls, [])
+        b = Battle([2724], [3586], experimental=True)
+        self.assertEqual(calls, [('enter', '开局', 1, 0, 0, 0), ('start', '回合开始', 1, 0, 0, 0)])
+
+    def test_opening_host_order_finish_initiative_and_after_turn_host_order(self):
+        calls = self.observe()
+        m = Match([panel(2724, spe=900)], [panel(2724, spe=1)], host=1, experimental=True,
+                  turn_end_order='initiative')
+        self.assertEqual(calls, [(name, phase, 1, side, 0, 0)
+                                 for name, phase in [('enter', '开局'), ('start', '回合开始')]
+                                 for side in (1, 0)])
+        calls.clear()
+        m.play(23977, 23977)
+        expected = [('finish', '战斗阶段结束', 1, side, 0, 0) for side in (0, 1)]
+        expected += [(name, '回合结束后', 1, side, 0, 0) for side in (1, 0) for name in ('soul', 'skill')]
+        expected += [('start', '回合开始', 2, side, 0, 0) for side in (1, 0)]
+        self.assertEqual(calls, expected)
+        hooks = [(e['hook'], e['side'], e['soul']) for e in m.battle.timeline if 'hook' in e]
+        self.assertEqual(hooks, [(hook, side, 128) for hook, order in (
+            ('battle_end', (0, 1)), ('after_turn', (1, 0)), ('start', (1, 0))) for side in order])
+        with TemporaryDirectory() as d:
+            path = Path(d)/'timing.json'
+            m.save(path)
+            calls.clear()
+            replay = Match.replay(json.loads(path.read_text(encoding='utf8')), experimental=True)
+            self.assertEqual(replay.steps, m.steps)
+            self.assertEqual(calls[4:], expected)
+
+    def test_double_switch_both_new_opponents_are_visible_before_entry(self):
+        calls = self.observe()
+        for host in (0, 1):
+            b = Battle([2724, 3740], [4866, 3512], host=host, experimental=True)
+            calls.clear()
+            b.step('switch:1', 'switch:1')
+            self.assertEqual(calls[:2], [('enter', '切换', 1, s, 1, 1) for s in (1-host, host)])
+            self.assertEqual([name for name, *_ in calls].count('enter'), 2)
+            self.assertTrue(all(p == q == 1 for *_, p, q in calls))
+            calls.clear()
+            b.trigger('start', b.teams[0][0])
+            b.trigger('battle_end', b.teams[1][0], b.front(0))
+            self.assertEqual(calls, [])
+
+    def test_ko_interrupts_finish_and_manual_entry_does_not_repeat_after_turn(self):
+        calls = self.observe()
+        b = Battle([panel(4866, spe=900)], [panel(2724, 1), 3740, 3512], experimental=True)
+        calls.clear()
+        b.step(38252, 23977)
+        self.assertEqual(b.pending, (1,))
+        self.assertEqual(calls, [(name, '回合结束后', 1, 0, 0, 0) for name in ('soul', 'skill')])
+        calls.clear()
+        b.step('wait', 'switch:2')
+        self.assertEqual(calls, [('enter', '阵亡补位', 1, 1, 2, 0),
+                                 ('start', '回合开始', 2, 0, 0, 2), ('start', '回合开始', 2, 1, 2, 0)])
+
+    def test_start_ko_and_replacement_do_not_restart_the_turn(self):
+        calls = self.observe()
+
+        def start(b, u, v):
+            calls.append(('start', u.side, u.uid))
+            if u.side == 0:
+                b.ko(u, v)
+
+        with patch.object(trial_souls, 'start', start):
+            b = Battle([4866], [2724, 3740, 3512], experimental=True)
+            self.assertEqual(b.pending, (1,))
+            self.assertEqual(calls[-1], ('start', 0, 4866))
+            calls.clear()
+            b.step('wait', 'switch:1')
+        self.assertEqual(calls, [('enter', '阵亡补位', 1, 1, 1, 0)])
+        self.assertEqual((b.turn, b.phase, b.front(1).stay), (1, '选招', 1))
+
+    def test_after_turn_skips_fallen_owners_and_rechecks_after_the_soul(self):
+        b = Battle([panel(2724, 800)], [panel(4866, 800)], experimental=True)
+        u, v = b.front(0), b.front(1)
+        u.hp = 1
+        u.status['沉默'] = 2
+
+        def sacrifice(battle, owner, foe):
+            self.assertIs(owner, v)
+            self.assertEqual(foe.hp, 0)
+            battle.sacrifice(owner)
+
+        with patch.object(trial_souls, 'after_turn', side_effect=sacrifice, create=True) as soul, \
+                patch.object(trial_effects, 'after_turn', create=True) as skill:
+            b.finish_conditions(with_hooks=True)
+        soul.assert_called_once_with(b, v, u)
+        skill.assert_not_called()
+        self.assertEqual((u.hp, v.hp), (0, 0))
+
+    def test_optional_hooks_are_safe_when_the_trial_catalogue_has_no_handlers(self):
+        with patch.multiple(trial_souls, create=True, enter=None, start=None, finish=None, after_turn=None), \
+                patch.object(trial_effects, 'after_turn', None, create=True):
+            m = Match([2724], [2724], experimental=True)
+            m.play(23977, 23977)
+            self.assertFalse(any('hook' in e for e in m.battle.timeline))
+
+
 class PhaseOrder(unittest.TestCase):
     def test_turn_end_heal_before_after_turn_loss_even_on_interruption(self):
         # 星哲 276 heals at turn end. 沉默 25 and 烈焰诅咒 22 tick afterwards.

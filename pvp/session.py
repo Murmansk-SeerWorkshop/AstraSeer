@@ -6,6 +6,7 @@ from .engine import Battle, CURRENT_RULES
 from .catalog import data, NAMES
 from .trace import capture, verify
 from .terms import source_versions
+from . import items
 
 LEGACY = 'seer-pvp-offline/1'
 FORMAT = 'seer-pvp-offline/2'
@@ -49,17 +50,28 @@ def summary(u):
     parts += [f'{STATS[k]}{n:+d}' for k, n in u.stages.items() if n]
     parts += [f'{k}({stop-u.turn})' for k, stop in u.status.items()]
     parts += [f'{k}({e.stop-u.turn})' for k, e in u.effects.items() if u.value(k)]
-    parts += [f'{k}×{n}' for k, n in u.charges.items() if n and k != '已破先制']
+    parts += [f'{k} {n}%' if k == '下次忽略双防' else f'{k}×{n}'
+              for k, n in u.charges.items() if n and k != '已破先制']
     return '  '.join(parts)
 
 
 def describe(b, side, action):
+    if action in items.COMMANDS:
+        return items.describe(b, side, action)
     if action == 'wait':
         return '等待对方补位' if b.pending else '跳过本回合'
     if isinstance(action, str):
         p = b.teams[side][int(action[7:])]
         label = '补位' if b.pending else '换入'
         text = f'{label} {p.name}  {p.hp}/{p.maxhp}'
+        if b.rules_version >= 5:
+            party = b.party[side]
+            if percent := party.get('后继体力上限削减'):
+                text += f'  登场时体力上限 −{percent}%'
+            if divisor := party.get('后继削减分母'):
+                text += f'  登场时体力上限 −1/{divisor}'
+            if divisor := party.get('后继吸取分母'):
+                text += f'  登场时对方吸取最大体力的 1/{divisor}'
         if b.experimental:
             from .trial import soul_note
             note = soul_note(p.uid, p.soul, rules_version=b.rules_version)
@@ -128,13 +140,15 @@ def check_setup(setup, *, experimental):
 class Match:
     def __init__(self, left=LEFT, right=RIGHT, seed=1, host=0, limit=50,
                  tie_break='random', turn_end_order='host', legacy_replay=False, *, experimental=False,
-                 rules_version=CURRENT_RULES):
+                 rules_version=CURRENT_RULES, inventory=None):
         if type(seed) is not int:
             raise ValueError('种子需要整数。')
         self.setup = deepcopy(dict(left=list(left), right=list(right), seed=seed, host=host, limit=limit,
                                    tie_break=tie_break, turn_end_order=turn_end_order))
         if legacy_replay:
             self.setup['legacy_replay'] = True
+        if inventory is not None:
+            self.setup['inventory'] = items.normalize(inventory)
         if experimental:
             self.setup['experimental'] = True
         check_setup(self.setup, experimental=experimental)

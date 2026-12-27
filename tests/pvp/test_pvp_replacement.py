@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from pvp import Battle, trial_effects
 from pvp.session import Match, outcome, describe
-from pvp.advice import rank
+from pvp.advice import fork, rank
 
 
 def sacrifice():
@@ -134,6 +134,285 @@ class Displacement(unittest.TestCase):
             b.step('wait', 'switch:2')
         self.assertEqual(seen, [('击败判定', '钺', False), ('击败判定', '御', True)])
         self.assertEqual(b.front(1).uid, 3577)
+
+
+class NextEntryHealth(unittest.TestCase):
+    key = '后继体力上限削减'
+
+    def test_883_caps_once_on_the_marked_side_of_a_double_switch(self):
+        b = Battle([3022, 2724], [3586, dict(uid=4950, panel={'hp': 1001})],
+                   experimental=True, audit=True)
+        v, incoming = b.teams[1]
+        other = b.teams[0][1]
+        before = v.maxhp, other.maxhp
+        self.assertTrue(b.reduce_next_entry_hp(v, 13, 52))
+        saved = b.snapshot()
+        self.assertTrue(b.reduce_next_entry_hp(v, 20, 40))
+        self.assertTrue(b.reduce_next_entry_hp(v, 20, 40))
+        self.assertFalse(b.reduce_next_entry_hp(v, 10, 30))
+        self.assertEqual(b.party[1][self.key], 40)
+        self.assertEqual(incoming.maxhp, 1001)
+        b.step('switch:1', 'switch:1')
+        self.assertEqual(saved['party'][1][self.key], 13)
+        self.assertNotIn(self.key, b.party[1])
+        self.assertEqual((v.maxhp, other.maxhp), before)
+        self.assertEqual((incoming.maxhp, incoming.hp, incoming.reserve.hp), (600, 600, 600))
+        report = b.ledger.report(b)
+        self.assertCountEqual([(e['target']['role'], e['max_before'], e['max_after'], e['net_loss'])
+                               for e in report['events'] if e['reason'] == self.key],
+                              [('御', 1001, 600, 401), ('钺', 1001, 600, 401)])
+        self.assertFalse(any(h['residual'] for h in report['net']))
+
+    def test_883_created_by_first_entry_during_double_switch_waits_for_next_switch(self):
+        team = [dict(uid=uid, panel={'hp': 1001}) for uid in (3586, 2724)]
+        b = Battle([4288, 3022], team, host=1, experimental=True)
+        old, incoming = b.teams[1]
+        b.reduce_next_entry_hp(old, 20, 40)
+        trigger = b.trigger
+
+        def mark_on_entry(phase, u, *args):
+            if phase == 'enter' and u.side == 0:
+                self.assertIs(u.rival, incoming)
+                self.assertTrue(b.reduce_next_entry_hp(u.rival, 13, 52))
+            return trigger(phase, u, *args)
+
+        with patch.object(b, 'trigger', mark_on_entry):
+            b.step('switch:1', 'switch:1')
+        self.assertEqual((incoming.maxhp, b.party[1].get(self.key)), (800, 13))
+        b.switch(1, 0)
+        self.assertEqual(old.maxhp, 870)
+        self.assertNotIn(self.key, b.party[1])
+
+    def test_883_follows_prayer_and_dragon_cap_before_entry_damage(self):
+        b = Battle([4288], [3586, dict(uid=2724, panel={'hp': 2003})],
+                   experimental=True, audit=True)
+        v, incoming = b.teams[1]
+        b.set_hp(incoming, 1200, '消耗')
+        v.marks['星祈'] = 500
+        v.memory['荒古之慑'] = 1
+        b.party[1]['龙神惩戒'] = 1
+        b.reduce_next_entry_hp(v, 20, 40)
+        b.switch(1, 1)
+        # 2003 → 1802 → 1441. The 9% floor now deals 129.
+        events = b.ledger.report(b)['events']
+        self.assertEqual([(e['reason'] or e['kind'], e['after']) for e in events[1:]],
+                         [('恢复', 1700), ('龙神惩戒', 1700), (self.key, 1441), ('固定', 1312)])
+
+    def test_883_survives_reserve_takeover_until_auto_or_chosen_replacement(self):
+        for manual in (False, True):
+            with self.subTest(manual=manual):
+                team = [4950, dict(uid=2724, panel={'hp': 1001})] + ([3586] if manual else [])
+                b = Battle([3022], team, experimental=True)
+                u, v = b.front(0), b.front(1)
+                b.teams[1][1].hp = 500  # Reducing a cap must never heal an injured reserve.
+                hp = v.maxhp
+                for role in ('钺', '御'):
+                    self.assertEqual(v.lead, role)
+                    b.ko(u, v)
+                    self.assertTrue(b.reduce_next_entry_hp(v, 13, 52))
+                    b.resolve_ko()
+                    if role == '钺':
+                        self.assertEqual((v.hp, v.maxhp, b.party[1][self.key]), (hp, hp, 13))
+                if manual:
+                    self.assertEqual(b.pending, (1,))
+                    self.assertEqual(b.party[1][self.key], 26)
+                    b.step('wait', 'switch:1')
+                incoming = b.front(1)
+                self.assertEqual((incoming.uid, incoming.maxhp, incoming.hp), (2724, 740, 500))
+                self.assertNotIn(self.key, b.party[1])
+
+    def test_883_expulsion_clamps_at_one_and_consumes_the_mark(self):
+        b = Battle([3022], [3586, dict(uid=2724, panel={'hp': 2})], experimental=True)
+        v, incoming = b.teams[1]
+        hp = v.maxhp
+        for _ in range(4):
+            self.assertTrue(b.reduce_next_entry_hp(v, 13, 52))
+        self.assertFalse(b.reduce_next_entry_hp(v, 13, 52))
+        self.assertTrue(b.expel(v))
+        self.assertEqual((incoming.hp, incoming.maxhp), (1, 1))
+        self.assertTrue(b.expel(incoming))
+        self.assertEqual(v.maxhp, hp)
+
+    def test_883_rejects_old_rules_wrong_targets_and_invalid_percentages(self):
+        for version in (1, 2, 3, 4):
+            old = Battle([3022], [3586], experimental=True, rules_version=version)
+            self.assertFalse(old.reduce_next_entry_hp(old.front(1), 13, 52))
+            self.assertNotIn(self.key, old.party[1])
+        b = Battle([3022], [3586, 2724], experimental=True)
+        v, spare = b.teams[1]
+        before = b.snapshot(), b.rng.getstate()
+        for bad in (True, 1.5, 0, 101):
+            self.assertFalse(b.reduce_next_entry_hp(v, bad, 52))
+            self.assertFalse(b.reduce_next_entry_hp(v, 13, bad))
+        for target in (spare, old.front(1)):
+            self.assertFalse(b.reduce_next_entry_hp(target, 13, 52))
+        self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+        b.done = True
+        self.assertFalse(b.reduce_next_entry_hp(v, 13, 52))
+        self.assertNotIn(self.key, b.party[1])
+
+
+class KnockoutEntryEffects(unittest.TestCase):
+    cap = '后继削减分母'
+    drain = '后继吸取分母'
+
+    def test_67_and_840_require_a_real_fall_in_this_battle_under_rules_5(self):
+        for version in (1, 2, 3, 4):
+            old = Battle([4186], [2724, 3022], experimental=True, rules_version=version)
+            v = old.front(1)
+            old.ko(old.front(0), v)
+            self.assertFalse(old.reduce_next_entry_hp_fraction(v, 3))
+            self.assertFalse(old.drain_next_entry(v, 2))
+            old.party[1].update(后继削减分母=3, 后继吸取分母=2)
+            incoming = old.teams[1][1]
+            hp = incoming.maxhp
+            old.resolve_ko()
+            self.assertEqual((incoming.hp, incoming.maxhp), (hp, hp))
+
+        b = Battle([4186], [4950, 2724, 3022], experimental=True)
+        u = b.front(0)
+        v, bench, _ = b.teams[1]
+        bench.hp = 0
+        grants = b.reduce_next_entry_hp_fraction, b.drain_next_entry
+        for grant in grants:
+            for target in (v, bench, old.teams[1][0]):
+                self.assertFalse(grant(target, 2))
+        b.ko(u, v)
+        for grant in grants:
+            self.assertFalse(grant(v, 2))  # The other body is still alive.
+        b.resolve_ko()
+        b.sacrifice(v)
+        for grant in grants:
+            self.assertFalse(grant(v, 2))
+        self.assertNotIn(self.cap, b.party[1])
+        self.assertNotIn(self.drain, b.party[1])
+
+    def test_67_and_840_keep_the_stronger_fraction_independently(self):
+        b = Battle([4186], [2724, 3022], experimental=True)
+        v = b.front(1)
+        b.ko(b.front(0), v)
+        state = b.rng.getstate()
+        for grant, key in ((b.reduce_next_entry_hp_fraction, self.cap), (b.drain_next_entry, self.drain)):
+            for bad in (True, 2.0, 0, 1):
+                self.assertFalse(grant(v, bad))
+            self.assertTrue(grant(v, 3))
+            saved = b.snapshot()
+            self.assertTrue(grant(v, 2))
+            self.assertFalse(grant(v, 2))
+            self.assertFalse(grant(v, 3))
+            self.assertEqual((saved['party'][1][key], b.party[1][key]), (3, 2))
+        self.assertEqual(b.rng.getstate(), state)
+
+    def test_chosen_entry_runs_883_then_67_then_840_before_ancient_damage(self):
+        incoming = dict(uid=3022, panel={'hp': 2006}, resist={'百分比': 25})
+        b = Battle([dict(uid=4186, panel={'hp': 3200})], [2724, incoming, 3586],
+                   experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        b.set_hp(u, 800, '消耗')
+        b.ko(u, v)
+        v.memory['荒古之慑'] = 1
+        b.party[1]['后继护罩'] = 100
+        b.reduce_next_entry_hp(v, 20, 40)
+        b.reduce_next_entry_hp_fraction(v, 3)
+        b.drain_next_entry(v, 2)
+        b.resolve_ko()
+        self.assertEqual((b.pending, b.teams[1][1].maxhp, u.hp), ((1,), 2006, 800))
+        for cmd in b.actions(1):
+            preview = describe(b, 1, cmd)
+            self.assertIn('登场时体力上限 −20%', preview)
+            self.assertIn('体力上限 −1/3', preview)
+            self.assertIn('吸取最大体力的 1/2', preview)
+        # Planning probes may spend the marks only on their own copy.
+        saved = b.snapshot(), b.rng.getstate()
+        child = fork(b, 7)
+        child.step('wait', 'switch:1')
+        self.assertEqual((child.front(1).maxhp, child.front(1).hp), (1069, 673))
+        self.assertEqual((b.snapshot(), b.rng.getstate()), saved)
+        b.step('wait', 'switch:1')
+        self.assertEqual((b.front(1).maxhp, b.front(1).hp, u.hp), (1069, 673, 1100))
+        report = b.ledger.report(b)
+        self.assertEqual([(e['kind'], e['net_loss']) for e in report['events']],
+                         [('体力上限', 402), ('体力上限', 535), ('百分比', 300), ('恢复', -300), ('固定', 96)])
+        drain = report['events'][2]
+        self.assertEqual((drain['raw'], drain['adjusted'], drain['cover']), (534, 400, 100))
+        self.assertFalse(any(e['residual'] for e in report['net']))
+
+    def test_double_switch_840_belongs_to_the_new_front_and_only_drains_the_leader(self):
+        # Glossaries 356 and 386. Both new fronts are installed before either entry.
+        for host in (0, 1):
+            b = Battle([4186, dict(uid=3022, panel={'hp': 2000})],
+                       [2724, dict(uid=4950, panel={'hp': 1001})], experimental=True, host=host, audit=True)
+            old, new = b.teams[0]
+            old.hp = new.hp = 200
+            b.party[1].update(后继削减分母=2, 后继吸取分母=3)
+            b.step('switch:1', 'switch:1')
+            v = b.front(1)
+            self.assertEqual((v.maxhp, v.hp, v.reserve.hp), (500, 334, 500))
+            self.assertEqual((old.hp, new.hp), (200, 366))
+            drain, = [e for e in b.ledger.report(b)['events'] if e['kind'] == '百分比']
+            self.assertEqual((drain['source']['slot'], drain['target']['role']), (1, '御'))
+            self.assertNotIn(self.cap, b.party[1])
+            self.assertNotIn(self.drain, b.party[1])
+
+    def test_lethal_840_heals_only_actual_loss_and_spares_the_auto_replacement(self):
+        b = Battle([4186], [2724, dict(uid=3022, panel={'hp': 1001}), 3586], experimental=True)
+        u = b.front(0)
+        v, injured, last = b.teams[1]
+        u.hp, injured.hp = 100, 120
+        b.ko(u, v)
+        b.drain_next_entry(v, 3)
+        b.resolve_ko()
+        b.step('wait', 'switch:1')
+        self.assertIs(b.front(1), last)
+        self.assertEqual((injured.hp, u.hp, last.hp), (0, 220, last.maxhp))
+        self.assertNotIn(self.drain, b.party[1])
+
+    def test_840_skips_the_fallen_source_during_a_double_switch(self):
+        team = [4186, dict(uid=3022, panel={'hp': 1001})]
+        b = Battle(team, team, experimental=True, host=1)
+        for side in (0, 1):
+            b.teams[side][1].hp = 120
+            b.party[side][self.drain] = 3
+        with patch.object(b, 'drain', wraps=b.drain) as drain:
+            b.step('switch:1', 'switch:1')
+        drain.assert_called_once()
+        self.assertEqual([team[1].hp for team in b.teams], [0, 240])
+        self.assertFalse(any(self.drain in party for party in b.party))
+
+    def test_auto_entry_limit_never_heals_and_immunity_prevents_drain_recovery(self):
+        b = Battle([4186], [2724, dict(uid=3291, panel={'hp': 1001})],
+                   experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        b.set_hp(u, 50, '消耗')
+        b.set_hp(b.teams[1][1], 100, '消耗')
+        b.ko(u, v)
+        self.assertTrue(b.reduce_next_entry_hp_fraction(v, 3))
+        self.assertTrue(b.drain_next_entry(v, 2))
+        b.resolve_ko()
+        incoming = b.front(1)
+        self.assertEqual((incoming.maxhp, incoming.hp, u.hp), (667, 100, 50))
+        report = b.ledger.report(b)
+        drain, = [e for e in report['events'] if e['kind'] == '百分比']
+        self.assertEqual((drain['raw'], drain['reason'], drain['loss']), (333, '免疫百分比', 0))
+        self.assertFalse(any(e['residual'] for e in report['net']))
+
+    def test_840_can_defeat_one_body_without_spending_a_second_mark_or_turn(self):
+        b = Battle([4186], [2724, dict(uid=4950, panel={'hp': 1000}), 3022],
+                   experimental=True, audit=True)
+        u = b.front(0)
+        v, paired, spare = b.teams[1]
+        u.hp, paired.hp = 25, 30
+        b.ko(u, v)
+        b.drain_next_entry(v, 2)
+        b.resolve_ko()
+        self.assertFalse(b.drain_next_entry(v, 3))
+        self.assertFalse(b.reduce_next_entry_hp_fraction(v, 2))
+        b.step('wait', 'switch:1')
+        self.assertIs(b.front(1), paired)
+        self.assertEqual((paired.lead, paired.hp, paired.reserve), ('钺', 1000, None))
+        self.assertEqual((u.hp, b.turn, spare.entries), (55, 2, 0))
+        self.assertNotIn(self.drain, b.party[1])
+        self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
 
 
 class Replacement(unittest.TestCase):

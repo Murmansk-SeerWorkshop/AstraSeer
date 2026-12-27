@@ -113,7 +113,7 @@ class TrialDamageModifiers(unittest.TestCase):
 
     def test_1304_is_removable_and_stays_with_the_trial_attacker(self):
         b = Battle([4853, 4422], [dict(uid=2724, panel={'hp': 20000, 'def': 400, 'spd': 400})],
-                   experimental=True, audit=True)
+                   experimental=True, audit=True, rules_version=4)
         u, v = b.front(0), b.front(1)
         u.give('忽略双防', 2, 25)
         v.give('忽略双防', 2, 24)
@@ -128,6 +128,237 @@ class TrialDamageModifiers(unittest.TestCase):
         b.strike(Cast(standard, v, move, True, checked_crit=True, power=100))
         hits = [e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
         self.assertEqual([h['formula']['defense'] for h in hits], [300, 300, 400, 400])
+
+
+class AttackReflect(unittest.TestCase):
+    """816 counts incoming attack skills, while each segment has its own damage."""
+
+    @staticmethod
+    def pair(attacker=4422, target=3507, *, version=5, hp=8000):
+        b = Battle([dict(uid=attacker, panel={'hp': hp})],
+                   [dict(uid=target, panel={'hp': 8000}), 2724],
+                   experimental=True, audit=True, seed=1, rules_version=version)
+        return b, b.front(0), b.front(1)
+
+    def test_refresh_keeps_the_larger_count_until_switch(self):
+        b, u, v = self.pair()
+        for bad in (True, 0, -1, 1.5, '2'):
+            self.assertFalse(b.grant_attack_reflect(v, bad))
+        self.assertFalse(b.grant_attack_reflect(b.teams[1][1], 1))
+        self.assertEqual([b.grant_attack_reflect(v, n) for n in (1, 1, 2, 1)],
+                         [True, False, True, False])
+        v.give('先制', 1)
+        self.assertTrue(b.purge(v))
+        self.assertEqual(v.charges['免伤反真'], 2)
+        b.switch(1, 1)
+        self.assertFalse(v.charges['免伤反真'])
+        u.hp = 0
+        self.assertFalse(b.grant_attack_reflect(u, 1))
+
+    def test_pierce_does_not_bypass_reflection_after_reductions(self):
+        b, u, v = self.pair(4125)
+        v.give('免攻', 1)
+        v.give('抵减', 1, 21)
+        v.give('减伤', 1, .5)
+        v.charges['攻击转化'] = 1
+        u.shield = v.shield = 200
+        u.give('转化', 1)
+        b.grant_attack_reflect(v, 1)
+        # Stop at the hit hook. 1327 can subsequently drain and grant a shield.
+        with patch.object(b, 'resolve_hit') as hit:
+            c = b.execute(u, 38247, True)  # 699 pierces 免攻. (89 - 21) / 2 = 34.
+        hit.assert_called_once_with(c)
+        self.assertEqual((c.pierce, c.invalid, c.raw, c.damage), (True, False, 89, 0))
+        self.assertEqual((v.charges['攻击转化'], u.shield, v.shield), (1, 200, 200))
+        attack, counter = b.ledger.report(b)['events']
+        self.assertEqual((attack['loss'], counter['parent']), (0, attack['seq']))
+        self.assertEqual((counter['kind'], counter['reason'], counter['loss']), ('真实', '免伤反真', 34))
+        self.assertEqual((counter['source']['uid'], counter['target']['uid']), (3507, 4125))
+
+    def test_first_positive_segment_spends_once_and_hit_effect_survives(self):
+        b, u, v = self.pair()
+        b.grant_attack_reflect(v, 2)
+        v.charges['抵减'] = 1000  # The first segment is zero before immunity.
+        v.give('承伤上限', 1, 10)
+        c = b.execute(u, 36147, True)
+        report = b.ledger.report(b)
+        hits = [e for e in report['events'] if e['kind'] == '攻击']
+        counters = [e for e in report['events'] if e['kind'] == '真实']
+        self.assertEqual((c.hits, len(hits), c.invalid, c.damage), (14, 14, False, 0))
+        self.assertEqual([(e['parent'], e['loss']) for e in counters], [(e['seq'], 10) for e in hits[1:]])
+        self.assertEqual((v.charges['免伤反真'], u.maxhp-u.hp, v.maxhp-v.hp), (1, 130, 40))
+        self.assertFalse(any(row['residual'] for row in report['net']))
+        self.assertEqual(b.execute(u, 36147, True).damage, 0)
+        self.assertFalse(v.charges['免伤反真'])
+        self.assertGreater(b.execute(u, 36147, True).damage, 0)
+
+    def test_no_charge_for_other_damage_bonus_actions_or_prior_immunity(self):
+        b, u, v = self.pair()
+        b.grant_attack_reflect(v, 1)
+        for kind in ('攻击', '固定', '百分比', '真实'):
+            self.assertEqual(b.damage(u, v, 20, kind), 20)
+        extra = Cast(u, v, u.skills[36147], True, bonus=True)
+        self.assertEqual(b.damage(u, v, 20, '攻击', cast=extra), 20)
+        v.give('免攻', 1)
+        self.assertTrue(b.execute(u, 36147, True).invalid)
+        v.effects.clear()
+        v.give('免攻击', 1)
+        self.assertEqual(b.execute(u, 36147, True).damage, 0)
+        self.assertEqual((v.charges['免伤反真'], u.hp), (1, u.maxhp))
+
+    def test_zero_after_reduction_or_existing_guard_preserves_charge(self):
+        for target in (3507, 3414):
+            b, u, v = self.pair(target=target)
+            if target == 3507:
+                v.give('抵减', 1, 1000)
+            b.grant_attack_reflect(v, 1)
+            c = b.execute(u, 36147, True)
+            self.assertEqual((c.damage, c.damage_guard), (0, target == 3414))
+            self.assertEqual((v.charges['免伤反真'], u.hp), (1, u.maxhp))
+
+    def test_miss_and_damaging_attribute_move_leave_the_next_attack_protected(self):
+        b, u, v = self.pair(3541)
+        b.grant_attack_reflect(v, 1)
+        v.temp['闪避'] = 1
+        self.assertTrue(b.execute(u, 31661, True).missed)
+        self.assertFalse(b.execute(u, 29016, True).move.attack)
+        self.assertLess(v.hp, v.maxhp)  # 荒芜之诏 still deals percentage damage.
+        self.assertEqual(v.charges['免伤反真'], 1)
+        c = b.execute(u, 31663, True)
+        self.assertTrue(c.reflect_guard)
+        self.assertEqual((c.damage, v.charges['免伤反真']), (0, 0))
+
+    def test_true_counter_triggers_revival_once_and_balances_the_ledger(self):
+        b, u, v = self.pair(3311, hp=100)
+        b.grant_attack_reflect(v, 1)
+        b.execute(u, 38633, True)
+        report = b.ledger.report(b)
+        attack, counter, revival = report['events'][:3]
+        self.assertEqual((attack['prevented'], counter['raw'], counter['loss']), (157, 157, 100))
+        self.assertEqual((revival['parent'], revival['reason'], revival['recovered']),
+                         (counter['seq'], '重生', 100))
+        self.assertEqual((u.hp, u.memory['重生']), (100, 1))
+        self.assertFalse(any(row['net_loss'] or row['residual'] for row in report['net']))
+
+    def test_reflected_ko_stops_the_next_segment_and_uses_actual_loss(self):
+        b, u, v = self.pair(hp=1)
+        b.grant_attack_reflect(v, 1)
+        b.execute(u, 36147, True)
+        report = b.ledger.report(b)
+        self.assertEqual(sum(e['kind'] == '攻击' for e in report['events']), 1)
+        counter, = [e for e in report['events'] if e['kind'] == '真实']
+        self.assertEqual((counter['raw'], counter['loss'], u.hp), (25, 1, 0))
+        self.assertFalse(any(row['residual'] for row in report['net']))
+
+    def test_counter_ko_interrupts_the_turn_before_reserve_takeover(self):
+        b, u, v = self.pair(4950, hp=1)
+        b.grant_attack_reflect(v, 1)
+        before = v.pp[25848]
+        b.step(38567, 25848)
+        self.assertEqual((u.lead, u.hp, u.reserve, v.pp[25848]), ('御', 1, None, before))
+        report = b.ledger.report(b)
+        self.assertEqual([(e['target']['role'], e['net_loss']) for e in report['events']
+                          if e['kind'] == '真实'], [('钺', 1)])
+        self.assertFalse(any(row['residual'] for row in report['net']))
+
+    def test_older_rules_do_not_read_the_new_charge(self):
+        for version in (1, 2, 3, 4):
+            b, u, v = self.pair(version=version)
+            v.charges['免伤反真'] = 1
+            self.assertGreater(b.execute(u, 36147, True).damage, 0)
+            self.assertEqual((v.charges['免伤反真'], u.hp), (1, u.maxhp))
+
+
+class HealingReduction(unittest.TestCase):
+    """761 reduces recovery on the recipient, including non-skill recovery."""
+
+    def test_only_rules_five_reads_a_valid_percentage(self):
+        for version in (1, 2, 3, 4, 5):
+            with self.subTest(version=version):
+                b = Battle([4422], [3056], rules_version=version)
+                v = b.front(1)
+                v.hp = 1
+                v.give('受疗降低', 3, 30)
+                self.assertEqual(b.heal(v, 101), 70 if version == 5 else 101)
+                # Multiplying by the binary float 0.7 would round 63 down to 62.
+                self.assertEqual(b.heal(v, 90), 63 if version == 5 else 90)
+                for bad in (True, 0, -1, 101, 50.0, '50'):
+                    v.hp = 1
+                    v.give('受疗降低', 3, bad)
+                    self.assertEqual(b.heal(v, 100), 100)
+                v.give('受疗降低', 3, 1)
+                self.assertEqual(b.heal(v, 100), 99 if version == 5 else 100)
+
+    def test_delayed_start_expiry_purge_and_switch(self):
+        b = Battle([4422], [3056, 4422], rules_version=5)
+        v = b.front(1)
+        v.hp = 1
+        v.acted = True
+        v.give('受疗降低', 1, 100, later=v.acted)
+        self.assertEqual(b.heal(v, 50), 50)
+        b.turn = 2
+        b.start()
+        self.assertEqual(b.heal(v, 50, skill=False), 0)
+        b.turn = 3
+        b.start()
+        self.assertEqual(b.heal(v, 50), 50)
+        v.give('受疗降低', 3, 50)
+        self.assertTrue(b.purge(v))
+        self.assertEqual(b.heal(v, 50), 50)
+        v.give('受疗降低', 3, 50)
+        b.switch(1, 1)
+        b.switch(1, 0)
+        self.assertEqual(b.heal(v, 50), 50)
+
+    def test_standard_half_healing_uses_the_stronger_rate_once(self):
+        # Provisional overlap rule for 761 and the two standard half-heal flags.
+        for key in ('抑疗', '减疗'):
+            with self.subTest(key=key):
+                b = battle(3056)
+                u, v = b.front(0), b.front(1)
+                v.hp = 1
+                u.give(key, 3)
+                for rate, gain in ((30, 50), (50, 50), (100, 0)):
+                    v.give('受疗降低', 3, rate)
+                    self.assertEqual(b.heal(v, 100, skill=False), gain)
+
+    def test_761_stays_with_recipient_if_originator_leaves(self):
+        b = Battle([4422, 3586], [3056], rules_version=5)
+        v = b.front(1)
+        v.hp = 1
+        v.give('受疗降低', 3, 30)
+        b.switch(0, 1)
+        self.assertEqual(b.heal(v, 90), 63)
+        b.set_hp(v, 250, '体力设置')
+        self.assertEqual(v.hp, 250)
+
+    def test_star_redemption_and_passive_adjustment_before_hp_cap(self):
+        b = Battle([4510], [3056], audit=True, rules_version=5)
+        v = b.front(1)
+        v.hp -= 20
+        v.status['星赎'] = 3
+        v.give('受疗降低', 3, 30)
+        self.assertEqual(b.heal(v, 100), 20)
+        event = b.ledger.report(b)['events'][-1]
+        # +30% from 星赎, -30% from 761, then soul 1723 halves the result.
+        self.assertEqual((event['raw'], event['adjusted'], event['recovered']), (100, 45, 20))
+
+    def test_drain_reduces_only_recovery_after_resistance_and_cover(self):
+        b = battle(3056)
+        u, v = b.front(0), b.front(1)
+        u.resist['百分比'], u.cover = 25, 5
+        v.hp = 1
+        v.give('受疗降低', 3, 30)
+        v.give('禁疗', 3)
+        b.ledger = Ledger(b)
+        self.assertEqual(b.heal(v, 100), 0)
+        self.assertEqual(b.drain(v, u, 100, skill=False), 70)
+        report = b.ledger.report(b)
+        blocked, hit, heal = report['events']
+        self.assertEqual(blocked['reason'], '禁疗')
+        self.assertEqual((hit['adjusted'], hit['cover'], hit['loss']), (75, 5, 70))
+        self.assertEqual((heal['raw'], heal['adjusted'], heal['recovered']), (70, 49, 49))
+        self.assertEqual([(r['net_loss'], r['residual']) for r in report['net']], [(70, 0), (-49, 0)])
 
 
 class MultiHit(unittest.TestCase):

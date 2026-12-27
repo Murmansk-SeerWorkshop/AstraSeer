@@ -59,38 +59,54 @@ def phase_review(owners, fifths, moves):
     return lines
 
 
-def rules_four_review(trial, owners, fifths, moves):
+def version_review(trial, owners, fifths, moves, version):
     """Show the opt-in branch delta without counting it in older engines."""
-    old, new = ({sid: covered(sid, rules_version=v) for sid in moves} for v in (3, 4))
-    before, after = partial_for(3), partial_for(4)
-    lines = ['', '## 规则 4 配招与魂印核对', '',
-             ('规则 4 候选待联调，未计入本分支当前覆盖率。' if CURRENT_RULES < 4 else
-              '规则 4 已纳入当前覆盖率。旧回放仍按原版本结算。'), '',
-             '| 范围 | 规则 3 | 规则 4 | 增量 |', '|---|---:|---:|---:|']
+    old, new = ({sid: covered(sid, rules_version=v) for sid in moves} for v in (version-1, version))
+    before, after = partial_for(version-1), partial_for(version)
+    lines = ['', f'## 规则 {version} 配招与魂印核对', '',
+             (f'规则 {version} 候选待联调，未计入本分支当前覆盖率。' if CURRENT_RULES < version else
+              f'规则 {version} 已纳入当前覆盖率。旧回放仍按原版本结算。'), '',
+             f'| 范围 | 规则 {version-1} | 规则 {version} | 增量 |', '|---|---:|---:|---:|']
     for label, ids in (('默认配招', owners), ('默认第五技能', fifths), ('全部可选招式', moves)):
         total = sum(len(old[s]) for s in ids)
         a, b = (sum(sum(flags[s]) for s in ids) for flags in (old, new))
         lines.append(f'| {label} | {a} / {total} | {b} / {total} | +{b-a} |')
     lines.append(f'| 部分接入魂印 | {len(before)} | {len(after)} | +{len(after)-len(before)} |')
-    lines += ['', '下列五类已包含在以上规则 4 增量中。'
-              + ('当前引擎尚未启用，实际伤害和消回合回调待联调。' if CURRENT_RULES < 4 else
-                 '固有效果仅供本招伤害计算，双防忽略和反制按命中后的标记生效。'), '',
-              '| 效果 | 默认配招 | 其中第五 | 全部招式 |', '|---|---:|---:|---:|']
+    if version == 4:
+        effects = ((697, '无视伤害限制'), (1874, '自身弱化视作强化'), (1767, '对手强化视作弱化'),
+                   (1304, '忽略双防'), (1400, '消回合反制'))
+        lines += ['', '下列五类已包含在以上规则 4 增量中。'
+                  + ('当前引擎尚未启用，实际伤害和消回合回调待联调。' if CURRENT_RULES < 4 else
+                     '固有效果仅供本招伤害计算，双防忽略和反制按命中后的标记生效。')]
+    else:
+        effects = ((1709, '百分比附伤与未击败回血'), (1044, '吸强后增伤'), (582, '未击败后必暴'),
+                   (164, '受击疲惫'), (60, '每回合固定伤害'), (1154, '随招低血双倍附伤'),
+                   (886, '下次攻击忽略双防'), (883, '降低下只出战精灵最大体力'), (816, '免伤并反弹真实伤害'),
+                   (195, '本招无视对手双防提升'), (761, '降低对手体力回复效果'),
+                   (67, '击败后减少下只精灵最大体力'), (840, '击败后吸取下只精灵体力'))
+        lines += ['', '以下为本批部分共用词条，均已包含在规则 5 增量中。'
+                  '1709 命中附伤和未击败回复按同一条计。195、761、67、840、886、883、816 共用引擎接口。']
+    lines += ['', '| 效果 | 默认配招 | 其中第五 | 全部招式 |', '|---|---:|---:|---:|']
     changes = added_clauses(old, new)
-    for eid, label in ((697, '无视伤害限制'), (1874, '自身弱化视作强化'), (1767, '对手强化视作弱化'),
-                       (1304, '忽略双防'), (1400, '消回合反制')):
+    for eid, label in effects:
         ids = changes[eid]
         lines.append(f'| {eid} {label} | {sum(s in owners for s in ids)} | '
                      f'{sum(s in fifths for s in ids)} | {len(ids)} |')
-    lines += ['', '29371 为零威力属性招，697 暂不接入。36391 仅接入无参的 1874，1767 仍待核实。'
-              '29048 按原参忽略 24% 双防，其余四招为 25%。28700 反制为感染，标准池 28090 的冰封保持独立。']
+    if version == 4:
+        lines += ['', '29371 为零威力属性招，697 暂不接入。36391 仅接入无参的 1874，1767 仍待核实。'
+                  '29048 按原参忽略 24% 双防，其余四招为 25%。28700 反制为感染，标准池 28090 的冰封保持独立。']
+    else:
+        lines += ['', '164 仅开放 23686 的受击疲惫，另六招仍缺相应异常的受击入口。'
+                  '1959 仍跳过，38524 需先确认抵暴未判无效，36696 的睡眠与本招清睡顺序待核。'
+                  '龙琰「龙契·苦」37742 的 883 [20, 100] 按用户确认跳过，保留未实现提示。']
     complete = {s for s in owners if all(new[s]) and not all(old[s])}
     names = [f"{trial[uid]['name']} {s}" for s in sorted(complete & fifths) for uid in sorted(owners[s])]
     lines += ['', f'新增 {len(complete)} 招默认配招的普通效果均有处理分支。其中默认第五为'
-              + '、'.join(names) + '。仍需验证实战顺序和隐藏效果。', '',
-              '38625 的 1962 会连同本招 478 封属一起清除，38275 的 1963 多出参数 [1]，'
-              '28886 的 2237 需先处理属性招转为攻击招的条件。这三处仍列缺项。']
-    if CURRENT_RULES < 4:
+              + '、'.join(names) + '。仍需验证实战顺序和隐藏效果。']
+    if version == 4:
+        lines += ['', '38625 的 1962 会连同本招 478 封属一起清除，38275 的 1963 多出参数 [1]，'
+                  '28886 的 2237 需先处理属性招转为攻击招的条件。这三处仍列缺项。']
+    if CURRENT_RULES < version:
         lines += ['', '| 精灵 | 候选魂印 | EID | 待联调分支 | 未实现 |', '|---|---|---|---|---|']
         for sid, mark in after.items():
             if sid not in before:
@@ -105,7 +121,7 @@ def report():
     moves = {m['id'] for p in trial.values() for m in p['skills']}
     defaults = {uid: loadout(uid, experimental=True) for uid in trial}
     souls = {s['id']: uid for uid, p in trial.items() for s in p['souls']}
-    if any(souls.get(soul) != mark.owner for soul, mark in (partial_for(4) | PARTIAL).items()):
+    if any(souls.get(soul) != mark.owner for soul, mark in (partial_for(5) | PARTIAL).items()):
         raise ValueError('已接入的试验魂印与当前图鉴归属不一致')
     owners = defaultdict(set)
     fifths = set()
@@ -132,7 +148,8 @@ def report():
     for eid, count, fifth, pets in frequent_missing(owners, fifths):
         lines.append(f'| [{eid}](https://api.seerapi.com/v1/skill_effect_type/{eid}) | {count} | {fifth} | {pets} |')
     lines += phase_review(owners, fifths, moves)
-    lines += rules_four_review(trial, owners, fifths, moves)
+    for version in (4, 5):
+        lines += version_review(trial, owners, fifths, moves, version)
     lines += ['', '## 试验魂印', '',
               f'新增 {len(souls)} 个魂印中，{len(PARTIAL)} 个仅部分接入，{len(souls)-len(PARTIAL)} 个未实现。'
               '魂印单列，不计入普通技能效果。攻击后分支仅在造成正数攻击伤害时判定。零伤、溢出治疗、'

@@ -6,7 +6,8 @@ skill 为当前招式（可能为空），source/target 为来源和目标。身
 side/slot/uid/role 区分双方、格子、精灵和团体成员，换位不合并血量。
 kind 为伤害类型或恢复、消耗等，reason 解释免疫、反伤等特殊路径。
 
-raw 为请求量。adjusted 是减免和上限后的量，shield/cover 为盾/罩吸收量，
+raw 为请求量。adjusted 是减免和上限后的量，shield/cover 为盾/罩吸收量。
+免伤反真的 prevented 是该段被免疫的量，反击实扣记在嵌套的真实伤害条目。
 shared 为辛分担量，share_before/share_after 为辛实际血量。pending 是落血前数值。
 loss 是结算时直接扣除值（保命前），recovered 是实际增加值，max_before/max_after
 记录上限调整。before/after 包含嵌套结算，total_loss 为两者之差，net_loss 为

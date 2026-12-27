@@ -8,6 +8,7 @@ CORE_TESTS = (
     "tests.legacy.test_rule_text",
     "tests.legacy.test_effect_battles",
     "tests.pvp.test_pvp",
+    "tests.pvp.test_items",
     "tests.pvp.test_pvp_kits",
     "tests.pvp.test_pvp_shared",
     "tests.pvp.test_pvp_play",
