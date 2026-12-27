@@ -112,8 +112,11 @@ def has_guard(v):
 
 def blocks(b, c):
     u, v, m = c.user, c.target, c.move
-    return (monica.blocked(b, c) or dragon.rejects(c)
-            or (v.value('弱攻无效') and m.power < 160) or (v.value('五圣') and (u.down or v.down)))
+    # Glossary 487 and effect 2316 are immunity. Effects 613, 1664 and
+    # 1999 explicitly invalidate a skill independently of immunity.
+    enabled = not b.attack_immunity_disabled(v)
+    return ((enabled and monica.blocked(b, c)) or dragon.rejects(c)
+            or (v.value('弱攻无效') and m.power < 160) or (enabled and v.value('五圣') and (u.down or v.down)))
 
 
 def sure_hit(u, mid):

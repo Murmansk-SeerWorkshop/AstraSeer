@@ -351,7 +351,8 @@ class Battle(Effects):
             self.set_hp(u, u.hp-c.cost, '消耗')
             self.note(u, f'消耗 {c.cost} 体力')
         attack_rules.pierce_reduction(self, c)
-        if c.crit and not c.bonus and (v.value('免暴') or v.spend('抵暴')):
+        exposed = c.crit and self.attack_immunity_disabled(v)
+        if c.crit and not exposed and not c.bonus and (v.value('免暴') or v.spend('抵暴')):
             attack_rules.crit_blocked(self, v)
             c.invalid = c.blocked = True
             if self.ledger is not None:
@@ -365,16 +366,17 @@ class Battle(Effects):
             c.raw = max(c.raw, int(raw * c.multiplier))
             if self.ledger is not None:
                 c._formula['multiplier'] = c.multiplier
-        if c.crit and v.value('反暴'):
+        # Effect 692 deducts HP as a consequence of critical damage immunity.
+        if c.crit and not exposed and v.value('反暴'):
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '反暴')
             self.set_hp(u, u.hp-c.raw, '反暴', src=v)
             self.blessing(u)
-        elif c.crit and v.value('免暴伤'):
+        elif c.crit and not exposed and v.value('免暴伤'):
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '免疫暴击伤害')
             self.note(v, '免疫暴击伤害')
-        elif c.crit and v.reserve:
+        elif c.crit and not exposed and v.reserve:
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '双人魂印免疫暴击伤害')
             self.note(v, '双人魂印免疫暴击伤害')
@@ -472,9 +474,11 @@ class Battle(Effects):
             mute_hit |= bool(u.value('技能命中失效'))
             if m.attack and u.value('攻击失效'):
                 suppression = suppression or '攻击失效'
-        c.broke_guard = bool(c.pierce and move_rules.has_guard(v))
+        exposed = m.attack and self.attack_immunity_disabled(v)
+        c.broke_guard = bool(c.pierce and not exposed and move_rules.has_guard(v))
         if m.attack and not c.pierce:
-            if (v.value('免攻') or v.spend('免攻') or (self.legacy_replay and v.temp.pop('魔君抵挡', 0))
+            if ((not exposed and (v.value('免攻') or v.spend('免攻')))
+                    or (self.legacy_replay and v.temp.pop('魔君抵挡', 0))
                     or move_rules.blocks(self, c)):
                 c.invalid = c.blocked = True
         if m.attack and u.charges['暴击强制命中']:

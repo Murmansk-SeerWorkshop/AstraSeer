@@ -166,7 +166,8 @@ def before_damage(b, c):
         # Absolute prohibition on direct attack damage, including any floor.
         c.raw = 0
     c.ignore_shield = c.ignore_shield or bool(u.reserve) or (c.id in (37911, 38075) and c.allows(1568))
-    if not c.bonus and v.uid == 4766 and not c.pierce:
+    if (not c.bonus and v.uid == 4766 and not c.pierce
+            and (v.marks['逆转'] or not b.attack_immunity_disabled(v))):
         warriors.guard(b, c)
         if c.invalid:
             if b.ledger is not None:

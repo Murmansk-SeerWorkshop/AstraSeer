@@ -158,6 +158,9 @@ def adjust_healing(b, u, n):
 
 
 def shield_broken(b, u):
+    if b.shield_disabled(u):
+        u.charges.pop('血色护盾', None)
+        return
     warriors.shield_broken(b, u)
 
 
