@@ -88,7 +88,8 @@ class Unit:
         return Body(role, self.maxhp, {s.id: s.pp for s in self.skills.values()})
 
     def reset_field(self):
-        self.marks.pop('临时系别', None)
+        for key in ('临时系别', '后继技能先制', '后继攻击倍率'):
+            self.marks.pop(key, None)
         self.stages = dict.fromkeys(STAGES, 0)
         self.effects = {}
         self.charges = Counter()

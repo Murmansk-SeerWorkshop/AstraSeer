@@ -30,11 +30,20 @@ def soul_handler(u, phase):
 
 
 _TRIAL_SOUL_PHASES = {'enter': 'enter', 'start': 'start', 'battle_end': 'finish', 'after_turn': 'after_turn'}
+GROUP_SOUL_PHASES = frozenset(('defeated', 'opponent_action_end', 'reflect_status',
+                               'before_extra_damage', 'after_extra_damage'))
 
 
 def trial_soul_handler(b, u, phase):
-    """Only these live-front phases use the trial soul signature (b, u, v)."""
-    if b.rules_version >= 5 and u.trial_only and u.hp and u is b.front(u.side):
+    """Only death and opposing action end can find an owner at zero HP."""
+    if b.rules_version < 5 or not u.trial_only or u is not b.front(u.side):
+        return
+    if phase in GROUP_SOUL_PHASES:
+        allow_dead = phase in ('defeated', 'opponent_action_end')
+        resolve = getattr(trial_souls, 'get_hook', None)
+        if resolve and (u.hp or allow_dead):
+            return resolve(b, u, phase, allow_dead=allow_dead)
+    elif u.hp:
         if name := _TRIAL_SOUL_PHASES.get(phase):
             return getattr(trial_souls, name, None)
 
