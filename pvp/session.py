@@ -49,7 +49,8 @@ def summary(u):
     parts += [f'{STATS[k]}{n:+d}' for k, n in u.stages.items() if n]
     parts += [f'{k}({stop-u.turn})' for k, stop in u.status.items()]
     parts += [f'{k}({e.stop-u.turn})' for k, e in u.effects.items() if u.value(k)]
-    parts += [f'{k}×{n}' for k, n in u.charges.items() if n and k != '已破先制']
+    parts += [f'{k} {n}%' if k == '下次忽略双防' else f'{k}×{n}'
+              for k, n in u.charges.items() if n and k != '已破先制']
     return '  '.join(parts)
 
 
@@ -60,6 +61,8 @@ def describe(b, side, action):
         p = b.teams[side][int(action[7:])]
         label = '补位' if b.pending else '换入'
         text = f'{label} {p.name}  {p.hp}/{p.maxhp}'
+        if b.rules_version >= 5 and (percent := b.party[side].get('后继体力上限削减')):
+            text += f'  登场时体力上限 −{percent}%'
         if b.experimental:
             from .trial import soul_note
             note = soul_note(p.uid, p.soul, rules_version=b.rules_version)

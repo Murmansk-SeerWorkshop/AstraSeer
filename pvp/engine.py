@@ -199,7 +199,7 @@ class Battle(Effects):
 
     def _leave(self, side, entering, replacement):
         old = self.front(side)
-        transfer = field_rules.transfer(old, entering, replacement)
+        transfer = field_rules.transfer(self, old, entering, replacement)
         self.trigger('leave', old)
         old.reset_field()
         if self.rules_version >= 3:
@@ -281,6 +281,8 @@ class Battle(Effects):
         u, v, m = c.user, c.target, c.move
         if not m.attack:
             return
+        if self.rules_version >= 5 and c.ignore_defense is None and self._current_attack(c, u, v):
+            c.ignore_defense = u.charges.pop('下次忽略双防', 0)
         if u.spend('破晓'):
             self.purge(v)
             c.crit = True
@@ -461,10 +463,12 @@ class Battle(Effects):
                 if c.invalid or not u.hp or not v.hp:
                     break
                 segment = Cast(u, v, m, first, power=c.power, damage_guard=c.damage_guard,
+                               ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
                 self.strike(segment)
                 c.damage_guard |= segment.damage_guard
+                c.reflect_guard |= segment.reflect_guard
                 c.raw += segment.raw
                 c.damage += segment.damage
                 c.crit |= segment.crit

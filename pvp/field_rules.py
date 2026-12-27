@@ -63,21 +63,27 @@ def free_pp(u, mid):
             or (u.uid == 3311 and u.element == '神灵'))
 
 
-def transfer(old, entering, replacement):
+def transfer(b, old, entering, replacement):
     prayer = old.marks.pop('星祈', 0)
     if entering or replacement:
         prayer = 0
     stacks = old.memory.pop('荒古之慑', 0)
-    return prayer, stacks
+    # Bind 883 before either enter hook. A mark created during a double
+    # entry belongs to the following switch, never the other new front.
+    penalty = b.party[old.side].pop('后继体力上限削减', 0) if b.rules_version >= 5 else 0
+    return prayer, stacks, penalty
 
 
 def switched(b, u, transfer, entering, replacement):
     side = u.side
-    prayer, stacks = transfer
+    prayer, stacks, penalty = transfer
     if prayer:
         b.heal(u, prayer)
     if n := b.party[side].pop('龙神惩戒', 0):
         b.limit_hp(u, u.maxhp*(10-n)//10, reason='龙神惩戒')
+    if penalty:
+        b.limit_hp(u, u.maxhp*(100-penalty)//100, reason='后继体力上限削减')
+        b.note(u, f'体力上限降至 {u.maxhp}')
     if stacks:
         b.damage(b.enemy(u), u, max(90*stacks, u.maxhp*9//100), '固定')
     if b.party[side].pop('继任臣服', False):

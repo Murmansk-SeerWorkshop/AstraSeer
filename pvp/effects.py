@@ -17,6 +17,43 @@ class Effects:
     def bench_safe(self, u):
         return u is not self.front(u.side) and passives.protects_bench(self, u)
 
+    def _current_attack(self, cast, src, dst):
+        """One landed attack skill by this pair, excluding bonus actions."""
+        return (cast is not None and cast.move.attack and not cast.bonus
+                and not cast.invalid and not cast.missed and cast.user is src and cast.target is dst
+                and src is self.front(src.side) and dst is self.enemy(src)
+                and src.entries == cast.user_entry and dst.entries == cast.target_entry)
+
+    def _grant_attack_charge(self, u, key, value):
+        # A second application refreshes the larger remaining benefit. Charges
+        # persist through a purge, but reset_field drops them on departure.
+        if (self.rules_version < 5 or self.done or u is not self.front(u.side) or not u.hp
+                or type(value) is not int or value <= u.charges[key]):
+            return False
+        u.charges[key] = value
+        return True
+
+    def grant_next_ignore_defense(self, u, percent):
+        """886. A percentage for one attack, independent of timed effect 1304."""
+        return (type(percent) is int and 0 < percent <= 100
+                and self._grant_attack_charge(u, '下次忽略双防', percent))
+
+    def grant_attack_reflect(self, u, count):
+        """816. Count incoming attack skills, not individual damage segments."""
+        return self._grant_attack_charge(u, '免伤反真', count)
+
+    def reduce_next_entry_hp(self, v, percent, cap):
+        """883. A lethal hit can still mark the target side before replacement."""
+        if (self.rules_version < 5 or self.done or v is not self.front(v.side)
+                or any(type(n) is not int or not 0 < n <= 100 for n in (percent, cap))):
+            return False
+        party = self.party[v.side]
+        old = party.get('后继体力上限削减', 0)
+        if old >= cap:
+            return False
+        party['后继体力上限削减'] = min(old + percent, cap)
+        return True
+
     def pp(self, u, change, ids=None):
         if change < 0 and self.bench_safe(u):
             return 0
@@ -408,6 +445,16 @@ class Effects:
                 if cast and passives.blocks_damage(self, dst, cast):
                     if event:
                         event.update(adjusted=0, reason='魔君抵挡')
+                    return 0
+                if (self.rules_version >= 5 and amount > 0 and self._current_attack(cast, src, dst)
+                        and (cast.reflect_guard or dst.spend('免伤反真'))):
+                    # 816 blocks only the direct hit. Reflect the amount still
+                    # payable at helper 179, before conversion or shield.
+                    cast.reflect_guard = True
+                    if event:
+                        event.update(adjusted=0, reason='免伤反真', prevented=amount)
+                    self.note(dst, f'免疫 {amount} 点攻击伤害并反击')
+                    self.damage(dst, src, amount, '真实', reflected=True, reason='免伤反真')
                     return 0
                 if event:
                     event['adjusted'] = amount

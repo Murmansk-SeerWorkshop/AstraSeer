@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 from pvp import Battle, trial_effects
 from pvp.catalog import data, DEFAULT, skill
+from pvp.session import describe, summary
 from pvp.state import Cast
 
 
@@ -50,6 +51,103 @@ class TemporaryStages(unittest.TestCase):
                 u.give('无视强化', 1)
             self.assertEqual(self.strike(b, crit=crit)['defense'], 200)
             self.assertEqual(v.stages['def'], 0 if crit else 2)
+
+
+class NextAttackDefense(unittest.TestCase):
+    @staticmethod
+    def pair(uid=2724, version=5):
+        b = Battle([uid, 3022], [dict(uid=2724, panel={'hp': 9000, 'def': 401, 'spd': 451})],
+                   experimental=True, audit=True, rules_version=version)
+        return b, b.front(0), b.front(1)
+
+    @staticmethod
+    def defenses(b):
+        return [e['formula']['defense'] for e in b.ledger.report(b)['events']
+                if 'defense' in e.get('formula', {})]
+
+    def test_one_charge_covers_all_segments_and_only_one_skill(self):
+        b, u, v = self.pair(4422)
+        self.assertTrue(b.grant_next_ignore_defense(u, 45))
+        self.assertFalse(b.grant_next_ignore_defense(u, 30))
+        c = b.execute(u, 36147, True)
+        self.assertEqual(c.hits, 14)
+        self.assertEqual(self.defenses(b), [220]*14)
+        b.execute(u, 36147, True)
+        self.assertEqual(self.defenses(b)[14:], [401]*14)
+        self.assertEqual(v.stat('def'), 401)
+
+    def test_preview_distinguishes_percentages_from_remaining_attacks(self):
+        b, u, v = self.pair()
+        b.grant_next_ignore_defense(u, 45)
+        b.grant_attack_reflect(u, 2)
+        b.reduce_next_entry_hp(u, 13, 52)
+        before = b.snapshot(), b.rng.getstate()
+        self.assertIn('下次忽略双防 45%', summary(u))
+        self.assertIn('免伤反真×2', summary(u))
+        self.assertIn('登场时体力上限 −13%', describe(b, 0, 'switch:1'))
+        self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+
+    def test_only_a_direct_attack_reaching_the_formula_spends_the_charge(self):
+        b, u, v = self.pair()
+        self.assertTrue(b.grant_next_ignore_defense(u, 30))
+        b.execute(u, 23977, True)  # Attribute skill
+        v.give('避特攻', 1)
+        self.assertTrue(b.execute(u, 12011, True).missed)
+        v.charges['免攻'] = 1
+        self.assertTrue(b.execute(u, 17226, True).invalid)
+        b.strike(Cast(u, v, u.skills[12011], True, bonus=True, power=40))
+        self.assertTrue(b.purge(u))
+        u.turn += 1
+        v.turn += 1
+        u.reset_turn()
+        v.reset_turn()
+        u.charges['命中失效'] = 1
+        self.assertTrue(b.execute(u, 12011, True).hit_muted)
+        b.execute(u, 12011, True)
+        self.assertEqual(self.defenses(b), [451, 315, 451])
+
+    def test_next_and_timed_percentages_have_separate_lifetimes(self):
+        b, u, v = self.pair()
+        u.give('忽略双防', 2, 25)
+        self.assertTrue(b.grant_next_ignore_defense(u, 50))
+        for _ in range(2):
+            b.strike(Cast(u, v, u.skills[12011], True, power=40))
+        self.assertTrue(b.purge(u))
+        b.strike(Cast(u, v, u.skills[12011], True, power=40))
+        self.assertEqual(self.defenses(b), [225, 338, 451])
+
+    def test_delayed_damage_from_a_previous_entry_cannot_use_new_grants(self):
+        for side in (0, 1):
+            b = Battle([2724, 3022], [dict(uid=2724, panel={'hp': 9000, 'spd': 451}), 3022],
+                       experimental=True, audit=True)
+            u, v = b.front(0), b.front(1)
+            stale = Cast(u, v, u.skills[12011], True, power=40)
+            b.switch(side, 1)
+            b.switch(side, 0)
+            b.grant_next_ignore_defense(u, 50)
+            b.grant_attack_reflect(v, 1)
+            b.strike(stale)
+            self.assertGreater(stale.damage, 0)
+            self.assertEqual(b.execute(u, 12011, True).damage, 0)
+            self.assertEqual(self.defenses(b), [451, 225])
+
+    def test_new_grants_do_not_cross_versions_owners_or_entries(self):
+        for version in range(1, 5):
+            b, u, v = self.pair(version=version)
+            self.assertFalse(b.grant_next_ignore_defense(u, 45))
+            self.assertFalse(b.grant_attack_reflect(v, 1))
+        b, u, v = self.pair()
+        for bad in (0, -1, 101, True, 45.0, '45'):
+            self.assertFalse(b.grant_next_ignore_defense(u, bad))
+        self.assertFalse(b.grant_next_ignore_defense(b.teams[0][1], 45))
+        other, _, _ = self.pair()
+        self.assertFalse(other.grant_next_ignore_defense(u, 45))
+        self.assertFalse(other.grant_attack_reflect(u, 1))
+        self.assertTrue(b.grant_next_ignore_defense(u, 50))
+        b.switch(0, 1)
+        b.switch(0, 0)
+        b.execute(u, 12011, True)
+        self.assertEqual(self.defenses(b), [451])
 
 
 class AlternativeMoves(unittest.TestCase):

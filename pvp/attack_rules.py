@@ -89,11 +89,15 @@ def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
         defense_stat = scaled(v.base[defense], -v.stages[defense])
     if u.spend('破防'):
         defense_stat = max(1, defense_stat*(100-machines.PIERCE)//100)
+    # 1304 is timed. 886 is already fixed for this entire attack. If both
+    # are present, provisionally use the stronger rate, never a sum.
+    percent = (c.ignore_defense or 0) if rules_version >= 5 else 0
     if rules_version >= 4 and u.trial_only:
-        # 1304 is a timed percentage of the actual defense value, not a charge.
-        percent = u.value('忽略双防')
-        if type(percent) is int and 0 < percent <= 100:
-            defense_stat = max(1, defense_stat*(100-percent)//100)
+        timed = u.value('忽略双防')
+        if type(timed) is int and 0 < timed <= 100:
+            percent = max(percent, timed)
+    if percent:
+        defense_stat = max(1, defense_stat*(100-percent)//100)
     return attack, defense_stat
 
 
