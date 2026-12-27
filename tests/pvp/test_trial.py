@@ -18,9 +18,9 @@ class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report()
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
-        for row in ('默认配招 | 898 / 1682 | 1101 / 1682 | +203',
-                    '默认第五技能 | 160 / 352 | 205 / 352 | +45',
-                    '全部可选招式 | 2022 / 3380 | 2326 / 3380 | +304',
+        for row in ('默认配招 | 898 / 1682 | 1107 / 1682 | +209',
+                    '默认第五技能 | 160 / 352 | 207 / 352 | +47',
+                    '全部可选招式 | 2022 / 3380 | 2332 / 3380 | +310',
                     '部分接入魂印 | 11 | 19 | +8',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
@@ -47,7 +47,7 @@ class TrialReport(unittest.TestCase):
                         self.assertTrue(new)
                         changed.append((sid, eid))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (304, 244, 118))
+                         (310, 246, 124))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report()
@@ -615,18 +615,19 @@ class TrialPool(unittest.TestCase):
             self.assertEqual(calls, [(s, 'enter'), (s, 'start')] if CURRENT_RULES >= 5 else [])
 
     def test_explicit_skips_are_visible_in_trace_and_query(self):
-        b = Battle([4586], [2724], experimental=True, audit=True)
+        b = Battle([4586], [2724], experimental=True, audit=True, rules_version=4)
         u = b.front(0)
-        detail = skill_detail(4586, 37005)
+        detail = skill_detail(4586, 37005, rules_version=4)
         self.assertIn('2094', detail)
         self.assertIn('真实伤害', detail)
-        self.assertIn('未实现', explain('skill', 37005))
-        self.assertIn('未实现', explain('soul', u.soul))
+        self.assertIn('未实现', explain('skill', 37005, rules_version=4))
+        self.assertIn('未实现', explain('soul', u.soul, rules_version=4))
         self.assertIn('星界圣令', explain('skill', 38525))
         self.assertTrue(b.execute(u, 37005, True))
         self.assertTrue(any('2094' in line and '跳过' in line for line in b.log))
         self.assertTrue(any('2094' in r.get('skipped', []) for r in b.ledger.report(b)['rules']))
-        self.assertIn('2094', missing(4586, 37005))
+        self.assertIn('2094', missing(4586, 37005, rules_version=4))
+        self.assertFalse(missing(4586, 37005, rules_version=5))
 
     def test_no_fifth_and_evaluation_isolation(self):
         from pvp import blade, sand

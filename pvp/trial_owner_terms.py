@@ -1,6 +1,7 @@
 """Reviewed rule 5 skill effects that depend on one owner's named mechanics."""
 
 from . import primitives as fx
+from .state import CONTROL
 
 
 # 4554. The matching 1764 soul owns passive immunities and any independent
@@ -118,3 +119,118 @@ def sigil_expire(b, u, args):
     restored = b.pp(u, args[2])
     healed = b.heal(u, u.maxhp//args[3])
     return bool(restored or healed)
+
+
+# 4586. Glossaries 240, 331 and 368. Only a successfully registered verse
+# can run as an extra action. It is not another use of the selected skill.
+POEMS = {2086: 36998, 2087: 28534, 2088: 28535, 2089: 37004, 2090: 37005}
+PAGE_HITS = {code: {sid: ()} for code, sid in POEMS.items() if code != 2086}
+PAGE_HITS[2092] = {28535: (1, 1)}
+PAGE_DAMAGE = {2094: {37005: (20, 2, 50)}}
+
+
+def poet(u):
+    return u.trial_only and (u.uid, u.soul, u.soul_eid) == (4586, 1791, 2175)
+
+
+def queue_poem(b, c, eid):
+    u, v = c.user, c.target
+    if (not poet(u) or c.bonus or c.id != POEMS[eid] or u.temp['选择编号'] != c.id
+            or c.id not in u.skills or b.front(u.side) is not u or b.enemy(u) is not v
+            or c.user_entry != u.entries or getattr(c, 'target_entry', v.entries) != v.entries
+            or not u.hp or not v.hp or (eid == 2089 and not c.first)):
+        return False
+    u.temp['待诵诗'] = eid
+    u.temp['诵诗出场'] = u.entries
+    u.temp['诗目标位置'] = v.slot
+    u.temp['诗目标出场'] = v.entries
+    return True
+
+
+def page_hit(b, c, eid, args):
+    u, v = c.user, c.target
+    if (not poet(u) or not u.hp or c.id not in u.skills or
+            (PAGE_HITS.get(eid) or PAGE_DAMAGE[eid]).get(c.id) != args):
+        return False
+    if eid in POEMS:
+        return queue_poem(b, c, eid)
+    pages = u.memory['空妄诗章']
+    if eid == 2092:
+        # The pre-refill count selects the branch. Refilling cannot shorten
+        # the book. Use the priority locked for this action, before 2098.
+        changed = b.change(u, args[0]*(2 if pages else 1))
+        new = min(12, max(pages, u.temp['本招先制'])+(0 if pages else args[1]))
+        if new > pages:
+            u.memory['空妄诗章'] = new
+            b.note(u, f'书写空妄诗章，现有{new}篇')
+            changed = True
+        return changed
+    if eid == 2094 and pages > args[1]:
+        total = 0
+        for _ in range(pages):
+            if not u.hp or not v.hp:
+                break
+            total += b.damage(u, v, args[2], '真实', reason='空妄诗章')
+        return bool(total)
+    return False
+
+
+def _drain_fifth(b, u, v, sid):
+    # Glossary 464. Credit only the actual PP taken and use the selected
+    # fifth as the recipient of this additional action.
+    fifth = next((s for s in v.pp if v.skills[s].fifth), None)
+    if fifth is not None and v.pp[fifth]:
+        taken = -b.pp(v, -v.pp[fifth], (fifth,))
+        if taken:
+            b.pp(u, taken, (sid,))
+
+
+def perform_poem(b, u, v, eid):
+    if (not poet(u) or u.temp['选择编号'] != POEMS[eid] or u.temp['诵诗出场'] != u.entries
+            or u.temp['诗目标位置'] != v.slot or u.temp['诗目标出场'] != v.entries):
+        return False
+    if eid == 2087 and not any(code in v.status for code in CONTROL):
+        return False
+    if eid == 2088 and not any(e.removable for e in v.effects.values()):
+        return False
+    if not (u.memory['空元之渎'] or u.memory['空妄诗章']):
+        return False
+    if eid in (2088, 2089, 2090) and not callable(getattr(b, 'element_damage', None)):
+        # Older engine candidates must not spend a page on a partial verse.
+        b.note(u, '试验 · 属性伤害接口未接入，已跳过空元之诗')
+        return False
+    if not u.memory['空元之渎']:
+        u.memory['空妄诗章'] -= 1
+        b.note(u, f"抹除一篇空妄诗章，剩余{u.memory['空妄诗章']}篇")
+    if eid == 2086:
+        stain(b, u, v)
+    elif eid == 2087:
+        party = b.party[u.side]
+        party['免异常次数'] = max(2, party.get('免异常次数', 0))
+    elif eid == 2088:
+        count = sum(pp < v.skills[sid].pp for sid, pp in v.pp.items())
+        if count:
+            b.element_damage(u, v, 50*count, '次元龙', reason='空元之诗·柱')
+        if v.hp:
+            v.give('禁换', 1, later=True)
+    elif eid == 2089:
+        if u.pp[37004]:
+            b.element_damage(u, v, 50*u.pp[37004], '次元龙', reason='空元之诗·烙')
+        if u.hp:
+            u.charges['空元之烙'] = 1
+    elif eid == 2090:
+        difference = u.maxhp-v.maxhp
+        if difference:
+            amount = difference//2 if difference > 0 else -difference
+            b.element_damage(u, v, amount, '次元龙', reason='空元之诗·均')
+        if u.hp and v.hp and difference > 0:
+            _drain_fifth(b, u, v, POEMS[eid])
+    return True
+
+
+def stain(b, u, v):
+    purged, cleared = b.purge(v), b.clear_stages(v)
+    if not (purged or cleared):
+        return False
+    b.inflict(u, v, '诅咒')
+    return True
