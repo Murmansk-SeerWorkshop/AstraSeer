@@ -16,7 +16,7 @@ class Bindings(unittest.TestCase):
     def test_exact_trial_tuples_and_complete_callbacks(self):
         trial_moves = {sid for uid, pet in trial_table()['pets'].items() if int(uid) not in DEFAULT
                        for sid, *_ in pet['moves']}
-        self.assertEqual((len(extra.CLAUSES), len(extra.TAGS)), (42, 29))
+        self.assertEqual((len(extra.CLAUSES), len(extra.TAGS)), (59, 39))
         self.assertEqual(set(extra.TAGS), {eid for _, eid, _ in extra.CLAUSES})
         for (sid, eid, args), plan in extra.CLAUSES.items():
             with self.subTest(sid=sid, eid=eid):
@@ -36,7 +36,7 @@ class Bindings(unittest.TestCase):
                 else:
                     self.assertEqual(extra.TAGS[eid], 'iconInherent')
                     self.assertLessEqual(set(phases), {'priority', 'invalid', 'prepare', 'used',
-                                                        'missed', 'damage_bonus', 'enter'})
+                                                        'missed', 'damage_bonus', 'enter', 'sure_hit'})
                 for version in range(1, 5):
                     self.assertFalse(trial_effects.covered(sid, rules_version=version)[index])
                 for bad in ((-1, eid, args), (sid, -1, args), (sid, eid, args + (1,)),
@@ -48,7 +48,7 @@ class Bindings(unittest.TestCase):
     def test_unresolved_sources_wrong_skill_and_parameter_substitutions(self):
         for triple in ((37087, 2079, ()), (38549, 2157, ()), (38549, 2422, ()),
                        (38148, 2359, ()), (38676, 2635, ()), (29539, 2637, (1, 2)),
-                       (38678, 2639, ()), (38677, 2654, (2, 1)), (29539, 2655, (1, 3, 1)),
+                       (38678, 2639, ()), (38677, 2654, (2, 2)), (29539, 2655, (1, 2, 1)),
                        (38118, 2352, (100,)), (38372, 2459, (True, 150)), (38677, 2653, ())):
             self.assertIsNone(extra.compile_clause(*triple))
 
@@ -256,9 +256,7 @@ def advance(u):
 
 
 class EarlyTrialClauses(unittest.TestCase):
-    def test_attack_accuracy_only_for_owners_with_sure_status_moves(self):
-        self.assertIsNone(extra.compile_clause(23270, 81, (3,)))
-        self.assertFalse(skill(3541, 21698, experimental=True).sure)
+    def test_attack_accuracy_is_separate_from_sure_status_moves(self):
         for uid, sid in ((3512, 24184), (4600, 28587)):
             for mid, *_ in trial_table()['pets'][str(uid)]['moves']:
                 m = skill(uid, mid, experimental=True)
@@ -267,12 +265,14 @@ class EarlyTrialClauses(unittest.TestCase):
             u, v = c.user, c.target
             self.assertTrue(extra.hit(b, c, 81, args))
             self.assertFalse(u.value('必中'))
+            self.assertFalse(u.value('攻击必中'))
             attack = next(m.id for m in u.skills.values() if m.attack and not m.sure)
             advance(u)
             v.temp['闪避'] = 1
+            self.assertTrue(u.value('攻击必中'))
             self.assertFalse(b.execute(u, attack, True).missed)
             u.turn += args[0]
-            self.assertFalse(u.value('必中'))
+            self.assertFalse(u.value('攻击必中'))
             self.assertTrue(b.execute(u, attack, True).missed)
 
     def test_half_damage_ignores_true_expires_and_requires_its_source(self):
@@ -497,14 +497,34 @@ class DamageClauses(unittest.TestCase):
                 v.stages['spe'] = 2
                 u.give('禁止强化', 1)
                 self.assertFalse(extra.hit(b, c, eid, args))
-                self.assertFalse(u.charges['减半'])
+                self.assertFalse(u.charges['下次攻击减伤'])
                 del u.effects['禁止强化']
             self.assertTrue(extra.hit(b, c, eid, args))
+            self.assertEqual((u.charges['下次攻击减伤'], u.charges['减半']), (1, 0))
             if eid == 1287:
                 self.assertEqual((u.stages['spe'], v.stages['spe']), (2, 0))
             b.purge(u)
             self.assertEqual([b.damage(v, u, 101, kind) for kind in ('固定', '百分比', '攻击', '攻击')],
                              [101, 101, 50, 101])
+
+    def test_1265_and_1287_add_to_ordinary_reduction_for_exactly_one_multihit_attack(self):
+        for uid, sid in ((4258, 27637), (4947, 31346), (4947, 38539), (4622, 37218)):
+            for side in (0, 1):
+                b, u, v = battle(uid, sid, foe=4422, side=side)
+                v.stages['spa'] = 1
+                u.give('必中', 1)
+                b.execute(u, sid, True)
+                u.give('减伤', 1, .25)
+                v.give('必中', 1)
+                self.assertEqual(b.damage(v, u, 0, '攻击'), 0)
+                self.assertEqual(u.charges['下次攻击减伤'], 1)
+                start = len(b.ledger.report(b)['events'])
+                c = b.execute(v, 36147, False)
+                hits = [e for e in b.ledger.report(b)['events'][start:] if e['kind'] == '攻击']
+                self.assertEqual((c.hits, len(hits)), (14, 14))
+                self.assertEqual([e['adjusted'] for e in hits], [e['raw'] // 4 for e in hits])
+                self.assertEqual(u.charges['下次攻击减伤'], 0)
+                self.assertEqual(b.damage(v, u, 400, '攻击'), 300)
 
     def test_extra_damage_is_immediate_and_removable(self):
         for uid, sid in ((4355, 27926), (4600, 28601), (4677, 28835)):
@@ -625,7 +645,7 @@ class LateClauses(unittest.TestCase):
         u.shield, u.cover, v.cover = 80, 35, 45
         with patch.object(b, '_barrier_broken', wraps=b._barrier_broken) as broken:
             self.assertTrue(extra.hit(b, c, 2492, args))
-        self.assertEqual([call.args for call in broken.call_args_list], [(u, '盾'), (u, '罩'), (v, '罩')])
+        self.assertEqual([call.args for call in broken.call_args_list], [(u, '盾', '消除'), (u, '罩'), (v, '罩')])
         self.assertEqual(v.value('封属'), 1)
 
     def test_2500_best_matchup_retains_divine_stab_and_lasts_one_strike(self):
@@ -802,11 +822,18 @@ class LiveEventOrder(unittest.TestCase):
     def test_1984_follows_ordinary_reduction_before_shield(self):
         b, u, v = battle(4800, 29158, foe=2724)
         b.execute(u, 29158, True)
+        v.effects.pop('威怯', None)  # Remove 2009's independent 60% output cut.
         u.give('减伤', 1, .25)
         u.shield = 25
         c = Cast(v, u, v.skills[12011], False)
         self.assertEqual(b.damage(v, u, 401, '攻击', cast=c), 125)
         self.assertEqual(b.damage(v, u, 401, '固定'), 401)
+        # 2009 may also apply 威怯. Outgoing 401 -> 160, ordinary 120,
+        # independent reduction to 60, then spend the 25-point shield.
+        v.give('威怯', 1)
+        u.shield = 25
+        self.assertEqual(b.damage(v, u, 401, '攻击', cast=c), 35)
+        self.assertEqual(b.damage(v, u, 401, '固定'), 160)
         for gate in ('invalid', 'missed', 'bonus'):
             other = Cast(v, u, v.skills[12011], False, **{gate: True})
             self.assertEqual(extra.incoming_damage(b, u, v, 29158, 1984, (2, 50),

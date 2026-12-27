@@ -30,10 +30,10 @@ def _sacrifice(b, u, v, turns):
     b.purge(v)
     b.clear_shield(v)
     b.clear_cover(v)
-    if v.memory['神耀能量']:
-        # 2987's two souls also maintain non-removable status protection.
-        from .trial_extra_l_early import _change_energy
-        _change_energy(b, v, -v.memory['神耀能量'])
+    if v.uid == 2987 and v.soul in (372, 574) and v.memory['神耀能量']:
+        # Clear all tier protections together, including four-layer 免固定.
+        from .soul_group_a_early import _set_energy
+        _set_energy(b, v, 0)
     if v.uid == 3711 and v.soul == 987:
         v.memory.pop('自然祝福', None)  # Distinct from 宁界之律 and 琼华之庇.
     # As for 753, a first-action sacrifice interrupts the turn. This seal

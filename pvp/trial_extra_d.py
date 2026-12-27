@@ -108,6 +108,8 @@ def priority(b, u, mid, eid, args):
 def prepare(b, c, eid, args):
     if not b._current_attack(c, c.user, c.target) or not _eligible(b, c, eid, args, 'prepare'):
         return False
+    if eid == 818:
+        return early.prepare(b, c, eid, args)
     u, v = c.user, c.target
     # Glossary 324. As on 10637, streak already includes this use.
     if eid in (9, 604):
@@ -263,6 +265,7 @@ on_attack = _event('on_attack')
 defeated = _event('defeated')
 turn_end = _event('turn_end')
 boosts_cleared = _event('boosts_cleared')
+after_damage = _event('after_damage')
 enemy_entry = _event('enemy_entry')
 leave = _event('leave')
 
