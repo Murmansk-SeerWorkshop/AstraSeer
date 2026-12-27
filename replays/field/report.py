@@ -140,6 +140,59 @@ def timing_table(report):
     return ''.join(parts)
 
 
+def joint_table(joint):
+    """Keep constrained arithmetic visibly separate from the engine ledger."""
+    parts = ['<h2>同一组攻防能否解释四次红伤</h2><section>',
+             '<p>先假设第 4 回合的静默能造成红伤。固定晨曦与皇御，暴击抗性取 35%，'
+             '四次攻击分别枚举 217～255 的浮动。表内为可行的浮动分子，分母均为 255。</p>',
+             '<div class="scroll"><table><caption>攻击方向和录像红字</caption>',
+             '<thead><tr><th>算法与分享编号</th>']
+    for turn, goal in zip(joint['turns'], joint['targets']):
+        src = '东辉 → 戎' if turn == 4 else '戎 → 东辉'
+        parts.append(f'<th>第 {turn} 回合 · {src}<br>−{goal}</th>')
+    parts.append('</tr></thead><tbody>')
+    examples = []
+    for name, info in joint['models'].items():
+        for match in info['matches']:
+            panels = ' / '.join(map(str, match['shares']))
+            parts.append(f'<tr><td>{escape(name)}　{escape(panels)}</td>')
+            for options in match['hits']:
+                rolls = [str(hit['roll']) + (' 暴击' if hit['crit'] else '') for hit in options]
+                parts.append('<td>' + ' 或 '.join(rolls) + '</td>')
+            parts.append('</tr>')
+            examples.append(match)
+    if not examples:
+        parts.append('<tr><td colspan="5">两种算法均无同时匹配的攻防组合。</td></tr>')
+    parts.extend(['</tbody></table></div>',
+                  '<aside>A 保留降攻和浮动中的小数，B 先对降攻和普通增伤取整。'
+                  '这里未要求四次浮动出自同一随机种子，表中暴击也没有录像确认。</aside>',
+                  f'<p>检查 {joint["panel_pairs"]} 对面板，直接套用装备后，双方体力上限相符的有 '
+                  f'{len(joint["hp_fits"])} 对。</p>'])
+    continuous = joint['windows']['continuous']
+    if continuous:
+        estimates = '、'.join(f'上限 {cap} 时净损 {loss}' for cap, loss in continuous)
+        parts.append(f'<p>先遮住第 6 回合红绿两个数字。假设第 7、8 回合之间体力连续且按一位小数四舍五入，'
+                     f'由受击前后的百分比反推第 6 回合，{estimates}。允许隐藏的治疗或扣血后，结论会放宽。</p>')
+    if examples and examples[0]['paths']:
+        sample = examples[0]
+        path = sample['paths'][0]
+        hp = ' / '.join(map(str, sample['equipped_hp']))
+        parts.append(f'<p>首个候选套装面板的体力为 {escape(hp)}。只借用攻防数值，'
+                     f'再将体力上限分别设为录像中的 {joint["observed_actor_max"]} 和反推的 {path["cap"]}，'
+                     '即可另查受击时点与回合终点。</p>')
+        parts.extend(['<div class="grid">',
+                      f'<div>第 8 回合东辉 · 红字后<strong>{joint["observed_t8_pct"]}%</strong>录像可见</div>',
+                      f'<div>先回满再扣红伤<strong>{path["immediate_pct"]}%</strong>即时结算假设</div>',
+                      f'<div>先显示红伤<strong>{path["red_only_pct"]}%</strong>延迟显示假设</div></div>'])
+        if not path['immediate_match']:
+            parts.append('<p><em>中间血条与先回满的计算冲突。</em> 回合结束时的体力相符也无法排除这个矛盾。</p>')
+        if path['without_conversion'] == path['actor_hp'][-1]:
+            parts.append(f'<p>保留零红伤，单独移除转化产生的回复，戎仍以 {path["without_conversion"]} 体力结束。'
+                         '这一终值无法反推出转化量。</p>')
+    parts.append('</section>')
+    return ''.join(parts)
+
+
 def render(report, labels):
     base = f'https://www.bilibili.com/video/{escape(report["bvid"])}/?t='
     page = ['<!doctype html><html lang="zh-CN"><meta charset="utf-8">',
@@ -178,6 +231,7 @@ def render(report, labels):
             page.append(f'<p><em>连续模拟在本回合停止，{escape(stop["reason"])}。随机清空的槽位可能不同。</em></p>')
         page.extend([ledger('校准模拟明细', a, labels), ledger('连续模拟明细', c, labels), '</article></details>'])
     page.append(timing_table(report))
+    page.append(joint_table(report['constraints']))
     page.append('<h2>独立验算 · 保留待核</h2><section><p>以下数值只供判断假设能否解释端点，没有写进引擎。</p>')
     for h in report['hypotheses']['conditional_hp']:
         if len(h['matches']) == 4:

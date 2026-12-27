@@ -313,6 +313,7 @@ def sweep(op, rows, groups, caps, seeds, *, stars=0):
 
 
 def audit(seed=1, seeds=0):
+    from .field_constraints import constraints
     from .field_timing import study
     op, rows = observations()
     options = capacity_history(rows)
@@ -327,7 +328,8 @@ def audit(seed=1, seeds=0):
                   observed=rows, continuous=replay(scenario(left, right, seed), rows),
                   anchored=replay(scenario(left, right, seed), rows, anchor=True),
                   hypotheses=hypotheses(op, rows, caps, left['resist']['百分比']),
-                  controls=controls(left, right, seed, rows), timing=study(op, rows, groups))
+                  controls=controls(left, right, seed, rows), timing=study(op, rows, groups),
+                  constraints=constraints())
     if seeds:
         report['sweep'] = sweep(op, rows, groups, caps, seeds)
         # The first five turns can be checked without any later HP estimate.
@@ -368,6 +370,10 @@ def describe(report):
     low, high = red['variants']['plain']['range']
     print(f"放行静默后，{red['cases']} 个面板与浮动组合的普通红伤为 {low}～{high}，"
           f"其中 {red['variants']['plain']['matches']} 个等于实测 {red['observed']}。")
+    joint = report['constraints']
+    counts = '，'.join(f"{name} 式 {len(info['matches'])} 对" for name, info in joint['models'].items())
+    print(f"附加套装与取整假设后，同时满足四个红字的面板共 {counts}。"
+          f"直接套用装备后体力也符合实录的面板有 {len(joint['hp_fits'])}/{joint['panel_pairs']} 对。")
     pp_cases = study['pp']['joint']
     print(f"两次星火共五格 PP 联合核对，{len(pp_cases)} 种条件中有 "
           f"{sum(c['compatible'] for c in pp_cases)} 种相容。先回后扣和不补当次消耗的终点相同。")
