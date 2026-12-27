@@ -1970,3 +1970,141 @@ class TrialRecurringV5(unittest.TestCase):
                     trial.used(b, c)
                     trial.turn_end(b, u, v)
                     self.assertEqual((u.hp, v.hp, v.down), (200, 1200, 0))
+
+
+class TrialEngineClausesV5(unittest.TestCase):
+    """Pass the actual bearer, skill and argument to each engine entry point."""
+
+    attack = {13178: 4942, 33950: 3994, 37883: 4749}
+    healing = {33206: (3847, 3, 50), 36386: (4468, 1, 100),
+               37094: (4600, 3, 100), 37557: (4677, 3, 30)}
+    falls = {67: {10778: (3941, 3), 30791: (3378, 2), 34598: (4126, 3), 36389: (4468, 3)},
+             840: {30955: (3407, 3), 33208: (3847, 3), 34900: (4186, 3), 37295: (4186, 2)}}
+
+    @staticmethod
+    def cast(uid, sid, version=5):
+        from pvp.catalog import skill
+        fifth = skill(uid, sid, experimental=True).fifth
+        return TrialTimedEffectsV5.cast(uid, sid, version, fifth=fifth)
+
+    def test_bindings_use_the_actual_slots_and_only_the_new_rule(self):
+        from pvp.terms import trigger_tag
+        from pvp.trial import missing
+        for eid, source in ((195, self.attack), (761, self.healing), *self.falls.items()):
+            self.assertEqual(trigger_tag(eid), 'iconInherent' if eid == 195 else 'iconHit')
+            for sid, spec in source.items():
+                with self.subTest(sid=sid):
+                    uid, *args = [spec] if eid == 195 else spec
+                    _, c = self.cast(uid, sid)
+                    self.assertTrue(c.move.attack)
+                    row = references()['skills'][str(sid)].index([eid, args])
+                    for version in (5, 4, 3, 2, 1, 5):
+                        self.assertEqual(trial.covered(sid, rules_version=version)[row], version == 5)
+                        self.assertEqual(trial.has(sid, eid, rules_version=version), version == 5 and eid == 195)
+                        self.assertEqual(str(eid) in missing(uid, sid, rules_version=version), version != 5)
+
+    def test_wrong_tags_unseen_args_and_unreviewed_sources_stay_out(self):
+        from pvp.terms import trigger_tag
+        self.addCleanup(trial._plan.cache_clear)
+        for sid, eid, wrong in ((13178, 195, [1]), (36386, 761, [3, 30]),
+                                (30791, 67, [3]), (30955, 840, [2])):
+            raw = references()['skills'][str(sid)]
+            args, = (a for code, a in raw if code == eid)
+            with self.subTest(sid=sid), patch.dict(references()['skills'], {
+                    str(sid): [[eid, wrong]], '10008': [[eid, args]]}):
+                trial._plan.cache_clear()
+                self.assertEqual(trial.covered(sid, rules_version=5), (False,))
+                self.assertEqual(trial.covered(10008, rules_version=5), (False,))
+            with patch.object(trial, 'trigger_tag', return_value=(
+                    'iconHit' if trigger_tag(eid) == 'iconInherent' else 'iconInherent')):
+                trial._plan.cache_clear()
+                self.assertFalse(trial.covered(sid, rules_version=5)[raw.index([eid, args])])
+            trial._plan.cache_clear()
+
+    def test_761_follows_recipient_turns_and_cleansing(self):
+        for sid, (uid, turns, percent) in self.healing.items():
+            for late in (False, True):
+                with self.subTest(sid=sid, late=late):
+                    b, c = self.cast(uid, sid)
+                    u, v = c.user, c.target
+                    v.acted = late
+                    trial.hit(b, replace(c, hit_muted=True))
+                    trial.hit(b, replace(c, missed=True))
+                    self.assertNotIn('受疗降低', v.effects)
+                    trial.hit(b, c)
+                    self.assertNotIn('受疗降低', u.effects)
+                    self.assertEqual(v.value('受疗降低'), 0 if late else percent)
+                    v.turn += int(late)
+                    self.assertEqual(v.value('受疗降低'), percent)
+                    v.turn += turns-1
+                    self.assertEqual(v.value('受疗降低'), percent)
+                    v.turn += 1
+                    self.assertFalse(v.value('受疗降低'))
+                    v.acted = False
+                    trial.hit(b, c)
+                    self.assertTrue(b.purge(v))
+                    self.assertNotIn('受疗降低', v.effects)
+
+    def test_only_a_confirmed_ko_marks_the_target_side_once(self):
+        for eid, sources in self.falls.items():
+            name = 'reduce_next_entry_hp_fraction' if eid == 67 else 'drain_next_entry'
+            for sid, (uid, denominator) in sources.items():
+                with self.subTest(sid=sid):
+                    b, c = self.cast(uid, sid)
+                    with patch.object(b, name, create=True, return_value=True) as grant:
+                        trial.hit(b, c)
+                        trial.verdict(b, c, False)
+                        if c.target.hp:
+                            trial.verdict(b, c, True)  # A stale KO after revival cannot grant entry effects.
+                        c.target.hp = 0
+                        for flags in ({'invalid': True}, {'missed': True}, {'hit_muted': True}):
+                            trial.verdict(b, replace(c, **flags), True)
+                        b.rules_version = 4
+                        trial.verdict(b, c, True)
+                        grant.assert_not_called()
+                        b.rules_version = 5
+                        trial.verdict(b, c, True)
+                        grant.assert_called_once_with(c.target, denominator)
+                        grant.return_value = False
+                        trial.verdict(b, c, True)
+                    events = [row for row in b.ledger.report(b)['rules'] if row.get('seerapi') ==
+                              [dict(effect_id=eid, args=[denominator])]]
+                    self.assertEqual([row['triggered'] for row in events], [False, False, True, False])
+
+    def test_actual_engine_defense_and_recovery_when_rule_five_is_available(self):
+        from pvp import attack_rules
+        from pvp.state import CURRENT_RULES
+        for version in range(4, min(5, CURRENT_RULES)+1):
+            for sid, uid in self.attack.items():
+                _, c = self.cast(uid, sid, version)
+                offense, defense = ('spa', 'spd') if c.move.special else ('atk', 'def')
+                for stage in (-2, 0, 2):
+                    c.target.stages[defense] = stage
+                    c.hit_muted = True
+                    _, value = attack_rules.stats(c, offense, defense, rules_version=version)
+                    self.assertEqual(value, c.target.stat(defense, ignore_boost=version == 5))
+                    self.assertEqual(c.target.stages[defense], stage)
+            for sid, (uid, _, percent) in self.healing.items():
+                b, c = self.cast(uid, sid, version)
+                trial.hit(b, c)
+                c.target.hp = 1
+                self.assertEqual(b.heal(c.target, 100), 100-percent if version == 5 else 100)
+
+    def test_actual_verdict_then_entry_when_rule_five_is_available(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(4, min(CURRENT_RULES, 5)+1):
+            for sid, uid in ((30791, 3378), (37295, 4186)):
+                b = Battle([dict(uid=uid, panel={'hp': 2000})],
+                           [2724, dict(uid=3022, panel={'hp': 1200})],
+                           experimental=True, rules_version=version, seed=1)
+                u, v = b.front(0), b.front(1)
+                u.hp, v.hp = 100, 1
+                c = b.execute(u, sid, True)
+                self.assertFalse(v.hp)
+                b.verdict(c)
+                before = u.hp
+                b.resolve_ko()
+                incoming = b.front(1)
+                self.assertEqual(incoming.hp, 600 if version == 5 else 1200)
+                self.assertEqual(incoming.maxhp, 600 if version == 5 and sid == 30791 else 1200)
+                self.assertEqual(u.hp-before, 600 if version == 5 and sid == 37295 else 0)

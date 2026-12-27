@@ -7,7 +7,7 @@ from .peak_terms import SOULS
 from .terms import references
 from . import (ancient, armor, basic, blade, captain, chaos, constellation, dragon,
                forest, guardian, ice, machines, monica, mystic, radiance, rong, sand,
-               serpent, star, thunder, tide, trial_effects, warriors, wuwei)
+               serpent, star, thunder, tide, trial_effects, trial_souls, warriors, wuwei)
 
 
 KITS = {3056: machines, 4797: machines, 3291: star, 3311: radiance, 4676: mystic,
@@ -29,6 +29,16 @@ def soul_handler(u, phase):
         return getattr(SOUL_HANDLERS[u.soul_eid], phase, None)
 
 
+_TRIAL_SOUL_PHASES = {'enter': 'enter', 'start': 'start', 'battle_end': 'finish', 'after_turn': 'after_turn'}
+
+
+def trial_soul_handler(b, u, phase):
+    """Only these live-front phases use the trial soul signature (b, u, v)."""
+    if b.rules_version >= 5 and u.trial_only and u.hp and u is b.front(u.side):
+        if name := _TRIAL_SOUL_PHASES.get(phase):
+            return getattr(trial_souls, name, None)
+
+
 def _trial_handler(b, u, phase):
     """Rule 3 extensions belong to the active trial owner, never to its slot."""
     if b.rules_version >= 3 and u.trial_only and u.hp and u is b.front(u.side):
@@ -45,6 +55,14 @@ def turn_end(b, u):
     handler = _trial_handler(b, u, 'turn_end')
     if handler:
         handler(b, u, b.enemy(u))
+
+
+def after_turn(b, u):
+    """Glossary 329. The preceding soul may have removed its own user."""
+    if b.rules_version >= 5:
+        handler = _trial_handler(b, u, 'after_turn')
+        if handler:
+            handler(b, u, b.enemy(u))
 
 
 def trial_attack_has(c, eid, *, rules_version):

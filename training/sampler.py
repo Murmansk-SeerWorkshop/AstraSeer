@@ -2,12 +2,14 @@
 
 from collections.abc import Iterable
 from functools import lru_cache
+import hashlib
 import json
 from pathlib import Path
 from random import Random
 
 
 DATA = Path(__file__).with_name('data')
+SPLITS = ('train', 'validation', 'test')
 
 
 class MissingBuild(ValueError):
@@ -48,6 +50,39 @@ def _catalog(pools):
     return roster, {uid: tuple(lines) for uid, lines in builds.items()}
 
 
+@lru_cache(maxsize=3)
+def _partition(split):
+    """Keep every alias of a standard build together across all players and seeds."""
+    roster, builds = _catalog(('core',))
+    chosen = {}
+    seen_shares = set()
+    for uid, rows in builds.items():
+        if not roster[uid]['standard']:
+            continue
+        groups = {}
+        for line in rows:
+            row = json.loads(line)
+            shares = set(row['linked_share_ids'])
+            if row['reference_share_id'] not in shares or seen_shares.intersection(shares):
+                raise ValueError('配置分享号缺失或重复，不能安全切分')
+            seen_shares.update(shares)
+            groups[row['group_id']] = line
+        # Singletons stay in train. With only two builds, put the second
+        # deterministically into one of the two held-out pools, never both.
+        keys = sorted(groups)
+        if len(keys) == 2:
+            bit = hashlib.sha256(keys[1].encode()).digest()[0] & 1
+            labels = ('train', SPLITS[1 + bit])
+        elif len(keys) > 2:
+            labels = ('train',) * (len(keys) - 2) + ('validation', 'test')
+        else:
+            labels = ('train',)
+        selected = tuple(groups[k] for k, s in zip(keys, labels, strict=True) if s == split)
+        if selected:
+            chosen[uid] = selected
+    return chosen
+
+
 @lru_cache(maxsize=1)
 def _effect_names():
     effects = json.loads((DATA / 'abnormal.json').read_text(encoding='utf-8'))
@@ -67,9 +102,11 @@ class Sampler:
     """One independent RNG per worker. Select the species before its build."""
 
     def __init__(self, seed: int | None = None, *, review: bool = False,
-                 standard_only: bool = False, templates: bool = True):
+                 standard_only: bool = False, templates: bool = True, split: str = 'all'):
         if any(type(flag) is not bool for flag in (review, standard_only, templates)):
             raise TypeError('review、standard_only 和 templates 只接受布尔值')
+        if split != 'all' and (split not in SPLITS or review or not standard_only):
+            raise ValueError('train、validation、test 仅适用于标准名单的首选配置')
         self._rng = Random(seed)
         self._review = review
         pools = ('core',)
@@ -78,6 +115,9 @@ class Sampler:
             if templates and not standard_only:
                 pools += ('templates',)
         roster, self._builds = _catalog(pools)
+        if split != 'all':
+            self._builds = _partition(split)
+        self.split = split
         self._roster = {uid: row for uid, row in roster.items() if not standard_only or row['standard']}
 
     def coverage(self) -> list[dict]:
@@ -108,8 +148,23 @@ class Sampler:
     def _options(self, uid: int) -> tuple[str, ...]:
         row = self._entry(uid)
         if uid not in self._builds:
-            raise MissingBuild(f"{uid} {row['sprite_name']} 暂不可抽取，{row.get('gap', '无配置')}")
+            reason = row.get('gap', f'{self.split} 无配置')
+            raise MissingBuild(f"{uid} {row['sprite_name']} 暂不可抽取，{reason}")
         return self._builds[uid]
+
+    def group_ids(self, sprite_id: int) -> tuple[str, ...]:
+        """Eligible group IDs for auditing a split without consuming randomness."""
+        self._entry(sprite_id)
+        return tuple(json.loads(line)['group_id'] for line in self._builds.get(sprite_id, ()))
+
+    def build(self, sprite_id: int, group_id: str) -> dict:
+        """Require an exact observed build in this pool. Never substitute a sample."""
+        for line in self._options(sprite_id):
+            row = json.loads(line)
+            if row['group_id'] == group_id:
+                row.setdefault('tier', 'core')
+                return row
+        raise MissingBuild(f'{sprite_id} 配置 {group_id!r} 不在 {self.split} 中')
 
     def _draw(self, rows: tuple[str, ...]) -> dict:
         build = json.loads(self._rng.choice(rows))
