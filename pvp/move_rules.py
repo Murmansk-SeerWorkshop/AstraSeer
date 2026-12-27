@@ -64,6 +64,11 @@ def bound(u, v):
 
 def on_use(b, c):
     u, v, m, mid = c.user, c.target, c.move, c.id
+    # Soul 832 describes the opponent using an attack, before the hit and
+    # invalidation checks (glossary 476). The granted rate lasts this turn.
+    if (b.rules_version >= 5 and v.soul == 832 and b._current_attack(c, u, v)
+            and v.spend('减半')):
+        v.give('古龙攻击减伤', 1, ancient.REDUCTION/100, removable=False)
     if mid == 38020:
         b.cleanse(u)  # 2322 is inherent, independent of the hit check.
     if v.uid == 4510:

@@ -264,6 +264,8 @@ def cover_broken(b, dst):
 def attack_reductions(b, dst, cast):
     """Return the ordinary and independent reduction rates, in that order."""
     ordinary = dst.value('减伤') + dst.temp['魔君减伤']
+    if b.rules_version >= 5:
+        ordinary += dst.value('古龙攻击减伤') + (.5 if dst.temp['心盾'] else 0)
     # Glossaries 87, 487 and 488 plus helper 177. Only 琼华之庇
     # says extra reduction, so it gets its own multiplier.
     law = .08*monica.layers(dst) if dst.uid == 3711 else 0
@@ -278,14 +280,21 @@ def attack_reductions(b, dst, cast):
 
 
 def charged_reductions(b, src, dst, amount, cast):
-    """1265/1287/1645 are ordinary. 897/1794 are independent (glossary 332)."""
-    if b.rules_version < 5 or not dst.trial_only:
+    """1434/1265/1287/1645 are ordinary. 1096/897/1794 say extra (332)."""
+    if b.rules_version < 5:
+        return False, None
+    if dst.soul == 832:  # Already handled on use, even for invalid attacks.
+        return False, False
+    if not dst.trial_only and dst.uid not in (3291, 3788):
         return False, None
     if amount <= 0 or (cast and not b._current_attack(cast, src, dst)):
         return False, False
     if cast and cast.half_guards is not None:
         return cast.half_guards
-    guards = dst.spend('下次攻击减伤'), dst.spend('减半')
+    if dst.uid == 3788:
+        guards = dst.spend('减半'), False
+    else:
+        guards = dst.trial_only and dst.spend('下次攻击减伤'), dst.spend('减半')
     if cast:
         cast.half_guards = guards
     return guards
@@ -297,9 +306,36 @@ def remaining_reductions(b, dst, amount, ignore, ceiling, extra_half):
     if extra_half:
         rate = ancient.REDUCTION/100 if dst.soul == 832 else .5
         amount = int(amount*(1-min(ceiling, rate)*(1-ignore)))
+    if b.rules_version >= 5 and dst.value('古龙非真减半'):
+        amount = int(amount*(1-min(ceiling, .5)*(1-ignore)))
     if dst.uid == 3432:
         amount = ice.reduce(b, dst, amount, ignore, ceiling)
     return amount
+
+
+def reduce_extra_damage(b, dst, kind, amount):
+    """Fixed and percentage reductions, after resistance but before caps."""
+    rate = dst.value('减粉')
+    tide_rate = dst.value('奔流减粉')
+    if b.rules_version < 5:
+        if rate:
+            amount = int(amount*(1-rate))
+        if tide_rate:
+            amount = amount*(100-tide_rate)//100
+        return amount//2 if dst.spend('粉减半') else amount
+    # 1121, 1475, 1639 and 1878 are ordinary. Add 1810 and 821 where
+    # applicable, then apply the separate 2005 multiplier (helper 177).
+    percent = round(100*rate) + tide_rate
+    if dst.temp['心盾']:
+        percent += 50
+    if b.experimental:
+        percent += dst.value('固定百分比承伤降低')
+        if kind == '固定' and dst.value('后继攻击固定减伤'):
+            percent += 50
+    if amount > 0 and dst.spend('粉减半'):
+        percent += 50
+    amount = amount*max(0, 100-percent)//100
+    return amount//2 if dst.value('古龙非真减半') else amount
 
 
 def ignores_caps(cast):
