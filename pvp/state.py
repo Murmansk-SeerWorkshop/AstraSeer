@@ -44,7 +44,7 @@ class Unit:
         row = profile(uid, experimental=experimental)
         self.trial_only = uid not in DEFAULT
         self.side, self.slot, self.uid = side, slot, uid
-        self.name, self.element = row['name'], row['element']
+        self.name, self._element = row['name'], row['element']
         self.soul = soul if soul is not None else row['souls'][-1]['id']
         if type(self.soul) is not int or self.soul not in {s['id'] for s in row['souls']}:
             raise ValueError(f'{self.name} 没有该魂印。')
@@ -88,6 +88,7 @@ class Unit:
         return Body(role, self.maxhp, {s.id: s.pp for s in self.skills.values()})
 
     def reset_field(self):
+        self.marks.pop('临时系别', None)
         self.stages = dict.fromkeys(STAGES, 0)
         self.effects = {}
         self.charges = Counter()
@@ -101,6 +102,16 @@ class Unit:
         self.attempts = []
         self.effects = {k: e for k, e in self.effects.items() if e.stop > self.turn}
         self.status = {k: n for k, n in self.status.items() if n > self.turn}
+
+    @property
+    def element(self):
+        return self.marks.get('临时系别', self._element)
+
+    @element.setter
+    def element(self, value):
+        # A later form change (e.g. soul 638 on revival) takes precedence.
+        self.marks.pop('临时系别', None)
+        self._element = value
 
     @property
     def lead(self):
@@ -220,6 +231,7 @@ class Cast:
     hit_muted: bool = False
     ignore_defense: int | None = None  # None until the first direct attack formula.
     reflect_guard: bool = False  # 816 has spent one charge for this skill.
+    immunity_guard: bool = False  # 972 covers the remaining segments too.
     user_entry: int = field(init=False)
     target_entry: int = field(init=False)
 

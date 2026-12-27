@@ -485,11 +485,13 @@ class Battle(Effects):
                     break
                 segment = Cast(u, v, m, first, power=c.power, crit=next_crit, damage_guard=c.damage_guard,
                                ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
+                               immunity_guard=c.immunity_guard,
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
                 self.strike(segment)
                 c.damage_guard |= segment.damage_guard
                 c.reflect_guard |= segment.reflect_guard
+                c.immunity_guard |= segment.immunity_guard
                 c.raw += segment.raw
                 c.damage += segment.damage
                 c.crit |= segment.crit

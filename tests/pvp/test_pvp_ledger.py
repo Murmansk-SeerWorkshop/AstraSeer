@@ -269,6 +269,78 @@ class AttackReflect(unittest.TestCase):
             self.assertEqual((v.charges['免伤反真'], u.hp), (1, u.maxhp))
 
 
+class AttackImmunity(unittest.TestCase):
+    """972 blocks incoming attack damage without invalidating the skill."""
+
+    def test_972_spends_once_per_skill_preserves_hit_and_never_reflects(self):
+        b, u, v = AttackReflect.pair()
+        self.assertTrue(b.grant_attack_immunity(v, 2))
+        v.charges['抵减'] = 1000
+        v.give('承伤上限', 1, 10)
+        c = b.execute(u, 36147, True)
+        report = b.ledger.report(b)
+        hits = [e for e in report['events'] if e['kind'] == '攻击']
+        self.assertEqual((c.invalid, c.damage, c.hits), (False, 0, 14))
+        self.assertEqual([e.get('prevented', 0) for e in hits], [0] + [10]*13)
+        self.assertEqual((u.hp, v.hp, v.charges['免攻击']), (u.maxhp, v.maxhp-40, 1))
+        self.assertFalse(any(e['kind'] == '真实' for e in report['events']))
+        self.assertFalse(any(e['residual'] for e in report['net']))
+        self.assertEqual(b.execute(u, 36147, True).damage, 0)
+        self.assertGreater(b.execute(u, 36147, True).damage, 0)
+
+    def test_972_after_prior_immunity_before_conversion_shield_and_reflection(self):
+        b, u, v = AttackReflect.pair(4125)
+        b.grant_attack_immunity(v, 1)
+        b.grant_attack_reflect(v, 1)
+        v.charges['攻击转化'] = 1
+        v.shield = 300
+        v.give('免攻', 1)
+        v.give('免攻击', 1)
+        with patch.object(b, 'resolve_hit') as hit:
+            self.assertEqual(b.execute(u, 38247, True).damage, 0)
+            self.assertEqual(v.charges['免攻击'], 1)
+            v.effects.pop('免攻击')
+            c = b.execute(u, 38247, True)
+        self.assertTrue(c.pierce and not c.invalid)
+        self.assertEqual((c.damage, v.shield, v.charges['攻击转化']), (0, 300, 1))
+        self.assertEqual((hit.call_count, v.charges['免攻击'], v.charges['免伤反真']), (2, 0, 1))
+
+    def test_no_972_charge_for_misses_invalid_skills_bonus_or_extra_damage(self):
+        b, u, v = AttackReflect.pair(3541)
+        self.assertTrue(b.grant_attack_immunity(v, 1))
+        v.temp['闪避'] = 1
+        self.assertTrue(b.execute(u, 31661, True).missed)
+        u.charges['技能无效'] = 1
+        self.assertTrue(b.execute(u, 31663, True).invalid)
+        self.assertFalse(b.execute(u, 29016, True).move.attack)
+        for kind in ('攻击', '固定', '百分比', '真实'):
+            self.assertEqual(b.damage(u, v, 20, kind), 20)
+        extra = Cast(u, v, u.skills[31663], True, bonus=True)
+        self.assertEqual(b.damage(u, v, 20, '攻击', cast=extra), 20)
+        v.give('抵减', 1, 9000)
+        self.assertEqual(b.execute(u, 31663, True).damage, 0)
+        self.assertEqual(v.charges['免攻击'], 1)
+
+    def test_972_refresh_purge_departure_and_old_rules(self):
+        for version in range(1, 5):
+            b, u, v = AttackReflect.pair(version=version)
+            self.assertFalse(b.grant_attack_immunity(v, 1))
+            v.charges['免攻击'] = 1
+            self.assertGreater(b.execute(u, 36147, True).damage, 0)
+            self.assertEqual(v.charges['免攻击'], 1)
+        b, u, v = AttackReflect.pair()
+        for bad in (True, -1, 0, 1.5, '1'):
+            self.assertFalse(b.grant_attack_immunity(v, bad))
+        self.assertFalse(b.grant_attack_immunity(b.teams[1][1], 1))
+        self.assertEqual([b.grant_attack_immunity(v, n) for n in (1, 1, 2, 1)],
+                         [True, False, True, False])
+        v.give('免攻击', 2)
+        self.assertTrue(b.purge(v))
+        self.assertEqual(v.charges['免攻击'], 2)
+        b.switch(1, 1)
+        self.assertFalse(v.charges['免攻击'])
+
+
 class TimedAttackConversion(unittest.TestCase):
     """128 is a timed conversion of direct attack damage, distinct from 1314."""
 

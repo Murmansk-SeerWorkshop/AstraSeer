@@ -1,5 +1,5 @@
 """Shared state transitions. Keep ability stages, ailments, counters and timed effects separate."""
-from .catalog import STAGES, NAMES
+from .catalog import STAGES, NAMES, parts
 from .state import CONTROL, WEAK
 from . import conditions, passives, registry
 
@@ -42,6 +42,45 @@ class Effects:
     def grant_attack_reflect(self, u, count):
         """816. Count incoming attack skills, not individual damage segments."""
         return self._grant_attack_charge(u, '免伤反真', count)
+
+    def grant_attack_immunity(self, u, count):
+        """972. A charge prevents attack damage but leaves hit effects intact."""
+        return self._grant_attack_charge(u, '免攻击', count)
+
+    def _charged_guard(self, src, dst, cast, amount, event):
+        """Helper 179. Spend at most one charge for all segments of this attack."""
+        if self.rules_version < 5 or amount <= 0 or not self._current_attack(cast, src, dst):
+            return False
+        if not (cast.immunity_guard or cast.reflect_guard):
+            # Provisionally prefer plain immunity before reflection.
+            cast.immunity_guard = dst.spend('免攻击')
+            if not cast.immunity_guard:
+                cast.reflect_guard = dst.spend('免伤反真')
+                if not cast.reflect_guard:
+                    return False
+        reason = '免伤反真' if cast.reflect_guard else '免疫攻击'
+        if event:
+            event.update(adjusted=0, reason=reason, prevented=amount)
+        if cast.reflect_guard:
+            self.note(dst, f'免疫 {amount} 点攻击伤害并反击')
+            self.damage(dst, src, amount, '真实', reflected=True, reason=reason)
+        else:
+            self.note(dst, f'免疫 {amount} 点攻击伤害')
+        return True
+
+    def override_element(self, v, element):
+        """2255. Apply one canonical single element until this target leaves."""
+        if (self.rules_version < 5 or self.done or v is not self.front(v.side) or not v.hp
+                or not isinstance(element, str) or element == v.element):
+            return False
+        try:
+            if parts(element) != (element,):
+                return False
+        except ValueError:
+            return False
+        v.marks['临时系别'] = element
+        self.note(v, f'系别变为{element}系')
+        return True
 
     def reduce_next_entry_hp(self, v, percent, cap):
         """883. A lethal hit can still mark the target side before replacement."""
@@ -501,15 +540,7 @@ class Effects:
                     if event:
                         event.update(adjusted=0, reason='魔君抵挡')
                     return 0
-                if (self.rules_version >= 5 and amount > 0 and self._current_attack(cast, src, dst)
-                        and (cast.reflect_guard or dst.spend('免伤反真'))):
-                    # 816 blocks only the direct hit. Reflect the amount still
-                    # payable at helper 179, before conversion or shield.
-                    cast.reflect_guard = True
-                    if event:
-                        event.update(adjusted=0, reason='免伤反真', prevented=amount)
-                    self.note(dst, f'免疫 {amount} 点攻击伤害并反击')
-                    self.damage(dst, src, amount, '真实', reflected=True, reason='免伤反真')
+                if self._charged_guard(src, dst, cast, amount, event):
                     return 0
                 if event:
                     event['adjusted'] = amount
