@@ -15,6 +15,48 @@ from tools import audit_trial
 
 
 class TrialReport(unittest.TestCase):
+    def test_rules_four_delta_excludes_pending_clauses_and_unreleased_totals(self):
+        report = audit_trial.report()
+        self.assertEqual('规则 4 候选待联调' in report, CURRENT_RULES < 4)
+        self.assertIn('| 默认配招 | 802 / 1682 | 877 / 1682 | +75 |', report)
+        self.assertIn('| 默认第五技能 | 123 / 352 | 158 / 352 | +35 |', report)
+        self.assertIn('| 全部可选招式 | 1900 / 3380 | 1995 / 3380 | +95 |', report)
+        self.assertIn('| 部分接入魂印 | 6 | 11 | +5 |', report)
+        for uid, sid, eid in ((4706, 28886, 2237), (4872, 38275, 1963), (13311, 38625, 1962)):
+            self.assertIn(str(eid), missing(uid, sid, rules_version=4))
+        for uid, sid in ((3577, 31847), (4355, 35797), (4732, 37815), (4358, 38358)):
+            self.assertTrue(missing(uid, sid, rules_version=3))
+            self.assertFalse(missing(uid, sid, rules_version=4))
+            self.assertIn(f"{data(experimental=True)[uid]['name']} {sid}", report)
+
+    def test_jetro_fifth_note_and_effects_follow_replay_version(self):
+        from tests.pvp.test_trial_session import record
+        for version in range(1, min(CURRENT_RULES, 4)+1):
+            m = Match([4358], [dict(uid=2724, panel={'hp': 3000})],
+                      experimental=True, seed=1, rules_version=version)
+            m.play(38358, 17226)
+            action = m.steps[0]['actions'][0]
+            self.assertEqual('未实现 2349、547、1953、1773' in action, version < 4)
+            self.assertEqual('魂印 1905 部分接入' in action, version == 4)
+            for side in (0, 1):
+                self.assertEqual('超频' in m.battle.front(side).status, version == 4)
+            saved = record(m)
+            if version == 1:
+                del saved['setup']['rules_version']
+            replay = Match.replay(saved, experimental=True)
+            self.assertEqual(replay.battle.snapshot(), m.battle.snapshot())
+
+    def test_unseen_signatures_and_wrong_tags_stay_out_of_rules_four(self):
+        sid = 990038358
+        rows = [[2349, [1]], [547, [35, 3]], [165, [1, 2]], [1756, [100, 8]], [1040, [80, 7, 1]]]
+        try:
+            with patch.dict(references()['skills'], {str(sid): rows}), \
+                 patch.object(trial_effects, 'trigger_tag', side_effect=lambda e: (
+                     'iconInherent' if e == 1040 else trigger_tag(e))):
+                self.assertEqual(covered(sid, rules_version=4), (False,)*len(rows))
+        finally:
+            trial_effects._plan.cache_clear()
+
     def test_phase_counts_are_separate_from_current_totals_until_dispatch(self):
         report = audit_trial.report()
         self.assertEqual('规则 3 候选待联调' in report, CURRENT_RULES < 3)
@@ -30,7 +72,8 @@ class TrialReport(unittest.TestCase):
         defaults = {m.id: m for uid in pool for m in loadout(uid, experimental=True)}
         groups = (defaults, {s for s, m in defaults.items() if m.fifth},
                   {m['id'] for p in pool.values() for m in p['skills']})
-        for version, totals in ((2, (758, 101, 1842)), (1, (673, 84, 1748)), (2, (758, 101, 1842))):
+        for version, totals in ((4, (877, 158, 1995)), (2, (758, 101, 1842)), (1, (673, 84, 1748)),
+                                (3, (802, 123, 1900)), (2, (758, 101, 1842))):
             counts = tuple(sum(sum(covered(s, rules_version=version)) for s in ids) for ids in groups)
             self.assertEqual(counts, totals)
         for version in (3, 1, 2, 3):
@@ -306,6 +349,158 @@ class TrialStandingSouls(unittest.TestCase):
                     self.assertGreater(attack.damage, 0)
                     applied = [r['soul'] for r in b.ledger.report(b)['rules'] if 'soul' in r]
                     self.assertEqual(applied, [] if version == 1 else [soul])
+
+
+class TrialV4Souls(unittest.TestCase):
+    @staticmethod
+    def battle(uid, soul, target=2724, version=4):
+        b = Battle([dict(uid=uid, soul=soul, panel={'hp': 1000})],
+                   [dict(uid=target, panel={'hp': 3000})], seed=1, audit=True,
+                   experimental=True, rules_version=2)
+        b.rules_version = version
+        return b, b.front(0), b.front(1)
+
+    def test_v4_soul_bindings_do_not_change_older_versions(self):
+        self.assertEqual(set(trial_souls.partial_for(3)), {740, 1030, 881, 1017, 1810, 1930})
+        for soul in (1579, 1583, 1905, 1848, 1879):
+            mark = trial_souls.partial_for(4)[soul]
+            self.assertEqual(references()['souls'][str(soul)], [mark.eid, list(mark.expected)])
+            for version in (4, 2, 3, 1, 4):
+                self.assertEqual('部分接入' in soul_note(mark.owner, soul, rules_version=version),
+                                 version == 4)
+
+    def test_jetro_uses_reverse_effectiveness_capped_at_two_for_both_marks(self):
+        # 飞行超能 against 暗影 is neutral, while 暗影 against 飞行超能 is 1.5.
+        for soul in (1583, 1905):
+            for target, factor in ((2724, 1.5), (3940, 2), (3673, 1), (4995, 1)):
+                with self.subTest(soul=soul, target=target):
+                    b, u, _ = self.battle(4358, soul, target)
+                    u.give('必中', 1)
+                    attack = b.execute(u, 35809, True)
+                    self.assertEqual(attack.multiplier, factor)
+                    report = b.ledger.report(b)
+                    formula, = (e['formula'] for e in report['events'] if e['kind'] == '攻击')
+                    self.assertEqual(attack.raw, int(formula['base']*factor))
+                    self.assertEqual(sum(r.get('soul') == soul for r in report['rules']), int(factor > 1))
+
+    def test_1579_checks_strict_half_health_for_all_moves_without_mutation(self):
+        b, u, v = self.battle(4355, 1579)
+        for hp, bonus in ((500, 0), (499, 2), (501, 0)):
+            u.hp = hp
+            v.hp = 500
+            before = b.snapshot(), b.rng.getstate(), list(b.log)
+            for mid in u.skills:
+                # EID 954 adds one more only on 27925 when the enemy has more HP.
+                self.assertEqual(trial_souls.priority_bonus(b, u, mid), bonus)
+                self.assertEqual(trial_effects.priority_bonus(b, u, mid),
+                                 bonus + int(mid == 27925 and hp < v.hp))
+            self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
+
+    def test_1879_only_boosts_special_attacks_even_at_zero_power(self):
+        b, u, _ = self.battle(4677, 1879)
+        # The fifth is a status move. Zero power alone does not determine type.
+        for mid, bonus in ((37555, 1), (37513, 1), (37515, 0), (37514, 0), (28810, 0)):
+            self.assertEqual(trial_effects.priority_bonus(b, u, mid), bonus)
+
+    def test_1848_critical_strike_still_respects_attack_and_critical_immunity(self):
+        for immunity in (None, '免攻', '免暴'):
+            b, u, v = self.battle(4648, 1848)
+            u.give('必中', 1)
+            if immunity:
+                v.give(immunity, 1)
+            attack = b.execute(u, 37383, True)
+            self.assertEqual(attack.crit, immunity != '免攻')
+            self.assertEqual(attack.invalid, bool(immunity))
+            self.assertEqual(attack.damage > 0, not immunity)
+        status = b.execute(u, 28737, True)
+        self.assertFalse(status.crit)
+
+    def test_v4_soul_effects_require_v4_and_verified_parameters(self):
+        for uid, soul, mid in ((4358, 1583, 35809), (4358, 1905, 35809), (4355, 1579, 35794),
+                               (4648, 1848, 37383), (4677, 1879, 37555)):
+            for version in (3, 4):
+                b, u, v = self.battle(uid, soul, version=version)
+                if version == 4:
+                    u.soul_eid = 0
+                u.hp = 499
+                c = Cast(u, v, u.skills[mid], True)
+                self.assertEqual(trial_effects.priority_bonus(b, u, mid), 0)
+                trial_effects.prepare(b, c)
+                self.assertEqual((c.multiplier, c.crit), (1, False))
+            b, u, v = self.battle(uid, soul)
+            u.hp = 499
+            rows = references()['souls']
+            eid, args = rows[str(soul)]
+            changed = [eid, [args[0] + 1, *args[1:]]]
+            with patch.dict(rows, {str(soul): changed}), self.assertRaisesRegex(ValueError, f'魂印 {soul}'):
+                trial_souls.priority_bonus(b, u, mid)
+                trial_souls.prepare(b, Cast(u, v, u.skills[mid], True))
+
+
+class TrialInvalidV4(unittest.TestCase):
+    @staticmethod
+    def cast(mid, version=4, **flags):
+        owner = {35847: 4364, 38008: 3516, 38275: 4872, 37834: 4706}[mid]
+        moves = (37834, 28884, 28885, 37647, 28886) if mid == 37834 else None
+        b = Battle([dict(uid=owner, moves=moves, panel={'hp': 1202})], [2724],
+                   experimental=True, rules_version=2)
+        b.rules_version = version
+        u, v = b.front(0), b.front(1)
+        return b, Cast(u, v, u.skills[mid], True, **flags)
+
+    def test_1803_samples_hp_before_healing_and_defers_after_target_acted(self):
+        for mid in (35847, 38008):
+            # 1202 HP distinguishes floor(2*HP/3) from twice floor(HP/3).
+            for hp, healed, turns in ((300, 1101, 2), (601, 1001, 2), (602, 1002, 3)):
+                for acted in (False, True):
+                    with self.subTest(mid=mid, hp=hp, acted=acted):
+                        b, c = self.cast(mid, invalid=True)
+                        u, v = c.user, c.target
+                        u.hp, v.acted = hp, acted
+                        used(b, c)
+                        self.assertEqual(u.hp, healed)
+                        for offset in range(5):
+                            self.assertEqual(bool(v.value('属性命中失效')), acted <= offset < acted + turns)
+                            v.turn += 1
+
+    def test_1803_heal_block_still_mutes_only_status_hits(self):
+        b, c = self.cast(38008, invalid=True)
+        c.user.hp = 300
+        c.user.give('禁疗', 1)
+        used(b, c)
+        self.assertEqual(c.user.hp, 300)
+        status = b.execute(c.target, 23977, False)
+        self.assertTrue(status.hit_muted)
+        self.assertFalse(status.invalid)
+        self.assertFalse(b.execute(c.target, 17226, False).hit_muted)
+
+    def test_2269_next_attack_is_blocked_even_when_purge_fails(self):
+        for mid in (38275, 37834):
+            for timed, locked in ((False, False), (True, False), (True, True)):
+                with self.subTest(mid=mid, timed=timed, locked=locked):
+                    b, c = self.cast(mid, invalid=True)
+                    u, v = c.user, c.target
+                    if timed:
+                        v.give('先制', 2)
+                    if locked:
+                        v.give('锁回合', 1)
+                    used(b, c)
+                    self.assertEqual(bool(v.value('先制')), locked)
+                    self.assertEqual(u.charges['免攻'], 1)
+                    self.assertFalse(b.execute(v, 23977, False).invalid)
+                    self.assertTrue(b.execute(v, 17226, False).invalid)
+                    self.assertFalse(b.execute(v, 17226, False).invalid)
+
+    def test_1803_and_2269_require_whole_move_invalidation_and_rules_four(self):
+        for mid in (35847, 38008, 38275, 37834):
+            for flags in ({}, dict(missed=True), dict(hit_muted=True), dict(version=3, invalid=True)):
+                with self.subTest(mid=mid, flags=flags):
+                    b, c = self.cast(mid, **flags)
+                    c.user.hp = 300
+                    c.target.give('先制', 2)
+                    before = b.snapshot(), b.rng.getstate()
+                    used(b, c)
+                    self.assertEqual((b.snapshot(), b.rng.getstate()), before)
 
 
 class TrialPool(unittest.TestCase):

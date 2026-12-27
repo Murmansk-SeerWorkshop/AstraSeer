@@ -9,6 +9,7 @@ from functools import lru_cache
 
 from . import primitives as fx, skill_terms as shared, trial_souls
 from .catalog import STAGES, effectiveness, parts
+from .peak_terms import stage_change
 from .state import CURRENT_RULES
 from .terms import references, status_name, trigger_tag
 
@@ -38,6 +39,38 @@ _VERDICT = {
 }
 PHASE_EFFECTS = {'击败判定': tuple(_VERDICT), '回合结束': (433,), '先制计算': tuple(_PRIORITY)}
 _V3_EFFECTS = frozenset(eid for group in PHASE_EFFECTS.values() for eid in group)
+
+# Keep the published rules-3 plans and coverage stable. Only the observed
+# signatures qualify, in particular 38275 / 1963 [1] remains unreviewed.
+_PRIORITY_4 = {747: (1,), 836: (1,), 954: (), 1484: (), 2020: (), 2247: (), 2349: ()}
+_VERDICT_4 = {833: ((3,),), 1040: ((80, 7, 1),), 1962: ((),), 1963: ((),),
+              2075: ((1,), (2,)), 2351: ((1, 2),)}
+_INVALID_4 = {1803: (), 2269: ()}
+# 28886 / 2237 [100] is a status move. It never reaches attack preparation.
+_POWER_4 = {1953: ((50,), (60,)), 2237: ((65,),), 2328: ((60,),)}
+_CAST_4 = {
+    200: ((70, 19), (100, 2)), 547: ((35, 4), (27, 2)), 553: ((100, 8),),
+    857: ((50, 1, 100, 1),), 894: ((200,),), 935: ((28,),), 989: ((300, 300),),
+    1211: ((300,),), 1447: ((3, 100, 28), (2, 100, 8)), 1773: ((70,), (50,)),
+    1852: ((1,),), 1878: ((3,), (4,)), 1880: ((1, 100, 2, 1),),
+    2117: ((5, 15),), 2627: ((5, 50),),
+}
+_CHAINS_4 = {
+    907: ((2,),), 973: ((100, 22), (100, 30)), 976: ((1,),), 1087: ((1,),),
+    1111: ((100, 39, 2, 100), (100, 6, 3, 100)),
+    1138: ((100, 7, 100, 10), (50, 22, 100, 2), (50, 6, 100, 7)),
+    1199: ((2,),), 1279: ((1,),), 1338: ((1,),),
+    1398: ((100, 10, 50, 0), (100, 0, 100, 7)), 1477: ((3,),),
+    1747: ((1,),), 1756: ((100, 8, 1),), 1922: ((1,), (2,)),
+    2557: ((22, 15, 0),), 2558: ((2, 5, 10),),
+}
+_RECURRING_4 = {
+    470: ((3, 100, 6), (5, 50, 8), (3, 50, 22)),
+    1255: ((3, 100, 20, 3), (4, 70, 22, 3)), 2076: ((4, 3, 2, 170),),
+    2320: ((4, 0, -1, 0, 0, -1, 0, 1), (3, 0, 0, 0, 0, -2, 0, 1)),
+}
+_MARKERS_4 = {470: '攻击命中附异常', 1255: '随招异常或附伤',
+              2076: '随招吸取或场下回复', 2320: '随招弱化或封攻'}
 _INVALID = {1794: (2, 1, 50), 2086: (), 2280: (), 2593: ()}
 _SHARED = {3, 10, 11, 14, 15, 29, 33, 42, 43, 46, 48, 54, 58, 191, 417, 570, 749}
 _PREPARE = {2: 0, 30: 0, 31: 2, 37: 2, 40: 0, 88: 2, 447: 1, 511: 3, 567: 0,
@@ -137,6 +170,8 @@ def _boost(b, u, v, eid, step, condition):
         double = bool(v.status)
     elif eid == 1326:
         double = bool(u.shield)
+    elif eid == 1338:
+        double = v.down
     else:  # 1014
         double = u.hp*condition > u.maxhp
     return b.change(u, step*(2 if double else 1))
@@ -197,6 +232,54 @@ def _shared_effect(sid, eid, a):
     else:
         valid = all(n > 0 for n in a)
     return shared._hit(eid, a) if valid else None
+
+
+def _applied(b, u, v, status, chance, later=False):
+    # Glossary 319: conversion is a failed trigger. inflict also returns True
+    # when soulmark 1844 grants 星赐 instead. Do not roll or apply it twice.
+    before = v.status.get('星赐')
+    return b.inflict(u, v, status, chance=chance, later=later) and v.status.get('星赐') == before
+
+
+_try_status = fx.primitive('对手异常')(_applied)
+
+
+def _chain(eid, a):
+    """Validated rules-4 chains. Keep nested failure distinct from a failed prerequisite."""
+    if eid == 907:
+        return _reverse().then(fx.drain_pp(a[0]))
+    if eid == 973:
+        return fx.purge().then(fx.inflict(status_name(a[1]), a[0]/100))
+    if eid == 976:
+        return fx.purge().then(fx.charges('封属', a[0], foe=True))
+    if eid == 1087:
+        return _reverse().then(fx.give('技能无效', a[0], start=fx.NEXT, foe=True))
+    if eid == 1111:
+        return _try_status(status_name(a[1]), a[0]/100).otherwise(
+            fx.give('额外增伤', a[2], a[3]/100, start=fx.NEXT))
+    if eid in (1138, 1398):
+        prerequisite = fx.purge() if eid == 1138 else fx.clear()
+        return prerequisite.then(_try_status(status_name(a[1]), a[0]/100).otherwise(
+            fx.inflict(status_name(a[3]), a[2]/100)))
+    if eid == 1199:
+        return fx.steal().then(fx.give('禁疗', a[0], start=fx.ON_ACTION, foe=True))
+    if eid == 1279:
+        return _reverse().then(fx.charges('技能无效', a[0], foe=True))
+    if eid == 1338:
+        return _boost(eid, a[0], None)
+    if eid == 1477:
+        return fx.clear_both().then(fx.drain(a[0]))
+    if eid == 1747:
+        return fx.purge().then(fx.charges('免异常', a[0]))
+    if eid == 1756:
+        fallback = fx.charges('封属', a[2], foe=True)
+        return fx.purge().then(_try_status(status_name(a[1]), a[0]/100).otherwise(fallback)).otherwise(fallback)
+    if eid == 1922:
+        return fx.purge().then(fx.give('属性命中失效', a[0], start=fx.ON_ACTION, foe=True))
+    if eid in (2557, 2558):
+        prerequisite = fx.purge() if eid == 2557 else fx.clear()
+        return prerequisite.then(*(fx.inflict(status_name(code)) for code in a))
+    raise ValueError(f'未实现的试验技能组合 {eid}')
 
 
 def _effect(sid, eid, a):
@@ -437,11 +520,17 @@ def _plan(sid, rules_version=CURRENT_RULES):
             flush()
             continue
         eid, a = row[0], tuple(row[1])
+        # A verdict purge on 38625 would also undo its own 478, even before
+        # the seal becomes active. Keep this interaction pending confirmation.
+        if sid == 38625 and eid == 1962:
+            flush()
+            continue
         if ((rules_version == 1 and eid not in _V1_EFFECTS)
                 or (rules_version < 3 and eid in _V3_EFFECTS)):
             flush()
             continue
-        expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID or eid in _PRIORITY else
+        expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID or eid in _PRIORITY
+                    or eid in _INVALID_4 or eid in _PRIORITY_4 else
                     'unmarked' if eid in (31, 42) else 'iconHit')
         try:
             tag = trigger_tag(eid)
@@ -462,18 +551,37 @@ def _plan(sid, rules_version=CURRENT_RULES):
         try:
             if eid in _INHERENT and not a:
                 inherent.add(eid)
-            elif eid in _PRIORITY and a == _PRIORITY[eid]:
+            elif (_PRIORITY.get(eid) == a or
+                  (rules_version >= 4 and _PRIORITY_4.get(eid) == a)):
                 inherent.add(eid)
-            elif eid in _VERDICT and a in _VERDICT[eid]:
+            elif (a in _VERDICT.get(eid, ()) or
+                  (rules_version >= 4 and a in _VERDICT_4.get(eid, ()))):
                 verdicts.append((eid, a))
             elif (eid == 433 and len(a) == 1+len(STAGES) and a[0] in (2, 3)
                   and any(a[1:]) and set(a[1:]) <= {-1, 0, 1}):
                 marker = fx.give('逐回合强化', a[0], sid)
                 hits.append(replace(marker, terms=((eid, a),)))
-                per_turn.append(a)
-            elif eid in _INVALID and a == _INVALID[eid]:
+                per_turn.append((eid, a))
+            elif (_INVALID.get(eid) == a or
+                  (rules_version >= 4 and _INVALID_4.get(eid) == a)):
                 inherent.add(eid)
                 invalid.append((eid, a))
+            elif rules_version >= 4 and a in _POWER_4.get(eid, ()):
+                prep.append((eid, a))
+            elif rules_version >= 4 and a in _CAST_4.get(eid, ()):
+                hits.append((eid, a))
+            elif rules_version >= 4 and a in _CHAINS_4.get(eid, ()):
+                hits.append(replace(_chain(eid, a), terms=((eid, a),)))
+            elif rules_version >= 4 and a in _RECURRING_4.get(eid, ()):
+                # 470 uses skill_effect_param/18, zero-based indices into 1..6.
+                duration = a[0]+1 if eid == 470 else a[0]
+                marker = fx.give(_MARKERS_4[eid], duration, sid)
+                hits.append(replace(marker, terms=((eid, a),)))
+                pulses.append((eid, a))
+            elif rules_version >= 4 and eid == 165 and a in ((2, 2), (3, 2)):
+                marker = fx.give('逐回合双防', a[0], sid)
+                hits.append(replace(marker, terms=((eid, a),)))
+                per_turn.append((eid, a))
             elif eid in _PREPARE and _valid(eid, a, _PREPARE):
                 prep.append((eid, a))
             elif eid in _ON_HIT and _valid(eid, a, _ON_HIT):
@@ -530,7 +638,27 @@ def priority_bonus(b, u, mid):
         bonus += 1
     if 779 in inherent and v.up:
         bonus += 2
+    if 747 in inherent and u.down:
+        bonus += 1
+    if 836 in inherent and u.hp > v.hp:
+        bonus += 1
+    if 954 in inherent and u.hp < v.hp:
+        bonus += 1
+    if 1484 in inherent and u.low:
+        bonus += 1
+    if 2020 in inherent and u.status:
+        bonus += 3
+    if 2247 in inherent and _living(b, u.side) == 1:
+        bonus += 1
+    if 2349 in inherent and v.down:
+        bonus += 3
     return bonus
+
+
+def _living(b, side):
+    # A paired unit is one slot, also while waiting for its reserve to take over.
+    return sum(1 for p in b.teams[side] if not p.memory['消逝'] and
+               (p.hp or (p.reserve and p.reserve.hp)))
 
 
 def _vanish_first(b, side):
@@ -546,10 +674,11 @@ def _vanish_first(b, side):
 
 def verdict(b, c, ko):
     """Use the engine verdict after defeat responses, never infer KO at hit."""
-    u = c.user
+    u, v = c.user, c.target
     if (b.rules_version < 3 or not u.trial_only or not u.hp or b.front(u.side) is not u
             or ((c.invalid or c.missed) and not c.bypass)):
         return
+    restricted = u.temp['试验判定攻效受限'] == c.id
     for eid, args in _plan(c.id, b.rules_version).verdict:
         if not c.allows(eid):
             continue
@@ -571,27 +700,49 @@ def verdict(b, c, ko):
             result = True
         elif eid == 2105 and not ko:
             result = _vanish_first(b, c.target.side)
+        elif not ko and eid == 1962:
+            result = b.purge(v)
+        elif not ko and eid == 1963:
+            result = b.clear_stages(v)
+        elif not ko and eid == 1040 and v.hp:
+            applied = not restricted and _applied(b, u, v, status_name(args[1]), args[0]/100, later=True)
+            result = applied or b.change(u, args[2])
+        elif not ko and eid == 833:
+            result = b.drain(u, v, v.maxhp//args[0])
+        elif not ko and eid == 2075:
+            v.give('锁弱化', args[0], later=True)
+            result = True
+        elif not ko and eid == 2351:
+            if restricted or not b.change(v, -args[0]):
+                v.give('禁换', args[1], later=True)
+            result = True
         _record(b, c, '试验·击败判定', eid, args, result)
 
 
 def turn_end(b, u, v):
-    """433 counts the casting turn. Read the surviving marker after purges."""
+    """Read surviving markers after purges. The casting turn counts."""
     if b.rules_version < 3 or not u.trial_only or not u.hp or b.front(u.side) is not u:
         return
-    sid = u.value('逐回合强化')
-    if sid not in u.skills:
-        return
-    for args in _plan(sid, b.rules_version).per_turn:
-        changed = False
-        # 28701 lowers the user's own speed. Group each sign separately so
-        # weakness immunity cannot block the remaining positive stages.
-        for amount in (1, -1):
-            keys = tuple(key for key, n in zip(STAGES, args[1:]) if n == amount)
-            if keys:
-                changed |= b.change(u, amount, keys)
-        if b.ledger is not None:
-            b.ledger.rule(b, u, '试验·回合结束', changed, source_skill=sid,
-                          seerapi=[dict(effect_id=433, args=list(args))])
+    for eid, key in ((433, '逐回合强化'), (165, '逐回合双防')):
+        sid = u.value(key)
+        if sid not in u.skills:
+            continue
+        for code, args in _plan(sid, b.rules_version).per_turn:
+            if eid != code:
+                continue
+            if eid == 165:
+                changed = b.change(u, args[1], ('def', 'spd'))
+            else:
+                changed = False
+                # 28701 lowers the user's speed. Weakness immunity must not
+                # prevent the other positive stages.
+                for amount in (1, -1):
+                    keys = tuple(k for k, n in zip(STAGES, args[1:]) if n == amount)
+                    if keys:
+                        changed |= b.change(u, amount, keys)
+            if b.ledger is not None:
+                b.ledger.rule(b, u, '试验·回合结束', changed, source_skill=sid,
+                              seerapi=[dict(effect_id=eid, args=list(args))])
 
 
 def prepare(b, c):
@@ -622,8 +773,11 @@ def prepare(b, c):
             c.multiplier *= 2
         elif eid == 795:
             c.multiplier *= 1 + min(a[1], a[0]*u.uses[c.id])/100
-        elif eid == 925 and u.hp == u.maxhp:
+        elif ((eid == 925 and u.hp == u.maxhp) or (eid == 1953 and v.down)
+              or (eid == 2328 and not c.first)):
             c.power = c.power*(100+a[0])//100
+        elif eid == 2237:
+            c.power += a[0]*max(0, _living(b, v.side)-_living(b, u.side))
         elif (eid == 1048 and v.status) or (eid == 769 and not v.status):
             c.multiplier *= 1 + a[0]/100
         elif eid == 1568:
@@ -640,6 +794,50 @@ def prepare(b, c):
 
 def _cast_effect(b, c, eid, a):
     u, v = c.user, c.target
+    if eid == 547:
+        name = status_name(a[0])
+        own = b.inflict(u, u, name, a[1])
+        return b.inflict(u, v, name, a[1]) or own
+    if (eid == 200 and v.up) or (eid == 553 and c.crit):
+        return b.inflict(u, v, status_name(a[1]), chance=a[0]/100)
+    if eid == 857:
+        chance, amount = a[2:] if c.first else a[:2]
+        return b.chance(chance/100) and b.change(v, -amount)
+    if eid == 894:
+        return b.drain(u, v, a[0]*(2 if u.hp < v.hp else 1), '固定')
+    if eid == 935 and u.hp > v.hp:
+        return b.inflict(u, v, status_name(a[0]))
+    if eid == 989 and c.damage < a[0]:
+        return b.damage(u, v, a[1]*(2 if u.hp < v.hp else 1), '固定')
+    if eid == 1211:
+        changes = [b.clear_stages(p, positive) for p in (u, v) for positive in (True, False)]
+        if any(changes):
+            u.shield += a[0]
+            return True
+    if eid == 1447 and u.hp*a[0] > u.maxhp:
+        return b.inflict(u, v, status_name(a[2]), chance=a[1]/100)
+    if eid == 1773:
+        steps = sum(-n for p in (u, v) for n in p.stages.values() if n < 0)
+        return steps and b.damage(u, v, a[0]*steps, '固定')
+    if eid == 1852:
+        return b.clear_stages(u) if u.up else b.change(u, a[0])
+    if eid == 1878:
+        if any(effect.removable for effect in v.effects.values()):
+            return b.purge(v)
+        return b.drain(u, v, v.maxhp//a[0])
+    if eid == 1880:
+        if not v.up:
+            u.give('先制', *a[2:], later=True)
+        elif b.steal(u, v):
+            u.give('增伤', a[0], a[1]/100, later=True)
+        else:
+            return False
+        return True
+    if eid == 2117:
+        return b.convert_status(v, status_name(a[1]), (status_name(a[0]),))
+    if eid == 2627:
+        steps = sum(n for n in v.stages.values() if n > 0)
+        return steps and b.damage(u, v, v.maxhp*min(a[0]*steps, a[1])//100, '百分比')
     if eid in (1, 101):
         return b.heal(u, c.damage//2 if eid == 1 else c.damage*a[0]//100)
     if eid == 475 and c.damage < a[0]:
@@ -697,7 +895,12 @@ def hit(b, c):
     """Never dispatch missing rows to a species hook or assume a fallback."""
     if (c.invalid or c.missed or c.hit_muted) and not c.bypass:
         return
-    for effect in _plan(c.id, b.rules_version).hits:
+    plan = _plan(c.id, b.rules_version)
+    if b.rules_version >= 4 and any(eid in (1040, 2351) for eid, _ in plan.verdict):
+        # The engine resets 限制攻效 after use. 迷梦 may also change before
+        # the verdict, so remember this cast's restriction, not the later one.
+        c.user.temp['试验判定攻效受限'] = c.id if c.user.temp['限制攻效'] else 0
+    for effect in plan.hits:
         if isinstance(effect, fx.Effect):
             fx.run(b, c.user, c.target, '试验·命中', (effect,))
         else:
@@ -720,7 +923,35 @@ def _on_invalid(b, c, eid, args):
     elif eid == 2593:
         purged = b.purge(v)
         return b.inflict(u, v, '石化') or purged
+    elif eid == 1803:
+        high = u.hp*2 > u.maxhp
+        b.heal(u, u.maxhp*(2 if u.low else 1)//3)
+        v.give('属性命中失效', 2+int(high), later=v.acted)
+    elif eid == 2269:
+        b.purge(v)
+        u.charges['免攻'] = 1
     return True
+
+
+def _recurring(b, c, eid, a):
+    u, v = c.user, c.target
+    if eid == 470:
+        if not c.move.attack or ((c.invalid or c.missed or c.hit_muted) and not c.bypass):
+            return False
+        return b.inflict(u, v, status_name(a[2]), chance=a[1]/100)
+    if eid == 1255:
+        return (_applied(b, u, v, status_name(a[2]), a[1]/100)
+                or b.damage(u, v, v.maxhp//a[3], '百分比'))
+    if eid == 2320:
+        if not b.change(v, *stage_change(a[1:-1])):
+            v.give('封攻', a[-1], later=True)
+        return True
+    if eid == 2076 and v.hp:
+        # As on 28809, a blocked heal is not a failed drain.
+        amount = v.maxhp*(2 if u.hp*a[2] < u.maxhp else 1)//a[1]
+        return b.drain(u, v, amount) or sum(
+            b.heal(p, a[3]) for p in b.teams[u.side] if p is not u and p.hp)
+    return False
 
 
 def used(b, c):
@@ -733,6 +964,13 @@ def used(b, c):
             _record(b, c, '试验·技能无效', eid, args, _on_invalid(b, c, eid, args))
     if b.rules_version >= 2:
         trial_souls.after_attack(b, c)
+    if b.rules_version >= 4:
+        for eid, key in _MARKERS_4.items():
+            sid = u.value(key)
+            if sid in u.skills and u.hp:
+                for code, args in _plan(sid, b.rules_version).pulses:
+                    if code == eid:
+                        _record(b, c, '试验·'+key, eid, args, _recurring(b, c, eid, args))
     for eid, (key, _) in _PULSES.items():
         sid = u.value(key)
         if not sid:
