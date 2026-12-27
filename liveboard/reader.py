@@ -26,7 +26,7 @@ def spelling(value):
 
 
 def _label(value):
-    value = re.sub(r'(?i)^.*?L[VY][\.·,:]?\d{1,3}', '', compact(value))
+    value = re.sub(r'(?i)^.*?L[VY][\.·,、:]?\d{1,3}', '', compact(value))
     return re.sub(r'[^\u3400-\u9fffA-Za-z0-9·-]', '', re.sub(r'[・‧•⋅●]', '·', value))
 
 
@@ -121,7 +121,7 @@ def read_pet(raw):
         observed = ''
     if re.search(r'(?i)首个|史上|直播|bilibili',observed):
         observed = ''
-    name = match(observed, book)
+    name = observed if observed in book else match(observed, book)
     if not name:
         # The HUD level can survive plain_name as Lvh00, L归00 or just
         # letters. Retry against the book only, retaining the original text

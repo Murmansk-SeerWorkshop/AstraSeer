@@ -70,6 +70,106 @@ class NativeHUD(unittest.TestCase):
             self.assertEqual(raw[232 * 1120 + 100], 255)
             self.assertEqual(raw[355 * 1120 + 100], 0)
 
+    def test_name_strips_suppress_bright_bands_without_changing_the_other_side(self):
+        from PIL import ImageDraw
+        draw = ImageDraw.Draw(self.frame)
+        for lower in (False,True):
+            for side in (0,2):
+                with self.subTest(lower=lower,side=side), patch.object(fastocr,'_lower',return_value=lower):
+                    draw.rectangle((0,0,1679,944),fill='#172039')
+                    draw.rectangle((222,10,282,25),fill='#c0d0e0')
+                    draw.rectangle((1250,10,1310,25),fill='#c0d0e0')
+                    plain = fastocr._regions(self.frame,True)[0]
+                    x = fastocr._TILES[side][0]
+                    for y,shade in ((12,'#a480b6'),(21,'#f8ce91'),(26,'#bac4d6')):
+                        draw.line((x,y,x+395,y),fill=shade)
+                        draw.line((x+80,y,x+83,y),fill='#f3f7f8')
+                    tiles,_,layout,_ = fastocr._regions(self.frame,True)
+                    for y in (12,21,26):
+                        row = y-layout[side][1]
+                        self.assertLess(tiles[side].getpixel((10,row)),50)
+                        self.assertGreater(tiles[side].getpixel((81,row)),180)
+                    for i,other in enumerate(plain):
+                        if i!=side:
+                            self.assertEqual(tiles[i].tobytes(),other.tobytes(),i)
+
+    def test_dim_white_letters_do_not_vanish_under_a_dialog(self):
+        from PIL import ImageDraw
+        plate = Image.new('RGB',(400,32),'#10141e')
+        ImageDraw.Draw(plate).rectangle((210,8,235,24),fill='#606266')
+        for side in (0,2):
+            tile = fastocr._contrast(plate,side)
+            self.assertGreater(tile.getpixel((220,10)),220)
+            self.assertLess(tile.getpixel((60,10)),50)
+
+    def test_hp_corner_decoration_requires_a_bright_rim_and_clear_gap(self):
+        from PIL import ImageDraw
+        bar = Image.new('RGB',(169,30),'#ca491c')
+        draw = ImageDraw.Draw(bar)
+        draw.rectangle((138,7,144,23),fill='white')
+        draw.polygon([(168,13),(158,28),(168,28)],fill='white')
+        self.assertEqual(fastocr._contrast(bar,1).getpixel((166,22)),255)
+        draw.rectangle((0,0,168,2),fill='white')
+        clean = fastocr._contrast(bar,1)
+        self.assertEqual(clean.getpixel((166,22)),33)
+        self.assertEqual(clean.getpixel((142,22)),255)
+        # A long HP label extending into the margin must not lose digits.
+        draw.rectangle((154,7,166,23),fill='white')
+        self.assertEqual(fastocr._contrast(bar,1).getpixel((166,22)),255)
+
+    def test_percent_corner_keeps_the_leading_digit(self):
+        from PIL import ImageDraw
+        for w,h in ((135,30),(90,20)):
+            bar = Image.new('RGB',(w,h),'#ca491c')
+            draw = ImageDraw.Draw(bar)
+            draw.rectangle((0,0,w,1),fill='white')
+            draw.polygon([(0,h//2),(w//16,h-1),(0,h-1)],fill='white')
+            draw.rectangle((w//5,h//4,w//4,3*h//4),fill='white')
+            clean = fastocr._contrast(bar,3)
+            self.assertEqual(clean.getpixel((0,h-2)),33)
+            self.assertGreater(clean.getpixel((w//5,h//2)),180)
+            draw.rectangle((w//16,h//4,w//8,3*h//4),fill='white')
+            self.assertGreater(fastocr._contrast(bar,3).getpixel((w//16,h//2)),180)
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_real_ocr_recognizes_both_names_on_decorated_bars_in_one_pass(self):
+        from PIL import ImageDraw, ImageFont
+        from liveboard.session import Session
+        if not self.ocr.helper.is_file():
+            self.skipTest('Build WindowsOCR.exe first')
+        draw = ImageDraw.Draw(self.frame)
+        def put(x,y,text,size):
+            draw.text((x,y),text,fill='#f3f7f8',font=ImageFont.truetype('C:/Windows/Fonts/msyh.ttc',size))
+        for x,w in ((197,417),(1100,404)):
+            draw.rectangle((x,0,x+w,33),fill='#8177aa')
+            draw.rectangle((x,22,x+w,33),fill='#daa44a')
+            draw.line((x,22,x+w,22),fill='#ffcf68')
+            draw.line((x,32,x+w,32),fill='#ffe19b',width=2)
+        draw.rectangle((190,34,670,65),fill='#ca491c')
+        draw.rectangle((1050,34,1500,65),fill='#ca491c')
+        put(490,31,'1078/1078',25)
+        put(1060,31,'100.0%',26)
+        put(788,73,'第19回合',22)
+        put(204,1,'Lv.100   圣光莫妮卡',23)
+        name = 'Lv.100   混沌地王莱茵哈特'
+        font = ImageFont.truetype('C:/Windows/Fonts/msyh.ttc',23)
+        put(1482-int(draw.textlength(name,font=font)),1,name,23)
+        for i,x in enumerate((405,674,944,1215)):
+            draw.rectangle((x-85,757,x+105,857),fill='#184271')
+            put(x-36,776,'神泣',25)
+            put(x+39,823,str(i+1)+'/5',24)
+        session = Session()
+        with patch.object(self.ocr,'_recognize',wraps=self.ocr._recognize) as worker:
+            for _ in range(2):
+                session.push(*self.ocr.read(self.frame))
+            self.assertEqual(worker.call_count,1)
+        row = session.last
+        self.assertIsNotNone(row)
+        self.assertEqual((row['me']['id'],row['enemy']['id']),(3711,3516),row['raw'])
+        self.assertEqual((row['me']['source'],row['enemy']['source']),('ocr','ocr'))
+        self.assertEqual((row['me']['hp'],row['enemy']['pct'],row['turn']),(1078,100.,19))
+        self.assertEqual([s['pp'] for s in row['skills'][1:]],[1,2,3,4])
+
     def test_cache_uses_all_hud_tiles_but_refreshes_portraits(self):
         with patch.object(self.ocr, '_recognize', return_value=[]) as read:
             first, _ = self.ocr.read(self.frame)

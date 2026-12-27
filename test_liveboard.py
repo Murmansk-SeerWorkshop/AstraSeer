@@ -27,6 +27,12 @@ def fixture():
 
 
 class ScreenRead(unittest.TestCase):
+    def test_chinese_level_separator_keeps_exact_names_verified(self):
+        pet=reader.read_pet('Lv、100混沌地王莱茵哈特')
+        self.assertEqual((pet['name'],pet['source']),('混沌地王莱茵哈特','ocr'))
+        self.assertEqual(pet['raw_name'],'Lv、100混沌地王莱茵哈特')
+        self.assertEqual(reader.read_pet('L归00圣光莫妮卡')['source'],'matched')
+
     def test_damaged_level_prefix_is_removed_only_for_pet_matching(self):
         for raw, expected in [('L100无圣武','无极圣武'), ('fr无圣武','无极圣武'),
                               ('Lvh00万霆神律·雷伊','万霆神律·雷伊'),

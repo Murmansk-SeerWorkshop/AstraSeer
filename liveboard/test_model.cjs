@@ -168,6 +168,78 @@ function syntheticImage(w,h){
   };
   return frame;
 }
+test("name contrast keeps strokes above dark, pale and gold HUD rows",()=>{
+  const name=syntheticImage(100,20);
+  name.fill(0,0,100,20,25,53,96);
+  name.fill(0,6,100,6,184,162,192);
+  name.fill(0,12,100,3,255,232,154);
+  name.fill(45,2,10,16,244,241,250);
+  // A saturated highlight with a weak blue channel must not become text.
+  name.fill(10,2,5,16,255,233,68);
+  assert.equal(R.nameContrast(name),true);
+  const pixel=(x,y)=>Array.from(name.data.subarray(4*(100*y+x),4*(100*y+x+1)));
+  for(const y of [3,8,13]){
+    assert.deepEqual(pixel(2,y),[33,33,33,255]);
+    assert.deepEqual(pixel(10,y),[33,33,33,255]);
+    assert(pixel(46,y)[0]>235);
+  }
+});
+test("a dark overlay can dim the name below the usual white threshold",()=>{
+  const plate=syntheticImage(400,32);
+  plate.fill(0,0,400,32,16,20,30);
+  plate.fill(210,8,26,17,96,98,102);
+  assert.equal(R.nameContrast(plate),true);
+  assert(plate.data[(10*400+220)*4]>220);
+  assert(plate.data[(10*400+60)*4]<50);
+});
+test("a blank nameplate with horizontal decorations remains blank",()=>{
+  const plate=syntheticImage(404,36);
+  plate.fill(0,0,404,36,184,183,166);
+  plate.fill(0,20,404,5,255,230,182);
+  R.nameContrast(plate);
+  assert(plate.data.every((v,i)=>v===(i%4===3?255:33)));
+});
+test("dark nameplates keep their color until a row reaches the desktop threshold",()=>{
+  const plate=syntheticImage(100,20);
+  plate.fill(0,0,100,20,26,57,111);
+  plate.fill(5,4,22,12,240,236,228);
+  plate.fill(0,12,60,1,250,222,210);
+  const raw=plate.data.slice();
+  assert.equal(R.nameContrast(plate),false);
+  assert.deepEqual(plate.data,raw);
+  // For width 100, index 30 of the sorted row is 80, just above 35% of 228.
+  plate.fill(0,12,70,1,150,111,80);
+  assert.equal(R.nameContrast(plate),true);
+});
+test("one OCR montage processes only the two name crops before scaling",()=>{
+  const reads=[],draws=[],old=globalThis.document;
+  let dark=false;
+  const frame={getContext:()=>({getImageData(x,y,w,h){
+    reads.push([x,y,w,h]);
+    const crop=syntheticImage(w,h);
+    if(dark)crop.fill(0,0,w,h,21,50,114);
+    else crop.fill(0,0,w,h,193,182,144);
+    return crop;
+  }})};
+  globalThis.document={createElement:()=>({getContext(){return {
+    fillRect(){},putImageData:crop=>{this.crop=crop;},drawImage:(...args)=>draws.push(args)
+  };}})};
+  try {
+    const montage=R.pack(frame);
+    assert.deepEqual([montage.width,montage.height],[1120,760]);
+    assert.deepEqual(reads,[[197,0,417,36],[1100,0,404,36]]);
+    const names=draws.filter(([src])=>src!==frame);
+    assert.deepEqual(names.map(args=>args.slice(-4)),[[10,10,615,53],[10,100,615,54]]);
+    for(const [src] of names)assert.equal(src.crop.data[0],33);
+    assert.equal(draws.filter(([src])=>src===frame).length,13);
+    dark=true;draws.length=0;
+    R.pack(frame);
+    assert.equal(draws.length,15);
+    assert(draws.every(([src])=>src===frame));
+  } finally {
+    if(old===undefined)delete globalThis.document;else globalThis.document=old;
+  }
+});
 test("outer endpoints of opposing bars identify the game amid padding",()=>{
   const f=syntheticImage(1200,780);
   assert.equal(R.findBars(f),null);

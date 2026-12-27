@@ -52,7 +52,50 @@ def _lower(crop):
     return votes >= 3
 
 
-def _contrast(tile,i):
+def _name_strip(mono):
+    """Remove luminous frame bands without clipping white name strokes."""
+    pixels = np.asarray(mono)
+    if not pixels.size:
+        return None
+    # A star or two should not determine the white point. Estimate the
+    # background separately on each scanline, including lines crossing text.
+    white = max(75, int(np.searchsorted(np.cumsum(mono.histogram()), pixels.size * .98)))
+    k = int(mono.width * .30)
+    background = np.partition(pixels, k, axis=1)[:, k:k+1]
+    # A translucent dialog dims even white strokes below the fixed threshold.
+    dim = 75 < white < 150
+    if not dim and background.max() < .35 * white:
+        return None  # Keep the original OCR input on ordinary dark nameplates.
+    floor = np.maximum(background.astype(np.float32), .45 * white)
+    # Limit gain on almost-white rows so compression noise stays dim.
+    ink = (pixels - floor) * 220 / np.maximum(white - floor, .33 * white)
+    return Image.fromarray(np.clip(33 + ink, 33, 255).astype(np.uint8))
+
+
+def _clear_hp_corner(bar, *, enemy):
+    """Suppress isolated frame tips that OCR sees as a leading 卜 or trailing 」."""
+    w,h = bar.size
+    if w < 50 or h < 10:
+        return
+    pixels = np.asarray(bar)
+    # Inspect both sides with the frame tip on the right. Tiny percentages
+    # have lower contrast after the decimal-preserving transform below.
+    if enemy:
+        pixels = pixels[:,::-1]
+    threshold = 125 if enemy and h < 24 else 165
+    if pixels[:round(.22*h)].mean(axis=1).max() <= threshold:
+        return
+    # Require a gap, a clear upper margin and a tip touching both edges.
+    # Never trim the number itself or salvage a partial OCR string.
+    edge = round((.91 if enemy else .93)*w)
+    body = pixels[round(.22*h):round(.8*h)]
+    if (body[:,edge-round(.05*w):edge].max() < .8*threshold
+            and body[:,-1].max() > threshold and pixels[round(.8*h):,edge:].max() > threshold
+            and pixels[round(.22*h):round(.35*h),edge:].max() < threshold):
+        bar.paste(33,(0,0,w-edge,h) if enemy else (edge,0,w,h))
+
+
+def _contrast(tile,i, *, lower=True):
     # White glyphs on red/orange HP bars are clearer in the weakest channel.
     if i == 4 or i >= 7 and i%2:
         return tile.convert('L')
@@ -61,12 +104,20 @@ def _contrast(tile,i):
     else:
         r,g,b = tile.convert('RGB').split()
         mono = ImageChops.darker(ImageChops.darker(r,g),b)
+        if i in (0,2):
+            enhanced = _name_strip(mono)
+            if enhanced is not None:
+                return enhanced
+            if not lower:
+                return tile.convert('L')
         base = {0:80,1:70,2:80,6:70}.get(i,40)
-        # Tiny counters lose decimal points and the gap between "/" and
-        # the adjacent digit if antialiased edge pixels saturate too early.
-        if tile.height < 24 and (i == 3 or i >= 8 and not i % 2):
-            return mono.point(lambda p:min(255,max(33,33+(p-base)*1.4)))
-    return mono.point(lambda p:min(255,max(33,33+(p-base)*3)))
+    # Tiny counters lose decimal points and the gap between "/" and
+    # the adjacent digit if antialiased edge pixels saturate too early.
+    gain = 1.4 if tile.height < 24 and (i == 3 or i >= 8 and not i % 2) else 3
+    result = mono.point(lambda p:min(255,max(33,33+(p-base)*gain)))
+    if i in (1,3):
+        _clear_hp_corner(result,enemy=i == 3)
+    return result
 
 
 def _regions(frame, with_damage=False):
@@ -85,8 +136,8 @@ def _regions(frame, with_damage=False):
     tiles = []
     for i,(x,y,w,h,*_) in enumerate(layout):
         tile = crop(x,y,w,h)
-        if layout is _LOWER or (i in (1,3) and with_damage):
-            tile = _contrast(tile,i)
+        if i in (0,2) or layout is _LOWER or (i in (1,3) and with_damage):
+            tile = _contrast(tile,i,lower=layout is _LOWER)
         tiles.append(tile.convert('L'))
     result = tiles, (crop(23, 13, 127, 127), crop(1533, 13, 127, 127))
     if with_damage:

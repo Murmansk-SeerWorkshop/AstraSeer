@@ -73,14 +73,58 @@
     return {x:bx/w,y:by/h,w:bw/w,h:bh/h};
   }
 
+  function levelAt(counts,rank) {
+    let total=0;
+    for(let v=0;v<256;v++) {
+      total+=counts[v];
+      if(total>=rank)return v;
+    }
+  }
+
+  function nameContrast({width:w,height:h,data}) {
+    // The weakest channel suppresses saturated decorations. Estimate the
+    // background per row so a horizontal highlight does not join the glyphs.
+    const mono=new Uint8Array(w*h),counts=new Uint32Array(256),rows=new Float64Array(h);
+    for(let i=0;i<mono.length;i++){
+      const j=4*i;
+      mono[i]=Math.min(data[j],data[j+1],data[j+2]);
+      counts[mono[i]]++;
+    }
+    const white=Math.max(75,levelAt(counts,mono.length*.98));
+    let bright=false;
+    for(let y=0;y<h;y++){
+      counts.fill(0);
+      for(let i=y*w;i<(y+1)*w;i++)counts[mono[i]]++;
+      rows[y]=levelAt(counts,Math.floor(w*.30)+1);
+      if(rows[y]>=white*.35)bright=true;
+    }
+    const dim=white>75 && white<150;
+    if(!bright && !dim)return false;
+    for(let y=0;y<h;y++){
+      const floor=Math.max(white*.45,rows[y]),gain=220/Math.max(white-floor,white*.33);
+      for(let i=y*w;i<(y+1)*w;i++){
+        const j=4*i;
+        data[j]=data[j+1]=data[j+2]=Math.floor(clamp(33+(mono[i]-floor)*gain,33,255));
+      }
+    }
+    return true;
+  }
+
   function pack(frame) {
     const box=canvas(1120,760),p=box.getContext('2d');
     p.fillStyle='#14233b';p.fillRect(0,0,1120,760);
     function tile(x,y,w,h,X,Y,W,H) { p.drawImage(frame,x,y,w,h,X,Y,W,H); }
+    function nameTile(x,y,w,h,X,Y,W,H) {
+      const crop=frame.getContext("2d",{willReadFrequently:true}).getImageData(x,y,w,h);
+      if(!nameContrast(crop))return tile(x,y,w,h,X,Y,W,H);
+      const strip=canvas(w,h);
+      strip.getContext("2d").putImageData(crop,0,0);
+      p.drawImage(strip,X,Y,W,H);
+    }
     // Pet names, my HP fraction, opposing %, central round counter.
-    tile(197,0,417,36,10,10,615,53);
+    nameTile(197,0,417,36,10,10,615,53);
     tile(480,34,169,30,690,8,350,62);
-    tile(1100,0,404,36,10,100,615,54);
+    nameTile(1100,0,404,36,10,100,615,54);
     tile(1022,34,155,30,690,96,321,62);
     tile(780,72,120,50,10,185,225,94);
     // The round skill button precedes the four ordinary buttons.
@@ -155,7 +199,7 @@
     return frame.getContext("2d",{willReadFrequently:true}).getImageData(16,141,328,60);
   }
 
-  const api={iconPatch,teach,matchStatus,statusStrip,canvas,dimensions,drawFrame,full,guess,findBars,pack,portraits,clamp};
+  const api={iconPatch,teach,matchStatus,statusStrip,canvas,dimensions,drawFrame,full,guess,findBars,nameContrast,pack,portraits,clamp};
   if(typeof module!=="undefined")module.exports=api;
   else root.ScreenRegions=api;
 })(globalThis);
