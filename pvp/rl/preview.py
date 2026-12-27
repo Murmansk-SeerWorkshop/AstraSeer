@@ -3,17 +3,17 @@ import numpy as np
 import torch
 
 from .action_stats import ActionCounts
-from .actions import commands
+from .actions import ACTION_COUNT, commands
 from .baselines import choose, reply_rng
 from .diagnose import Openings
 from .env import Arena, _ObservedBattle
 from .input_quality import Inputs, source_counts
 from .model import bar_only
-from .observation import report_view
+from .observation import report_view, unpack
 from .optimize import imitation_batch, imitation_objective, ppo_batch, ppo_objective
 from .reports import encode_report
 from .train import sample_iteration
-from .trainability import Profile
+from .trainability import Profile, _CAPABILITIES, _needs
 from .vector import GAMMA, Vector
 
 
@@ -73,6 +73,37 @@ def _bars(result, rows):
         result.add(row)
 
 
+def choice_signal(batch):
+    """Selected-logit derivative of PPO's unaveraged gain at ratio one, without backward."""
+    active = batch.active
+    actions = batch.actions[active].cpu().numpy()
+    advantage = batch.advantages[active].cpu().numpy().astype(float)
+    logp = batch.old_logp[active].cpu().numpy().astype(float)
+    signal = advantage * (-np.expm1(logp))
+    if not np.isfinite(signal).all() or (logp > 0).any():
+        raise ValueError('出招信号或实际选择的概率不合法')
+
+    def summarize(values):
+        values = np.asarray(values, dtype=float)
+        return dict(n=len(values), positive=int((values > 0).sum()), negative=int((values < 0).sum()),
+                    mean_abs=float(np.abs(values).mean()) if len(values) else None)
+
+    available = dict.fromkeys(_CAPABILITIES, 0)
+    selected = {k: [] for k in available}
+    # Only chosen, non-forced actions have a sampled selected-logit term.
+    rows = batch.rows[active].cpu().numpy()
+    for row, action, term in zip(rows, actions, signal, strict=True):
+        _, units, _, moves, _, mask = unpack(row)
+        for effect, need in _needs(units, moves).items():
+            slots = _CAPABILITIES[effect]
+            if need and any(mask[i] for i in slots):
+                available[effect] += 1
+                if action in slots:
+                    selected[effect].append(term)
+    return dict(slots=[summarize(signal[actions == i]) for i in range(ACTION_COUNT)],
+                at_need={k: dict(summarize(vals), available=available[k]) for k, vals in selected.items()})
+
+
 @torch.inference_mode()
 def simulation(learner, hp, workers):
     """Use the trainer's opponent draw, unpaired seats, sampled actions and episode count."""
@@ -105,6 +136,7 @@ def simulation(learner, hp, workers):
         raise ValueError('自主选择的数量与实际策略损失掩码不一致')
     _bars(bars, data['rows'][valid])
     forward = dict(actor_steps=int(batch.active.sum()), batches=len(kl),
+                   choice_signal=choice_signal(batch),
                    max_kl=max(kl), mean_batch_loss=sum(losses)/len(losses))
     throughput = dict(workers=workers, steps=n, padding_steps=padding,
                       padding_fraction=round(padding/(n+padding), 6),
