@@ -3,9 +3,11 @@ from functools import lru_cache
 import json
 
 from . import catalog, terms, trial_effects, trial_souls
+from .state import CURRENT_RULES
 
 
 def source_versions():
+    # Trial data schema. The resolver version is stored in setup.rules_version.
     return {**terms.source_versions(), **terms.trial_table()['resource_hash'], 'trial_rules': 1}
 
 
@@ -91,12 +93,12 @@ def roster():
 
 
 @lru_cache(None)
-def missing(uid, sid):
+def missing(uid, sid, *, rules_version=CURRENT_RULES):
     if uid in catalog.DEFAULT:
         return ()
     refs = terms.references()
     rows = refs['skills'][str(sid)]
-    flags = trial_effects.covered(sid)
+    flags = trial_effects.covered(sid, rules_version=rules_version)
     skipped = [str(eid) for (eid, _), ok in zip(rows, flags, strict=True) if not ok]
     hidden = refs['hidden'].get(str(sid))
     if hidden is not None and not trial_effects.hidden_covered(sid):
@@ -104,19 +106,20 @@ def missing(uid, sid):
     return tuple(skipped)
 
 
-def skill_note(uid, sid):
-    skipped = missing(uid, sid)
+def skill_note(uid, sid, *, rules_version=CURRENT_RULES):
+    skipped = missing(uid, sid, rules_version=rules_version)
     return '未实现 ' + '、'.join(skipped) if skipped else ''
 
 
-def skill_detail(uid, sid):
+def skill_detail(uid, sid, *, rules_version=CURRENT_RULES):
     """One line per skipped occurrence, even when an effect ID repeats."""
-    if not missing(uid, sid):
+    if not missing(uid, sid, rules_version=rules_version):
         return ''
     refs = terms.references()
     hints = terms.trial_table().get('hints', {}).get(str(sid), ())
     lines = ['试验版未实现项 · 相关词仅供查找']
-    for i, ((eid, _), ok) in enumerate(zip(refs['skills'][str(sid)], trial_effects.covered(sid), strict=True)):
+    flags = trial_effects.covered(sid, rules_version=rules_version)
+    for i, ((eid, _), ok) in enumerate(zip(refs['skills'][str(sid)], flags, strict=True)):
         if not ok:
             label = hints[i] if i < len(hints) and hints[i] else terms.tag_label(eid)
             lines.append(f'第 {i+1} 条 · {eid}  {label}')
@@ -125,10 +128,10 @@ def skill_detail(uid, sid):
     return '\n'.join(lines)
 
 
-def soul_note(uid, soul):
+def soul_note(uid, soul, *, rules_version=CURRENT_RULES):
     if uid in catalog.DEFAULT:
         return ''
     mark = trial_souls.PARTIAL.get(soul)
-    if mark and uid == mark.owner:
+    if rules_version >= 2 and mark and uid == mark.owner:
         return f'魂印 {soul} 部分接入，{mark.missing}未实现'
     return f'魂印 {soul} 未实现'

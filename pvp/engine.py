@@ -1,17 +1,13 @@
 """Isolated deterministic turn resolver for the roster-based text simulator."""
 import random
 from .catalog import base_damage, scaled
-from .state import Unit, Cast, CONTROL
+from .state import Unit, Cast, CONTROL, CURRENT_RULES
 from .effects import Effects
 from .ledger import Ledger
 from .trace import TracedRandom
 from .settlement import count_survivors
 from . import attack_rules, conditions, field_rules, move_rules, passives, registry
 from .registry import KITS, SOUL_HANDLERS  # Re-export for existing callers.
-
-# Unversioned saves predate the status, priority and entry-clock corrections.
-# This is independent of the /1 file layout and of the experimental roster.
-CURRENT_RULES = 2
 
 
 class Battle(Effects):
@@ -111,7 +107,13 @@ class Battle(Effects):
             u.give('失先', 1, removable=False)
         self.note(u, '登场' + (f'，{u.lead}主位' if u.lead else ''))
         if u.trial_only:
-            self.note(u, f'试验 · 魂印 {u.soul}（EID {u.soul_eid}）未实现')
+            if self.rules_version == 1:
+                # Opening and switch text is part of strict replay verification.
+                self.note(u, f'试验 · 魂印 {u.soul}（EID {u.soul_eid}）未实现')
+            else:
+                from .trial import soul_note
+                note = soul_note(u.uid, u.soul, rules_version=self.rules_version)
+                self.note(u, f'试验 · {note}（EID {u.soul_eid}）')
         self.trigger('enter', u)
         field_rules.entered(self, u)
 
@@ -357,7 +359,7 @@ class Battle(Effects):
         self.note(u, '使用 ' + m.name)
         if u.trial_only:
             from .trial import missing
-            skipped = missing(u.uid, mid)
+            skipped = missing(u.uid, mid, rules_version=self.rules_version)
             if skipped:
                 self.note(u, '试验 · 未实现效果 ' + '、'.join(skipped) + '，已跳过')
                 if self.ledger is not None:
@@ -390,7 +392,7 @@ class Battle(Effects):
         if move_rules.dream_blocked(self, c):
             c.invalid = c.blocked = True
         u.temp['限制攻效'] = bool(locked and m.attack)
-        c.pierce = m.attack and move_rules.pierces(u, mid)
+        c.pierce = m.attack and move_rules.pierces(u, mid, rules_version=self.rules_version)
         mute_hit = u.spend('首招附加失效')
         mute_hit |= u.spend('命中失效') if m.attack else bool(u.value('属性命中失效'))
         suppression = move_rules.suppression(c)

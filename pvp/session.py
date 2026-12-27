@@ -62,7 +62,7 @@ def describe(b, side, action):
         text = f'{label} {p.name}  {p.hp}/{p.maxhp}'
         if b.experimental:
             from .trial import soul_note
-            note = soul_note(p.uid, p.soul)
+            note = soul_note(p.uid, p.soul, rules_version=b.rules_version)
             if note:
                 text += f'  【{note}】'
         return text
@@ -75,7 +75,8 @@ def describe(b, side, action):
     text = f'{m.name}  {kind}  先制{b.priority(side,action):+d}  PP {pp}'
     if b.experimental:
         from .trial import skill_note, soul_note
-        for note in (skill_note(u.uid, action), soul_note(u.uid, u.soul)):
+        for note in (skill_note(u.uid, action, rules_version=b.rules_version),
+                     soul_note(u.uid, u.soul, rules_version=b.rules_version)):
             if note:
                 text += f'  【{note}】'
     return text

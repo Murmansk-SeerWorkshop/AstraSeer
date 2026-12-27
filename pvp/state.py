@@ -6,6 +6,10 @@ from .catalog import DEFAULT, STAGES, loadout, profile, stats
 from .terms import trigger_tag
 from .peak_terms import SOULS
 
+# Shared by Battle and the trial effect compiler. File layout and roster
+# selection are independent of the rules used to resolve each action.
+CURRENT_RULES = 2
+
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
             '致命诅咒', '烈焰诅咒', '虚弱诅咒'}

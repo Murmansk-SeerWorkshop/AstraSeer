@@ -4,7 +4,7 @@ from . import (ancient, armor, blade, captain, constellation, dragon, forest, ma
 from .catalog import effectiveness
 from .peak_terms import params, with_effect
 from .skill_terms import special_args
-from .state import CONTROL
+from .state import CONTROL, CURRENT_RULES
 from .terms import status_name
 
 IF_WEAKENED = with_effect(881)
@@ -22,7 +22,8 @@ def priority_bonus(b, u, mid):
             value += monica.layers(u)
         if u.uid == 4354:
             value += sand.priority(u, b.enemy(u))
-    if u.down and (mid in IF_WEAKENED or (u.trial_only and trial_effects.has(mid, 881))):
+    if u.down and (mid in IF_WEAKENED or
+                   (u.trial_only and trial_effects.has(mid, 881, rules_version=b.rules_version))):
         value += 3
     if (mid == 36613 and u.charges['拥君之盾']) or (mid == 36614 and u.charges['绝缘之罩']):
         value += 1
@@ -100,8 +101,9 @@ def dream_blocked(b, c):
             and not b.inflict(v, u, mystic.DREAM_STATUS, later=True))
 
 
-def pierces(u, mid):
-    return mid in PIERCE or (u.trial_only and trial_effects.has(mid, 699)) or u.spend('穿免攻')
+def pierces(u, mid, *, rules_version=CURRENT_RULES):
+    return (mid in PIERCE or (u.trial_only and trial_effects.has(mid, 699, rules_version=rules_version))
+            or u.spend('穿免攻'))
 
 
 def has_guard(v):

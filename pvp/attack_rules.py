@@ -39,7 +39,7 @@ def power_and_type(b, c):
     element = '神灵' if c.id in (38634, 38635) and u.element == '神灵' else m.element
     c.factor = effectiveness(element, v.element)
     c.factor = monica.factor(b, c, c.factor)
-    if c.id in NO_WEAK or (u.trial_only and trial_effects.has(c.id, 760)):
+    if c.id in NO_WEAK or (u.trial_only and trial_effects.has(c.id, 760, rules_version=b.rules_version)):
         c.factor = max(1, c.factor)
     c.multiplier *= 1+.08*monica.shelter(u)
     if c.id in (32519, 38319):

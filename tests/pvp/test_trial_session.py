@@ -19,6 +19,51 @@ def record(match):
 
 
 class TrialSession(unittest.TestCase):
+    def test_trial_entry_matches_selected_soul_and_does_not_claim_full_coverage(self):
+        from pvp.trial import soul_note
+        from pvp.trial_souls import PARTIAL
+        for soul, mark in PARTIAL.items():
+            with self.subTest(soul=soul):
+                battle = Match([dict(uid=mark.owner, soul=soul)], [4586], experimental=True).battle
+                entry = next(x for x in battle.opening if f'EID {mark.eid}）' in x)
+                self.assertIn(soul_note(mark.owner, soul), entry)
+                self.assertIn('部分接入', entry)
+                self.assertIn(mark.missing, entry)
+                self.assertTrue(any('魂印 1791 未实现' in x for x in battle.opening))
+
+    def test_untagged_trial_keeps_original_damage_and_action_notes(self):
+        # Fixed seed and commands checked against v2026.12.27-1620. The new
+        # 769 multiplier and soul 881 must not run when replaying this record.
+        for version, hp in ((2, 317), (1, 878), (2, 317)):
+            with self.subTest(version=version):
+                m = Match([3577], [dict(uid=2724, panel={'hp': 1200})], seed=1,
+                          experimental=True, rules_version=version)
+                m.play(31846, 17226)
+                self.assertEqual(m.battle.front(1).hp, hp)
+                saved = record(m)
+                if version == 1:
+                    del saved['setup']['rules_version']
+                    self.assertIn('魂印 881（EID 1164）未实现', saved['opening'][2])
+                    self.assertIn('【未实现 769】  【魂印 881 未实现】', saved['steps'][0]['actions'][0])
+                replay = Match.replay(saved, experimental=True)
+                self.assertEqual(replay.battle.front(1).hp, hp)
+                self.assertEqual(record(replay)['setup']['rules_version'], version)
+                saved['steps'][0]['actions'][0] += 'x'
+                with self.assertRaisesRegex(ValueError, 'actions'):
+                    Match.replay(saved, experimental=True)
+
+    def test_trial_skipped_rows_and_switch_labels_follow_replay_version(self):
+        for version, ids in ((1, '2094、2095、2097、2090'), (2, '2094、2090')):
+            with self.subTest(version=version):
+                m = Match([4586, 3577], [dict(uid=2724, panel={'hp': 1200})],
+                          experimental=True, rules_version=version)
+                self.assertEqual('部分接入' in describe(m.battle, 0, 'switch:1'), version == 2)
+                m.play(37005, 17226)
+                step = m.steps[0]
+                self.assertIn('【未实现 ' + ids + '】', step['actions'][0])
+                self.assertTrue(any('未实现效果 ' + ids + '，已跳过' in e for e in step['events']))
+                self.assertEqual('封属' in m.battle.front(1).effects, version == 2)
+
     def test_normal_match_keeps_original_format_and_scope(self):
         match = Match([4950], [3432])
         self.assertFalse(match.battle.experimental)

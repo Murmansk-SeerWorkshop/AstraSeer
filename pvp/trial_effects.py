@@ -9,8 +9,23 @@ from functools import lru_cache
 
 from . import primitives as fx, skill_terms as shared, trial_souls
 from .catalog import STAGES, effectiveness, parts
+from .state import CURRENT_RULES
 from .terms import references, status_name, trigger_tag
 
+
+# Supported ordinary effects at v2026.12.27-1620. Reuse the same handlers,
+# but never grant newly implemented clauses to a saved rules-v1 battle.
+_V1_EFFECTS = frozenset({
+    1, 2, 3, 4, 5, 10, 11, 12, 14, 15, 16, 29, 30, 31, 33, 37, 39, 40, 42, 43, 46, 47, 48,
+    52, 54, 57, 58, 77, 85, 87, 88, 93, 99, 101, 125, 143, 180, 191, 408, 417, 426, 438, 440,
+    444, 447, 450, 475, 478, 486, 499, 511, 514, 521, 532, 567, 570, 572, 583, 585, 597, 599,
+    619, 620, 636, 645, 677, 679, 681, 683, 693, 699, 700, 707, 733, 749, 756, 760, 776, 781,
+    792, 794, 795, 797, 805, 821, 835, 843, 847, 849, 852, 867, 868, 877, 881, 885, 889, 893,
+    911, 913, 928, 936, 937, 942, 946, 959, 962, 971, 993, 1001, 1005, 1014, 1048, 1052, 1054,
+    1055, 1056, 1065, 1082, 1115, 1121, 1129, 1164, 1167, 1179, 1187, 1208, 1221, 1232, 1233,
+    1239, 1241, 1257, 1258, 1283, 1284, 1297, 1326, 1355, 1399, 1440, 1441, 1475, 1482, 1568,
+    1605, 1647, 1683, 1684, 1926, 1930, 1955, 1974, 2218,
+})
 
 _INHERENT = {881, 699, 760}  # priority, pierce and effectiveness live in Battle
 _INVALID = {1794: (2, 1, 50), 2086: (), 2280: (), 2593: ()}
@@ -388,7 +403,7 @@ def _valid(eid, a, schema):
 
 
 @lru_cache(None)
-def _plan(sid):
+def _plan(sid, rules_version=CURRENT_RULES):
     refs = references()
     rows = refs['skills'].get(str(sid), [])
     flags = [False] * len(rows)
@@ -409,6 +424,9 @@ def _plan(sid):
             flush()
             continue
         eid, a = row[0], tuple(row[1])
+        if rules_version == 1 and eid not in _V1_EFFECTS:
+            flush()
+            continue
         expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID else
                     'unmarked' if eid in (31, 42) else 'iconHit')
         try:
@@ -451,12 +469,12 @@ def _plan(sid):
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses), tuple(invalid))
 
 
-def covered(sid):
-    return _plan(sid).flags if type(sid) is int else ()
+def covered(sid, *, rules_version=CURRENT_RULES):
+    return _plan(sid, rules_version).flags if type(sid) is int else ()
 
 
-def has(sid, eid):
-    return type(sid) is int and type(eid) is int and eid in _plan(sid).inherent
+def has(sid, eid, *, rules_version=CURRENT_RULES):
+    return type(sid) is int and type(eid) is int and eid in _plan(sid, rules_version).inherent
 
 
 def hidden_covered(sid):
@@ -477,7 +495,7 @@ def _record(b, c, label, eid, args, triggered):
 def prepare(b, c):
     """Attack preparation for trial users only, in place of basic.prepare."""
     u, v = c.user, c.target
-    for eid, a in _plan(c.id).prepare:
+    for eid, a in _plan(c.id, b.rules_version).prepare:
         if c.hit_muted and not c.bypass and eid != 31:  # 31 has no iconHit tag
             continue
         before = (c.power, c.hits, c.multiplier, c.floor, c.ignore_shield)
@@ -575,7 +593,7 @@ def hit(b, c):
     """Never dispatch missing rows to a species hook or assume a fallback."""
     if (c.invalid or c.missed or c.hit_muted) and not c.bypass:
         return
-    for effect in _plan(c.id).hits:
+    for effect in _plan(c.id, b.rules_version).hits:
         if isinstance(effect, fx.Effect):
             fx.run(b, c.user, c.target, '试验·命中', (effect,))
         else:
@@ -607,14 +625,15 @@ def used(b, c):
     if not u.hp:
         return
     if c.invalid:
-        for eid, args in _plan(c.id).invalid:
+        for eid, args in _plan(c.id, b.rules_version).invalid:
             _record(b, c, '试验·技能无效', eid, args, _on_invalid(b, c, eid, args))
-    trial_souls.after_attack(b, c)
+    if b.rules_version >= 2:
+        trial_souls.after_attack(b, c)
     for eid, (key, _) in _PULSES.items():
         sid = u.value(key)
         if not sid:
             continue
-        args = next((a for code, a in _plan(sid).pulses if code == eid), None)
+        args = next((a for code, a in _plan(sid, b.rules_version).pulses if code == eid), None)
         if args is None:
             continue
         if eid == 677:

@@ -177,6 +177,31 @@ class TrialDesktop(unittest.TestCase):
         self.assertTrue(game.trial_banner.isHidden())
         self.assertNotIn('试验', game.windowTitle())
 
+    def test_old_trial_replay_undo_and_restart_keep_original_skill_and_soul_notes(self):
+        ui = self.ui
+        game = self.dialog(ui.Arena)
+        game.rebuild(left=[3577, 3425], right=[4586], experimental=True, rules_version=1)
+        game.move[0].setCurrentIndex(game.move[0].findData(31846))
+        game.advance.click()
+        game.undo.click()
+        for restart in (False, True):
+            if restart:
+                game.restart()
+            self.assertEqual(game.match.setup['rules_version'], 1)
+            self.assertIn('旧版规则', game.windowTitle())
+            self.assertEqual(game.soul_notes[0].text(), '魂印 881 未实现')
+            game.move[0].setCurrentIndex(game.move[0].findData(31846))
+            self.assertEqual(game.move_notes[0].text(), '未实现 769')
+            self.assertIn('769', game.move[0].toolTip())
+            game.move[0].setCurrentIndex(game.move[0].findData('switch:1'))
+            self.assertNotIn('部分接入', game.move_notes[0].text())
+        formation = self.dialog(ui.Formation, game.match.setup, game)
+        game.rebuild(**formation.settings())
+        self.assertNotIn('旧版规则', game.windowTitle())
+        self.assertIn('部分接入', game.soul_notes[0].text())
+        game.move[0].setCurrentIndex(game.move[0].findData(31846))
+        self.assertEqual(game.move_notes[0].text(), '')
+
     def test_mislabeled_replay_cannot_enable_experimental_mode(self):
         from pvp.session import FORMAT
         ui = self.ui

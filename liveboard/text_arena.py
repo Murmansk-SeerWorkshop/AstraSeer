@@ -492,7 +492,10 @@ class Arena(QDialog):
     def update_match(self):
         b = self.match.battle
         experimental = b.experimental
-        self.setWindowTitle('巅峰文字模拟器 · ' + ('试验版 120 只' if experimental else '离线练习'))
+        title = '巅峰文字模拟器 · ' + ('试验版 120 只' if experimental else '离线练习')
+        if b.rules_version == 1:
+            title += ' · 旧版规则'
+        self.setWindowTitle(title)
         self.trial_banner.setVisible(experimental)
         self.advice.setText('★ 试验建议，悬停查看缺失项。' if experimental else '★ 推演首选，可手动改选。')
         if experimental:
@@ -510,7 +513,7 @@ class Arena(QDialog):
         for side in (0, 1):
             u = b.front(side)
             self.names[side].setText(f'{LABELS[side]}    {u.name}     {u.hp} / {u.maxhp}')
-            soul = soul_note(u.uid, u.soul) if experimental else ''
+            soul = soul_note(u.uid, u.soul, rules_version=b.rules_version) if experimental else ''
             self.soul_notes[side].setText(soul or f'魂印 {u.soul}')
             self.soul_notes[side].setStyleSheet(f'font-size:12px; color:{GOLD if soul else DIM};')
             self.soul_notes[side].setVisible(experimental)
@@ -527,13 +530,13 @@ class Arena(QDialog):
                 for action in b.actions(side):
                     text, note, detail = describe(b, side, action), '', ''
                     if experimental and isinstance(action, int):
-                        note = skill_note(u.uid, action)
-                        detail = skill_detail(u.uid, action)
+                        note = skill_note(u.uid, action, rules_version=b.rules_version)
+                        detail = skill_detail(u.uid, action, rules_version=b.rules_version)
                         if soul:
                             text = text.removesuffix(f'  【{soul}】')
                     elif experimental and action.startswith('switch:'):
                         other = b.teams[side][int(action[7:])]
-                        note = soul_note(other.uid, other.soul)
+                        note = soul_note(other.uid, other.soul, rules_version=b.rules_version)
                     # Keep the selected line compact. The full note remains
                     # visible below it, and in the tooltip for each candidate.
                     if note:

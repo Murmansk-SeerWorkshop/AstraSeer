@@ -298,6 +298,17 @@ class TrialClauses(unittest.TestCase):
         self.assertFalse(trial.has(19102, 760))
         self.assertFalse(trial.has(36744, 2028))
 
+    def test_v1_replay_keeps_historical_coverage_and_inherent_effects(self):
+        from pvp.catalog import data, DEFAULT
+        ids = {m['id'] for uid, row in data(experimental=True).items()
+               if uid not in DEFAULT for m in row['skills']}
+        # Verified against the v2026.12.27-1620 ordinary effect table.
+        self.assertEqual(sum(sum(trial.covered(s, rules_version=1)) for s in ids), 1748)
+        self.assertTrue(trial.has(36998, 2086))
+        self.assertFalse(trial.has(36998, 2086, rules_version=1))
+        for sid, eid in ((33404, 881), (33404, 760), (19102, 699)):
+            self.assertTrue(trial.has(sid, eid, rules_version=1))
+
     def test_malformed_packed_stage_is_not_interpreted_as_two_rows(self):
         self.assertEqual(trial.covered(20269), (True, True, True, True, False))
         b, c = fixture(20269)
