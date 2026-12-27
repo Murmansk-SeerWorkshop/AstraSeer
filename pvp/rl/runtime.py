@@ -1,12 +1,13 @@
 """Local training runtime and crash-safe restoration of one run directory."""
 from contextlib import contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
 from random import Random
 
-from .artifacts import PACKAGE, atomic_writer, canonical, fingerprint, source_hash
+from .artifacts import PACKAGE, atomic_writer, canonical, fingerprint, source_hash, unique_fields
 
 STATE_FORMAT = 'seer-training/2'
 
@@ -68,13 +69,44 @@ def run_lock(folder, resume):
         yield
 
 
+def _check_progress(folder, raw, state):
+    """Check the committed prefix before moving any interrupted suffix aside."""
+    path = folder/'config.json'
+    settings = state['config']
+    if path.exists() and json.loads(path.read_text('utf8'), object_pairs_hook=unique_fields) != settings:
+        raise ValueError('运行目录配置和检查点不一致')
+    hp = settings['hyperparameters']
+    updates = epochs = steps = 0
+    for index, line in enumerate(raw.splitlines()):
+        row = json.loads(line, object_pairs_hook=unique_fields)
+        if not isinstance(row, dict):
+            raise ValueError('已提交的指标行格式不正确')
+        event = row.get('event')
+        if index == 0:
+            if event != 'init' or row.get('config') != settings:
+                raise ValueError('指标初始配置和检查点不一致')
+        elif event == 'imitation' and not updates and row.get('epoch') == epochs+1:
+            epochs += 1
+        elif (event == 'ppo' and row.get('update') == updates+1 and epochs == hp['imitate']
+              and row.get('games') == hp['episodes'] and type(row.get('decisions')) is int
+              and row['decisions'] > 0 and row.get('steps') == steps+row['decisions']):
+            updates += 1
+            steps += row['decisions']
+        else:
+            raise ValueError('已提交的模仿或 PPO 指标时序有误')
+    if (not raw.endswith(b'\n') or updates != state['updates'] or epochs != state['imitation_epochs']
+            or steps != state['steps']):
+        raise ValueError('指标进度和检查点不一致')
+
+
 class Metrics:
     """The state checkpoint owns a verified metrics prefix. Preserve torn suffixes."""
 
-    def __init__(self, folder, prefix=None, *, dry_run=False):
+    def __init__(self, folder, prefix=None, *, dry_run=False, expected=None):
         self.path = Path(folder)/'metrics.jsonl'
         self.h = hashlib.sha256()
         self.size = 0
+        self.uncommitted_bytes = 0
         if prefix is None:
             return
         raw = self.path.read_bytes()
@@ -82,6 +114,9 @@ class Metrics:
         self.h.update(raw[:self.size])
         if len(raw) < self.size or self.prefix() != prefix:
             raise ValueError('已提交的指标记录与检查点不符')
+        if expected is not None:
+            _check_progress(self.path.parent, raw[:self.size], expected)
+        self.uncommitted_bytes = len(raw) - self.size
         if len(raw) > self.size and not dry_run:
             tail = raw[self.size:]
             suffix = hashlib.sha256(tail).hexdigest()[:16]
@@ -116,11 +151,38 @@ def read_state(path):
                 'rng', 'torch_rng', 'device_rng', 'history', 'metrics'}
     if (not isinstance(state, dict) or state.get('format') != STATE_FORMAT
             or not required <= state.keys() or not isinstance(state['config'], dict)
+            or not isinstance(state['config'].get('provenance'), dict)
+            or not isinstance(state['config'].get('hyperparameters'), dict)
+            or not isinstance(state['metrics'], dict)
+            or type(state['metrics'].get('bytes')) is not int or state['metrics']['bytes'] < 0
+            or not isinstance(state['metrics'].get('sha256'), str)
             or not isinstance(state['history'], list)
             or any(type(state[k]) is not int or state[k] < 0
                    for k in ('updates', 'steps', 'imitation_epochs'))):
         raise ValueError('当前文件不是受支持的完整训练检查点')
     return state
+
+
+def _restore_optimizer(optimizer, data, started):
+    import torch
+
+    groups = optimizer.state_dict()['param_groups']
+    if (not isinstance(data, dict) or not isinstance(data.get('state'), dict)
+            or data.get('param_groups') != groups or bool(data['state']) != started):
+        raise ValueError('优化器参数、进度或学习率与检查点不一致')
+    params = dict(zip(groups[0]['params'], optimizer.param_groups[0]['params'], strict=True))
+    for key, row in data['state'].items():
+        if (type(key) is not int or key not in params or not isinstance(row, dict)
+                or row.keys() != {'step', 'exp_avg', 'exp_avg_sq'}
+                or any(not isinstance(t, torch.Tensor) or t.layout != torch.strided
+                       or t.device.type == 'meta' or not torch.isfinite(t).all() for t in row.values())
+                or row['step'].numel() != 1 or float(row['step']) < 1
+                or not float(row['step']).is_integer()
+                or any(t.shape != params[key].shape or t.dtype != params[key].dtype
+                       for t in (row['exp_avg'], row['exp_avg_sq']))
+                or (row['exp_avg_sq'] < 0).any()):
+            raise ValueError('优化器步数或动量张量损坏')
+    optimizer.load_state_dict(data)
 
 
 class Learner:
@@ -152,23 +214,32 @@ class Learner:
         self.updates, self.steps = state['updates'], state['steps']
         self.imitation_epochs = state['imitation_epochs']
         restore_weights(self.policy, state['model'])
-        self.optim.load_state_dict(state['optimizer'])
+        _restore_optimizer(self.optim, state['optimizer'], bool(self.updates or self.imitation_epochs))
         self.history.entries = state['history']
         complete = self.imitation_epochs == hp['imitate']
         if (self.imitation_epochs > hp['imitate'] or bool(self.history.entries) != complete
                 or len(self.history.entries) > hp['capacity'] or self.updates and not complete):
             raise ValueError('模仿进度和历史池不一致')
-        last = -1
-        for snapshot in self.history.entries:
-            if (not last < snapshot['update'] <= self.updates
-                    or not 0 <= snapshot['points'] <= snapshot['games']):
+        last = self.updates // hp['snapshot'] if complete else -1
+        expected = range(max(0, last-hp['capacity']+1), last+1)
+        if len(self.history.entries) != len(expected):
+            raise ValueError('历史池快照数量与更新进度不符')
+        for index, snapshot in zip(expected, self.history.entries, strict=True):
+            if (not isinstance(snapshot, dict) or type(snapshot.get('update')) is not int
+                    or snapshot['update'] != index*hp['snapshot']
+                    or type(snapshot.get('games')) is not int
+                    or type(snapshot.get('points')) not in (int, float)
+                    or not 0 <= snapshot['points'] <= snapshot['games']
+                    or not float(2*snapshot['points']).is_integer()):
                 raise ValueError('历史对手池进度或战绩损坏')
-            restore_weights(self.opponent, snapshot['weights'])
-            last = snapshot['update']
-        self.rng.setstate(state['rng'])
-        torch.set_rng_state(state['torch_rng'])
-        if self.device != 'cpu':
-            getattr(torch, self.device).set_rng_state(state['device_rng'])
+            restore_weights(self.opponent, snapshot.get('weights'))
+        try:
+            self.rng.setstate(state['rng'])
+            torch.set_rng_state(state['torch_rng'])
+            if self.device != 'cpu':
+                getattr(torch, self.device).set_rng_state(state['device_rng'])
+        except (ValueError, TypeError, RuntimeError, IndexError) as error:
+            raise ValueError('检查点的随机流损坏') from error
 
     def save(self, folder, metrics):
         import torch

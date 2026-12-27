@@ -35,6 +35,18 @@ def arguments(argv):
     return p.parse_args(argv)
 
 
+def validate_hyperparameters(hp):
+    if (hp.keys() != DEFAULTS.keys() or any(type(hp[k]) is not type(d) for k, d in DEFAULTS.items())
+            or min(hp['threads'], hp['episodes'], hp['batch'], hp['epochs'],
+                   hp['snapshot'], hp['capacity']) < 1
+            or hp['device'] not in ('cpu', 'cuda', 'mps') or hp['inventory'] not in INVENTORY_MODES
+            or hp['imitate'] < 0 or not 0 <= hp['seed'] < 2**63
+            or not 0 < hp['lr'] < 1 or not 0 < hp['clip'] < 1
+            or not 0 <= hp['entropy'] <= 1 or not 0 < hp['outcome_weight'] <= 1
+            or not 0 <= hp['sparse_weight'] <= 1 or not 0 < hp['target_kl'] <= 1):
+        raise ValueError('设备、种子、学习率、批量、损失权重或更新参数不合法')
+
+
 def _resolve(a, state):
     original = state['config']['hyperparameters'] if state is not None else {}
     hp = {}
@@ -43,13 +55,9 @@ def _resolve(a, state):
         if key == 'imitate' and a.demonstrations:
             default = 3
         hp[key] = original.get(key, default) if supplied is None else supplied
-    if (min(a.workers, a.save_every, hp['threads'], hp['episodes'], hp['batch'],
-            hp['epochs'], hp['snapshot'], hp['capacity']) < 1
-            or a.updates < 0 or hp['imitate'] < 0 or not (a.updates or hp['imitate'])
-            or not 0 <= hp['seed'] < 2**63 or not 0 < hp['lr'] < 1 or not 0 < hp['clip'] < 1
-            or not 0 <= hp['entropy'] <= 1 or not 0 < hp['outcome_weight'] <= 1
-            or not 0 <= hp['sparse_weight'] <= 1 or not 0 < hp['target_kl'] <= 1):
-        raise ValueError('进程、种子、学习率、批量、损失权重或目标轮数不合法')
+    validate_hyperparameters(hp)
+    if min(a.workers, a.save_every) < 1 or a.updates < 0 or not (a.updates or hp['imitate']):
+        raise ValueError('进程、存档间隔或目标轮数不合法')
     if state is not None:
         if (hp != original or state['updates'] > a.updates
                 or not a.dry_run and state['updates'] == a.updates
@@ -146,7 +154,8 @@ def main(argv=None):
         configure(hp['device'], hp['threads'], hp['seed'])
         settings = config(hp, provenance)
         learner = Learner(settings, state=state, initial=a.initial)
-        logs = Metrics(a.output, state['metrics'] if state else None, dry_run=a.dry_run)
+        logs = Metrics(a.output, state['metrics'] if state else None, dry_run=a.dry_run,
+                       expected=state)
         del state
         if a.dry_run:
             report = dict(dry_run=True, updates=learner.updates, target=a.updates,
