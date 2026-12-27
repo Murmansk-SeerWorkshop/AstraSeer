@@ -1566,9 +1566,8 @@ class TrialTimedEffectsV5(unittest.TestCase):
                         self.assertEqual(trigger_tag(eid), 'iconHit')
                         _, c = self.cast(uid, sid, fifth=fifth)
                         self.assertEqual(c.move.fifth, fifth)
-                        active = eid != 164 or (sid == 23686 and args == [2, 60, 7])
                         self.assertEqual([trial.covered(sid, rules_version=n)[i] for n in range(1, 6)],
-                                         [False]*4 + [active])
+                                         [False]*4 + [True])
         self.assertEqual(counts, {60: 6, 164: 7, 582: 4, 1044: 5, 1154: 6, 1709: 5})
 
     def test_1709_only_heals_actual_extra_loss_after_non_ko_verdict(self):
@@ -1638,18 +1637,21 @@ class TrialTimedEffectsV5(unittest.TestCase):
             if immune:
                 v.give('免异常', 2)
             trial.hit(b, c)
+            self.assertNotIn('受击疲惫', u.effects)
             if later:
-                self.assertFalse(u.value('受击疲惫'))
+                self.assertFalse(u.value('受击附异常'))
                 u.turn += 1
                 v.turn += 1
             with patch.object(b.rng, 'random', return_value=roll) as draw:
                 b.on_attacked(v, u, 10)
+                draw.assert_not_called()
+                trial.on_attack(b, Cast(v, u, v.skills[12011], False, damage=10))
                 draw.assert_called_once_with()
             self.assertEqual(v.status.get('疲惫'), v.turn+2 if roll < .6 and not immune else None)
             u.turn += 1
-            self.assertEqual(u.value('受击疲惫'), .6)
+            self.assertEqual(u.value('受击附异常'), 23686)
             u.turn += 1
-            self.assertFalse(u.value('受击疲惫'))
+            self.assertFalse(u.value('受击附异常'))
 
     def test_60_fixed_damage_ticks_at_turn_end_including_casting_turn(self):
         for uid, sid, turns, amount in ((4649, 37391, 3, 240), (5000, 10995, 5, 30)):
@@ -1691,7 +1693,7 @@ class TrialTimedEffectsV5(unittest.TestCase):
                     trial.verdict(b, c, False)
                     b.end_phase()
                     self.assertEqual((v.hp, v.stages['spe']), (1200, 2))
-                    self.assertFalse({'额外增伤', '必暴', '圣甲气魄', '受击疲惫'}.intersection(u.effects))
+                    self.assertFalse({'额外增伤', '必暴', '圣甲气魄', '受击疲惫', '受击附异常'}.intersection(u.effects))
 
 
 class TrialConditionalHitsV5(unittest.TestCase):
@@ -2458,3 +2460,144 @@ class TrialLatePhasesV5(unittest.TestCase):
             self.assertTrue(b.inflict(v, u, '沉默'))
             b.finish_conditions(with_hooks=True)
             self.assertEqual(u.hp, 1200 if version == 5 else 750)
+
+
+class TrialIncomingV5(unittest.TestCase):
+    cast = staticmethod(TrialEngineClausesV5.cast)
+    rows = {
+        164: {22586: (3491, 3, 30, 8), 23686: (13311, 2, 60, 7), 24299: (3637, 3, 100, 6),
+              25035: (3507, 3, 100, 15), 25255: (4861, 3, 100, 8),
+              27680: (4258, 4, 100, 2), 28658: (4622, 4, 100, 2)},
+        1188: {26031: (3577, 3, 7, 3), 26194: (3637, 3, 7, 3), 26922: (3941, 3, 23, 3),
+               27047: (3994, 3, 0, 3), 27066: (4004, 3, 0, 3)},
+        1322: {26810: (3896, 3, 100, 19, 1), 27900: (4344, 3, 100, 2, 1)},
+    }
+
+    def test_reactions_require_the_observed_shapes_and_expire(self):
+        from pvp.terms import status_name
+        self.addCleanup(trial._plan.cache_clear)
+        for eid, rows in self.rows.items():
+            for sid, (uid, *args) in rows.items():
+                with self.subTest(sid=sid):
+                    i = references()['skills'][str(sid)].index([eid, args])
+                    self.assertEqual([trial.covered(sid, rules_version=n)[i] for n in (5, 4, 3, 2, 1)],
+                                     [True, False, False, False, False])
+                    b, c = self.cast(uid, sid)
+                    u, v = c.user, c.target
+                    trial.hit(b, c)
+                    strike = Cast(v, u, v.skills[12011], False, hit_muted=True, damage=0)
+                    with patch.object(b.rng, 'random', return_value=.01):
+                        trial.on_attack(b, strike)
+                        status = status_name(args[1 if eid == 1188 else 2])
+                        self.assertEqual(v.status.get(status), v.turn+2)
+                        v.status.clear()
+                        u.turn += args[0]
+                        trial.on_attack(b, strike)
+                        self.assertFalse(v.status)
+                    with patch.dict(references()['skills'], {str(sid): [[eid, args[:-1]]]}):
+                        trial._plan.cache_clear()
+                        self.assertEqual(trial.covered(sid, rules_version=5), (False,))
+                    trial._plan.cache_clear()
+
+    def test_reactions_exclude_invalid_missed_non_attacks_and_retired_sources(self):
+        for sid, uid in ((23686, 13311), (26194, 3637), (27900, 4344)):
+            b, c = self.cast(uid, sid)
+            u, v = c.user, c.target
+            trial.hit(b, c)
+            for flag in ('missed', 'invalid', 'bonus'):
+                trial.on_attack(b, Cast(v, u, v.skills[12011], False, **{flag: True}))
+            trial.on_attack(b, Cast(v, u, v.skills[23977], False))
+            b.rules_version = 4
+            trial.on_attack(b, Cast(v, u, v.skills[12011], False))
+            b.rules_version = 5
+            b.purge(u)
+            trial.on_attack(b, Cast(v, u, v.skills[12011], False))
+            self.assertFalse(u.attempts)
+            self.assertFalse(v.status)
+
+    def test_1188_drains_only_if_status_failed_and_heals_actual_loss(self):
+        for sid, (uid, *_) in self.rows[1188].items():
+            for immune in (False, True):
+                with self.subTest(sid=sid, immune=immune):
+                    b, c = self.cast(uid, sid)
+                    u, v = c.user, c.target
+                    trial.hit(b, c)
+                    u.hp, v.hp = 100, 1200
+                    v.resist['百分比'] = 25
+                    v.charges['免异常'] = int(immune)
+                    trial.on_attack(b, Cast(v, u, v.skills[12011], True))
+                    self.assertEqual((u.hp, v.hp), (400, 900) if immune else (100, 1200))
+                    self.assertEqual(bool(v.status), not immune)
+
+    def test_1322_weakens_every_stage_on_failure_unless_protected(self):
+        for sid, (uid, *_) in self.rows[1322].items():
+            for protected in (False, True):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                trial.hit(b, c)
+                v.charges['免异常'] = 1
+                if protected:
+                    v.give('免弱化', 1)
+                trial.on_attack(b, Cast(v, u, v.skills[12011], False))
+                self.assertFalse(v.status)
+                self.assertEqual(set(v.stages.values()), {0 if protected else -1})
+
+    def test_27066_blocks_first_attack_before_later_reactions_when_engine_enabled(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(4, min(5, CURRENT_RULES)+1):
+            b, c = self.cast(4004, 27066, version)
+            u, v = c.user, c.target
+            trial.hit(b, c)
+            self.assertTrue(b.execute(v, 12011, False).invalid)
+            self.assertFalse(v.status)
+            v.give('必中', 1)
+            self.assertFalse(b.execute(v, 12011, False).invalid)
+            self.assertEqual('麻痹' in v.status, version == 5)
+
+    def test_1959_purge_status_or_double_after_guard_checks(self):
+        for uid, sid, status in ((4329, 36696, '睡眠'), (4942, 38524, '冰封')):
+            for purgable, immune in ((False, False), (True, False), (True, True)):
+                with self.subTest(sid=sid, purgable=purgable, immune=immune):
+                    b, c = self.cast(uid, sid)
+                    u, v = c.user, c.target
+                    if purgable:
+                        v.give('先制', 1)
+                    if immune:
+                        v.charges['免异常'] = 1
+                    for flag in ('invalid', 'missed', 'hit_muted'):
+                        self.assertEqual(trial.before_damage(b, replace(c, **{flag: True})), 1)
+                    self.assertEqual(bool(v.value('先制')), purgable)
+                    self.assertFalse(u.attempts)
+                    success = purgable and not immune
+                    self.assertEqual(trial.before_damage(b, c), 1 if success else 2)
+                    self.assertFalse(v.value('先制'))
+                    self.assertEqual(status in v.status, success)
+                    self.assertEqual(u.attempts, [(status, 1)] if purgable else [])
+                    trial.hit(b, c)
+                    self.assertEqual(len(u.attempts), int(purgable))
+                    self.assertEqual(c.multiplier, 1)
+
+    def test_1949_copies_positive_stages_before_the_purge_without_stealing(self):
+        for positive, blocked in ((True, False), (True, True), (False, False)):
+            b, c = self.cast(4329, 36696)
+            u, v = c.user, c.target
+            v.stages.update(atk=2 if positive else 0, spa=-2)
+            if blocked:
+                u.give('禁止强化', 2)
+            original = v.stages.copy()
+            self.assertEqual(trial.before_damage(b, c), 2)
+            copied = positive and not blocked
+            self.assertEqual(u.stages['atk'], 2 if copied else 0)
+            self.assertEqual(u.stages['spa'], 0)
+            self.assertEqual(u.charges['免异常'], 2 if copied else 0)
+            self.assertEqual(v.stages, original)
+            rules = b.ledger.report(b)['rules']
+            self.assertEqual([r['seerapi'][0]['effect_id'] for r in rules if r.get('seerapi')], [1949, 1959])
+
+    def test_1949_is_not_reported_when_the_1959_dispatch_is_unavailable(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for bad in ([100, 15], [100, 8.0], [100], [100, 8, 1]):
+            with patch.dict(references()['skills'], {'36696': [[1949, [2]], [1959, bad]]}):
+                trial._plan.cache_clear()
+                self.assertEqual(trial.covered(36696, rules_version=5), (False, False))
+                self.assertFalse(trial.has(36696, 1959, rules_version=5))

@@ -907,16 +907,19 @@ class TrialAttackPhasesV5(TestCase):
             self.assertTrue(any('技能无效' in line for line in log))
             self.assertFalse(b.front(1).status)
             self.assertIn('禁换', b.front(1).effects)  # 2280 still applies.
-            self.assertIn('1959', missing(4942, 38524, rules_version=version))
+            self.assertEqual('1959' in missing(4942, 38524, rules_version=version), version < 5)
 
-    def test_1959_sleep_stays_pending_until_the_engine_can_preserve_it(self):
-        from pvp import trial
-        b, c = self.cast(4329, 36696)
-        self.assertIn('1959', trial.missing(4329, 36696, rules_version=5))
-        c.target.give('增伤', 2)
-        b.execute(c.user, c.id, True)
-        self.assertTrue(c.target.value('增伤'))
-        self.assertFalse(c.user.attempts)
+    def test_1959_preserves_new_sleep_after_clearing_the_old_sleep(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(4, min(5, CURRENT_RULES)+1):
+            b, c = self.cast(4329, 36696, version)
+            c.target.give('增伤', 2)
+            c.target.status['睡眠'] = 100
+            attack = b.execute(c.user, c.id, True)
+            self.assertFalse(attack.invalid)
+            self.assertEqual(bool(c.target.value('增伤')), version < 5)
+            self.assertEqual(c.user.attempts, [('睡眠', 1)] if version == 5 else [])
+            self.assertEqual(c.target.status.get('睡眠'), c.target.turn+1 if version == 5 else None)
 
 
 class TrialHitRosterV5(TestCase):
