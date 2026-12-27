@@ -287,6 +287,123 @@ class Runtime(unittest.TestCase):
 
 @unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
 class Checkpoints(unittest.TestCase):
+    def test_readonly_export_recovers_interrupted_publication_and_keeps_source_bytes(self):
+        from contextlib import redirect_stdout
+        import io
+        from unittest.mock import patch
+        import torch
+        from pvp.rl.artifacts import file_hash, write_json
+        from pvp.rl.checkpoint import main
+        from pvp.rl.inference import Predictor
+        from pvp.rl.runtime import Learner, Metrics, config, configure
+        from pvp.rl.train import DEFAULTS
+        configure('cpu', 1, DEFAULTS['seed'])
+        settings = config(DEFAULTS, dict(purpose='quick'))
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            folder = Path(tmp)/'run'
+            target = Path(tmp)/'recovered.pt'
+            write_json(folder/'config.json', settings)
+            log = Metrics(folder)
+            log.emit(event='init', config=settings)
+            original = Learner(settings)
+            original.save(folder, log)
+            self.assertEqual(main([str(folder)])['policy_status'], 'current')
+            (folder/'policy.pt').rename(Path(tmp)/'archived.pt')
+            with (folder/'metrics.jsonl').open('ab') as out:
+                out.write(b'torn')
+            before = {p.name: file_hash(p) for p in folder.iterdir()}
+            with patch('torch.optim.AdamW.step', side_effect=AssertionError('optimizer')), \
+                    patch('torch.Tensor.backward', side_effect=AssertionError('gradient')):
+                result = main([str(folder), '--export', str(target)])
+            self.assertEqual(result['policy_status'], 'missing')
+            self.assertEqual(result['uncommitted_bytes'], 4)
+            self.assertEqual(result['state_sha256'], before['state.pt'])
+            self.assertEqual(result['export_sha256'], file_hash(target))
+            self.assertEqual({p.name: file_hash(p) for p in folder.iterdir()}, before)
+            model = Predictor.from_checkpoint(target)
+            self.assertEqual(model.purpose, 'quick')
+            self.assertFalse(model.trained)
+            for source, actual in zip(original.policy.parameters(), model.net.parameters(), strict=True):
+                self.assertTrue(torch.equal(source, actual))
+            with self.assertRaises(FileExistsError):
+                main([str(folder), '--export', str(target)])
+            write_json(folder/'config.json', dict(settings, trainer='wrong'), overwrite=True)
+            with self.assertRaisesRegex(ValueError, '配置'):
+                main([str(folder), '--export', str(Path(tmp)/'unsafe.pt')])
+            self.assertFalse((Path(tmp)/'unsafe.pt').exists())
+
+    def test_resume_rejects_corrupt_optimizer_and_inconsistent_history(self):
+        from contextlib import redirect_stdout
+        import io
+        import torch
+        from pvp.rl.runtime import Learner, Metrics, config, configure, read_state
+        from pvp.rl.train import DEFAULTS
+        configure('cpu', 1, DEFAULTS['seed'])
+        settings = config(DEFAULTS, dict(purpose='quick'))
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            folder = Path(tmp)
+            log = Metrics(folder)
+            log.emit(event='init', config=settings)
+            Learner(settings).save(folder, log)
+            state = read_state(folder/'state.pt')
+            state['optimizer']['param_groups'][0]['lr'] = .99
+            with self.assertRaisesRegex(ValueError, '优化器'):
+                Learner(settings, state=state)
+            state = read_state(folder/'state.pt')
+            state['optimizer']['state'][0] = dict(step=torch.tensor(1.), exp_avg=torch.ones(99),
+                                                  exp_avg_sq=torch.tensor([float('nan')]))
+            with self.assertRaisesRegex(ValueError, '优化器'):
+                Learner(settings, state=state)
+            state = read_state(folder/'state.pt')
+            state['history'][0]['games'] = 1.5
+            with self.assertRaisesRegex(ValueError, '历史'):
+                Learner(settings, state=state)
+
+    def test_export_preserves_smoke_mark_and_validates_nonempty_adam_and_progress(self):
+        from contextlib import redirect_stdout
+        import io
+        from unittest.mock import patch
+        import torch
+        from pvp.rl.checkpoint import inspect_checkpoint
+        from pvp.rl.inference import Predictor
+        from pvp.rl.runtime import Learner, Metrics, config, configure
+        from pvp.rl.train import DEFAULTS
+        hp = dict(DEFAULTS, episodes=2)
+        configure('cpu', 1, hp['seed'])
+        settings = config(hp, dict(purpose='smoke'))
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
+                patch('torch.optim.AdamW.step', side_effect=AssertionError('optimizer')):
+            root = Path(tmp)
+            logs = Metrics(root)
+            logs.emit(event='init', config=settings)
+            original = Learner(settings)
+            # Simulate committing state and stopping before policy publication. No step executes.
+            original.save(root, logs)
+            old = (root/'policy.pt').read_bytes()
+            for param in original.policy.parameters():
+                original.optim.state[param] = dict(step=torch.tensor(1.),
+                                                   exp_avg=torch.zeros_like(param),
+                                                   exp_avg_sq=torch.zeros_like(param))
+            original.updates, original.steps = 1, 7
+            logs.emit(event='ppo', update=1, games=2, decisions=7, steps=7)
+            original.save(root, logs)
+            (root/'policy.pt').write_bytes(old)
+            output = root/'new.pt'
+            summary = inspect_checkpoint(root, output)
+            self.assertEqual(summary['policy_status'], 'different')
+            self.assertEqual((root/'policy.pt').read_bytes(), old)
+            model = Predictor.from_checkpoint(output)
+            self.assertEqual(model.purpose, 'smoke')
+            self.assertFalse(model.trained)
+            self.assertEqual(model.net.metadata['updates'], 1)
+            (root/'policy.pt').write_bytes(b'broken')
+            self.assertEqual(inspect_checkpoint(root)['policy_status'], 'invalid')
+            # A matching digest alone cannot bless the wrong committed iteration count.
+            logs.emit(event='ppo', update=2, games=2, decisions=3, steps=10)
+            original.save(root, logs)
+            with self.assertRaisesRegex(ValueError, '进度'):
+                inspect_checkpoint(root)
+
     def test_restore_refuses_damaged_policy_or_history_before_any_rollout(self):
         from contextlib import redirect_stdout
         import io
@@ -338,7 +455,7 @@ class Checkpoints(unittest.TestCase):
         with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             folder = Path(tmp)
             log = Metrics(folder)
-            log.emit(event='test')
+            log.emit(event='init', config=settings)
             before.save(folder, log)
             sample = before.rng.getrandbits(64), torch.rand(4)
             state = read_state(folder/'state.pt')

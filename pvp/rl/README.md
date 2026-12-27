@@ -167,6 +167,19 @@ python -X utf8 -B -m pvp.rl.train .cache/selfplay --updates 100 --workers 4 --ep
 
 `--resume` 继承原超参数，可调整工作进程数、保存间隔和目标累计轮数。数据、模型、程序或已提交的指标前缀不匹配时拒绝恢复。每个目录同时只允许一个写入进程。
 
+### 只读检查或重新导出
+
+若进程在提交 `state.pt` 后、发布 `policy.pt` 前退出，可在原运行环境核对断点并单独导出。下面两个命令都不执行优化。第二条只创建显式指定的新文件。
+
+```sh
+python -X utf8 -B -m pvp.rl.checkpoint .cache/run
+python -X utf8 -B -m pvp.rl.checkpoint .cache/run --export .cache/recovered.pt
+```
+
+- 核对配置、规则和训练程序指纹、Python 和依赖版本、原训练设备、随机流、当前和历史网络、AdamW 参数与动量。指标校验包含已提交部分的摘要、初始配置、模仿及 PPO 进度和累计步数。未提交的尾部字节数记作 `uncommitted_bytes`，检查时不改写原文件。
+- `policy_status` 取 `current`（与断点参数和元数据一致）、`different`（版本兼容但内容不同）、`missing` 或 `invalid`。缺少独立策略文件时仍可从完整断点恢复。若断点、已提交日志或运行环境本身不兼容，停止导出。
+- 导出文件仅含推理参数与原有元数据，重新读取后逐项核对。保留 `quick` 或 `smoke` 等标记。若导出的文件摘要与旧校准记录不一致，需重新用验证分组校准。不要把恢复导出当作额外训练轮次。
+
 快速试运行应显式使用 `--purpose quick`，它会把权重标成试验用途。检查点以 `provenance.purpose` 区分 training、quick、smoke 和 untrained。只有 training 且具有正的更新或模仿轮数才设置 `Predictor.trained=True`。这项标记只说明训练流程，不能证明效果已验收。
 
 ## 换边评估、校准与复盘
