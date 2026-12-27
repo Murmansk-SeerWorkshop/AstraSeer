@@ -32,6 +32,24 @@ def _embed(ids, index, table):
     return table(index[ids.masked_fill(~valid, 0).long()])
 
 
+def bar_only(x):
+    """Project to a minimal reader: two names, own HP/cap, opposing bar and turn."""
+    ids, units, _, _, context, _ = unpack(x)
+    slim = torch.zeros_like(x, memory_format=torch.contiguous_format)
+    names, seen, _, _, info, _ = unpack(slim)
+    front = units[..., ENTITY.index('active')]
+    names.copy_(ids * front)
+    for name in ('active', 'alive', 'hp_fraction', 'hp_known', 'type_out', 'type_in'):
+        k = ENTITY.index(name)
+        seen[..., k].copy_(units[..., k] * front)
+    seen[..., :6, 3:5].copy_(units[..., :6, 3:5] * front[..., :6, None])
+    info[..., 0].copy_(context[..., 0])
+    info[..., GLOBAL.index('own_alive')] = seen[..., :6, 1].sum(-1)/6
+    info[..., GLOBAL.index('foes_seen')] = front[..., 6:].sum(-1)/6
+    info[..., GLOBAL.index('foes_ko')] = (seen[..., 6:, 15] - seen[..., 6:, 1]).sum(-1)/6
+    return slim
+
+
 class Policy(nn.Module):
     """Inputs [time, players, features]. A GRU state belongs to exactly one player."""
     def __init__(self):

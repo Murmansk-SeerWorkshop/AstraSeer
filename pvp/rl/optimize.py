@@ -4,7 +4,8 @@ import torch
 from torch.nn import functional as F
 
 from .actions import ACTION_COUNT
-from .observation import ENTITY, GLOBAL, WIDTH, unpack
+from .model import bar_only
+from .observation import WIDTH
 from .vector import GAMMA
 
 
@@ -63,24 +64,6 @@ def advantages(rewards, values, valid, gamma=GAMMA, lam=.96):
         future = torch.where(valid[i], values[i], 0.)
         result[i] = trace
     return result, torch.where(valid, result + values, 0.)
-
-
-def bar_only(x):
-    """Project to a minimal reader: two names, own HP/cap, opposing bar and turn."""
-    ids, units, _, _, context, _ = unpack(x)
-    slim = torch.zeros_like(x, memory_format=torch.contiguous_format)
-    names, seen, _, _, info, _ = unpack(slim)
-    front = units[..., ENTITY.index('active')]
-    names.copy_(ids * front)
-    for name in ('active', 'alive', 'hp_fraction', 'hp_known', 'type_out', 'type_in'):
-        k = ENTITY.index(name)
-        seen[..., k].copy_(units[..., k] * front)
-    seen[..., :6, 3:5].copy_(units[..., :6, 3:5] * front[..., :6, None])
-    info[..., 0].copy_(context[..., 0])
-    info[..., GLOBAL.index('own_alive')] = seen[..., :6, 1].sum(-1)/6
-    info[..., GLOBAL.index('foes_seen')] = front[..., 6:].sum(-1)/6
-    info[..., GLOBAL.index('foes_ko')] = (seen[..., 6:, 15] - seen[..., 6:, 1]).sum(-1)/6
-    return slim
 
 
 def _classification(logits, outcome, valid):

@@ -250,3 +250,133 @@ class Checkpoints(unittest.TestCase):
                 self.assertFalse(predictor.trained)
                 with self.assertRaises(ValueError):
                     main([tmp, '--dry-run', '--updates', '1', '--initial', str(path)])
+
+
+@unittest.skipUnless(NUMPY, '可选的 NumPy 观测环境')
+class Evaluation(unittest.TestCase):
+    def test_paired_scores_include_draws_and_resample_whole_pairs(self):
+        from pvp.rl.eval import schedule, summarize
+        self.assertEqual(schedule(123, 2), [(123, 0), (123, 1), (124, 0), (124, 1)])
+        result = summarize([1, 1, 0, -1])
+        self.assertEqual((result['wins'], result['draws'], result['losses']), (2, 1, 1))
+        self.assertEqual(result['score'], .625)
+        self.assertEqual(result['win_rate'], .5)
+        self.assertEqual(result['seat_scores'], [.75, .5])
+        self.assertEqual(result['pairs'], 2)
+        self.assertEqual(summarize([1, -1] * 20)['score_ci95'], [.5, .5])
+        self.assertIsNone(summarize([1, -1])['score_ci95'])
+        for invalid in ([1, 0, 1], [1, -2], [], [True, False]):
+            with self.assertRaises(ValueError):
+                summarize(invalid)
+
+    def test_diagnostic_and_temperature_fitting_cannot_use_test(self):
+        from contextlib import redirect_stderr
+        import io
+        from pvp.rl.eval import arguments
+        for extra in (['--split', 'test', '--fit-temperature', 'x.json'],
+                      ['--diagnostic', '--split', 'test'],
+                      ['--diagnostic', '--fit-temperature', 'x.json']):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                arguments(['policy.pt', *extra])
+
+
+@unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
+class HeldoutIntegration(unittest.TestCase):
+    def test_diagnostic_predictions_are_paired_and_demo_replays_the_same_second_seat(self):
+        from contextlib import redirect_stdout
+        import io
+        import torch
+        from pvp.rl.demo import main as replay
+        from pvp.rl.eval import main as evaluate
+        from pvp.rl.model import Policy, export
+        torch.manual_seed(47)
+        torch.set_num_threads(1)
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            root = Path(folder)
+            model = root/'quick.pt'
+            report = root/'eval.json'
+            corpus = root/'human.jsonl'
+            game = root/'replay.json'
+            export(model, Policy(), updates=0, provenance=dict(purpose='quick'))
+            write_games(corpus, [synthetic_game('validation'), synthetic_game('train')])
+            options = ['--seed', '2901', '--against', 'damage', '--inventory', 'practice']
+            with self.assertRaises(ValueError):
+                evaluate([str(model), '--split', 'test', '--pairs', '1', *options])
+            result = evaluate([str(model), '--pairs', '1', '--diagnostic', '--output', str(report),
+                               '--demonstrations', str(corpus), *options])
+            self.assertEqual(result, json.loads(report.read_text('utf8')))
+            self.assertTrue(result['diagnostic'])
+            self.assertEqual(result['human']['games'], 1)
+            metrics = result['results']['damage']
+            self.assertEqual(metrics['pairs'], 1)
+            self.assertEqual(len(metrics['outcomes']), 2)
+            self.assertEqual(metrics['forecast']['bars']['observations'],
+                             metrics['forecast']['full']['observations'])
+            info = replay([str(model), str(game), '--side', '1', '--diagnostic', *options])
+            self.assertEqual(info, json.loads(game.with_suffix('.moves.json').read_text('utf8')))
+            verified = Match.replay(json.loads(game.read_text('utf8')))
+            self.assertTrue(verified.battle.done)
+            self.assertEqual(len(info['decisions']), len(verified.steps))
+            score = 0 if verified.battle.winner is None else 1 if verified.battle.winner == 1 else -1
+            self.assertEqual(score, metrics['outcomes'][1])
+            for decision, step in zip(info['decisions'], verified.steps, strict=True):
+                self.assertEqual(decision['candidates'][0]['command'], step['commands'][1])
+                self.assertAlmostEqual(sum(o['probability'] for o in decision['candidates']),
+                                       1., places=5)
+                self.assertAlmostEqual(sum(decision[k] for k in ('win', 'loss', 'draw')), 1., places=5)
+
+    def test_bar_only_prediction_has_independent_temperature_and_never_selects_an_action(self):
+        from pvp.rl.artifacts import write_json
+        from pvp.rl.calibration import calibration_record
+        from pvp.rl.env import Arena
+        from pvp.rl.inference import Predictor
+        from pvp.rl.model import Policy, export
+        examples = [([[1., 0., 2.]], -1), ([[0., 1., 2.]], 1)]
+        bars = [([[3., 0., 2.]], -1), ([[0., 1., 4.]], 1)]
+        with TemporaryDirectory() as tmp:
+            model, settings = Path(tmp)/'quick.pt', Path(tmp)/'temperature.json'
+            export(model, Policy(), updates=0, provenance=dict(purpose='quick'))
+            data = calibration_record(model, examples, bars=bars, split='validation',
+                                      seed=1, against='balanced', inventory='none')
+            self.assertNotAlmostEqual(data['temperature'], data['bars']['temperature'])
+            write_json(settings, data)
+            net = Predictor.from_checkpoint(model, calibration=settings, view='bars')
+            self.assertEqual(net.temperature, data['bars']['temperature'])
+            self.assertIsNone(net.predict(Arena(13).reset()[0]).probabilities)
+
+
+@unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
+class Reproducibility(unittest.TestCase):
+    def test_restoring_then_resampling_in_two_workers_replays_the_local_batch_without_optimization(self):
+        from contextlib import redirect_stdout
+        import io
+        from unittest.mock import patch
+        import torch
+        from pvp.rl.runtime import Learner, Metrics, config, configure, read_state
+        from pvp.rl.train import DEFAULTS, _iteration
+        from pvp.rl.vector import Vector
+
+        hp = dict(DEFAULTS, seed=2, episodes=2, batch=2, epochs=1, snapshot=1)
+        configure('cpu', 1, hp['seed'])
+        settings = config(hp, dict(purpose='quick'))
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            path = Path(folder)
+            log = Metrics(path)
+            learner = Learner(settings)
+            log.emit(event='fixture')
+            learner.save(path, log)
+            with patch('pvp.rl.optimize._update', return_value=torch.tensor(0.)) as disabled:
+                with Vector(1) as local:
+                    a = _iteration(learner, local, hp)
+                restored = Learner(settings, state=read_state(path/'state.pt'))
+                with Vector(2) as workers:
+                    b = _iteration(restored, workers, hp)
+                self.assertEqual(disabled.call_count, 2)
+            self.assertEqual(a['opponent'], 'snapshot-0')
+            for result in (a, b):
+                self.assertEqual(sum(result['action_counts']), result['decisions'])
+                self.assertEqual(result['actor_steps'] + result['forced_steps'], result['decisions'])
+                self.assertEqual(result['history'][0]['games'], 2)
+                result.pop('sampling_steps_per_second')
+                result.pop('seconds')
+            self.assertEqual(a, b)

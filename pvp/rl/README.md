@@ -143,3 +143,21 @@ python -X utf8 -B -m pvp.rl.train .cache/selfplay --updates 100 --workers 4 --ep
 `--resume` 继承原超参数，可调整工作进程数、保存间隔和目标累计轮数。数据、模型、程序或已提交的指标前缀不匹配时拒绝恢复。每个目录同时只允许一个写入进程。
 
 快速试运行应显式使用 `--purpose quick`，它会把权重标成试验用途。检查点以 `provenance.purpose` 区分 training、quick、smoke 和 untrained。只有 training 且具有正的更新或模仿轮数才设置 `Predictor.trained=True`。这项标记只说明训练流程，不能证明效果已验收。
+
+## 换边评估、校准与复盘
+
+先在验证集选择策略和校准温度。确定最终模型、对手和库存方案后再执行独立测试。测试分组不能用于拟合温度、挑选模型或训练。评估与复盘不更新权重。
+
+```sh
+python -X utf8 -B -m pvp.rl.eval .cache/run/policy.pt --split validation --against random damage balanced --pairs 32 --workers 2 --output .cache/validation.json --fit-temperature .cache/temperature.json
+python -X utf8 -B -m pvp.rl.eval .cache/run/policy.pt --split test --against random damage balanced --pairs 32 --workers 2 --output .cache/test.json --calibration .cache/temperature.json
+python -X utf8 -B -m pvp.rl.demo .cache/run/policy.pt .cache/example.json --against balanced --side 1 --inventory practice --calibration .cache/temperature.json
+```
+
+- `--against` 也接受同一规则、赛季、动作表和特征版本的策略文件。`--pairs 32` 会对每个对手使用 32 个独立种子，每个种子跑两局。两局的阵容、面板、库存、房主与引擎种子相同，策略换座位。神经网络均按合法动作最高概率选择，随机基线用独立的固定随机流。
+- 报告区分纯胜率和计平局半分的得分。按原始种子整对重采样 2,000 次，记录均值得分和胜率的 95% 自助区间。单对不报区间。样本少或种子结果高度重复时区间可能退化。报告还列出座位得分、逐局结果和单侧网络推理耗时的中位数与 95 分位。耗时含概率转回 CPU，不含读屏与规则结算。
+- 完整视角 `full` 和仅有两方名称与血条的 `bars` 在同一时点独立推进 GRU。两者共享同一批对局与终局标签，行动由完整视角选择。分别报告校准前后的分类指标，按单局总权重相同计算。拟合只接受验证分组、已训练权重和至少两种终局。校准输出记录样本所覆盖的结局类别。拟合时看到的分数不能替代独立测试。
+- 仅有血条时，可调用 `Predictor.from_checkpoint(path, calibration=calibration, view="bars")`，保留双方前排名、己方当前体力与上限、敌方血条和回合。此视角只输出结局估计。切换视角时重新从各自的第一条记录更新，不要共用隐藏状态。
+- 评估附加 `--demonstrations .cache/human/games.jsonl` 时，额外按当前留出分组计算人工自选动作的交叉熵、首选和前三命中率。没有自主选择的步骤另计。人工示范不参与这里的概率校准。
+- 复盘输出普通 `Match` 格式的 `example.json`，以及单侧的 `example.moves.json`，后者按每步列出可选命令、概率与结局预测。策略局与独立审计局逐步比对状态和随机流，回放落盘后再次复算。以相同的 `--seed`、`--inventory`、`--against`、`--split` 和 `--side` 可定位对应评估局。每个种子的 0 侧排在 1 侧之前。
+- 诊断流程可附加 `--diagnostic` 在 validation 使用快速实验或随机权重，报告中保留 `diagnostic=true`。该模式不能使用测试分组或拟合校准参数。重复输出同名报告或回放会报错，请另取文件名。

@@ -1,6 +1,4 @@
 """Fixed public-information opponents. No Battle, planner fork or private state."""
-import numpy as np
-
 from .actions import ACTION_COUNT, ITEM_IDS, ITEM_START
 from .observation import ENTITY, GLOBAL, MOVE, unpack
 
@@ -9,12 +7,14 @@ _ITEM = {key: i for i, key in enumerate(ITEM_IDS, ITEM_START)}
 
 
 def _best(scores, mask):
+    import numpy as np
     if not np.any(mask):
         raise ValueError('没有合法动作')
     return int(np.where(mask, scores, -np.inf).argmax())
 
 
 def _switch(units, active, mask):
+    import numpy as np
     edge = units[:6, ENTITY.index('type_out')] - units[:6, ENTITY.index('type_in')]
     health = units[:6, ENTITY.index('hp_fraction')]
     score = np.delete(edge + .4 * health, active)
@@ -23,6 +23,7 @@ def _switch(units, active, mask):
 
 def damage(row):
     """Use the strongest legal direct move or a favorable counter on replacement."""
+    import numpy as np
     _, units, _, moves, _, mask = unpack(row)
     active = units[:6, 0].argmax()
     if mask[:5].any():
@@ -65,6 +66,7 @@ def balanced(row):
 
 def choose(label, row, rng):
     if label == 'random':
+        import numpy as np
         legal = np.flatnonzero(row[-ACTION_COUNT:])
         if not len(legal):
             raise ValueError('没有合法动作')
