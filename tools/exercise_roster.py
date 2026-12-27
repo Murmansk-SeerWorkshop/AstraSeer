@@ -175,9 +175,22 @@ def probe(uid, soul, sid, foe, *, rules_version=CURRENT_RULES, seed=17):
             _play(game, (move, foe), attempted)
             row['steps'] += 1
         stage = 'target'
-        _require(b.front(0) is owner and foe in b.actions(1), '目标回合对阵条件不符')
+        _require(b.front(0) is owner, '目标回合对阵条件不符')
         row['legal'] = sid in b.actions(0)
-        if row['legal']:
+        if foe not in b.actions(1):
+            # A legitimate opening drain (e.g. 1499) can wipe the *control*
+            # move. Do not invent PP, substitute a different move or let a
+            # missing template/other invalid command pass as a successful test.
+            target = b.front(1)
+            drained = any(p['target']['side'] == 1 and p['target']['slot'] == target.slot
+                          and p['move'] == foe and p['before'] > 0 and p['after'] == 0
+                          for p in game.opening_trace['pp'])
+            _require(not prep and row['legal'] and not b.done and target.hp and drained
+                     and target.pp.get(foe) == 0 and not b.free_pp(target, foe),
+                     '目标回合对阵条件不符')
+            row['unavailable'] = '对手指定招式在首轮选招前被清空 PP'
+            row['opponent_drained'] = True
+        elif row['legal']:
             _observe(game, sid, foe, attempted, row)
             row['steps'] += 1
         else:
@@ -257,9 +270,14 @@ def team_game(index, *, seed=17, rules_version=CURRENT_RULES, steps=24, with_ite
                     row['casts' if used else 'prevented'] += 1
                 after = items.remaining(b, side)
                 for ident, quantity in before[side].items():
-                    spent = sum(r.get('item_id') == ident and r['source']['side'] == side
-                                and r['triggered'] for r in trace['rules'])
-                    _require(quantity - after[ident] == spent <= int(items.COMMANDS.get(command) == ident),
+                    # A reversal is another rule for the same item. Only
+                    # the stock debit has a remaining quantity (items.use).
+                    debits = [r['remaining'] for r in trace['rules']
+                              if r.get('item_id') == ident and r['source']['side'] == side
+                              and r['triggered'] and 'remaining' in r]
+                    spent = len(debits)
+                    _require(quantity - after[ident] == spent <= int(items.COMMANDS.get(command) == ident)
+                             and (not spent or debits[0] == after[ident]),
                              f'道具流水不符 {side}/{ident}')
                     if spent:
                         row['items'][str(ident)] += spent
@@ -295,6 +313,7 @@ def _totals(rows):
                   failed=sum(r['failure'] is not None for r in rows))
     counts.update({key: sum(r[key] for r in rows) for key in FLAGS})
     counts.update(unavailable=sum('unavailable' in r for r in rows),
+                  opponent_drained=sum(bool(r.get('opponent_drained')) for r in rows),
                   executed_replayed=sum(r['replay_ok'] and r['executed'] for r in rows),
                   successful_without_skips=sum(r['successful'] and not r['skipped'] for r in rows),
                   pairs_with_skips=len({(r['uid'], r['skill']) for r in rows if r['skipped']}),

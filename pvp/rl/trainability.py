@@ -53,6 +53,7 @@ class Profile:
                       for key in ITEM_IDS}
         self.effects = {k: dict(needed=0, available_at_need=0, chosen_at_need=0,
                                 effective=0, amount=0) for k in _CAPABILITIES}
+        self.phase_gains = dict.fromkeys(_CAPABILITIES, 0)
         self.outcomes = [dict.fromkeys(CLASSES, 0) for _ in range(2)]
         self.finishes = Counter()
         self.by_inventory = {}
@@ -125,6 +126,9 @@ class Profile:
                      stages=len(stages-lowered))
         changed = False
         for effect, amount in gains.items():
+            # Keep raw changes for single-item counterfactuals. A mixed phase can
+            # only credit capabilities of the selected supply in aggregate stats.
+            self.phase_gains[effect] += amount
             if amount and ITEM_START + ITEM_IDS.index(key) in _CAPABILITIES[effect]:
                 self.effects[effect]['effective'] += 1
                 self.effects[effect]['amount'] += amount

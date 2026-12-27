@@ -54,6 +54,24 @@ class RosterExercise(TestCase):
         self.assertEqual(old['steps'], 0)
         self.assertIs(ex.probe(3711, 2072, 38319, 10390)['executed'], True)
 
+    def test_opening_drain_is_not_a_failed_cast_or_silently_substituted_command(self):
+        row = ex.probe(4275, 1499, 10004, 10008, seed=810)
+        self.assertIsNone(row['failure'])
+        self.assertTrue(row['legal'] and row['replay_ok'])
+        self.assertIn('对手指定招式', row['unavailable'])
+        self.assertTrue(row['opponent_drained'])
+        self.assertEqual((row['steps'], row['executed']), (0, False))
+        other = ex.probe(4275, 1499, 10004, 10390, seed=810)
+        self.assertTrue(other['executed'] and other['replay_ok'])
+        summary = ex._totals([row, other])
+        self.assertEqual((summary['unavailable'], summary['opponent_drained'], summary['executed']), (1, 1, 1))
+
+    def test_reversal_rule_and_inventory_debit_count_as_one_item(self):
+        row = ex.team_game(5, seed=17, with_items=True, steps=6)
+        self.assertIsNone(row['failure'])
+        self.assertTrue(row['replay_ok'])
+        self.assertEqual(row['items']['300751'], 1)
+
     def test_skips_follow_the_requested_version(self):
         for version in (1, 2, 3, 4, 5):
             with self.subTest(version=version):

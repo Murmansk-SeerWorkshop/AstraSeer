@@ -116,7 +116,7 @@ python -m pip install -r pvp/rl/requirements.txt
 python -X utf8 -B -m pvp.rl.selfcheck
 python -X utf8 -B -m pvp.rl.selfcheck --torch
 python -X utf8 -B -m pvp.rl.train .cache/run --updates 100 --dry-run
-python -X utf8 -B -m unittest tests.pvp.test_rl_env tests.pvp.test_rl_learning tests.pvp.test_rl_pipeline tests.pvp.test_rl_preflight -q
+python -X utf8 -B -m unittest tests.pvp.test_rl_env tests.pvp.test_rl_learning tests.pvp.test_rl_pipeline tests.pvp.test_rl_preflight tests.pvp.test_rl_itemcheck -q
 ```
 
 - 首条自检核对配置分组和来源，输出当前赛季是否在日期范围内、特征版本及依赖可用性。历史赛季仍可按固定快照复现。加 `--torch` 后，用 4 条手写决策检查前向、合法掩码、临时权重加载和随机流恢复，参数不更新。Apple Silicon 可试 `--torch --device mps`。
@@ -149,6 +149,21 @@ python -X utf8 -B -m pvp.rl.preflight .cache/run --resume --updates 100
 | `by_starting_inventory` | 按学习方开局无药、四种各一、其他实际数量分组。随机库存恰好全为一也算各一。只表示采样覆盖。 |
 | `input_gaps` | 每项为无标签真实战报缺失率减本批对应视角缺失率。正值表示实战输入更少。`simulation_bars` 和 `human_bars` 使用同一批的最简血条投影。合法动作表不可靠时仅能预测结局。 |
 | `throughput` 与 `latency_ms` | 采样吞吐不含重算与前向损失。`trajectory_bytes` 仅含轨迹数组，不能直接当作训练峰值内存。完整战报和血条战报分别预热后计时，可用 `--iterations` 调整测量次数。 |
+
+## 药剂场景与学习信号
+
+```sh
+python -X utf8 -B -m pvp.rl.itemcheck --output .cache/itemcheck.json
+python -X utf8 -B -m pvp.rl.itemcheck --seed 47 --batches 4 --episodes 8 --output .cache/itemcheck-four.json
+```
+
+两条命令均只用标准训练组，不更新模型或保存权重。第一条检查一批 8 局，第二条分别以 47 至 50 为种子独立检查四批，定向对照只做一次。默认每个种子单独初始化临时网络。可加 `--model .cache/run/policy.pt` 保持同一可信模型，支持 `--device` 和 `--workers`。程序不会把模拟操作当成人工示范。
+
+1. **定向对照**。`cases` 在训练池内找正常出招可达的健康、受伤、缺 PP、受控、其他异常及能力下降状态。双方优先从自己合法的技能中随机选取，没有可用技能时从非药剂槽中选择。未修改体力、状态或技能 PP。默认查 8 个开局各前 6 步，优先保留同时缺口较少、前缀较短的场景。可用 `--search-openings`、`--search-steps` 调整。没有找到时 `coverage_complete` 为假，不补造样本。
+2. **动作与库存**。以相同种子、座位、指令前缀和对手当步选择，对照非药指令与不同药剂。默认双方四药各一。另复算本方零库存和库存未知两种输入，前者禁用药槽，后者与声称可用药的动作表冲突时仅允许结局推理。`policy_probabilities` 为实际 GRU 单侧预测，逐步与整段重算交叉核对。`exploration_probabilities` 为单独的覆盖参考，合法动作各有一份权重，每满足一种可改善的需求，相关药再加一份，控制与异常不重复计算。默认训练策略不使用这组权重。
+3. **药效与续局**。`consumed` 核实扣库存。`gains` 记录药剂阶段实际体力、PP 净增量和移除的异常、控制及负能力项数。控制也计入异常。一次用药可能有多种效果，受控时补了 PP 也不代表解控。其后双方各按自己可见输入使用 `balanced` 续到终局。`outcome_delta` 是用药分支相对非药分支的终局分差，胜、平、负分别记 1、0、−1。`public_change_delta` 只是当步公开势能变化的差。分支会改变后续行动和随机数消耗，不能据此指定最优操作。
+4. **独立训练流**。`--inventory` 只影响原采样器生成的整局，默认 `practice`，可换 `mixed` 或 `none`。首批详情在 `simulation`，分批和合计在 `sample_summary`。干预分支的指令、药效和结局不进入训练流。统计按 14 个动作槽和实际需求拆分，重点看 `at_need` 中可自主选择对应药物的步数 `available` 与实际自主选择次数 `n`。`effective` 是药剂阶段可观察到的变化次数，包含强制选择。
+5. **信号解释**。每个已选自主动作在采样策略处、PPO 概率比为 1 时，单步收益项对该动作 logit 的导数是 `A × (1 − p)`，其中 A 与训练中的优势值一致，p 为现场已选动作概率。按正、负和绝对值均值统计，仅做代数计算。未计熵、价值、其他动作、批平均或参数共享的影响。非零仅说明这一选择能对出招项产生信号，不能证明已学会何时用药。不得将演示分支写为最佳标签或正式评测。
 
 ## 指定对手的换边诊断
 
