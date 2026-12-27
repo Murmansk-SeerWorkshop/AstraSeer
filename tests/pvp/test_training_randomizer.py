@@ -59,8 +59,18 @@ class TrainingCommand(unittest.TestCase):
         self.assertEqual((len(rows), sum(r['groups'] for r in rows)), (24, 58))
         self.assertTrue(all(row['standard'] and row['groups'] for row in rows))
 
+    def test_review_cli_can_exclude_synthetic_builds_for_a_bag_only_run(self):
+        mixed = self.run_cli('--review', '--seed', '42', '3022', '4648')
+        self.assertEqual(mixed.returncode, 0, mixed.stderr)
+        self.assertEqual([r['source'] for r in json.loads(mixed.stdout)],
+                         ['training_template', 'game_bag_share'])
+        bags = self.run_cli('--review', '--no-templates', '4648', '3022')
+        self.assertNotEqual(bags.returncode, 0)
+        self.assertEqual(bags.stdout, '')
+        self.assertIn('王之哈莫', bags.stderr)
+
     def test_import_and_sample_without_any_game_modules(self):
-        code = ("import sys, training; training.Sampler(7).sample(4950); "
+        code = ("import sys, training; training.Sampler(7, review=True).sample_team([4950, 3022, 2724]); "
                 "print([m for m in ('pvp', 'liveboard', 'legacy', 'start') if m in sys.modules])")
         run = subprocess.run([sys.executable, '-B', '-S', '-c', code], cwd=ROOT,
                              capture_output=True, encoding='utf-8')
@@ -72,7 +82,7 @@ class TrainingCommand(unittest.TestCase):
         result = self.run_cli('--review', '--evidence', '3022', '4648')
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = json.loads(result.stdout)
-        self.assertEqual([(r['sprite_id'], r['groups']) for r in rows], [(3022, 0), (4648, 1)])
+        self.assertEqual([(r['sprite_id'], r['groups']) for r in rows], [(3022, 2), (4648, 1)])
         self.assertNotEqual(self.run_cli('--review', '--evidence', '--coverage').returncode, 0)
         self.assertNotEqual(self.run_cli('--standard-only', '--review', '--evidence', '3022').returncode, 0)
 
@@ -122,7 +132,7 @@ class TrainingData(unittest.TestCase):
 
 class WholeBuilds(unittest.TestCase):
     def test_unsafe_string_flags_cannot_silently_enable_review_or_disable_scope(self):
-        for options in ({'review': 'false'}, {'standard_only': None}):
+        for options in ({'review': 'false'}, {'standard_only': None}, {'templates': 'false'}):
             with self.subTest(**options), self.assertRaises(TypeError):
                 training.Sampler(7, **options)
 
@@ -178,9 +188,9 @@ class WholeBuilds(unittest.TestCase):
         self.assertEqual(len(counts), 6)
         self.assertTrue(all(850 < n < 1150 for n in counts.values()), counts)
 
-    def test_review_never_reweights_or_replaces_core(self):
+    def test_bag_only_review_never_reweights_or_replaces_core(self):
         original = training.Sampler(15)
-        review = training.Sampler(15, review=True)
+        review = training.Sampler(15, review=True, templates=False)
         ids = [r['sprite_id'] for r in original.coverage() if r['groups']]
         for uid in ids * 3:
             self.assertEqual(original.sample(uid), review.sample(uid))
@@ -285,8 +295,7 @@ class ReviewEvidence(unittest.TestCase):
                 self.assertEqual(candidates[0]['share_id'], draw['reference_share_id'])
             else:
                 self.assertFalse(candidates)
-                with self.assertRaises(training.MissingBuild):
-                    review.sample(uid)
+                self.assertEqual(review.sample(uid)['source'], 'training_template')
         self.assertEqual({row['sprite_id'] for row in docs.values()
                           if any(o['source'] == 'dafeiyu' for o in row['observations'])}, {4648})
         hp = {r['values']['max_hp'] for r in docs[4377]['observations'] if r['kind'] == 'pvp'}
@@ -300,3 +309,73 @@ class ReviewEvidence(unittest.TestCase):
         a.evidence([3022])[0]['observations'].clear()
         self.assertTrue(a.evidence([3022])[0]['observations'])
         self.assertEqual(a.sample_team([4950, 4510, 4648]), b.sample_team([4950, 4510, 4648]))
+
+
+class TrainingTemplates(unittest.TestCase):
+    ids = {2724, 3022, 3389, 3437, 4344, 4377, 4502, 4636}
+
+    def test_review_fills_only_the_eight_missing_species_and_keeps_all_bag_draws(self):
+        sampler = training.Sampler(19, review=True)
+        rows = sampler.coverage()
+        self.assertEqual((len(rows), sum(r['groups'] for r in rows)), (120, 269))
+        self.assertTrue(all(r['groups'] for r in rows))
+        self.assertEqual({r['sprite_id'] for r in rows if r['tier'] == 'template_review'}, self.ids)
+        observed = training.Sampler(19, review=True, templates=False)
+        for row in rows:
+            uid = row['sprite_id']
+            if uid in self.ids:
+                for restricted in (training.Sampler(), observed,
+                                   training.Sampler(review=True, standard_only=True)):
+                    with self.assertRaises(ValueError):
+                        restricted.sample(uid)
+            else:
+                self.assertEqual(sampler.sample(uid), observed.sample(uid))
+
+    def test_king_hamo_only_rolls_dual_defense_as_a_complete_pair(self):
+        sampler = training.Sampler(438, review=True)
+        draws = [sampler.sample(3022) for _ in range(64)]
+        self.assertEqual({(r['nature'], r['ev']['defense'], r['ev']['specialDefense'],
+                           r['ev']['hp']) for r in draws},
+                         {('顽皮', 254, 252, 4), ('慎重', 252, 254, 4)})
+        self.assertEqual(len({r['group_id'] for r in draws}), 2)
+        for row in draws:
+            self.assertEqual(row['sprite_name'], '王之哈莫')
+            self.assertEqual(row['within_species_tier_weight'], 0.5)
+            panel = row['base_snapshot']
+            self.assertEqual(panel['defense'] > panel['specialDefense'], row['nature'] == '顽皮')
+            self.assertGreater(min(panel['defense'], panel['specialDefense']), panel['attack'])
+
+    def test_templates_are_whole_synthetic_builds_without_borrowing_share_ids(self):
+        sampler = training.Sampler(1, review=True)
+        stored = [json.loads(s) for s in (DATA / 'templates.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(Counter(r['sprite_id'] for r in stored), Counter([*self.ids, 3022]))
+        self.assertEqual(len({r['group_id'] for r in stored}), 9)
+        reference = {r['group_id']: r for r in stored}
+        draws = [sampler.sample(uid) for uid in sorted(self.ids) * 32]
+        self.assertEqual({r['group_id'] for r in draws}, set(reference))
+        for r in draws:
+            self.assertEqual(r, reference[r['group_id']])
+        for row in stored:
+            with self.subTest(group=row['group_id']):
+                self.assertEqual((row['source'], row['tier']), ('training_template', 'template_review'))
+                self.assertIsNone(row['reference_share_id'])
+                self.assertEqual(row['linked_share_ids'], [])
+                self.assertEqual(len(row['marks']), 3)
+                self.assertEqual(len(row['base_snapshot']), 6)
+                self.assertTrue(all(v > 0 for v in row['base_snapshot'].values()))
+                self.assertEqual(row['within_species_tier_weight'], 0.5 if row['sprite_id'] == 3022 else 1)
+                self.assertEqual(sum(row['ev'].values()), 510)
+                self.assertTrue(all(0 <= ev <= 255 for ev in row['ev'].values()))
+                if row['sprite_id'] != 2724:
+                    self.assertEqual(len({x['effect_id'] for x in row['resistance']}), 6)
+                    self.assertEqual(sorted(x['estimated_percent'] for x in row['resistance']),
+                                     [10, 10, 10, 10, 18, 55])
+                    self.assertEqual(len(training.resistance_percentages(row)), 29)
+
+    def test_butterfly_has_no_trainable_resistances_or_global_bonus(self):
+        row = training.Sampler(2, review=True).sample(2724)
+        self.assertFalse(row['resistance_applicable'])
+        self.assertEqual(row['resistance'], [])
+        self.assertEqual(row['included_global_bonus_pp'], 0)
+        self.assertEqual(training.resistance_percentages(row), {})
+        self.assertEqual(row['damage_reduction_pp'], dict(critical=0, fixed=0, percent=0))

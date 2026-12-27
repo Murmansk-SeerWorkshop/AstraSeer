@@ -14,13 +14,15 @@ def main():
     report.add_argument('--coverage', action='store_true', help='查看各精灵可抽取的组数')
     report.add_argument('--evidence', action='store_true', help='配合 --review 查看本批补充证据，可按编号筛选')
     parser.add_argument('--standard-only', action='store_true', help='仅允许标准 24 只')
-    parser.add_argument('--review', action='store_true', help='对无首选配置的精灵允许使用待核快照')
+    parser.add_argument('--review', action='store_true', help='允许使用待核快照及补缺训练模板')
+    parser.add_argument('--no-templates', action='store_true', help='排除训练模板，只用背包快照')
     args = parser.parse_args()
     if args.coverage and args.ids:
         parser.error('查看覆盖率时无需提供精灵编号')
     if args.evidence and not args.review:
         parser.error('查看待核证据需要 --review')
-    sampler = Sampler(args.seed, review=args.review, standard_only=args.standard_only)
+    sampler = Sampler(args.seed, review=args.review, standard_only=args.standard_only,
+                      templates=not args.no_templates)
     try:
         if args.evidence:
             result = sampler.evidence(args.ids)

@@ -14,24 +14,32 @@ class MissingBuild(ValueError):
     """A known species has no eligible observation in the requested pool."""
 
 
-@lru_cache(maxsize=2)
-def _catalog(review):
+@lru_cache(maxsize=3)
+def _catalog(pools):
     roster = {row['sprite_id']: dict(row, tier=None) for row in
               json.loads((DATA / 'roster.json').read_text(encoding='utf-8'))}
     builds = {}
     groups = set()
     # Cache immutable rows. Decoding just the selected row gives each draw
     # fresh nested objects, including the two teams in a mirror match.
-    pools = ('core', 'review') if review else ('core',)
     for pool in pools:
+        synthetic = pool == 'templates'
+        source = 'training_template' if synthetic else 'game_bag_share'
         for line in (DATA / f'{pool}.jsonl').read_text(encoding='utf-8').splitlines():
             row = json.loads(line)
             uid = row['sprite_id']
             entry = roster[uid]
             tier = row.get('tier', 'core')
+            # A recorded build always takes priority over a provisional preset.
+            if synthetic and entry['tier'] not in (None, 'template_review'):
+                continue
+            expected_pool = 'core' if 'gap' not in entry else 'review'
+            if synthetic and not entry['standard'] and 'gap' in entry:
+                expected_pool = 'templates'
             if (row['group_id'] in groups or entry['sprite_name'] != row['sprite_name']
-                    or ('gap' in entry) != (pool == 'review')
+                    or pool != expected_pool or row['source'] != source
                     or (tier == 'core') != (pool == 'core')
+                    or (tier == 'template_review') != synthetic
                     or entry['tier'] not in (None, tier)):
                 raise ValueError(f'训练配置重复或分池错误 {uid} / {row["group_id"]}')
             groups.add(row['group_id'])
@@ -48,6 +56,8 @@ def _effect_names():
 
 def resistance_percentages(build: dict) -> dict[str, int]:
     """Estimated percentage points. Bound slots already include the global bonus."""
+    if not build.get('resistance_applicable', True):
+        return {}
     values = dict.fromkeys(_effect_names(), build['included_global_bonus_pp'])
     values.update((r['name'], r['estimated_percent']) for r in build['resistance'])
     return values
@@ -57,12 +67,17 @@ class Sampler:
     """One independent RNG per worker. Select the species before its build."""
 
     def __init__(self, seed: int | None = None, *, review: bool = False,
-                 standard_only: bool = False):
-        if type(review) is not bool or type(standard_only) is not bool:
-            raise TypeError('review 和 standard_only 只接受布尔值')
+                 standard_only: bool = False, templates: bool = True):
+        if any(type(flag) is not bool for flag in (review, standard_only, templates)):
+            raise TypeError('review、standard_only 和 templates 只接受布尔值')
         self._rng = Random(seed)
         self._review = review
-        roster, self._builds = _catalog(review)
+        pools = ('core',)
+        if review:
+            pools += ('review',)
+            if templates and not standard_only:
+                pools += ('templates',)
+        roster, self._builds = _catalog(pools)
         self._roster = {uid: row for uid, row in roster.items() if not standard_only or row['standard']}
 
     def coverage(self) -> list[dict]:
