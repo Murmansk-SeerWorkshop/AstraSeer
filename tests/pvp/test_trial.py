@@ -18,13 +18,14 @@ class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report()
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
-        for row in ('默认配招 | 898 / 1682 | 1170 / 1682 | +272',
-                    '默认第五技能 | 160 / 352 | 227 / 352 | +67',
-                    '全部可选招式 | 2022 / 3380 | 2627 / 3380 | +605',
+        for row in ('默认配招 | 898 / 1682 | 1175 / 1682 | +277',
+                    '默认第五技能 | 160 / 352 | 228 / 352 | +68',
+                    '全部可选招式 | 2022 / 3380 | 2632 / 3380 | +610',
                     '部分接入魂印 | 11 | 126 | +115',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
             self.assertIn(f'| {row} |', report)
+        self.assertIn('列有普通效果的属性技能共 195 招，195 招至少有一个处理分支', report)
         for uid, sid in ((3437, 31117), (4717, 37752)):
             self.assertTrue(missing(uid, sid, rules_version=4))
             self.assertFalse(missing(uid, sid, rules_version=5))
@@ -46,7 +47,7 @@ class TrialReport(unittest.TestCase):
                         self.assertTrue(new)
                         changed.append((sid, eid))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (605, 472, 365))
+                         (610, 475, 367))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report()

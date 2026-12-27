@@ -2682,3 +2682,135 @@ class TrialIncomingV5(unittest.TestCase):
                 trial._plan.cache_clear()
                 self.assertEqual(trial.covered(36696, rules_version=5), (False, False))
                 self.assertFalse(trial.has(36696, 1959, rules_version=5))
+
+
+class TrialCurtainV5(unittest.TestCase):
+    colors = {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)}
+    primary = (1 << 2) | (1 << 3) | (1 << 4)
+
+    @staticmethod
+    def battle(version=5):
+        b = Battle([4861, 4422], [dict(uid=2724, panel={'hp': 2400}), 4422],
+                   rules_version=4, experimental=True, audit=True)
+        b.rules_version = version
+        return b, b.front(0), b.front(1)
+
+    def test_original_signatures_are_scoped_to_their_own_slots(self):
+        from pvp.trial import missing
+        self.addCleanup(trial._plan.cache_clear)
+        for sid, args in {**self.colors, 29242: ()}.items():
+            eid = 2392 if sid == 29242 else 2391
+            for version in (1, 2, 3, 4, 5):
+                self.assertEqual(str(eid) in missing(4861, sid, rules_version=version), version < 5)
+            wrong = () if args == (1, 5) else (1, 5)
+            with patch.dict(references()['skills'], {str(sid): [[eid, list(wrong)]]}):
+                trial._plan.cache_clear()
+                self.assertEqual(trial.covered(sid, rules_version=5), (False,))
+            trial._plan.cache_clear()
+        self.assertIn('2175', missing(4861, 29242, rules_version=5))
+
+    def test_painting_targets_and_history_are_independent_and_idempotent(self):
+        b, u, v = self.battle()
+        for team in b.party:
+            team.update(幕=1, 幕记录=1 << 1)
+        for sid, (side, color) in self.colors.items():
+            c = Cast(u, v, u.skills[sid], True)
+            before = [team['幕'] for team in b.party]
+            trial.hit(b, replace(c, hit_muted=True))
+            trial.hit(b, replace(c, missed=True))
+            self.assertEqual([team['幕'] for team in b.party], before)
+            trial.hit(b, c)
+            self.assertEqual(b.party[side]['幕'], color)
+            self.assertEqual(b.party[1-side]['幕'], before[1-side])
+            self.assertEqual(b.party[side]['幕变化回合'], b.turn)
+            b.turn += 1
+            trial.hit(b, c)
+            self.assertEqual(b.party[side]['幕变化回合'], b.turn-1)
+        self.assertEqual(b.party[0]['幕记录'], self.primary | (1 << 1))
+        self.assertEqual(b.party[1]['幕记录'], (1 << 5) | (1 << 1))
+
+    def test_only_the_three_own_colors_enable_one_summon_per_hit(self):
+        b, u, v = self.battle()
+        c = Cast(u, v, u.skills[29242], True)
+        b.party[1]['幕记录'] = self.primary
+        for missing in (2, 3, 4):
+            b.party[0]['幕记录'] = (self.primary ^ (1 << missing)) | (1 << 5)
+            trial.hit(b, c)
+            self.assertNotIn('虚之彩', u.memory)
+        b.party[0]['幕记录'] = self.primary
+        trial.hit(b, replace(c, invalid=True))
+        self.assertNotIn('虚之彩', u.memory)
+        trial.hit(b, c)
+        trial.hit(b, c)
+        self.assertEqual(u.memory['虚之彩'], 2)
+        self.assertEqual(v.hp, 2400)
+        v.shield = v.cover = 400
+        trial.action_end(b, u, v)
+        self.assertEqual((v.hp, v.shield, v.cover), (2000, 400, 400))
+        events = b.ledger.report(b)['events']
+        self.assertEqual([row['kind'] for row in events], ['真实', '真实'])
+        v.hp = 50
+        trial.action_end(b, u, v)
+        self.assertEqual(v.hp, 0)
+        self.assertEqual(len(b.ledger.report(b)['events']), 3)
+
+    def test_voluntary_and_defeat_cleanup_do_not_erase_history(self):
+        for reason in ('主动', '驱逐', '阵亡', '献祭'):
+            b, u, v = self.battle()
+            b.party[0]['幕记录'] = self.primary
+            trial.hit(b, Cast(u, v, u.skills[29242], True))
+            if reason in ('阵亡', '献祭'):
+                u.hp = 0
+            trial.leave(b, u, v, reason=reason)
+            self.assertEqual(u.memory['虚之彩'], int(reason == '驱逐'))
+            self.assertEqual(b.party[0]['幕记录'], self.primary)
+            b.switch(0, 1, entering=True)
+            trial.action_end(b, u, v)
+            self.assertEqual(v.hp, 2400)
+
+    def test_engine_handoff_retains_only_the_provisional_forced_exit(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(4, min(5, CURRENT_RULES)+1):
+            b, u, v = self.battle(version)
+            b.party[0]['幕记录'] = self.primary
+            b.execute(u, 29242, True)
+            self.assertEqual(v.hp, 2400)
+            b.action_end(u)
+            self.assertEqual(v.hp, 2200 if version == 5 else 2400)
+            b.switch(0, 1, entering=True)
+            self.assertEqual(u.memory['虚之彩'], int(version == 5))
+            b.switch(0, 0)
+            b.switch(0, 1)
+            self.assertFalse(u.memory['虚之彩'])
+            self.assertEqual(b.party[0]['幕记录'], self.primary)
+
+    def test_real_commands_observe_the_single_pp_and_repeat_only_summon_damage(self):
+        from pvp.session import Match
+        from pvp.state import CURRENT_RULES
+        for version in range(4, min(5, CURRENT_RULES)+1):
+            target = dict(uid=2724, moves=[10008, 10390, 20030, 10421],
+                          panel=dict(hp=8000, atk=100, spa=100))
+            game = Match([dict(uid=4861, panel={'hp': 4000})], [target],
+                         experimental=True, rules_version=version, seed=17)
+            for sid in (38226, 38227, 38228, 29242):
+                game.play(sid, 10390)
+            self.assertNotIn(29242, game.battle.actions(0))
+            game.play(38225, 10390)
+            packets = [sum(event.get('reason') == '虚之彩' for event in step['trace']['events'])
+                       for step in game.steps]
+            self.assertEqual(packets, [0, 0, 0, 1, 1] if version == 5 else [0]*5)
+            self.assertFalse(any(row['residual'] for step in game.steps for row in step['trace']['net']))
+
+    def test_unrelated_source_or_legacy_battles_cannot_spend_summons(self):
+        b, u, v = self.battle(4)
+        u.memory['虚之彩'] = 2
+        trial.action_end(b, u, v)
+        self.assertEqual(v.hp, 2400)
+        b.rules_version = 5
+        v.memory['虚之彩'] = 1
+        before = u.hp
+        trial.action_end(b, v, u)
+        self.assertEqual(u.hp, before)
+        u.skills.pop(29242)
+        trial.action_end(b, u, v)
+        self.assertEqual(v.hp, 2400)
