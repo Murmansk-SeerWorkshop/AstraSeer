@@ -43,6 +43,20 @@ _V3_EFFECTS = frozenset(eid for group in PHASE_EFFECTS.values() for eid in group
 # Keep the published rules-3 plans and coverage stable. Only the observed
 # signatures qualify, in particular 38275 / 1963 [1] remains unreviewed.
 _PRIORITY_4 = {747: (1,), 836: (1,), 954: (), 1484: (), 2020: (), 2247: (), 2349: ()}
+# Only verified trial attacks. 29371 is a status move and 36391 has an
+# unexplained [3, 37] on 1767, but its separate no-argument 1874 is valid.
+_ATTACK_4 = {
+    697: {19103, 31270, 31350, 31504, 37512, 38101, 38247, 38540},
+    1767: {37872, 38422, 38451},
+    1874: {36391, 37302, 37809, 37813, 38418, 38451},
+}
+_IGNORE_DEFENSE_4 = {
+    25899: (2, 25), 28584: (2, 25), 28738: (2, 25), 29048: (2, 24), 38173: (2, 25),
+}
+_PURGE_4 = {
+    26430: (3, 100, 7), 26921: (3, 100, 6), 28668: (3, 100, 6),
+    28700: (4, 100, 27), 28725: (3, 100, 0),
+}
 _VERDICT_4 = {833: ((3,),), 1040: ((80, 7, 1),), 1962: ((),), 1963: ((),),
               2075: ((1,), (2,)), 2351: ((1, 2),)}
 _INVALID_4 = {1803: (), 2269: ()}
@@ -476,6 +490,7 @@ class _Plan:
     invalid: tuple = ()
     verdict: tuple = ()
     per_turn: tuple = ()
+    on_purge: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -506,6 +521,7 @@ def _plan(sid, rules_version=CURRENT_RULES):
         return _Plan(tuple(flags), frozenset(), (), (), ())
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
     verdicts, per_turn = [], []
+    on_purge = ()
     stage_rows, indices = [], set()
 
     def flush():
@@ -530,7 +546,7 @@ def _plan(sid, rules_version=CURRENT_RULES):
             flush()
             continue
         expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID or eid in _PRIORITY
-                    or eid in _INVALID_4 or eid in _PRIORITY_4 else
+                    or eid in _INVALID_4 or eid in _PRIORITY_4 or eid in _ATTACK_4 else
                     'unmarked' if eid in (31, 42) else 'iconHit')
         try:
             tag = trigger_tag(eid)
@@ -549,7 +565,7 @@ def _plan(sid, rules_version=CURRENT_RULES):
             continue
         flush()
         try:
-            if eid in _INHERENT and not a:
+            if not a and (eid in _INHERENT or (rules_version >= 4 and sid in _ATTACK_4.get(eid, ()))):
                 inherent.add(eid)
             elif (_PRIORITY.get(eid) == a or
                   (rules_version >= 4 and _PRIORITY_4.get(eid) == a)):
@@ -568,6 +584,14 @@ def _plan(sid, rules_version=CURRENT_RULES):
                 invalid.append((eid, a))
             elif rules_version >= 4 and a in _POWER_4.get(eid, ()):
                 prep.append((eid, a))
+            elif rules_version >= 4 and eid == 1304 and a == _IGNORE_DEFENSE_4.get(sid):
+                marker = fx.give('忽略双防', *a, start=fx.NEXT)
+                hits.append(replace(marker, terms=((eid, a),)))
+            elif rules_version >= 4 and eid == 1400 and a == _PURGE_4.get(sid):
+                status_name(a[2])
+                marker = fx.give('消回合反制', a[0], sid, start=fx.ON_ACTION)
+                hits.append(replace(marker, terms=((eid, a),)))
+                on_purge = a
             elif rules_version >= 4 and a in _CAST_4.get(eid, ()):
                 hits.append((eid, a))
             elif rules_version >= 4 and a in _CHAINS_4.get(eid, ()):
@@ -598,7 +622,7 @@ def _plan(sid, rules_version=CURRENT_RULES):
         flags[i] = True
     flush()
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
-                 tuple(invalid), tuple(verdicts), tuple(per_turn))
+                 tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge)
 
 
 def covered(sid, *, rules_version=CURRENT_RULES):
@@ -717,6 +741,24 @@ def verdict(b, c, ko):
                 v.give('禁换', args[1], later=True)
             result = True
         _record(b, c, '试验·击败判定', eid, args, result)
+
+
+def on_purge(b, u, v, removed):
+    """The engine supplies the pre-purge values of active, removed markers."""
+    if (b.rules_version < 4 or not u.trial_only or not u.hp or not v.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v):
+        return
+    sid = removed.get('消回合反制')
+    if type(sid) is not int or sid not in u.skills:
+        return
+    args = _plan(sid, b.rules_version).on_purge
+    if not args:
+        return
+    # One attempt per removal, regardless of how many other markers were lost.
+    triggered = b.inflict(u, v, status_name(args[2]), chance=args[1]/100)
+    if b.ledger is not None:
+        b.ledger.rule(b, u, '试验·消回合反制', triggered, source_skill=sid,
+                      seerapi=[dict(effect_id=1400, args=list(args))])
 
 
 def turn_end(b, u, v):

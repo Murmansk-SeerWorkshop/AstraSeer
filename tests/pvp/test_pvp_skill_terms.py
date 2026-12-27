@@ -505,3 +505,148 @@ class TrialStarConversionV4(TestCase):
         self.assertEqual(v.status, {'星赐': v.turn+4})
         self.assertEqual(u.attempts, [('疲惫', 1)])
         self.assertEqual(set(u.stages.values()), {1})
+
+
+class TrialPurgeV4(TestCase):
+    # Both 霍德尔 moves use 1400. Only 安魂引 is in the default loadout.
+    sources = ((3741, 26430, 3, '疲惫'), (3941, 26921, 3, '害怕'), (3941, 28668, 3, '害怕'),
+               (4633, 28700, 4, '感染'), (4644, 28725, 3, '麻痹'))
+    key = '消回合反制'
+
+    def test_1400_engine_dispatch_uses_only_active_markers_in_supported_rules(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(1, min(4, CURRENT_RULES)+1):
+            for case in ('active', 'pending', 'locked', 'expired', 'switch'):
+                with self.subTest(version=version, case=case):
+                    b = Battle([4633, 4358], [2724], experimental=True, rules_version=version,
+                               audit=True, seed=1)
+                    u, v = b.front(0), b.front(1)
+                    v.acted = case == 'pending'
+                    b.resolve_hit(Cast(u, v, u.skills[28700], not v.acted))
+                    self.assertEqual(self.key in u.effects, version == 4)
+                    if case == 'locked':
+                        u.give('锁回合', 1)
+                        self.assertFalse(b.purge(u))
+                    elif case == 'expired':
+                        u.turn += 4
+                        u.reset_turn()
+                        self.assertNotIn(self.key, u.effects)
+                    elif case == 'switch':
+                        b.switch(0, 1)
+                    else:
+                        b.purge(u)
+                    fired = version == 4 and case == 'active'
+                    self.assertEqual('感染' in v.status, fired)
+                    rules = [r for r in b.ledger.report(b)['rules'] if r['name'] == '试验·消回合反制']
+                    self.assertEqual([r['source_skill'] for r in rules], [28700] if fired else [])
+
+    def test_1400_rejects_bad_source_rows_even_if_the_move_is_equipped(self):
+        from pvp import trial_effects as trial
+        b, u, v = self.cast(4633, 28700)
+        trial._plan.cache_clear()
+        self.addCleanup(trial._plan.cache_clear)
+        rows = [[1400, [3, 100, 7]], [1400, [4, 100]], [1400, [4, 0, 27]], [1400, [4, 100, 15]]]
+        with patch.dict(references()['skills'], {'28700': rows}):
+            self.assertEqual(trial.covered(28700, rules_version=4), (False,)*len(rows))
+            trial.on_purge(b, u, v, {self.key: 28700})
+            self.assertFalse(u.attempts or v.status)
+
+    def test_1400_standard_rain_still_freezes_once_in_both_pools(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(1, min(4, CURRENT_RULES)+1):
+            for experimental in (False, True):
+                b = Battle([4422], [4422], experimental=experimental, rules_version=version, seed=1)
+                u, v = b.front(0), b.front(1)
+                b.resolve_hit(Cast(u, v, u.skills[28090], True))
+                self.assertTrue(u.value('大雨'))
+                self.assertNotIn(self.key, u.effects)
+                u.attempts.clear()
+                v.status.clear()
+                self.assertTrue(b.purge(u))
+                self.assertFalse(b.purge(u))
+                self.assertEqual(u.attempts, [('冰封', 1)])
+                self.assertEqual(v.status, {'冰封': v.turn+1})
+
+    @staticmethod
+    def cast(uid, sid, *, version=4, acted=False, muted=False):
+        from pvp.catalog import loadout
+        moves = [26921 if m.id == 28668 and sid == 26921 else m.id
+                 for m in loadout(uid, experimental=True)]
+        b = Battle([dict(uid=uid, moves=moves)], [2724, 4358], experimental=True, rules_version=2, audit=True)
+        b.rules_version = version
+        u, v = b.front(0), b.front(1)
+        v.acted = acted
+        b.resolve_hit(Cast(u, v, u.skills[sid], not acted, hit_muted=muted))
+        return b, u, v
+
+    def test_1400_hit_marks_the_equipped_source_and_defers_after_the_foe_acted(self):
+        for uid, sid, turns, _ in self.sources:
+            for acted in (False, True):
+                with self.subTest(sid=sid, acted=acted):
+                    _, u, v = self.cast(uid, sid, acted=acted)
+                    marker = u.effects[self.key]
+                    start = u.turn+int(acted)
+                    self.assertEqual((marker.value, marker.start, marker.stop), (sid, start, start+turns))
+                    self.assertTrue(marker.removable)
+                    self.assertFalse(v.status or u.attempts)
+
+    def test_1400_one_purge_uses_removed_values_once_after_all_markers_are_gone(self):
+        from pvp import trial_effects as trial
+        for uid, sid, _, status in self.sources:
+            with self.subTest(sid=sid):
+                b, u, v = self.cast(uid, sid)
+                u.give('必暴', 2)
+                removed = {k: e.value for k, e in u.effects.items() if e.removable and u.value(k)}
+                self.assertEqual(removed[self.key], sid)
+                for key in removed:
+                    del u.effects[key]
+                trial.on_purge(b, u, v, removed)
+                self.assertEqual(u.attempts, [(status, 1)])
+                self.assertEqual(v.status, {status: v.turn+1})
+                entry, = (r for r in b.ledger.report(b)['rules'] if r['name'] == '试验·消回合反制')
+                self.assertEqual(entry['source_skill'], sid)
+                args, = (a for eid, a in references()['skills'][str(sid)] if eid == 1400)
+                self.assertEqual(entry['seerapi'], [dict(effect_id=1400, args=args)])
+                self.assertTrue(entry['triggered'])
+
+    def test_1400_single_immunity_blocks_the_counter_without_a_retry(self):
+        from pvp import trial_effects as trial
+        b, u, v = self.cast(4633, 28700)
+        removed = {self.key: u.effects.pop(self.key).value, '弹控': u.effects.pop('弹控').value}
+        v.charges['免异常'] = 1
+        trial.on_purge(b, u, v, removed)
+        self.assertEqual(u.attempts, [('感染', 1)])
+        self.assertFalse(v.status or v.charges['免异常'])
+
+    def test_1400_skips_muted_hits_and_does_not_upgrade_older_rules(self):
+        from pvp import trial_effects as trial
+        for version in (1, 2, 3, 4):
+            with self.subTest(version=version):
+                b, u, v = self.cast(4644, 28725, version=version, muted=version == 4)
+                self.assertNotIn(self.key, u.effects)
+                if version < 4:
+                    trial.on_purge(b, u, v, {self.key: 28725})
+                self.assertFalse(u.attempts or v.status)
+
+    def test_1400_rejects_unrelated_markers_and_unverified_sources(self):
+        from pvp import trial_effects as trial
+        b, u, v = self.cast(3941, 28668)
+        u.effects.clear()
+        for removed in ({}, {'大雨': 28668}, {self.key: 26921}, {self.key: 28700},
+                        {self.key: 37239}, {self.key: '28668'}, {self.key: 28668.0}):
+            with self.subTest(removed=removed):
+                trial.on_purge(b, u, v, removed)
+                self.assertFalse(u.attempts or v.status)
+
+    def test_1400_never_targets_the_user_or_bench_or_replays_standard_rain(self):
+        from pvp import trial_effects as trial
+        b, u, v = self.cast(3741, 26430)
+        removed = {self.key: u.effects.pop(self.key).value}
+        for wrong in (u, b.teams[1][1]):
+            trial.on_purge(b, u, wrong, removed)
+            self.assertFalse(u.attempts or wrong.status or v.status)
+        b = Battle([4422], [2724], experimental=True, rules_version=2)
+        b.rules_version = 4
+        u, v = b.front(0), b.front(1)
+        trial.on_purge(b, u, v, {'大雨': 1, self.key: 28090})
+        self.assertFalse(u.attempts or v.status)

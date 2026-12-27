@@ -15,14 +15,23 @@ from tools import audit_trial
 
 
 class TrialReport(unittest.TestCase):
+    def test_five_engine_effects_are_a_subset_of_rule_four(self):
+        report = audit_trial.report()
+        self.assertEqual('实际伤害和消回合回调待联调' in report, CURRENT_RULES < 4)
+        for eid, expected in ((697, (4, 1, 8)), (1874, (5, 0, 6)), (1767, (3, 0, 3)),
+                              (1304, (5, 1, 5)), (1400, (4, 0, 5))):
+            line, = (s for s in report.splitlines() if s.startswith(f'| {eid} '))
+            self.assertEqual(tuple(map(int, line.split('|')[2:5])), expected)
+
     def test_rules_four_delta_excludes_pending_clauses_and_unreleased_totals(self):
         report = audit_trial.report()
         self.assertEqual('规则 4 候选待联调' in report, CURRENT_RULES < 4)
-        self.assertIn('| 默认配招 | 802 / 1682 | 877 / 1682 | +75 |', report)
-        self.assertIn('| 默认第五技能 | 123 / 352 | 158 / 352 | +35 |', report)
-        self.assertIn('| 全部可选招式 | 1900 / 3380 | 1995 / 3380 | +95 |', report)
+        self.assertIn('| 默认配招 | 802 / 1682 | 898 / 1682 | +96 |', report)
+        self.assertIn('| 默认第五技能 | 123 / 352 | 160 / 352 | +37 |', report)
+        self.assertIn('| 全部可选招式 | 1900 / 3380 | 2022 / 3380 | +122 |', report)
         self.assertIn('| 部分接入魂印 | 6 | 11 | +5 |', report)
-        for uid, sid, eid in ((4706, 28886, 2237), (4872, 38275, 1963), (13311, 38625, 1962)):
+        for uid, sid, eid in ((4706, 28886, 2237), (4872, 38275, 1963), (13311, 38625, 1962),
+                              (4000, 29371, 697), (4468, 36391, 1767)):
             self.assertIn(str(eid), missing(uid, sid, rules_version=4))
         for uid, sid in ((3577, 31847), (4355, 35797), (4732, 37815), (4358, 38358)):
             self.assertTrue(missing(uid, sid, rules_version=3))
@@ -72,7 +81,7 @@ class TrialReport(unittest.TestCase):
         defaults = {m.id: m for uid in pool for m in loadout(uid, experimental=True)}
         groups = (defaults, {s for s, m in defaults.items() if m.fifth},
                   {m['id'] for p in pool.values() for m in p['skills']})
-        for version, totals in ((4, (877, 158, 1995)), (2, (758, 101, 1842)), (1, (673, 84, 1748)),
+        for version, totals in ((4, (898, 160, 2022)), (2, (758, 101, 1842)), (1, (673, 84, 1748)),
                                 (3, (802, 123, 1900)), (2, (758, 101, 1842))):
             counts = tuple(sum(sum(covered(s, rules_version=version)) for s in ids) for ids in groups)
             self.assertEqual(counts, totals)
@@ -596,3 +605,92 @@ class TrialPool(unittest.TestCase):
         with self.assertRaises(ValueError):
             loadout(2724, (*u.skills, 38567), experimental=True)
         self.assertNotIn('trial_presets', profile(4950))
+
+
+class TrialIgnoreDefenseV4(unittest.TestCase):
+    # Owner, default skill, integer percent. Only 38173 is an attacking fifth.
+    moves = ((3550, 25899, 25), (4599, 28584, 25), (4648, 28738, 25),
+             (4762, 29048, 24), (4853, 38173, 25))
+
+    @staticmethod
+    def battle(uid, version=4):
+        b = Battle([uid], [dict(uid=2724, panel={'hp': 3000})], experimental=True,
+                   rules_version=2, seed=1, audit=True)
+        b.rules_version = version
+        return b, b.front(0), b.front(1)
+
+    def test_1304_uses_raw_percent_for_the_next_two_turns_only(self):
+        self.assertEqual(trigger_tag(1304), 'iconHit')
+        for uid, mid, percent in self.moves:
+            for acted in (True, False):
+                with self.subTest(mid=mid, acted=acted):
+                    b, u, v = self.battle(uid)
+                    v.acted = acted
+                    c = b.execute(u, mid, not acted)
+                    self.assertEqual((c.move.attack, c.move.fifth), (mid == 38173, mid == 38173))
+                    self.assertFalse(c.invalid or c.missed or c.hit_muted)
+                    rows = [row['args'] for r in b.ledger.report(b)['rules']
+                            for row in r.get('seerapi', ()) if row['effect_id'] == 1304]
+                    self.assertEqual(rows, [[2, percent]])
+                    self.assertNotIn('忽略双防', v.effects)
+                    self.assertFalse(u.charges['破防'])
+                    for expected in (0, percent, percent, 0):
+                        self.assertEqual(u.value('忽略双防'), expected)
+                        u.turn += 1
+
+    def test_1304_requires_a_hit_and_respects_status_and_attack_blocks(self):
+        for uid, mid in ((4853, 38173), (4648, 28738)):
+            b, u, v = self.battle(uid)
+            trial_effects.hit(b, Cast(u, v, u.skills[mid], True, missed=True))
+            self.assertNotIn('忽略双防', u.effects)
+            if mid == 38173:
+                v.give('免攻', 1)
+            else:
+                u.give('封属', 1)
+            self.assertTrue(b.execute(u, mid, True).invalid)
+            self.assertNotIn('忽略双防', u.effects)
+            for bypass in (False, True):
+                b, u, v = self.battle(uid)
+                if mid == 38173:
+                    u.charges['命中失效'] = 1
+                else:
+                    u.give('属性命中失效', 1)
+                if bypass:
+                    u.give('觉醒', 1)
+                c = b.execute(u, mid, True)
+                self.assertTrue(c.hit_muted and not c.invalid)
+                self.assertEqual('忽略双防' in u.effects, bypass)
+
+    def test_1304_is_a_removable_self_effect_not_a_defense_drop(self):
+        b, u, v = self.battle(4648)
+        v.give('免攻', 1)
+        v.give('免弱化', 1)
+        v.stages['def'], v.stages['spd'] = 2, 3
+        self.assertFalse(b.execute(u, 28738, True).invalid)
+        self.assertEqual((v.stages['def'], v.stages['spd']), (2, 3))
+        u.give('锁回合', 1)
+        self.assertFalse(b.purge(u))
+        u.turn += 1
+        self.assertEqual(u.value('忽略双防'), 25)
+        self.assertTrue(b.purge(u))
+        self.assertFalse(u.value('忽略双防'))
+
+    def test_1304_is_still_skipped_in_older_match_logs(self):
+        for uid, mid, percent in self.moves:
+            index = references()['skills'][str(mid)].index([1304, [2, percent]])
+            for version in (4, 1, 2, 3, 4):
+                with self.subTest(mid=mid, version=version):
+                    b, u, _ = self.battle(uid, version)
+                    b.execute(u, mid, True)
+                    self.assertEqual(covered(mid, rules_version=version)[index], version == 4)
+                    self.assertEqual('忽略双防' in u.effects, version == 4)
+                    self.assertEqual(any('1304' in line and '跳过' in line for line in b.log), version < 4)
+
+    def test_1304_rejects_swapped_percentages_or_unreviewed_shapes(self):
+        rows = {'29048': [[1304, [2, 25]], [1304, [2, 24, 1]]],
+                '38173': [[1304, [2, 24]], [1304, [3, 25]]]}
+        trial_effects._plan.cache_clear()
+        self.addCleanup(trial_effects._plan.cache_clear)
+        with patch.object(trial_effects, 'references', return_value={'skills': rows, 'conflicts': {}}):
+            for mid in (29048, 38173):
+                self.assertEqual(covered(mid, rules_version=4), (False, False))

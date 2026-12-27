@@ -1478,3 +1478,61 @@ class TrialConditionalV4(unittest.TestCase):
             self.assertEqual(c.power, expected)
         self.assertFalse(trial.covered(28886, rules_version=4)[-1])
         self.assertTrue(trial.covered(38103, rules_version=4)[-1])
+
+
+class TrialInherentV4(unittest.TestCase):
+    def test_attack_inherents_follow_learnsets_and_saved_versions(self):
+        from pvp.catalog import DEFAULT, loadout
+        from pvp.terms import trial_table, trigger_tag
+        from pvp.trial import missing
+
+        counts = {697: 0, 1767: 0, 1874: 0}
+        for key, pet in trial_table()['pets'].items():
+            uid = int(key)
+            if uid in DEFAULT:
+                continue
+            for sid, fifth, *_ in pet['moves']:
+                for index, (eid, args) in enumerate(references()['skills'][str(sid)]):
+                    if eid not in counts:
+                        continue
+                    counts[eid] += 1
+                    with self.subTest(uid=uid, sid=sid, eid=eid):
+                        self.assertEqual(trigger_tag(eid), 'iconInherent')
+                        self.assertEqual(args, [3, 37] if (sid, eid) == (36391, 1767) else [])
+                        moves = [m.id for m in loadout(uid, experimental=True)]
+                        if sid not in moves:
+                            moves[4 if fifth else 0] = sid
+                        owner = dict(uid=uid, moves=moves)
+                        _, c = TrialPhaseCandidates.cast(owner, sid, version=4)
+                        self.assertEqual(c.move.attack, sid != 29371)
+                        self.assertEqual(c.move.fifth, sid == 19103)
+                        for version in (1, 2, 3, 4):
+                            active = version == 4 and c.move.attack and not args
+                            self.assertEqual(trial.has(sid, eid, rules_version=version), active)
+                            self.assertEqual(trial.covered(sid, rules_version=version)[index], active)
+                            self.assertEqual(str(eid) in missing(uid, sid, rules_version=version), not active)
+        self.assertEqual(counts, {697: 9, 1767: 4, 1874: 6})
+
+    def test_rejected_rows_do_not_disable_neighbouring_effects(self):
+        # 29371 is a status move. 36391's extra arguments belong to the 1767 row only.
+        self.assertFalse(trial.has(29371, 697, rules_version=4))
+        self.assertTrue(trial.covered(29371, rules_version=4)[-1])  # 1440
+        self.assertEqual(trial.covered(36391, rules_version=4)[-2:], (True, False))
+        self.assertTrue(all(trial.has(38451, eid, rules_version=4) for eid in (1767, 1874)))
+
+    def test_inherents_reject_unverified_parameters_and_wrong_tags(self):
+        entries = ((19103, 697), (37872, 1767), (37809, 1874))
+        trial._plan.cache_clear()
+        self.addCleanup(trial._plan.cache_clear)
+        for sid, eid in entries:
+            with self.subTest(sid=sid):
+                rows = [[eid, [1]], [eid, [False]], [eid, None], [881, []]]
+                refs = dict(skills={str(sid): rows}, conflicts={})
+                with patch.object(trial, 'references', return_value=refs):
+                    self.assertEqual(trial.covered(sid, rules_version=4), (False, False, False, True))
+                    self.assertFalse(trial.has(sid, eid, rules_version=4))
+                trial._plan.cache_clear()
+                with patch.object(trial, 'trigger_tag', return_value='iconHit'):
+                    index = references()['skills'][str(sid)].index([eid, []])
+                    self.assertFalse(trial.has(sid, eid, rules_version=4))
+                    self.assertFalse(trial.covered(sid, rules_version=4)[index])

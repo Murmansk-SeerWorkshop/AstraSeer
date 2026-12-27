@@ -28,15 +28,21 @@ def frequent_missing(owners, fifths):
     return [(eid, counts[eid], fifth_counts[eid], len(pets[eid])) for eid in ranked if counts[eid] >= MIN_MISSING]
 
 
-def phase_review(owners, fifths, moves):
-    """Compare only newly handled rows. Pending dispatch never changes live totals."""
+def added_clauses(old, new):
+    """Keep repeated occurrences of the same effect in each skill."""
     changes = defaultdict(list)
     skills = references()['skills']
-    for sid in moves:
-        old, new = (covered(sid, rules_version=v) for v in (2, 3))
-        for (eid, _), was, now in zip(skills[str(sid)], old, new, strict=True):
+    for sid in old:
+        for (eid, _), was, now in zip(skills[str(sid)], old[sid], new[sid], strict=True):
             if now and not was:
                 changes[eid].append(sid)
+    return changes
+
+
+def phase_review(owners, fifths, moves):
+    """Compare only newly handled rows. Pending dispatch never changes live totals."""
+    old, new = ({sid: covered(sid, rules_version=v) for sid in moves} for v in (2, 3))
+    changes = added_clauses(old, new)
     lines = ['', '## 分阶段效果核对', '']
     if CURRENT_RULES < 3:
         lines.append('当前引擎仍使用规则 2。下列规则 3 候选待联调，未计入上表，逐只缺项也按当前引擎列出。'
@@ -49,8 +55,7 @@ def phase_review(owners, fifths, moves):
         codes = '、'.join(str(eid) for eid in eids if changes[eid])
         lines.append(f'| {phase} | {codes} | {sum(s in owners for s in ids)} | '
                      f'{sum(s in fifths for s in ids)} | {len(ids)} |')
-    lines += ['', '697 的伤害限制、1304 的双防忽略、1874 与 1767 的等级换算、1400 的消回合反制尚缺结算入口。'
-              '38009 的 2105 [1]、36391 的 1767 [3, 37]、38541 的 1156 [3] 实参与类型定义不符，保留待核。']
+    lines += ['', '38009 的 2105 [1]、36391 的 1767 [3, 37]、38541 的 1156 [3] 实参与类型定义不符，保留待核。']
     return lines
 
 
@@ -67,6 +72,18 @@ def rules_four_review(trial, owners, fifths, moves):
         a, b = (sum(sum(flags[s]) for s in ids) for flags in (old, new))
         lines.append(f'| {label} | {a} / {total} | {b} / {total} | +{b-a} |')
     lines.append(f'| 部分接入魂印 | {len(before)} | {len(after)} | +{len(after)-len(before)} |')
+    lines += ['', '下列五类已包含在以上规则 4 增量中。'
+              + ('当前引擎尚未启用，实际伤害和消回合回调待联调。' if CURRENT_RULES < 4 else
+                 '固有效果仅供本招伤害计算，双防忽略和反制按命中后的标记生效。'), '',
+              '| 效果 | 默认配招 | 其中第五 | 全部招式 |', '|---|---:|---:|---:|']
+    changes = added_clauses(old, new)
+    for eid, label in ((697, '无视伤害限制'), (1874, '自身弱化视作强化'), (1767, '对手强化视作弱化'),
+                       (1304, '忽略双防'), (1400, '消回合反制')):
+        ids = changes[eid]
+        lines.append(f'| {eid} {label} | {sum(s in owners for s in ids)} | '
+                     f'{sum(s in fifths for s in ids)} | {len(ids)} |')
+    lines += ['', '29371 为零威力属性招，697 暂不接入。36391 仅接入无参的 1874，1767 仍待核实。'
+              '29048 按原参忽略 24% 双防，其余四招为 25%。28700 反制为感染，标准池 28090 的冰封保持独立。']
     complete = {s for s in owners if all(new[s]) and not all(old[s])}
     names = [f"{trial[uid]['name']} {s}" for s in sorted(complete & fifths) for uid in sorted(owners[s])]
     lines += ['', f'新增 {len(complete)} 招默认配招的普通效果均有处理分支。其中默认第五为'
