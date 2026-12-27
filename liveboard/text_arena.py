@@ -446,6 +446,9 @@ class Arena(QDialog):
         self.details.setToolTip('查看每次扣血、护盾、回血、分担及效果判定。正值为扣血，负值为回血。')
         self.details.toggled.connect(self.show_log)
         strip.addWidget(self.details)
+        self.visual = button('可视化推演', self.open_playback, 'compact')
+        self.visual.setToolTip('分阶段回放本局，或让双方在独立副本中自动推演')
+        strip.addWidget(self.visual)
         strip.addWidget(button('查词条', self.open_terms, 'flat'))
         self.advice = label('', 12, DIM)
         strip.addWidget(self.advice)
@@ -483,6 +486,16 @@ class Arena(QDialog):
     def open_reference(self):
         from .reference import offline, open_view
         open_view(self, offline(self.match.battle))
+
+    def open_playback(self):
+        from .simulation_view import Playback
+        try:
+            view = Playback(self.match, self)
+            view.setWindowModality(Qt.WindowModality.WindowModal)
+            view.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            view.show()
+        except (KeyError, ValueError, TypeError) as exc:
+            QMessageBox.warning(self, '无法推演', str(exc))
 
     def open_terms(self):
         if not hasattr(self, 'term_view'):

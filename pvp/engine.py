@@ -11,6 +11,10 @@ from .registry import KITS, SOUL_HANDLERS  # Re-export for existing callers.
 
 
 class Battle(Effects):
+    # Optional observer for an isolated, audited replay. Never serialized or
+    # called on the unaudited forks used to rank candidate moves.
+    phase_observer = None
+
     def __init__(self, left, right, seed=1, *, host=0, limit=50,
                  tie_break='random', turn_end_order='host', audit=False, legacy_replay=False,
                  experimental=False, rules_version=CURRENT_RULES):
@@ -80,6 +84,8 @@ class Battle(Effects):
         self.log.append(f'{who} {u.name} {message}')
 
     def _phase(self, name):
+        if self.ledger is not None and self.phase_observer is not None:
+            self.phase_observer(self, name)
         self.phase = name
         if self.ledger is not None:
             self.timeline.append(dict(turn=self.turn, phase=name))

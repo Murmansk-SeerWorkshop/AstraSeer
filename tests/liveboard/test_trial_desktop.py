@@ -7,6 +7,61 @@ import unittest
 from unittest.mock import patch
 
 
+class PlaybackTrace(unittest.TestCase):
+    def test_recorded_phases_are_isolated_and_preserve_the_exact_battle(self):
+        from liveboard.simulation import Timeline, demo
+        game = demo()
+        state = game.battle.snapshot()
+        entropy = game.battle.rng.getstate()
+        view = Timeline(game)
+        self.assertIsNot(view.match, game)
+        self.assertEqual(game.battle.snapshot(), state)
+        self.assertEqual(game.battle.rng.getstate(), entropy)
+        self.assertEqual(view.match.battle.rng.getstate(), entropy)
+        self.assertEqual(view.match.steps, game.steps)
+        self.assertEqual(view.frames[0].phase, '开局')
+        first = next(f for f in view.frames if f.phase == '先手行动')
+        self.assertEqual((first.actor, first.title), (0, '钺·破夜黎明'))
+        self.assertEqual(first.front(1).hp, 331)
+        self.assertIn('讨 ×1', first.front(1).tags)
+        self.assertEqual(view.frames[0].front(1).hp, 1020)
+        self.assertEqual(view.frames[-1].title, '对方获胜')
+        self.assertTrue(any('1848' in line for f in view.frames for line in f.lines))
+        self.assertTrue(any('未实现' in line for f in view.frames for line in f.lines))
+        self.assertTrue(any(f.phase == '阵亡补位' and f.turn == 2 for f in view.frames))
+        self.assertTrue(any(f.front(0).role == '御' for f in view.frames))
+        self.assertTrue(any(f.front(0).name == '杰特洛' for f in view.frames))
+        self.assertEqual(len(view.frames[-1].teams[0]), 3)
+
+    def test_playback_rechecks_source_and_never_changes_an_old_ruleset(self):
+        from liveboard.simulation import Timeline
+        from pvp.session import Match
+        game = Match([3577], [4605], experimental=True, rules_version=3)
+        game.play(31847, game.battle.actions(1)[0])
+        self.assertEqual(Timeline(game).match.battle.rules_version, 3)
+        game.steps[0]['state']['teams'][0][0]['hp'] += 1
+        with self.assertRaisesRegex(ValueError, 'hp'):
+            Timeline(game)
+
+    def test_auto_from_current_position_and_switch_do_not_advance_the_source(self):
+        from liveboard.simulation import Timeline
+        from pvp.session import Match
+        game = Match([4950, 3788], [4766, 3711], seed=9, limit=3)
+        game.play('switch:1', 'switch:1')
+        view = Timeline(game)
+        swap = next(f for f in view.frames if f.phase == '切换')
+        self.assertEqual(swap.active, (1, 1))
+        self.assertEqual((swap.front(0).uid, swap.front(1).uid), (3788, 3711))
+        self.assertIsNone(swap.change(0, view.frames[0]))
+        n = len(view.frames)
+        while not view.match.battle.done:
+            view.advance()
+        self.assertGreater(len(view.frames), n)
+        self.assertEqual(len(game.steps), 1)
+        self.assertFalse(game.battle.done)
+        self.assertEqual(view.frames[-1].title, '未决（练习上限）')
+
+
 @unittest.skipUnless(importlib.util.find_spec('PySide6') and importlib.util.find_spec('PIL'),
                      'Desktop dependencies')
 class TrialDesktop(unittest.TestCase):
@@ -211,6 +266,99 @@ class TrialDesktop(unittest.TestCase):
             self.assertIn('旧版规则 2', game.windowTitle())
             game.rebuild(experimental=experimental)
             self.assertNotIn('旧版规则', game.windowTitle())
+
+    def test_visual_playback_controls_timer_and_trial_sample(self):
+        from liveboard.simulation_view import Playback
+        game = self.dialog(self.ui.Arena)
+        game.visual.click()
+        view = game.findChild(Playback)
+        self.assertIsNotNone(view)
+        self.addCleanup(view.close)
+        self.assertEqual(view.source.currentData(), 'demo')
+        self.assertIn('规则 4', view.notice.text())
+        self.assertIn('试验', view.notice.text())
+        self.assertFalse(view.prev_btn.isEnabled())
+        view.next_btn.click()
+        self.assertEqual(view.slider.value(), 1)
+        self.assertIn('钺·破夜黎明', view.detail.toPlainText())
+        self.assertEqual(view.stage.frame.front(1).hp, 331)
+        view.speed.setCurrentIndex(2)
+        view.play_btn.click()
+        self.assertTrue(view.timer.isActive())
+        view.tick()
+        self.assertEqual(view.slider.value(), 2)
+        self.assertIn('1848', view.detail.toPlainText())
+        view.slider.setValue(view.slider.maximum())
+        self.assertFalse(view.timer.isActive())
+        self.assertFalse(view.next_btn.isEnabled())
+        view.play_btn.click()
+        self.assertEqual(view.slider.value(), 0)
+        self.assertTrue(view.timer.isActive())
+        view.skip_to(3)
+        self.assertFalse(view.timer.isActive())
+        self.assertEqual(view.table.currentRow(), 3)
+        view.prev_btn.click()
+        self.assertEqual(view.slider.value(), 2)
+        view.resize(800, 525)
+        self.app.processEvents()
+        self.assertLessEqual(view.width(), 800)
+        self.assertLessEqual(view.height(), 525)
+        self.assertGreaterEqual(view.stage.height(), 168)
+        self.assertGreater(view.detail.height(), 64)
+        self.assertFalse(game.match.steps)
+        view.play_btn.click()
+        view.close()
+        self.assertFalse(view.timer.isActive())
+
+    def test_visual_playback_can_watch_a_rule_three_save_or_continue_a_copy(self):
+        from liveboard.simulation_view import Playback
+        game = self.dialog(self.ui.Arena)
+        game.rebuild(left=[4950, 4766], right=[3711, 3788], rules_version=3, limit=3)
+        blank = self.dialog(Playback, game.match, game)
+        self.assertEqual(blank.source.currentData(), 'auto')
+        self.assertEqual(blank.stage.frame.front(0).uid, 4950)
+        self.assertFalse(blank.save_btn.isEnabled())
+        self.assertTrue(blank.next_btn.isEnabled())
+        blank.close()
+        game.match.play('switch:1', 'switch:1')
+        game.update_match()
+        before = game.match.battle.snapshot()
+        view = self.dialog(Playback, game.match, game)
+        self.assertEqual(view.source.currentData(), 'record')
+        self.assertIn('规则 3', view.notice.text())
+        view.source.setCurrentIndex(view.source.findData('auto'))
+        end = view.slider.maximum()
+        view.skip_to(end)
+        view.next_btn.click()
+        self.assertEqual(view.slider.value(), end+1)
+        self.assertEqual(len(view.timeline.match.steps), 2)
+        self.assertEqual(game.match.battle.snapshot(), before)
+        self.assertEqual(len(game.match.steps), 1)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / '复盘.json'
+            with patch.object(self.ui.QFileDialog, 'getSaveFileName', return_value=(str(path), '')):
+                view.save()
+            replay = self.ui.Match.replay(json.loads(path.read_text(encoding='utf8')))
+            self.assertEqual(replay.battle.rules_version, 3)
+            self.assertEqual(len(replay.steps), 2)
+
+    def test_rule_four_replay_lookup_tracks_current_and_released_rules(self):
+        game = self.dialog(self.ui.Arena)
+        teams = dict(left=[2987], right=[4648], experimental=True)
+        game.rebuild(**teams, rules_version=3)
+        game.open_terms()
+        lookup = game.term_view
+        lookup.code.setValue(19103)
+        for version in (3, 4, 3):
+            game.rebuild(**teams, rules_version=version)
+            self.assertEqual('旧版规则 3' in game.windowTitle(), version == 3)
+            lookup.kind.setCurrentIndex(lookup.kind.findData('skill'))
+            lookup.code.setValue(19103)
+            row = next(t for t in lookup.content.toPlainText().splitlines() if '效果 697 ' in t)
+            self.assertIn('新增精灵已接入' if version == 4 else '新增精灵未实现', row)
+            lookup.kind.setCurrentIndex(lookup.kind.findData('soul'))
+            lookup.code.setValue(1848)
+            self.assertIn('试验池部分接入' if version == 4 else '魂印效果未实现', lookup.content.toPlainText())
 
     def test_open_lookup_tracks_skill_and_soul_coverage_across_replay_versions(self):
         game = self.dialog(self.ui.Arena)
