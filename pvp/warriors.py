@@ -172,7 +172,7 @@ def incaros(b, c):
     elif sid == 31896:
         if not (u.hp > v.hp and b.inflict(u, v, '害怕', chance=.5)):
             b.purge(v)
-        u.charges['抵减'] = u.temp['造成伤害']
+        u.charges['抵减'] = u.temp['造成攻击伤害' if b.rules_version >= 5 else '造成伤害']
     elif sid == 38119:
         n = (b.consume_shield(u) if b.rules_version >= 5 and b.experimental else b.clear_shield(u)) or c.cost
         b.damage(u, v, n, '固定')

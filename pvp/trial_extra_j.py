@@ -208,9 +208,9 @@ def hit(b, c, eid, args):
         u.memory['怒霆狂劈命中'] += 1
     elif eid == 811:
         # Same snapshot as 31896, before any further damage this turn.
-        if not u.temp['造成伤害']:
+        if not u.temp['造成攻击伤害']:
             return False
-        u.charges['抵减'] = u.temp['造成伤害']
+        u.charges['抵减'] = u.temp['造成攻击伤害']
     elif eid == 850:
         u.give('源生战力', args[0], c.id, later=v.acted)
         start(b, u, v, c.id, eid, args)

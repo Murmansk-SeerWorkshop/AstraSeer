@@ -305,6 +305,21 @@ class CrossGroupEffects(unittest.TestCase):
         self.assertTrue(b.inflict(u, v, '冰封'))
 
 
+class StandardAttackLoss(unittest.TestCase):
+    def test_811_uses_attack_hp_loss_only_without_changing_old_replays(self):
+        owner = dict(uid=3586, moves=(31896, 26056, 26057, 38119, 31897))
+        for version in (4, 5):
+            b = Battle([owner], [dict(uid=3056, panel={'hp': 3000})], seed=2, rules_version=version)
+            u, v = b.front(0), b.front(1)
+            self.assertEqual(b.damage(u, v, 150, '固定'), 150)
+            self.assertEqual(b.damage(u, v, 100, '攻击'), 100)
+            u.give('必中', 1)
+            c = b.execute(u, 31896, True)
+            self.assertGreater(c.damage, 0)
+            self.assertEqual(u.temp['造成伤害'], 250+c.damage)
+            self.assertEqual(u.charges['抵减'], (100 if version == 5 else 250)+c.damage)
+
+
 class OriginalOwnerDispatch(unittest.TestCase):
     def test_feathers_start_on_bench_and_support_either_side_after_healing_phase(self):
         for side in (0, 1):

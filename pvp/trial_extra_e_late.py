@@ -29,7 +29,7 @@ def hit(b, c, eid, args):
             u.give('必暴', args[2], later=True)
         return True
     if eid == 1522:
-        double = u.temp['造成伤害'] > args[1]
+        double = u.temp['造成攻击伤害'] > args[1]
         return bool(b.damage(u, v, args[0]*(2 if double else 1), '固定'))
     if eid == 1524:
         cleared, transferred = feedback(b, u, v)

@@ -326,7 +326,8 @@ class EarlyTrialClauses(unittest.TestCase):
         self.assertEqual(u.value('抵减'), 0)
         for _ in range(2):
             advance(u)
-            self.assertEqual(b.damage(v, u, 251, '固定'), 51)
+            self.assertEqual(b.damage(v, u, 251, '固定'), 251)
+            self.assertEqual(b.damage(v, u, 251, '攻击'), 51)
         advance(u)
         self.assertEqual(b.damage(v, u, 251, '固定'), 251)
 
@@ -375,7 +376,7 @@ class EarlyTrialClauses(unittest.TestCase):
         self.assertEqual(panel.power, 200)
         self.assertEqual(u.effects, initial)
 
-    def test_next_damage_snapshots_total_credited_damage_once(self):
+    def test_next_damage_snapshots_attack_loss_only_and_survives_other_packets(self):
         b, c, args = bound(4995, 38549, 811)
         u, v = c.user, c.target
         self.assertFalse(extra.hit(b, c, 811, args))
@@ -384,8 +385,10 @@ class EarlyTrialClauses(unittest.TestCase):
         self.assertTrue(extra.hit(b, c, 811, args))
         b.damage(u, v, 19, '真实')
         self.assertEqual(b.damage(v, u, 20, '真实'), 20)
-        self.assertEqual(b.damage(v, u, 155, '百分比'), 35)
+        self.assertEqual(b.damage(v, u, 155, '百分比'), 155)
         self.assertEqual(b.damage(v, u, 155, '固定'), 155)
+        self.assertEqual(b.damage(v, u, 155, '攻击'), 85)
+        self.assertEqual(b.damage(v, u, 155, '攻击'), 155)
 
     def test_one_guard_roll_per_active_turn_even_with_multiple_damage_segments(self):
         for first in (True, False):

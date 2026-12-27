@@ -28,14 +28,14 @@ class LateHitEffects(unittest.TestCase):
                     u.turn = turn
                     self.assertEqual(bool(u.value('必暴')), not first and not poisoned and turn < 4)
 
-    def test_1522_compares_all_damage_this_turn_before_appending_fixed_damage(self):
-        for damage, expected in ((500, 150), (501, 300)):
-            b, c = fixture(4808, 38055, damage=400)
+    def test_1522_compares_only_attack_loss_before_appending_fixed_damage(self):
+        for damage, expected in ((400, 150), (500, 150), (501, 300)):
+            b, c = fixture(4808, 38055, damage=damage)
             b.damage(c.user, c.target, c.damage, '攻击')
-            b.damage(c.user, c.target, damage-c.damage, '百分比')
+            b.damage(c.user, c.target, 101, '百分比')
             self.assertIs(hit(b, c, 1522), True)
             self.assertEqual(b.this_fixed, expected)
-            self.assertEqual(c.user.temp['造成伤害'], damage+expected)
+            self.assertEqual(c.user.temp['造成伤害'], damage+101+expected)
 
     def test_1524_feedback_heals_only_when_a_stage_reaches_the_target(self):
         for uid, sid in ((4697, 37684), (4872, 38274), (4000, 38422)):
