@@ -60,15 +60,21 @@ _CANG = '有护盾时所有技能先制 +1'
 _AFTER_PENDING = '攻击后结算顺序暂定，零攻击伤害时的响应及'
 _V5 = {
     **_V4,
+    1583: replace(_V4[1583], active=_JETRO+'。回合开始比较体速、双攻和双防，未触发的项数依次解锁回血、先制和消回合',
+                  missing='受击减伤，能力比较取值和触发顺序待核'),
+    1905: replace(_V4[1905], active=_JETRO+'。回合开始比较三组能力，按未触发项数回血和增加先制，三项均未触发则消回合并吸取 PP',
+                  missing='受击减伤，能力比较取值与对应技能槽吸取 PP 待核'),
     1999: Partial(4808, 2425, (1, 0),
                   '本次在场首回合攻击先制 +3，攻击后吸取对手最大体力的 50%，每回合分别减 1 和 10 个百分点，最多减 3 次',
                   _AFTER_PENDING+'递减回血、消回合与流血、回合初体力比较、入魅与必中'),
-    1014: Partial(3740, 1316, (400, 1, 250, 1, 25, 25, 100, 1), _CANG,
-                  '登场加盾、攻击递增伤害与战斗阶段结束效果'),
-    1932: Partial(3740, 2343, (1, 1, 1), _CANG,
-                  '登场加盾、护盾限伤、永恒之水、蚀砚之泪、免耗 PP 与战斗阶段结束效果'),
-    821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1), '首次登场前两回合所有技能先制 +2',
-                 '免异常、保命与反伤、被击败后保护下只精灵'),
+    1014: Partial(3740, 1316, (400, 1, 250, 1, 25, 25, 100, 1),
+                  '登场加盾 400，'+_CANG+'，战阶结束按承伤免下次攻击伤害或回血并附等量固伤',
+                  '攻击递增伤害，免伤是否抵挡整招待核'),
+    1932: Partial(3740, 2343, (1, 1, 1),
+                  '登场加盾 400，'+_CANG+'，战阶结束按承伤抵挡下次攻击或回血并附等量百分比伤害',
+                  '护盾限伤、永恒之水、蚀砚之泪、免耗 PP 与战阶结束锁弱化'),
+    821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1), '首次登场前两回合免疫异常且所有技能先制 +2',
+                 '保命与反伤、被击败后保护下只精灵'),
     1727: Partial(4515, 2116, (1, 0), '北冥之刃和北冥狂刃共有的攻击必暴',
                   '武器升级、附加真伤及强击、无罔、威破形态'),
     1482: Partial(4258, 1845, (80, 300, 1, 1, 1, 1),
@@ -78,8 +84,8 @@ _V5 = {
                   '物攻后恢复自身最大体力的 1/3，特攻后附加自身最大体力 1/3 的百分比伤害',
                   _AFTER_PENDING+'星火之灼、双攻取较高值'),
     1690: Partial(4163, 2077, (1, 100, 3, 30, 70, 70, 1, 1),
-                  '攻击后按自身能力提升总段数每级附加 30 点固定伤害',
-                  _AFTER_PENDING+'登场双防、解除异常、消强反制、护盾吸取与石化及未触发强化'),
+                  '登场双防 +1，战阶结束无强化则解异常。攻击后有盾时先吸取并尝试石化，失败则全属性 +1，再按正段数附加固伤',
+                  _AFTER_PENDING+'消强反制'),
 }
 
 
@@ -100,12 +106,15 @@ def get_hook(b, u, phase, allow_dead=False):
             or u is not b.front(u.side) or (not u.hp and not allow_dead)):
         return None
     group = _BY_SOUL.get(u.soul)
-    if group is None:
+    mark = _V5.get(u.soul)
+    if mark is None:
         return None
-    mark = _V5[u.soul]
     if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
         return None
-    hook = getattr(group, phase, None)
+    if group is None:
+        hook = {'enter': original_enter, 'start': original_start, 'finish': original_finish}.get(phase)
+    else:
+        hook = getattr(group, phase, None)
     if hook:
         _verified(u.soul, mark.eid, mark.expected)
     return hook
@@ -151,6 +160,98 @@ def _mark(b, u):
             return mark
 
 
+def _original_args(b, u, *souls):
+    if b.rules_version >= 5 and u.soul in souls and u is b.front(u.side):
+        mark = _mark(b, u)
+        if mark:
+            return _verified(u.soul, mark.eid, mark.expected)
+
+
+def _record(b, u, label, **values):
+    b.note(u, f'试验 · 魂印 {u.soul} 部分接入 · {label}')
+    if b.ledger is not None:
+        mark = _V5[u.soul]
+        b.ledger.rule(b, u, '试验·魂印·'+label, True, soul=u.soul, eid=mark.eid,
+                      args=list(mark.expected), **values)
+
+
+def original_enter(b, u, v):
+    args = _original_args(b, u, 1014, 1932, 821, 1690)
+    if not args:
+        return
+    if u.soul in (1014, 1932):
+        # The upgraded soul's opaque [1, 1, 1] does not encode the shield value.
+        shield = args[0] if u.soul == 1014 else 400
+        u.shield += shield
+        _record(b, u, f'登场护盾 +{shield}')
+    elif u.soul == 821:
+        if u.entries == 1:
+            u.give('固有免控', args[0], removable=False)
+            _record(b, u, f'首次登场免疫异常 {args[0]} 回合')
+    elif b.change(u, args[0], ('def', 'spd')):
+        _record(b, u, '登场双防提升')
+
+
+def _jetro_start(b, u, v, args):
+    # Snapshot all three comparisons before stage changes and their responses.
+    rows = ((u.hp + u.stat('spe') < v.hp + v.stat('spe'), ('spe', 'acc')),
+            (u.stat('atk') + u.stat('spa') < v.stat('atk') + v.stat('spa'), ('atk', 'spa')),
+            (u.stat('def') + u.stat('spd') < v.stat('def') + v.stat('spd'), ('def', 'spd')))
+    failed = sum(not (lower and b.change(v, -args[0], pair)) for lower, pair in rows)
+    if failed:
+        u.give('杰特洛未触发项数', 1, failed, removable=False)
+    if failed == args[4]:
+        b.purge(v)
+        if u.soul == 1905:
+            # Pair actual debits by slot. A missing fifth or an empty slot
+            # never supplies a point. The official mixed-slot rule is pending.
+            before = tuple(v.pp.values())
+            b.pp(v, -args[5])
+            for own, old, new in zip(u.pp, before, v.pp.values()):
+                if new < old:
+                    b.pp(u, old-new, [own])
+    _record(b, u, f'能力比较未触发 {failed} 项')
+
+
+def original_start(b, u, v):
+    args = _original_args(b, u, 1583, 1905)
+    if args and v.hp:
+        _jetro_start(b, u, v, args)
+
+
+def _canglan_finish(b, u, v, args):
+    if u.temp['技能承伤']:
+        # Soul 1014's raw description specifies damage only. Its formatted
+        # summary says "attack" like 1932, so the distinction needs a live test.
+        if u.soul == 1014:
+            b.grant_attack_immunity(u, args[3])
+            _record(b, u, '免疫下次攻击伤害')
+        else:
+            u.charges['免攻'] = max(1, u.charges['免攻'])
+            _record(b, u, '抵挡下次攻击')
+    else:
+        amount, kind = (args[2], '固定') if u.soul == 1014 else (u.maxhp//4, '百分比')
+        gain = b.heal(u, amount, skill=False)
+        if gain and v.hp:
+            b.damage(u, v, gain, kind)
+        _record(b, u, '恢复体力并造成等量'+kind+'伤害', recovered=gain)
+
+
+def original_finish(b, u, v):
+    args = _original_args(b, u, 1014, 1932, 1583, 1905, 1690)
+    if not args:
+        return
+    if u.soul in (1014, 1932):
+        _canglan_finish(b, u, v, args)
+    elif u.soul == 1690:
+        if not u.up and b.cleanse(u):
+            _record(b, u, '无能力提升时解除异常')
+    elif failed := u.value('杰特洛未触发项数'):
+        amount = u.maxhp//args[1] if u.soul == 1583 else u.maxhp*failed*args[1]//100
+        gain = b.heal(u, amount, skill=False)
+        _record(b, u, '能力比较后恢复体力', recovered=gain)
+
+
 def _teammates(b, u):
     # Count roster slots, not reserve bodies. The three special species in
     # soulmark 1930 (皮皮, 比波, 波克尔) are outside the 120-pet roster.
@@ -167,7 +268,7 @@ def priority_bonus(b, u, mid):
     """Pure query. Priority is also requested when displaying available moves."""
     if hook := get_hook(b, u, 'priority_bonus'):
         return hook(b, u, mid) if mid in u.skills else 0
-    if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677, 4808, 3740, 3512) or mid not in u.skills:
+    if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677, 4808, 3740, 3512, 4358) or mid not in u.skills:
         return 0
     mark = _mark(b, u)
     if not mark:
@@ -186,6 +287,9 @@ def priority_bonus(b, u, mid):
         return int(u.shield > 0)
     if u.uid == 3512:
         return args[2] if u.entries == 1 and u.stay <= args[1] else 0
+    if u.uid == 4358:
+        failed = u.value('杰特洛未触发项数') if b.rules_version >= 5 else 0
+        return args[3]*(failed if u.soul == 1905 else 1) if failed >= args[2] else 0
     turns, step = args[2:4]
     return b.turn//turns * step
 
@@ -307,11 +411,20 @@ def after_attack(b, c):
             b.heal(u, u.maxhp//args[2], skill=False)
             label = '物理攻击回血'
     elif u.uid == 4163:
+        shielded = bool(u.shield and v.hp)
+        if shielded:
+            # Glossary 323: proportional drain. Trigger the status before
+            # counting levels so the failure bonus can affect this hit.
+            b.drain(u, v, u.shield*args[4]//100, skill=False)
+            from .trial_effects import _applied
+            if v.hp and not _applied(b, u, v, '石化', args[5]/100):
+                b.change(u, args[6])
         levels = sum(n for n in u.stages.values() if n > 0)
-        if not levels:
+        if levels and v.hp:
+            b.damage(u, v, levels*args[3], '固定')
+        elif not shielded:
             return
-        b.damage(u, v, levels*args[3], '固定')
-        label = '能力提升附加固定伤害'
+        label = '护盾吸取与石化判定' if shielded else '能力提升附加固定伤害'
     else:
         return
     b.note(u, f'试验 · 魂印 {u.soul} 部分接入 · {label}')

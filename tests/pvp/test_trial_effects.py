@@ -2116,6 +2116,60 @@ class TrialEngineClausesV5(unittest.TestCase):
                 self.assertEqual(u.hp-before, 600 if version == 5 and sid == 37295 else 0)
 
 
+class TrialInherentAttacksV5(unittest.TestCase):
+    sources = {494: {35288: 4258, 36130: 4421, 36696: 4329, 37917: 4765, 38676: 3994},
+               1750: {35664: 4329, 38677: 3994}, 2554: {38492: 4933, 38493: 4933, 38494: 4933},
+               1508: {34590: 4125, 35796: 4355, 37881: 4749}}
+
+    def test_verified_inherents_ignore_hit_suppression_and_preserve_stages(self):
+        from pvp import attack_rules, registry
+        from pvp.state import CURRENT_RULES
+        from pvp.terms import trigger_tag
+        for eid, sources in self.sources.items():
+            self.assertEqual(trigger_tag(eid), 'iconInherent')
+            for sid, uid in sources.items():
+                with self.subTest(sid=sid, eid=eid):
+                    b, c = TrialEngineClausesV5.cast(uid, sid)
+                    u, v = c.user, c.target
+                    c.hit_muted = True
+                    i = references()['skills'][str(sid)].index([eid, []])
+                    for version in (5, 4, 3, 2, 1, 5):
+                        self.assertEqual(trial.covered(sid, rules_version=version)[i], version == 5)
+                        self.assertEqual(registry.trial_attack_has(c, eid, rules_version=version), version == 5)
+                    if CURRENT_RULES < 5:
+                        continue
+                    self.assertFalse(registry.trial_attack_has(replace(c, bonus=True), eid, rules_version=5))
+                    if eid == 1508:
+                        u.give('必中', 1)
+                        v.charges['免攻'] = 1
+                        self.assertTrue(b.execute(u, sid, True).pierce)
+                        self.assertEqual(v.charges['免攻'], 1)
+                        self.assertTrue(b.execute(u, sid, False).blocked)
+                        continue
+                    offense, defense = ('spa', 'spd') if c.move.special else ('atk', 'def')
+                    u.stages.update(atk=2 if eid == 2554 else -2, spa=-2)
+                    v.stages[defense] = 2
+                    before = u.stages.copy(), v.stages.copy()
+                    a, d = attack_rules.stats(c, offense, defense, rules_version=5)
+                    expected = u.stat('atk') + u.stat('spa') if eid == 2554 else (
+                        u.base[offense] if eid == 1750 else u.stat(offense))
+                    self.assertEqual((a, d), (expected, v.base[defense] if eid == 494 else v.stat(defense)))
+                    self.assertEqual((u.stages, v.stages), before)
+
+    def test_foreign_rows_nonempty_parameters_and_wrong_sprite_are_not_active(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for eid, sources in self.sources.items():
+            sid = next(iter(sources))
+            with patch.dict(references()['skills'], {str(sid): [[eid, [1]]], '10008': [[eid, []]]}):
+                trial._plan.cache_clear()
+                self.assertEqual(trial.covered(sid, rules_version=5), (False,))
+                self.assertEqual(trial.covered(10008, rules_version=5), (False,))
+            with patch.object(trial, 'trigger_tag', return_value='iconHit'):
+                trial._plan.cache_clear()
+                self.assertFalse(trial.has(sid, eid, rules_version=5))
+            trial._plan.cache_clear()
+
+
 class TrialExtraDispatchV5(unittest.TestCase):
     """Install only synthetic providers. A source ID here confers no real coverage."""
 
