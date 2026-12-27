@@ -75,8 +75,8 @@ _V5 = {
     1905: replace(_V4[1905], active=_JETRO+_JETRO_REDUCTION+'。回合开始比较三组能力，按未触发项数回血和增加先制，三项均未触发则消回合并吸取 PP',
                   missing='减伤取整、能力比较取值与对应技能槽吸取 PP 待核'),
     1999: Partial(4808, 2425, (1, 0),
-                  '本次在场首回合攻击先制 +3，攻击后吸取对手最大体力的 50%，每回合分别减 1 和 10 个百分点，最多减 3 次',
-                  _AFTER_PENDING+'递减回血、消回合与流血、回合初体力比较、入魅与必中'),
+                  '在场攻击先制 +3，攻击后吸取对方上限 50%，前三次每回合结束后递减并回复 240，使用攻击时可消回合并附流血。回合初按体力比较获得先制和回 PP 或增伤，未击败附加入魅或下回合必中',
+                  _AFTER_PENDING+'对手技能数对先制的影响、入魅转换和消耗时点待核'),
     1014: Partial(3740, 1316, (400, 1, 250, 1, 25, 25, 100, 1),
                   '登场加盾 400，'+_CANG+'，使用攻击技能每次增伤 25% 最高 100%，战阶结束按承伤免下次攻击伤害或回血并附等量固伤',
                   '本招增伤与免伤是否抵挡整招待核'),
@@ -211,13 +211,18 @@ def _monkey_attack(b, c, args):
 def original_use(b, u, v, c):
     """Glossary 476. Count an actual attack use before its hit is decided."""
     if (c.user is not u or c.target is not v or not _same_stay(b, c) or not c.move.attack
-            or c.id not in u.skills or getattr(c, '_trial_canglan_use', False)):
+            or c.id not in u.skills or getattr(c, '_trial_soul_use', False)):
         return
-    args = _original_args(b, u, 1014, 1932)
+    args = _original_args(b, u, 1014, 1932, 1999)
     if not args:
         return
-    c._trial_canglan_use = True
-    if u.soul == 1014:
+    c._trial_soul_use = True
+    if u.soul == 1999:
+        if _mishuli_decay(u) < 3 and v.hp and b.purge(v):
+            if u.hp and v.hp and _same_stay(b, c):
+                b.inflict(u, v, '流血')
+            _record(b, u, '使用攻击消回合后尝试流血')
+    elif u.soul == 1014:
         step, cap = args[4], args[6]
         previous = u.charges['沧岚在场增伤']
         if previous < cap:
@@ -230,8 +235,10 @@ def original_use(b, u, v, c):
 def original_damage_bonus(b, u, v, c):
     """An additive, read-only query. Never roll a critical hit from here."""
     if (not c.move.attack or c.invalid or c.missed or c.user is not u or c.target is not v
-            or not _same_stay(b, c) or c.id not in u.skills or not _original_args(b, u, 1014, 1932, 1727)):
+            or not _same_stay(b, c) or c.id not in u.skills or not _original_args(b, u, 1014, 1932, 1727, 1999)):
         return 0
+    if u.soul == 1999:
+        return u.value('米修莉攻击增伤')/100
     if u.soul == 1727:
         if c.crit and not u.memory['霍光形态']:
             return 1.0 if owners.empowered_blade(b, u) else .5
@@ -345,8 +352,11 @@ def original_used(b, c):
     u, v = c.user, c.target
     if not c.move.attack or c.id not in u.skills or not _same_stay(b, c):
         return
-    args = _original_args(b, u, 1727, 1848, 1849, 1930, 1932)
+    args = _original_args(b, u, 1727, 1848, 1849, 1930, 1932, 1999)
     if not args:
+        return
+    if u.soul == 1999:
+        _mishuli_attack(b, c)
         return
     if u.soul == 1727:
         # This cast's own KO verdict is later. Only the previous KO can
@@ -377,10 +387,22 @@ def original_used(b, c):
 
 
 def original_verdict(b, c, ko):
-    """Glossary 218. Snapshot real attack HP loss, never raw or extra damage."""
+    """The engine has resolved survival, sacrifice and any replacement body."""
     u, v = c.user, c.target
-    if (not ko or v.hp or v.reserve or v.temp['主动退场'] or c.invalid or c.missed
-            or not _same_stay(b, c) or c.id not in u.skills or not _original_args(b, u, 1727)):
+    if (c.invalid or c.missed or not _same_stay(b, c) or c.id not in u.skills
+            or not _original_args(b, u, 1727, 1999)):
+        return
+    if u.soul == 1999:
+        if not ko and v.hp:
+            if '流血' in v.status:
+                v.memory['入魅'] = 1
+                _record(b, u, '未击败流血对手附加入魅')
+            else:
+                u.give('必中', 1, later=True)
+                _record(b, u, '未击败对手下回合必中')
+        return
+    # Glossary 218. Snapshot real attack HP loss, never raw or extra damage.
+    if not ko or v.hp or v.reserve or v.temp['主动退场']:
         return
     u.memory['北冥狂刃截止'] = b.turn+3
     u.memory['北冥狂刃伤害'] = c.damage if c.move.attack else 0
@@ -488,10 +510,20 @@ def _jetro_start(b, u, v, args):
 
 
 def original_start(b, u, v):
-    args = _original_args(b, u, 1583, 1905, 1810)
+    args = _original_args(b, u, 1583, 1905, 1810, 1999)
     if not args or not v.hp or v is not b.enemy(u):
         return
-    if u.soul != 1810:
+    if u.soul == 1999:
+        # The opponent's equipped set is sampled once, including the fifth.
+        # Provisionally only the adjacent PP/damage bonus scales with count.
+        if u.hp != v.hp:
+            attacks = sum(move.attack for move in v.skills.values())
+            low = u.hp < v.hp
+            key = '米修莉属性回气' if low else '米修莉攻击增伤'
+            value = 1+len(v.skills)-attacks if low else 20*(1+attacks)
+            u.give(key, 1, value, removable=False)
+            _record(b, u, key, value=value)
+    elif u.soul != 1810:
         _jetro_start(b, u, v, args)
     elif not u.down and u.hp != v.hp:
         # Sample at turn start. Later stage/HP changes cannot flip sides.
@@ -594,6 +626,27 @@ def _mishuli_decay(u):
     return min(3, max(0, u.stay - 1))
 
 
+def _mishuli_attack(b, c):
+    u, v = c.user, c.target
+    if not v.hp or not _same_stay(b, c) or getattr(c, '_trial_mishuli_used', False):
+        return
+    c._trial_mishuli_used = True
+    ratio = 50 - 10*_mishuli_decay(u)
+    loss = b.drain(u, v, v.maxhp*ratio//100, skill=False)
+    _record(b, u, f'吸取对手最大体力的 {ratio}%', loss=loss)
+
+
+def original_after_turn(b, u, v):
+    if not _original_args(b, u, 1999):
+        return
+    if _mishuli_decay(u) < 3:
+        gain = b.heal(u, 240, skill=False)
+        _record(b, u, '递减在场先制与吸取比例并回血', recovered=gain)
+    if amount := u.value('米修莉属性回气'):
+        b.pp(u, amount)
+        _record(b, u, '属性技能比较后恢复所有技能 PP', amount=amount)
+
+
 def priority_bonus(b, u, mid):
     """Pure query. Priority is also requested when displaying available moves."""
     if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677, 4808, 3740, 3512, 4358) or mid not in u.skills:
@@ -610,7 +663,9 @@ def priority_bonus(b, u, mid):
         # 1879 describes +1 explicitly, its [1, 0] is not a parameter schema.
         return int(u.skills[mid].attack and u.skills[mid].special)
     if u.uid == 4808:
-        return 3 - _mishuli_decay(u) if u.skills[mid].attack else 0
+        if u.skills[mid].attack:
+            return 3 - _mishuli_decay(u) + int(bool(u.value('米修莉攻击增伤')))
+        return int(bool(u.value('米修莉属性回气')))
     if u.uid == 3740:
         return int(owners.effective_shield(b, u) > 0)
     if u.uid == 3512:
@@ -709,9 +764,8 @@ def after_attack(b, c):
         b.heal(u, c.damage*ratio//100, skill=False)
         label = f'按攻击伤害的 {ratio}% 回血'
     elif u.uid == 4808:
-        ratio = 50 - 10*_mishuli_decay(u)
-        b.drain(u, v, v.maxhp*ratio//100, skill=False)
-        label = f'吸取对手最大体力的 {ratio}%'
+        _mishuli_attack(b, c)
+        return
     elif u.uid == 4258:
         # Glossary 138 bases both effects on the attack, not on the extra damage dealt.
         ratio, threshold = args[:2]
