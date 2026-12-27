@@ -1,6 +1,7 @@
 """Synthetic terminal input only. No human data is collected or retained."""
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from importlib.util import find_spec
 import io
 import json
 from pathlib import Path
@@ -8,12 +9,16 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import warnings
 
 from pvp.rl.demonstrations import read_games
 from tools import record_demo as demo
+
+NUMPY = find_spec('numpy') is not None
+TORCH = NUMPY and find_spec('torch') is not None
 
 
 class Recorder(unittest.TestCase):
@@ -162,6 +167,128 @@ class Recorder(unittest.TestCase):
             self.assertNotEqual(self.run_cli('--auto', *opts, auto=True)[0], 0)
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_random_uses_its_own_seed_and_never_labels_or_reveals_the_opponent(self):
+        code, text = self.play('--opponent', 'random')
+        self.assertEqual(code, 0, text)
+        row = json.loads(self.path.read_text(encoding='utf8'))
+        self.assertEqual(set(row), {'game_id', 'source_id', 'pool', 'split', 'confirmed',
+                                    'rules_version', 'fingerprint', 'setup', 'group_ids',
+                                    'steps', 'sides', 'winner'})
+        self.assertEqual(row['fingerprint'], demo.fingerprint())
+        self.assertEqual(row['sides'], [0])
+        self.assertEqual(row['steps'], [dict(turn=1, decision='出招', left=38567, right=38019)])
+        self.assertEqual([ep.side for ep in read_games(self.path)[0].episodes], [0])
+        self.assertNotIn('极渊·荡世', text)
+
+    def test_stdlib_practice_and_dependency_failures_never_publish(self):
+        script = """
+import sys
+from tools import record_demo
+for opponent in ('first', 'random'):
+    assert record_demo.main(['--auto', '--opponent', opponent, '--seed', '9', '--size', '2']) == 0
+assert 'torch' not in sys.modules and 'numpy' not in sys.modules
+for name in ('balanced', 'damage', sys.argv[1]):
+    try:
+        record_demo.main(['--auto', '--opponent', name])
+    except SystemExit as exc:
+        assert exc.code == 2
+    else:
+        raise AssertionError('optional dependencies missing')
+"""
+        model = self.root / 'private.pt'
+        model.touch()
+        result = subprocess.run([sys.executable, '-S', '-B', '-X', 'utf8', '-c', script, str(model)],
+                                capture_output=True, encoding='utf8', cwd=Path(__file__).resolve().parents[2])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('NumPy', result.stderr)
+        self.assertIn('PyTorch', result.stderr)
+        self.assertNotIn(str(model), result.stderr)
+        self.assertEqual(list(self.root.iterdir()), [model])
+
+    def test_opponent_conflicts_fail_before_input_and_auto_never_takes_record_options(self):
+        for options in (('--human', 'both'), ('--list',), ('--auto', '--output', str(self.path)),
+                        ('--auto', '--source-id', 'fixture'), ('--auto', '--game-id', 'fixture'),
+                        ('--auto', '--split', 'validation', '--diagnostic')):
+            self.assertEqual(self.run_cli(*options, '--opponent', 'random', auto=True)[0], 2)
+        for value in ('unknown', str(self.root / 'missing.pt'), str(self.root / 'unsafe.pkl'), ''):
+            self.assertEqual(self.play('--opponent', value, answers=())[0], 2)
+        self.assertFalse(list(self.root.iterdir()))
+
+    @unittest.skipUnless(NUMPY, '需要 NumPy')
+    def test_heuristics_are_reproducible_and_never_publish_automatic_games(self):
+        for name in ('damage', 'balanced'):
+            with self.subTest(name=name), patch.object(demo, '_publish') as publish:
+                args = ('--auto', '--opponent', name, '--seed', '29', '--inventory', 'practice',
+                        '--size', '3')
+                result = self.run_cli(*args, auto=True)
+                self.assertEqual(result[0], 0, result[1])
+                self.assertEqual(result, self.run_cli(*args, auto=True))
+                publish.assert_not_called()
+        self.assertFalse(list(self.root.iterdir()))
+        code, text = self.play('--opponent', 'balanced')
+        self.assertEqual(code, 0, text)
+        game, = read_games(self.path)
+        self.assertEqual(game.sides, (0,))
+        self.assertEqual(game.steps[0]['right'], 38020)
+
+    @unittest.skipUnless(TORCH, '需要 PyTorch 和 NumPy')
+    def test_real_checkpoint_diagnostic_is_validation_only_without_recording_or_training(self):
+        import torch
+        from pvp.rl.model import Policy, export
+
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(47)
+            net = Policy().eval()
+        for purpose in ('untrained', 'quick', 'training', 'smoke'):
+            model = self.root / (purpose + '.pt')
+            # Synthetic counters exercise provenance independently of the update count.
+            export(model, net, updates=int(purpose in ('quick', 'smoke')), provenance={'purpose': purpose})
+            opts = ('--opponent', str(model))
+            code, text = self.play(*opts, answers=())
+            self.assertEqual(code, 2, text)
+            self.assertIn('已训练', text)
+            self.assertNotIn(str(model), text)
+            self.assertEqual(self.run_cli('--auto', *opts, auto=True)[0], 2)
+        self.assertEqual(self.play(*opts, '--diagnostic', split='validation', answers=())[0], 2)
+        for split in ('train', 'test'):
+            self.assertEqual(self.run_cli('--auto', '--diagnostic', '--split', split, *opts)[0], 2)
+        with patch.object(demo, '_publish') as publish:
+            args = ('--auto', '--split', 'validation', '--diagnostic', '--size', '1', *opts)
+            code, text = self.run_cli(*args, auto=True)
+            self.assertEqual(code, 0, text)
+            self.assertIn('未创建示范', text)
+            self.assertIn('诊断', text)
+            self.assertIn('smoke', text)
+            self.assertNotIn(str(model), text)
+            publish.assert_not_called()
+        model.write_bytes(b'bad checkpoint')
+        code, text = self.play(*opts, answers=())
+        self.assertEqual(code, 2, text)
+        self.assertNotIn(str(model), text)
+        self.assertFalse(list(self.root.glob('*.jsonl')))
+
+    @unittest.skipUnless(NUMPY, '需要 NumPy')
+    def test_model_decides_before_input_without_storing_path_scores_or_model_side(self):
+        model = self.root / 'private.pt'
+        model.touch()
+        predictor = Mock(trained=True, purpose='training')
+        predictor.predict.return_value = SimpleNamespace(
+            probabilities=(0., 0., 0., .5, .5) + (0.,) * 9, state=object())
+        with patch('pvp.rl.inference.Predictor.from_checkpoint', return_value=predictor) as load:
+            code, text = self.play('--opponent', str(model))
+            self.assertEqual(code, 0, text)
+            load.assert_called_once_with(model, device='cpu', view='full')
+            predictor.predict.assert_called_once()
+            predictor.predict.side_effect = RuntimeError('private details')
+            code, error = self.play('--opponent', str(model), answers=(), path=self.root / 'abort.jsonl')
+            self.assertEqual(code, 1, error)
+        row = json.loads(self.path.read_text(encoding='utf8'))
+        self.assertEqual(row['sides'], [0])
+        self.assertEqual(row['steps'][0]['right'], 38019)
+        self.assertNotIn('极渊·荡世', text)
+        self.assertNotIn('private', text + error + str(row))
+        self.assertEqual(list(self.root.glob('*.jsonl')), [self.path])
+
     def test_split_and_roster_constraints_fail_before_input(self):
         for opts in (('--left', '2724'), ('--right', '4950,4950'), ('--seed', '-1'),
                      ('--size', '7'), ('--left', '3711', '--split', 'validation'),
@@ -264,6 +391,72 @@ class Recorder(unittest.TestCase):
 
 
 class PublicView(unittest.TestCase):
+    def test_stdlib_opponents_respect_wait_replacement_sparse_slots_and_exhausted_items(self):
+        arena = demo.TextArena(9, inventory='practice')
+        arena.reset([4950, 3711, 3291], [4797, 3056, 3586])
+        left, right = arena.step(3, 3)
+        for name in ('first', 'random'):
+            bot = demo._Opponent(name, 9, 1)
+            self.assertEqual(bot(left), 0)
+            self.assertIn(bot(right), (5, 6))
+        _, right = arena.step(0, 6)
+        self.assertEqual(right['mask'][5:10], [False, True, False, False, False])
+        left, right = arena.step(10, 11)
+        self.assertFalse(left['mask'][10])
+        self.assertFalse(right['mask'][11])
+        for side, view in enumerate((left, right)):
+            a, b = (demo._Opponent('random', 9, side) for _ in range(2))
+            samples = [a(view) for _ in range(80)]
+            self.assertEqual(samples, [b(view) for _ in range(80)])
+            self.assertEqual(set(samples), {i for i, allowed in enumerate(view['mask']) if allowed})
+
+    @unittest.skipUnless(NUMPY, '需要 NumPy')
+    def test_heuristics_use_only_single_report_and_choose_legal_medicine_under_control(self):
+        arena = demo.TextArena(9, inventory='practice')
+        left, right = arena.reset([4950], [4797])
+        for name in ('damage', 'balanced'):
+            self.assertEqual(demo._Opponent(name, 9, 0)(left), 3)
+            self.assertEqual(demo._Opponent(name, 9, 1)(right), 4)
+        arena.battle.front(1).status['石化'] = 3
+        arena.battle.refresh()
+        self.assertEqual(demo._Opponent('balanced', 9, 1)(arena.report(1)), 11)
+
+    @unittest.skipUnless(NUMPY, '需要 NumPy')
+    def test_model_receives_single_observation_and_separate_state_including_wait_and_replacement(self):
+        import numpy as np
+        from pvp.rl.reports import encode_report
+
+        arena = demo.TextArena(9, inventory='practice')
+        views = arena.reset([4950, 3711, 3291], [4797, 3056, 3586])
+        predictor = Mock()
+        bots = [demo._Opponent('model', 9, side, predictor) for side in (0, 1)]
+        states = [None, None]
+        for actions in ((3, 3), (0, 6), (10, 11)):
+            for side in (0, 1):
+                slot = actions[side]
+                probs = tuple(float(i == slot) for i in range(14))
+                new = object()
+                predictor.predict.return_value = SimpleNamespace(state=new, probabilities=probs)
+                self.assertEqual(bots[side](views[side]), slot)
+                row, state = predictor.predict.call_args.args
+                np.testing.assert_array_equal(row, encode_report(views[side]))
+                self.assertIs(state, states[side])
+                states[side] = new
+            views = arena.step(*actions)
+        self.assertEqual(predictor.predict.call_count, 6)
+
+    @unittest.skipUnless(NUMPY, '需要 NumPy')
+    def test_missing_malformed_or_masked_probabilities_abort_without_fallback(self):
+        view, _ = demo.TextArena(9, inventory='none').reset([4950], [4797])
+        predictor = Mock()
+        bot = demo._Opponent('model', 9, 0, predictor)
+        for probs in (None, [1.], [0.] * 14, [float('nan')] + [0.] * 13,
+                      [0.] * 13 + [1.], [-1., 2.] + [0.] * 12):
+            predictor.predict.return_value = SimpleNamespace(state=object(), probabilities=probs)
+            with self.subTest(probs=probs), self.assertRaises(ValueError):
+                bot(view)
+            self.assertIsNone(predictor.predict.call_args.args[1])
+
     def test_interrupted_move_and_unseen_bench_are_absent_and_switch_slots_stay_sparse(self):
         arena = demo.TextArena(9, inventory='practice')
         left, right = arena.reset([4950, 3711, 3291], [4797, 3056, 3586])

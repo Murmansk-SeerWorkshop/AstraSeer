@@ -1,11 +1,12 @@
 # 离线文字对战与人工示范
 
-[记录工具](../tools/record_demo.py)在源码目录中运行。只需 Python 标准库，不读屏、不连接游戏、不加载模型，也不启动训练。先用下列命令检查分组和自动练习。它们不会创建示范文件。
+[记录工具](../tools/record_demo.py)和[合并工具](../tools/merge_demos.py)在源码目录中运行。默认只需 Python 标准库，不读屏、不连接游戏、不启动训练。以下命令只检查分组或自动练习，不会创建示范文件。
 
 ```sh
 python3 -X utf8 -B -m tools.record_demo --list --split validation
 python3 -X utf8 -B -m tools.record_demo --auto --split train --seed 9 --size 3 --inventory practice
-python3 -X utf8 -B -m unittest tests.pvp.test_record_demo -q
+python3 -X utf8 -B -m tools.record_demo --auto --opponent random --seed 9 --size 3
+python3 -X utf8 -B -m unittest tests.pvp.test_record_demo tests.pvp.test_merge_demos -q
 ```
 
 ## 开局
@@ -17,10 +18,32 @@ python3 -X utf8 -B -m tools.record_demo --split train --source-id example-A --hu
 python3 -X utf8 -B -m tools.record_demo --split train --source-id example-A --human both --size 3
 ```
 
-- `--human left` 是默认值。也可选 `right` 或 `both`。非人工侧每步只读自己的合法掩码，固定取编号最小的合法槽。保存时 `sides` 只含全程人工控制的阵营，左方为 0，右方为 1。双方均自动的 `--auto` 练习只输出终局摘要，拒绝记录参数。
-- `--split` 取 `train`、`validation` 或 `test`。遵循 [Arena](../pvp/rl/env.py) 的标准池、分组首选背包、[固定赛季限制](../pvp/rl/banlist.json)与默认配招。当前各分组有可抽配置的精灵分别为 21、11、13 只。试验、待核背包和模板均不进入这里。
+- `--human left` 是默认值。也可选 `right` 或 `both`。保存时 `sides` 只含全程人工控制的阵营，左方为 0，右方为 1。双方均自动的 `--auto` 练习只输出摘要，拒绝记录参数。
+- `--split` 取 `train`、`validation` 或 `test`。遵循 [Arena](../pvp/rl/env.py) 的标准池、分组首选背包、[固定赛季限制](../data/rules/draft/peak_pool.json)与默认配招。当前各分组有可抽配置的精灵分别为 21、11、13 只。试验、待核背包和模板均不进入这里。
 - `--left`、`--right` 接受 1～6 个图鉴编号或准确全名，用逗号分隔。未指定的一侧按 `--size` 抽取，默认为 6。两方可有同名精灵，同队不得重复。可用 `--seed` 指定非负 63 位整数复现抽样，人工默认随机，自动默认 1。环境会派生实际结算种子。
 - `--inventory none` 默认关闭药剂。`practice` 每方四种各一份。`mixed` 按环境独立随机流在关闭、各一份、各 0～2 份中抽取。库存和结算均为本地练习设定，不代表正式服观测。
+
+## 选对练策略
+
+单人局通过 `--opponent`（也可写作 `--against`）指定另一侧的策略。`--auto` 让双方各自运行所选策略。`--human both` 和 `--list` 不接受该参数。
+
+| 参数值 | 每步如何选合法槽 | 依赖 |
+| --- | --- | --- |
+| `first`（默认） | 取编号最小的一项 | 标准库 |
+| `random` | 在合法槽中等概率抽取，按开局种子和左右侧分别复现 | 标准库 |
+| `damage` | 按直伤估计选择攻击，补位参考克制和体力 | NumPy |
+| `balanced` | 在直伤之外考虑先制、控制、PP 和用药 | NumPy |
+| 可信本地 `.pt` 路径 | 在 CPU 上选择模型概率最高的合法槽，同分取较小槽号 | NumPy 和 PyTorch |
+
+```sh
+python3 -X utf8 -B -m tools.record_demo --auto --opponent balanced --split validation --inventory practice
+python3 -X utf8 -B -m tools.record_demo --human right --split train --source-id example-A --opponent damage
+python3 -X utf8 -B -m tools.record_demo --auto --split validation --diagnostic --opponent .cache/checks/policy.pt
+```
+
+策略按各自的单侧战报和 14 槽掩码，在人工输入前完成决策。双方不共享随机流或模型记忆，等待和补位也会更新各自的记忆。模型只能读取本方观测向量。动作分布缺失、含非法概率或指向禁用槽会中止整局。策略名、路径、模型分值和记忆都不会写入示范。
+
+**只加载自己信任的本地策略文件。** 请将示例路径换成本机已有的策略导出文件。[加载器](../pvp/rl/model.py)会校验格式、训练分组、指纹和权重。正式对练还要求用途为 `training` 且更新次数或模仿轮数大于零。用途标签无法证明文件的真实来源。未训练、快速和烟测权重仅能在显式的 `--auto --split validation --diagnostic` 下做无记录诊断，不能用于人工示范。
 
 ## 每步操作
 
@@ -42,8 +65,22 @@ python3 -X utf8 -B -m tools.record_demo --split train --source-id example-A --hu
 
 1. 到达当前规则完整终局后，每位人工操作者复核本方选择并输入大写 `SAVE`。确认只代表操作者的声明，离线复算不能证明操作人的身份。工具没有截断、导入残局、自动确认或把练习改标为人工的入口。
 2. 默认每局独占一个 `.cache/human/records/<replay_key>.jsonl` 文件。可用 `--output` 指定同一专用目录下的新 `.jsonl` 文件。局号默认根据配置和动作生成，也可用 `--game-id` 指定唯一代号。匿名码和局号只接受 1～80 位 ASCII 字母、数字、短横线和下划线。
-3. [验收器](../pvp/rl/demonstrations.py)用 `validate_game` 核对分组、双方原始 `group_ids` 和实际初始配置，从开局重放双方每一步命令并核实胜负。记录的是实际命令而非槽号，包含换人、补位、等待、用药与被打断的选择。
+3. 新记录带当前环境的 `fingerprint`。[验收器](../pvp/rl/demonstrations.py)用 `validate_game` 核对指纹、分组、双方原始 `group_ids` 和实际初始配置，从开局重放双方每一步命令并核实胜负。记录的是实际命令而非槽号，包含换人、补位、等待、用药与被打断的选择。
 4. **三组共用一个专用目录。** 开局先查已知冲突。发布时取得目录独占锁，将目录内所有普通 JSONL 与新局临时合并交给 `read_games` 联合检查。同一局改编号、重复局号、来源跨组或任一旧记录不合格都会拒绝。检查仅覆盖该目录的直接子文件，无法发现另一目录中的重复数据。合并导出的总文件应放在目录外。
 5. 通过后用同目录临时文件、刷盘和独占硬链接发布，已有文件不覆盖、不追加。文件系统不支持硬链接时停止。进程异常终止若遗留 `.record-demo.lock`，先核对目标文件并确认没有写入者，再由目录所有者清理。锁只协调本工具的写入，不要同时用其他程序编辑记录目录。
 
-单文件可再运行 `python3 -B -m pvp.rl.demonstrations 文件路径`。要做整份语料审计，请将三组所有已确认记录一起交给 `read_games`。数据、临时文件和审计输出均留在忽略目录。不得把合成测试、录像猜测或未核实的正式服信息当作人工示范。
+## 一次合并三组记录
+
+先停止所有写入，再一次传入所有来源和分组。可混合传入目录和单个 JSONL 文件。下面第一条命令导出新的整份语料，第二条复核并显示统计。
+
+```sh
+python3 -X utf8 -B -m tools.merge_demos .cache/human/records --output .cache/human/games.jsonl
+python3 -X utf8 -B -m pvp.rl.demonstrations .cache/human/games.jsonl
+```
+
+- 按输入顺序读取，每个目录只按文件名排序读取直接子级的 `.jsonl`。显式指定文件时仅读取所列文件。输出必须是新路径并位于所传目录树之外。即使逐个传入文件，也请把导出文件放在所有记录目录之外，避免记录器下次读到重复对局。
+- 合并工具保留原文件和非空记录的 JSON 文本，仅去除文件开头的 UTF-8 BOM、空白行并统一换行。带指纹的记录必须匹配本机环境，按现有验收规则接受的旧记录保持原样，无法补证其历史版本。
+- 先用 `read_games` 联合验收待发布的完整内容，再检查匿名码格式。任一局不完整、含额外字段、配置跨组、指纹冲突、来源跨组、重复局号或重复对局都会使整次操作失败。工具不会偷偷丢弃重复行。联合检查只覆盖传入的资料，无法识别换码后的同一来源，也无法从合规字符串判定真实身份。
+- 目录锁、输入变化、链接和特殊文件会触发保护。合并前后检查文件状态无法替代静止的数据副本。完成后原子发布，已有目标不覆盖、不追加。成功时只打印文件数、局数和各组局数。输出文件仍含匿名码、完整配置与所有指令，须妥善保管。
+
+数据、临时文件和审计输出均留在忽略目录。不得把合成测试、录像猜测或未核实的正式服信息当作人工示范。
