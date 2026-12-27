@@ -17,7 +17,7 @@ from pvp import catalog, items
 from pvp.rl.actions import ACTION_COUNT, INVENTORY_MODES, ITEM_START, SKILL_SLOTS
 from pvp.rl.artifacts import canonical, digest, fingerprint, write_json
 from pvp.rl.baselines import BASELINES, choose
-from pvp.rl.demonstrations import read_games, validate_game
+from pvp.rl.demonstrations import identifier, read_games, validate_game
 from pvp.rl.env import Arena
 from pvp.rl.reports import encode_report
 from pvp.session import lineup
@@ -311,9 +311,12 @@ def _preflight(args):
         return
     if (parent / '.record-demo.lock').exists():
         raise FileExistsError
+    source = identifier(args.source_id)
+    game_id = identifier(args.game_id) if args.game_id else None
     for sibling in _records(parent):
         for game in read_games(sibling):
-            if game.game_id == args.game_id or (game.source_id == args.source_id and game.split != args.split):
+            if (identifier(game.game_id) == game_id or
+                    (identifier(game.source_id) == source and game.split != args.split)):
                 raise ValueError('局号重复或来源跨组。')
 
 

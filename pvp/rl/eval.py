@@ -76,12 +76,13 @@ def human_agreement(path, net, split, device):
     """Score only voluntary decisions. No update, selection or temperature fitting here."""
     import torch
     from .actions import ACTION_COUNT
-    from .demonstrations import read_corpus
+    from .demonstrations import human_assignments, read_corpus
     from .optimize import imitation_batch
 
     if split not in ('validation', 'test'):
         raise ValueError('人工示范的留出评测只支持 validation 或 test')
     corpus, checksum = read_corpus(path)
+    human_assignments(getattr(net, 'metadata', {}), corpus, checksum)
     games = [g for g in corpus if g.split == split]
     if not games:
         raise ValueError(f'人工示范没有 {split} 整局')

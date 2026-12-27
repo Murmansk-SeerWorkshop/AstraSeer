@@ -181,12 +181,12 @@ def main(argv=None):
     from .model import Policy, load_policy
 
     data = audit_data(a.seed)
-    human = human_inputs(a.demonstrations) if a.demonstrations else None
     reports = visible_inputs(a.reports) if a.reports else None
     configure(a.device, a.threads, a.seed)
     arena = Arena(a.seed, split='train', inventory=a.inventory)
     arena.reset()
     net = load_policy(a.model, device=a.device) if a.model else Policy().to(a.device).eval()
+    human = human_inputs(a.demonstrations, getattr(net, 'metadata', None)) if a.demonstrations else None
     weights = {key: t.detach().cpu().clone() for key, t in net.state_dict().items()}
     with torch.inference_mode():
         latency = _latency(net, arena.report(0), a.iterations)

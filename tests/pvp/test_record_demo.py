@@ -333,6 +333,10 @@ for name in ('balanced', 'damage', sys.argv[1]):
         other = self.root / 'other.jsonl'
         self.assertNotEqual(self.play(answers=())[0], 0)
         self.assertNotEqual(self.play('--game-id', 'existing', path=other, answers=())[0], 0)
+        with self.assertRaisesRegex(ValueError, '局号重复'):
+            demo._preflight(SimpleNamespace(output=other, game_id='EXISTING', source_id='anon', split='train'))
+        with self.assertRaisesRegex(ValueError, '来源跨组'):
+            demo._preflight(SimpleNamespace(output=other, game_id=None, source_id='FiXtUrE-a', split='test'))
         self.assertNotEqual(self.play(path=other, split='validation', answers=())[0], 0)
         self.assertNotEqual(self.play(path=self.root / 'data.txt', answers=())[0], 0)
         self.assertFalse(other.exists())
