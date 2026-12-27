@@ -22,6 +22,7 @@ CORE_TESTS = (
     "tests.pvp.test_pvp_opponents",
     "tests.pvp.test_pvp_timing",
     "tests.pvp.test_pvp_engine_hooks",
+    "tests.pvp.test_pvp_engine_momo",
     "tests.pvp.test_pvp_engine_shields",
     "tests.pvp.test_pvp_engine_reductions",
     "tests.pvp.test_pvp_engine_elements",

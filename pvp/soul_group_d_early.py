@@ -231,7 +231,7 @@ def damage_bonus(b, u, v, c):
 def selected(b, u, v, command, opposing_command):
     # 442 counts selections on this stay, even if the action is later lost.
     if (u.soul == 1914 and type(command) is int and command in u.skills
-            and not u.skills[command].attack):
+            and not b.effective_move(u, command).attack):
         u.charges['虐龙古咒'] += 1
         u.temp['古咒选招'] = command
         u.temp['古咒登场'] = u.entries

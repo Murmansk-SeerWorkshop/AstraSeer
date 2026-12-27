@@ -291,9 +291,14 @@ class Battle(Effects):
             return True
         return False
 
+    def effective_move(self, u, mid):
+        """Preview a legal slot's current move without spending PP or marks."""
+        original = u.skills[mid]
+        return registry.transformed_move(self, u) or original
+
     def priority(self, side, mid, *, against=None):
         u = self.front(side)
-        m = u.skills[mid]
+        m = self.effective_move(u, mid)
         if ('束缚' in u.status or u.value('失先')
                 or (self.experimental and self.rules_version >= 5
                     and u.hp*100 < u.maxhp*u.value('低体失先阈值'))):
@@ -309,15 +314,16 @@ class Battle(Effects):
             value += u.value('攻击先制') + u.temp['攻击先制']
             if u.charges['攻击先制']:
                 value += 2
-        value += move_rules.priority_bonus(self, u, mid)
-        value += registry.priority_bonus(self, u, mid)
+        value += move_rules.priority_bonus(self, u, mid, move=m)
+        value += registry.priority_bonus(self, u, mid, move=m)
         if self.experimental and self.rules_version >= 5:
             value += u.value('帝君队友先制')
-            value -= u.value('唱词降先制') + u.value('装备降先制')
+            value -= u.value('唱词降先制') + u.value('装备降先制') + u.value('归零屏障降先制')
             if not m.attack and u.charges['格劳恩斯·属性限制']:
                 value -= 2
         if against is not None:
-            value = move_rules.opposed_priority(value, mid, self.enemy(u), against)
+            opposing = registry.transformed_move(self, self.enemy(u)) if isinstance(against, int) else None
+            value = move_rules.opposed_priority(value, m.id, self.enemy(u), against, replacement=opposing)
         if self.experimental and team_rules.no_priority(self, u, m, value):
             return 0
         return value
@@ -525,8 +531,13 @@ class Battle(Effects):
         if not u.pp[mid] and not self.free_pp(u, mid):
             self.note(u, '技能次数已被清空')
             return
+        replacement = registry.transformed_move(self, u)
+        if replacement:
+            m = replacement
+            if self.ledger is not None:
+                self.ledger.skill = m.id
         self.note(u, '使用 ' + m.name)
-        if u.trial_only:
+        if u.trial_only and not replacement:
             from .trial import missing
             skipped = missing(u.uid, mid, rules_version=self.rules_version)
             if skipped:
@@ -535,7 +546,8 @@ class Battle(Effects):
                     self.ledger.rule(self, u, '试验 · 跳过未实现效果', False, skipped=list(skipped))
         u.temp['本招先制'] = (u.temp['精灵先制'] if '精灵先制' in u.temp
                           else self.priority(u.side, mid))
-        force = bool(self.trigger('before_use',u,m))
+        # 1862 tests the original slot's PP, including legal zero-PP uses.
+        force = bool(self.trigger('before_use', u, u.skills[mid] if u.uid == 4661 else m))
         old_pp = u.pp[mid]
         if not trial.invoke(self, u, 'skip_pp_cost', mid):
             u.spend_pp(mid)
@@ -544,14 +556,24 @@ class Battle(Effects):
         if (self.experimental and self.rules_version >= 5 and not m.attack
                 and u.spend('格劳恩斯·属性限制')):
             u.temp['属性招禁异常'] = 1
+        if replacement:
+            u.memory.pop('入魅', None)
         self.trigger('spent',u,m)
         u.uses[mid] += 1
         u.temp['使用技能'] += 1
         u.streak = u.streak + 1 if mid == u.last_move else 1
         u.last_move = mid
+        if u.uid == 3524 and self.rules_version >= 5:
+            if replacement:
+                u.marks['上次入魅'] = True
+            else:
+                u.marks.pop('上次入魅', None)
         inherited = field_rules.successor_multiplier(self, u, m)
         c = Cast(u, v, m, first, power=m.power, bypass=force, multiplier=inherited)
         c.pp_before_use = old_pp
+        if replacement:
+            c.original_id = mid
+            mid = m.id  # All inherent and hit checks below use the actual move.
         # 574. Reaching actual use spends the first grant even on an invalid
         # move. Its second grant requires a landed attack, possibly much later.
         team_grants = self.rules_version >= 5 and u is self.front(u.side)
@@ -674,6 +696,7 @@ class Battle(Effects):
                 if c.invalid or c.interrupted or not u.hp or not v.hp:
                     break
                 segment = Cast(u, v, m, first, power=c.power, segment=index,
+                               original_id=c.original_id,
                                crit=next_crit, damage_guard=c.damage_guard,
                                multiplier=inherited*c.before_multiplier, ignore_defense=c.ignore_defense,
                                ignore_positive_defense=c.ignore_positive_defense, reflect_guard=c.reflect_guard,

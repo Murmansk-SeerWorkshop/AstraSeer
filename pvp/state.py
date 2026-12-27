@@ -90,7 +90,7 @@ class Unit:
     def reset_field(self):
         if hasattr(self, 'temp'):
             self.temp.pop('本回合护盾承伤', None)
-        for key in ('临时系别', '后继技能先制', '后继攻击倍率'):
+        for key in ('临时系别', '后继技能先制', '后继攻击倍率', '上次入魅'):
             self.marks.pop(key, None)
         self.stages = dict.fromkeys(STAGES, 0)
         self.effects = {}
@@ -245,6 +245,7 @@ class Cast:
     ignored_positive_defense: bool = False
     before_multiplier: float = 1  # A hit-time factor inherited by later segments.
     interrupted: bool = False  # A pre-impact effect removed a participant.
+    original_id: int | None = None  # 297 redirects the move but keeps its original PP slot.
     user_entry: int = field(init=False)
     target_entry: int = field(init=False)
     pp_before_use: int | None = field(init=False, default=None)

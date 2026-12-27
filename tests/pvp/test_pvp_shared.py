@@ -268,6 +268,18 @@ class NextAttackDefense(unittest.TestCase):
 
 
 class TransformedSlots(unittest.TestCase):
+    def test_preview_shows_transformed_move_but_keeps_the_source_pp(self):
+        b = Battle([4422], [4808], experimental=True, audit=True)
+        u = b.front(0)
+        u.memory['入魅'] = 1
+        u.pp[36141] = 1
+        before = b.snapshot(), b.log[:], b.rng.getstate()
+        label = describe(b, 0, 36141)
+        self.assertIn(u.skills[36141].name + ' → 摸摸（入魅）', label)
+        self.assertIn(f'物攻0  先制{b.priority(0, 36141):+d}  PP 1/{u.skills[36141].pp}', label)
+        self.assertEqual((b.snapshot(), b.log, b.rng.getstate()), before)
+        self.assertNotIn('→ 摸摸（入魅）', describe(b, 1, next(iter(b.front(1).pp))))
+
     def test_momo_pp_loss_and_full_pp_are_based_on_the_selected_slot(self):
         from pvp import soul_group_c_late, soul_group_d_forms
         for module, soul, slot in ((soul_group_c_late, 1898, 28906),

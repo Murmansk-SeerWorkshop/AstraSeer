@@ -17,6 +17,9 @@ def grant_successor_resistance(b, u):
 
 def successor_defenses(b, u):
     """Prepare both replacements before either entrant can deal damage."""
+    if b.rules_version >= 5 and b.experimental and b.party[u.side].pop('后继入魅', 0):
+        u.memory['入魅'] = 1
+        b.note(u, '入魅')
     if turns := b.party[u.side].pop('后继攻击固定减伤', 0):
         # 821 is a soul effect, outside glossary 313's unnamed skill timers.
         u.give('后继攻击固定减伤', turns, .5, removable=False)

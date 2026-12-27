@@ -191,8 +191,26 @@ def damage_bonus(b, c):
     return total
 
 
-def priority_bonus(b, u, mid):
+def transformed_move(b, u):
+    """Glossary 297 is active only against the current living Mishuli."""
+    if (b.rules_version < 5 or not b.experimental or not u.memory['入魅']
+            or not u.hp or u is not b.front(u.side)):
+        return
+    v = b.enemy(u)
+    if not v.hp or (v.uid, v.soul, v.soul_eid) != (4808, 1999, 2425):
+        return
+    provider = getattr(trial_effects, 'momo_move', None)
+    if provider:
+        return provider()
+    # Engine-only checkout without the optional trial wrapper.
+    from .catalog import skill
+    return skill(4808, 13749, experimental=True)
+
+
+def priority_bonus(b, u, mid, *, move=None):
     """Read-only delta. Previews may query it again before either side spends PP."""
+    if move is not None and move.id != mid:
+        return trial_souls.priority_bonus(b, u, mid) if u.trial_only else 0
     handler = _trial_handler(b, u, 'priority_bonus')
     return handler(b, u, mid) if handler else 0
 
@@ -335,6 +353,13 @@ def prepare(b, c):
 
 def hit(b, c):
     u = c.user
+    if c.original_id is not None:
+        # A standard owner can also be enchanted. The slot still belongs to
+        # the original move, but the landed clause is 450 on 13749 only.
+        if (b.rules_version >= 5 and b.experimental and c.original_id in u.skills and c.id == 13749
+                and b._current_attack(c, u, c.target) and (not c.hit_muted or c.bypass)):
+            return getattr(trial_effects, 'momo_hit', trial_effects.hit)(b, c)
+        return
     if u.trial_only:
         return trial_effects.hit(b, c)
     handler = KITS[u.uid].hit if u.uid in KITS else WARRIOR_HITS[u.uid]

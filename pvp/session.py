@@ -84,15 +84,17 @@ def describe(b, side, action):
                 text += f'  【{note}】'
         return text
     u = b.front(side)
-    m = u.skills[action]
+    slot = u.skills[action]
+    m = b.effective_move(u, action)
     kind = '属性' if not m.attack else ('特攻' if m.special else '物攻') + str(m.power)
-    pp = f'{u.pp[action]}/{m.pp}'
-    if b.free_pp(u,action) or not m.pp:
+    pp = f'{u.pp[action]}/{slot.pp}'
+    if b.free_pp(u,action) or not slot.pp:
         pp += '·可零次使用'
-    text = f'{m.name}  {kind}  先制{b.priority(side,action):+d}  PP {pp}'
+    name = m.name if m.id == action else f'{slot.name} → {m.name}（入魅）'
+    text = f'{name}  {kind}  先制{b.priority(side,action):+d}  PP {pp}'
     if b.experimental:
         from .trial import skill_note, soul_note
-        for note in (skill_note(u.uid, action, rules_version=b.rules_version),
+        for note in (skill_note(u.uid, m.id, rules_version=b.rules_version),
                      soul_note(u.uid, u.soul, rules_version=b.rules_version)):
             if note:
                 text += f'  【{note}】'

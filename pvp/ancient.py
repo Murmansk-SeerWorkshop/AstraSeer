@@ -39,8 +39,8 @@ def gain(b, u):
     b.note(u, f"逆命之威 {u.memory['逆命之威']} 层")
 
 
-def same(u, sid):
-    return u.last_move and u.skills[sid].attack == u.skills[u.last_move].attack
+def same(u, move):
+    return u.last_move and move.attack == (u.marks.get('上次入魅') or u.skills[u.last_move].attack)
 
 
 def selected(b, u, sid, other):
@@ -52,7 +52,7 @@ def selected(b, u, sid, other):
         return
     if u.soul == 2005:
         u.temp['威慑'] = 1
-    if same(u, sid):
+    if same(u, b.effective_move(u, sid)):
         if u.soul == 2005:
             b.pp(u, 1)
     else:
