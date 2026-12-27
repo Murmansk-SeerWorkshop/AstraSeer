@@ -95,8 +95,8 @@ _V5 = {
     1727: Partial(4515, 2116, (1, 0), '攻击必暴，击败后升级北冥狂刃三回合，攻击后附加上次击败回合实际造成的攻击伤害为真伤。强击增加暴伤，无罔提高克制下限，威破响应主动切换',
                   '下场计时、同回合多个击败与切入异常持续时间待核'),
     1482: Partial(4258, 1845, (80, 300, 1, 1, 1, 1),
-                  '归零强袭按攻击伤害的 80% 分别附加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻',
-                  _AFTER_PENDING+'归零诡雷、归零屏障'),
+                  '归零强袭按攻击伤害的 80% 追加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻。诡雷在对手用招回合末附 300 固伤，屏障按实际受击伤害减先制或在回合末减敌 PP 并回己 PP',
+                  _AFTER_PENDING+'诡雷与屏障的回合结束时点、降先制叠加待核'),
     1849: Partial(4649, 2237, (3, 3, 3, 3),
                   '开局双攻取原值较高者，登场克制对手或用攻击后附星火之灼，物攻后回血、特攻后附加自身上限 1/3 的百分比伤害',
                   _AFTER_PENDING+'星火之灼双系消除和逐段判定待核'),
@@ -393,14 +393,26 @@ def original_on_attack(b, u, v, c):
     if (c.user is not v or c.target is not u or not c.move.attack or c.invalid or c.missed
             or not _same_stay(b, c) or not _valid_slot(b, c) or getattr(c, 'interrupted', False)):
         return
-    if args := _original_args(b, u, 1579):
+    args = _original_args(b, u, 1482, 1579)
+    if not args:
+        return
+    if u.soul == 1579:
         _forgive(b, u, args)
+    elif c.damage > args[1] and v.hp:
+        v.give('归零屏障降先制', 1, args[5], later=True)
+        _record(b, u, '归零屏障降低对手下回合先制', attack_damage=c.damage)
+    elif 0 < c.damage < args[1]:
+        u.temp['归零屏障'] = (u.entries, v.slot, v.entries)
 
 
 def original_opponent_use(b, u, v, c):
     """Sample the attack and attribute conditions at actual use."""
     if (c.user is not v or c.target is not u or not _same_stay(b, c)
             or not v.hp or not _valid_slot(b, c)):
+        return
+    if _original_args(b, u, 1482):
+        if u.spend('归零诡雷'):
+            u.temp['诡雷引爆'] = (u.entries, v.slot, v.entries)
         return
     if c.move.attack:
         if (args := _original_args(b, u, 1579)) and not u.up:
@@ -482,7 +494,13 @@ def original_leave(b, u, v, reason):
 def original_used(b, c):
     # Glossaries 432 and 476. Attack use is not conditional on hitting.
     u, v = c.user, c.target
-    if not c.move.attack or not _valid_slot(b, c) or not _same_stay(b, c):
+    if not _valid_slot(b, c) or not _same_stay(b, c):
+        return
+    if not c.move.attack:
+        if _original_args(b, u, 1482) and not getattr(c, '_trial_mine_armed', False):
+            c._trial_mine_armed = True
+            u.charges['归零诡雷'] = 1
+            _record(b, u, '使用属性技能后布置归零诡雷')
         return
     args = _original_args(b, u, 1727, 1848, 1849, 1930, 1932, 1999)
     if not args:
@@ -771,6 +789,22 @@ def original_extra_attack_reduction(b, u, v, c):
 
 
 def original_turn_end(b, u, v):
+    # Glossaries 139/140 say turn end, though the formatted soul text
+    # places them at battle-phase end. A switch cannot redirect the trigger.
+    if (args := _original_args(b, u, 1482)) and v is b.enemy(u):
+        def current():
+            return u.entries, v.slot, v.entries
+
+        if u.temp.pop('诡雷引爆', None) == current() and v.hp:
+            loss = b.damage(u, v, args[1], '固定', reason='归零诡雷')
+            _record(b, u, '归零诡雷回合结束附加固定伤害', loss=loss)
+        if (u.temp.pop('归零屏障', None) == current() and u.hp
+                and u is b.front(u.side) and v is b.enemy(u)):
+            if v.hp:
+                b.pp(v, -args[3])
+            b.pp(u, args[4])
+            _record(b, u, '归零屏障回合结束降低和恢复 PP')
+        return
     # Glossary 285 gives 50 as a literal, not part of 1930's [5, 5, 5, 7].
     if _original_args(b, u, 1930) and (count := u.memory['神羽']) > 0:
         gain = b.heal(u, 50*count, skill=False)
@@ -898,14 +932,23 @@ def after_attack(b, c):
     u, v = c.user, c.target
     if not c.move.attack:
         return
-    if b.rules_version >= 5 and u.uid in (3577, 3739):
-        args = _original_args(b, u, 881, 1017)
+    if b.rules_version >= 5 and u.uid in (3577, 3739, 4258):
+        args = _original_args(b, u, 881, 1017, 1482)
         if not args or not _valid_slot(b, c) or not _same_stay(b, c):
             return
         if u.soul == 881:
             _light_attack(b, c, args)
             return
-        if c.invalid or c.missed or c.damage <= 0:
+        if u.soul == 1482:
+            # Glossary 138 requires a hit, unlike 881's attack-end condition.
+            if c.invalid or c.missed or getattr(c, 'interrupted', False):
+                return
+            if not c.damage:
+                if v.hp:
+                    v.give('封属', 1, later=True)
+                    _record(b, u, '归零强袭命中零伤，下回合封属', attack_damage=0)
+                return
+        elif c.invalid or c.missed or c.damage <= 0:
             u.give('必暴', 1, later=True)
             _record(b, u, '攻击伤害为零，下回合必暴', attack_damage=0)
             return

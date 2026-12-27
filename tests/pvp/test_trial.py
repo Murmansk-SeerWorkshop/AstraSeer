@@ -1034,13 +1034,16 @@ class TrialV5Souls(unittest.TestCase):
         used(b, c)
         self.assertEqual(v.hp, 3000 - 5*30*80//100)
 
-    def test_v5_after_attack_requires_successful_positive_damage(self):
+    def test_v5_after_attack_distinguishes_landed_zero_from_failed_attacks(self):
         for uid, soul, mid in self.cases:
             b, u, v = self.battle(uid, soul)
             u.stages['atk'] = 2
             before = b.snapshot(), b.rng.getstate()
             for options in (dict(damage=0), dict(damage=100, missed=True), dict(damage=100, invalid=True)):
                 used(b, Cast(u, v, u.skills[mid], True, **options))
+                if soul == 1482 and options['damage'] == 0:
+                    seal = v.effects.pop('封属')
+                    self.assertEqual((seal.start, seal.stop), (2, 3))
             status = next(m for m in u.skills.values() if not m.attack)
             used(b, Cast(u, v, status, True, damage=100))
             self.assertEqual((b.snapshot(), b.rng.getstate()), before)
@@ -1430,6 +1433,100 @@ class TrialEmperorV5(unittest.TestCase):
                 u.hp = 0
             self.assertIsNone(trial_souls.original_lethal_damage(b, u, v, '攻击', 900, None))
             self.assertEqual(v.hp, 3000)
+
+
+class TrialRingV5(unittest.TestCase):
+    @staticmethod
+    def setup_pair(version=5, soul=1482, *, attack=True, **flags):
+        b, u, v = TrialV5Souls.battle(4258, soul, version)
+        own = Cast(u, v, u.skills[27680], True)
+        enemy = Cast(v, u, next(m for m in v.skills.values() if m.attack == attack), False, **flags)
+        return b, u, v, own, enemy
+
+    def test_assault_zero_loss_needs_a_hit_but_not_a_valid_hit_clause(self):
+        for case in ('零伤', '命中失效', '免攻', '未中', '中断', '额外', '旧版'):
+            b, u, v, _, _ = self.setup_pair(4 if case == '旧版' else 5)
+            c = Cast(u, v, u.skills[35285], True, missed=case == '未中', invalid=case == '免攻',
+                     bonus=case == '额外', hit_muted=case == '命中失效')
+            c.interrupted = case == '中断'
+            trial_effects.used(b, c)
+            self.assertEqual((u.hp, v.hp), (700, 3000))
+            self.assertFalse(v.value('封属'))
+            v.turn += 1
+            self.assertEqual(bool(v.value('封属')), case in ('零伤', '命中失效'))
+
+    def test_mine_waits_for_an_actual_skill_use_then_hits_only_at_turn_end(self):
+        for attack in (False, True):
+            for failure in ('正常', '我方无效', '对方无效', '对方未中'):
+                b, u, v, own, c = self.setup_pair(attack=attack, invalid=failure == '对方无效', missed=failure == '对方未中')
+                own.invalid = failure == '我方无效'
+                v.resist['固定'] = 25
+                v.cover = 35
+                trial_souls.original_used(b, own)
+                trial_souls.original_turn_end(b, u, v)
+                self.assertEqual((v.hp, u.charges['归零诡雷']), (3000, 1))
+                u.reset_turn()
+                v.reset_turn()
+                trial_souls.original_opponent_use(b, u, v, c)
+                trial_souls.original_finish(b, u, v)
+                self.assertEqual((v.hp, u.charges['归零诡雷']), (3000, 0))
+                trial_souls.original_turn_end(b, u, v)
+                trial_souls.original_turn_end(b, u, v)
+                self.assertEqual((v.hp, v.cover), (2810, 0))
+                event, = [e for e in b.ledger.report(b)['events'] if e['kind'] == '固定']
+                self.assertEqual(event['raw'], 300)
+
+    def test_barrier_only_responds_to_actual_combined_attack_loss(self):
+        for damage in (0, 1, 299, 300, 301):
+            b, u, v, _, c = self.setup_pair(hits=2, damage=damage, raw=999, hit_muted=True)
+            v.give('降先制', 2, 2)
+            b.pp(u, -2)
+            old_u, old_v = dict(u.pp), dict(v.pp)
+            trial_souls.original_on_attack(b, u, v, c)
+            trial_souls.original_finish(b, u, v)
+            self.assertEqual((u.pp, v.pp), (old_u, old_v))
+            self.assertFalse(v.value('归零屏障降先制'))
+            trial_souls.original_turn_end(b, u, v)
+            trial_souls.original_turn_end(b, u, v)
+            affected = int(0 < damage < 300)
+            self.assertEqual(u.pp, {k: val+affected for k, val in old_u.items()})
+            self.assertEqual(v.pp, {k: val-affected for k, val in old_v.items()})
+            v.turn += 1
+            self.assertEqual((v.value('归零屏障降先制'), v.value('降先制')), (int(damage > 300), 2))
+            v.turn += 1
+            self.assertFalse(v.value('归零屏障降先制'))
+
+    def test_mine_and_barrier_coexist_but_do_not_follow_a_replacement(self):
+        for case in ('同次出场', '自身再入场', '对方再入场', '自身离场', '替代魂印', '旧版', '额外'):
+            b, u, v, own, c = self.setup_pair(4 if case == '旧版' else 5,
+                                                2139 if case == '替代魂印' else 1482,
+                                                damage=111, bonus=case == '额外')
+            b.pp(u, -1)
+            prior = dict(u.pp)
+            trial_souls.original_used(b, own)
+            trial_souls.original_opponent_use(b, u, v, c)
+            trial_souls.original_on_attack(b, u, v, c)
+            if case == '自身再入场':
+                u.entries += 1
+            elif case == '对方再入场':
+                v.entries += 1
+            elif case == '自身离场':
+                b.switch(0, 1)
+            trial_souls.original_turn_end(b, u, v)
+            self.assertEqual(v.hp, 2700 if case == '同次出场' else 3000)
+            self.assertEqual(sum(u.pp.values())-sum(prior.values()), len(prior) if case == '同次出场' else 0)
+            self.assertEqual(u.charges['归零诡雷'], int(case == '额外'))
+
+    def test_no_barrier_on_status_miss_or_without_using_the_soul(self):
+        for case in ('属性', '无效', '未中', '额外', '错误映射'):
+            b, u, v, own, c = self.setup_pair(attack=case != '属性', damage=155, missed=case == '未中',
+                                                invalid=case == '无效', bonus=case == '额外')
+            if case == '错误映射':
+                u.soul_eid = 0
+            old = dict(v.pp)
+            trial_souls.original_on_attack(b, u, v, c)
+            trial_souls.original_turn_end(b, u, v)
+            self.assertEqual(v.pp, old)
 
 
 class TrialAngelV5(unittest.TestCase):
