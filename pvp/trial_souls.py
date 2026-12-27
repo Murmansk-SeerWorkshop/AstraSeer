@@ -60,6 +60,8 @@ _CANG = '有护盾时所有技能先制 +1'
 _AFTER_PENDING = '攻击后结算顺序暂定，零攻击伤害时的响应及'
 _V5 = {
     **_V4,
+    1930: replace(_V4[1930], active=_V4[1930].active+'。每只其他存活队友使攻击承伤额外减少 5%。开局 7 片神羽，回合结束按片数回血，结束后可为低血队友增加体力，耗尽后攻击令对手睡眠',
+                  missing='皮皮一系不在池内，额外减伤叠加、神羽支援时点和零伤触发待核'),
     1810: replace(_V4[1810], active=_V4[1810].active+'。回合开始无弱化时，比对手血低则当回合固定和百分比承伤减 60%，血高则此类输出加 30%',
                   missing='视强化为弱化，固定和百分比减伤叠加次序待核'),
     1848: replace(_V4[1848], active='登场克制对手或使用攻击后附星海之浸，必暴，首次抵挡致死伤害并消强消回合、回复和增加双盾',
@@ -133,12 +135,17 @@ _STARS = {1848: ('星海之浸', '草'), 1849: ('星火之灼', '水')}
 
 
 def original_initialize(b, u, v):
-    # Only mutate the battle-local panel. Selecting the larger unmodified
-    # offense must not pool the two stage counters or alter a shared kit.
-    if (b.rules_version < 5 or u.soul != 1849 or b.phase != '开局'
+    if (b.rules_version < 5 or u.soul not in (1849, 1930) or b.phase != '开局'
             or u.entries or u not in b.teams[u.side] or not (mark := _mark(b, u))):
         return
-    _verified(u.soul, mark.eid, mark.expected)
+    args = _verified(u.soul, mark.eid, mark.expected)
+    if u.soul == 1930:
+        if '神羽' not in u.memory:
+            u.memory['神羽'] = args[3]
+            _record(b, u, '开局获得神羽', count=args[3])
+        return
+    # 1849 only modifies the battle-local panel. Selecting the larger
+    # offense must not pool the two stage counters or alter a shared kit.
     if u.base['atk'] != u.base['spa']:
         u.base['atk'] = u.base['spa'] = max(u.base['atk'], u.base['spa'])
         _record(b, u, '双攻取原始较高值')
@@ -304,8 +311,14 @@ def original_used(b, c):
     u, v = c.user, c.target
     if not c.move.attack or c.id not in u.skills or not _same_stay(b, c):
         return
-    args = _original_args(b, u, 1848, 1849, 1932)
+    args = _original_args(b, u, 1848, 1849, 1930, 1932)
     if not args:
+        return
+    if u.soul == 1930:
+        # A missing key does not establish that a real stack was exhausted.
+        if u.memory.get('神羽') == 0 and v.hp:
+            b.inflict(u, v, '睡眠')
+            _record(b, u, '神羽耗尽后使用攻击尝试睡眠')
         return
     if u.soul == 1932:
         # 37807 can consume the entire shield between use and completion.
@@ -473,7 +486,39 @@ def finish(b, u, v):
 def _teammates(b, u):
     # Count roster slots, not reserve bodies. The three special species in
     # soulmark 1930 (皮皮, 比波, 波克尔) are outside the 120-pet roster.
-    return sum(p is not u and p.hp > 0 and not p.memory['消逝'] for p in b.teams[u.side])
+    return sum(1 for p in b.teams[u.side] if p is not u and not p.memory['消逝']
+               and (p.hp or b.rules_version >= 5 and p.reserve and p.reserve.hp))
+
+
+def original_extra_attack_reduction(b, u, v, c):
+    # Glossary 332. This is one independent multiplier. Other sources do
+    # not share its teammate count, and viewing the formula spends nothing.
+    args = _original_args(b, u, 1930)
+    return _teammates(b, u)*args[0]/100 if args and v is b.enemy(u) else 0
+
+
+def original_turn_end(b, u, v):
+    # Glossary 285 gives 50 as a literal, not part of 1930's [5, 5, 5, 7].
+    if _original_args(b, u, 1930) and (count := u.memory['神羽']) > 0:
+        gain = b.heal(u, 50*count, skill=False)
+        _record(b, u, '神羽回合结束回血', count=count, recovered=gain)
+
+
+def original_team_after_turn(b, u, v):
+    # Glossaries 285 and 329. The active teammate can be a standard pet.
+    # Helper 189 describes increasing HP to a set value, not a heal.
+    if (b.rules_version < 5 or not b.experimental or not u.hp or u is not b.front(u.side)
+            or u.hp*2 >= u.maxhp or u.memory['消逝']):
+        return
+    for p in b.teams[u.side]:
+        if (p is u or p.soul != 1930 or p.hp <= u.hp or p.memory['消逝']
+                or p.memory['神羽'] <= 0 or not (mark := _mark(b, p))):
+            continue
+        _verified(p.soul, mark.eid, mark.expected)
+        p.memory['神羽'] -= 1
+        b.set_hp(u, p.hp, '增加体力', src=p, reason='神羽')
+        _record(b, p, '消耗神羽增加队友体力', count=p.memory['神羽'])
+        return
 
 
 def _mishuli_decay(u):

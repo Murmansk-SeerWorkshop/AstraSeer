@@ -1476,3 +1476,134 @@ class TrialSoulReactionsV5(unittest.TestCase):
                 self.assertEqual(bool(v.value('先制')), not failed or case == '锁回合')
                 self.assertEqual('石化' in v.status, case == '生效')
                 self.assertEqual('石化' in u.status, case == '反弹')
+
+class TrialFeathersV5(unittest.TestCase):
+    @staticmethod
+    def battle(side=0, version=5, ally=4950):
+        allies = [dict(uid=ally, panel={'hp': 1400}), dict(uid=4732, panel={'hp': 1500})]
+        other = [dict(uid=2724, panel={'hp': 3000})]
+        b = Battle(*((allies, other) if not side else (other, allies)), seed=1, audit=True,
+                   experimental=True, rules_version=4)
+        b.rules_version = version
+        u, p = b.teams[side]
+        v = b.enemy(u)
+        b.phase = '开局'
+        trial_souls.original_initialize(b, p, v)
+        b.phase = '回合结束后'
+        return b, u, p, v
+
+    def test_opening_on_bench_does_not_refresh_an_exhausted_stack(self):
+        for side in (0, 1):
+            b, u, p, v = self.battle(side)
+            self.assertFalse(u.trial_only)
+            self.assertEqual(p.memory['神羽'], 7)
+            for count in (6, 0):
+                p.memory['神羽'] = count
+                b.phase = '开局'
+                trial_souls.original_initialize(b, p, v)
+                self.assertEqual(p.memory['神羽'], count)
+            p.memory.pop('神羽')
+            b.phase = '回合开始'
+            trial_souls.original_initialize(b, p, v)
+            self.assertNotIn('神羽', p.memory)
+            b, u, p, v = self.battle(side, 4)
+            self.assertNotIn('神羽', p.memory)
+
+    def test_team_adjustment_uses_two_strict_comparisons_and_direct_hp(self):
+        for ally in (4950, 4586):
+            for hp, source, expected in ((700, 1500, 700), (699, 1500, 1400), (699, 699, 699),
+                                         (699, 698, 699), (699, 700, 700), (0, 700, 0), (1, 0, 1)):
+                with self.subTest(ally=ally, hp=hp, source=source):
+                    b, u, p, v = self.battle(ally=ally)
+                    b.set_hp(u, hp, '准备')
+                    b.set_hp(p, source, '准备')
+                    u.give('禁疗', 1)
+                    v.give('抑疗', 1)
+                    trial_souls.original_team_after_turn(b, u, v)
+                    self.assertEqual((u.hp, p.hp, p.memory['神羽']), (expected, source, 7-(expected > hp)))
+                    report = b.ledger.report(b)
+                    self.assertFalse(any(item['residual'] for item in report['net']))
+                    rows = [e for e in report['events'] if e['reason'] == '神羽']
+                    self.assertEqual(len(rows), int(expected > hp))
+                    if rows:
+                        self.assertEqual((rows[0]['kind'], rows[0]['recovered']), ('增加体力', expected-hp))
+
+    def test_bench_support_requires_matching_living_owner_and_active_other_member(self):
+        for case in ('消逝', '错配', '旧版', '无羽', '切换', '己方阵亡'):
+            b, u, p, v = self.battle()
+            u.hp = 50
+            if case == '消逝':
+                p.memory['消逝'] = 1
+            if case == '错配':
+                p.soul_eid = 0
+            if case == '旧版':
+                b.rules_version = 4
+            if case == '无羽':
+                p.memory['神羽'] = 0
+            if case == '切换':
+                b.switch(u.side, p.slot)
+            if case == '己方阵亡':
+                u.hp = 0
+            before = u.hp, p.memory.copy()
+            trial_souls.original_team_after_turn(b, u, v)
+            self.assertEqual((u.hp, p.memory), before)
+
+    def test_switch_preserves_feathers_and_current_owner_heals_once_per_turn_end(self):
+        b, u, p, v = self.battle()
+        u.hp, p.hp = 100, 700
+        trial_souls.original_team_after_turn(b, u, v)
+        self.assertEqual((u.hp, p.memory['神羽']), (700, 6))
+        b.switch(u.side, p.slot)
+        trial_souls.original_team_after_turn(b, p, v)
+        self.assertEqual((p.hp, p.memory['神羽']), (700, 6))
+        trial_souls.original_turn_end(b, p, v)
+        self.assertEqual(p.hp, 1000)
+        v.give('抑疗', 1)
+        trial_souls.original_turn_end(b, p, v)
+        self.assertEqual(p.hp, 1150)
+        b.switch(u.side, u.slot)
+        trial_souls.original_turn_end(b, p, v)
+        self.assertEqual((p.hp, p.memory['神羽']), (1150, 6))
+
+    def test_only_used_attacks_after_last_feather_put_the_target_to_sleep(self):
+        b, u, p, v = self.battle()
+        for count in range(7):
+            u.hp = 100
+            trial_souls.original_team_after_turn(b, u, v)
+            self.assertEqual(p.memory['神羽'], 6-count)
+        u.hp = 100
+        trial_souls.original_team_after_turn(b, u, v)
+        self.assertEqual(u.hp, 100)
+        b.switch(u.side, p.slot)
+        for case in ('攻击', '未中', '无效', '额外', '属性', '尚有', '未初始化', '旧版'):
+            v.status.clear()
+            b.rules_version = 4 if case == '旧版' else 5
+            mid = 28976 if case == '属性' else 37813
+            c = Cast(p, v, p.skills[mid], True, missed=case == '未中', invalid=case == '无效', bonus=case == '额外')
+            if case == '未初始化':
+                p.memory.pop('神羽')
+            else:
+                p.memory['神羽'] = int(case == '尚有')
+            trial_souls.original_used(b, c)
+            self.assertEqual('睡眠' in v.status, case in ('攻击', '未中', '无效'))
+
+    def test_extra_reduction_is_a_pure_rate_over_other_living_slots(self):
+        b = Battle([4732, 4950, 4586, 4163, 4605, 4808], [2724], audit=True,
+                   experimental=True, rules_version=4)
+        u, pair, dead, absent, *_ = b.teams[0]
+        v = b.enemy(u)
+        c = Cast(v, u, v.skills[17226], True)
+        self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), 0)
+        b.rules_version = 5
+        self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), .25)
+        dead.hp, absent.memory['消逝'] = 0, 1
+        pair.hp = 0
+        self.assertGreater(pair.reserve.hp, 0)
+        before = b.snapshot(), list(b.log), b.rng.getstate()
+        for _ in range(3):
+            self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), .15)
+        self.assertEqual((b.snapshot(), b.log, b.rng.getstate()), before)
+        pair.reserve.hp = 0
+        self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), .1)
+        u.soul_eid = 0
+        self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), 0)
