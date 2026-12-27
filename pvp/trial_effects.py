@@ -94,13 +94,15 @@ _GRANTS_5 = {
     883: {34898: (10, 30), 35441: (20, 40), 19230: (13, 52)},
     816: {29463: (1,), 37134: (1,), 27496: (1,), 25848: (1,), 26919: (1,), 29135: (2,)},
 }
+_PRIORITY_5 = {1117: (), 2192: (), 2242: ()}
 _ATTACK_5 = {195: {13178, 33950, 37883}}
 _HEAL_REDUCTION_5 = {33206: (3, 50), 36386: (1, 100), 37094: (3, 100), 37557: (3, 30)}
 _ENTRY_5 = {
     67: {10778: (3,), 30791: (2,), 34598: (3,), 36389: (3,)},
     840: {30955: (3,), 33208: (3,), 34900: (3,), 37295: (2,)},
 }
-_VERDICT_5 = {66: ((3,), (5,)), 582: ((2,),), 920: ((65,), (100,)), 964: ((),), 1709: ((3,),)}
+_VERDICT_5 = {66: ((3,), (5,)), 582: ((2,),), 709: ((),), 920: ((65,), (100,)),
+              964: ((),), 1709: ((3,),)}
 _POWER_5 = {
     842: ((75,), (100,), (150,)), 986: ((30,), (50,)), 1021: ((50,), (100,)),
     1439: ((50,), (100,)), 1395: ((),),
@@ -110,16 +112,25 @@ _CAST_5 = {
     626: ((3, 1), (4, 1)), 723: ((1, 2), (1, 3)), 963: ((3,),),
     1066: ((300, 300, 150),), 1209: ((35,), (50,)), 1305: ((100, 100), (120, 80)),
     1327: ((100, 3), (200, 3), (300, 3)), 1450: ((250, 2), (300, 2), (320, 3)),
-    1530: ((100,), (200,)), 2245: ((65, 65), (80, 80), (100, 100)),
+    1414: ((14,), (30,)), 1451: ((300, 2), (400, 2)),
+    1490: ((50, 6, 1), (100, 6, 2), (100, 30, 2)), 1530: ((100,), (200,)),
+    1669: ((1, 10), (1, 20), (1, 35)), 1688: ((3, 100, 2), (3, 100, 11)),
+    1799: ((100, 6, 1), (100, 10, 1)), 2096: ((100, 22, 2, 2),),
+    2098: ((2, 2, 0, 3),), 2245: ((65, 65), (80, 80), (100, 100)), 2274: ((40,),),
 }
 _CHAINS_5 = {
     60: ((3, 150), (5, 30), (5, 20), (3, 50), (3, 100), (3, 240)),
     164: ((2, 60, 7),), 453: ((2,), (7,), (8,)), 481: ((2, 1), (1, 1), (2, 2)), 485: ((),),
     901: ((2, 0, 0, 0, 0, 0), (0, 1, 2, 1, 2, 1), (0, 2, 0, 2, 0, 0)),
-    906: ((15, 10, 45), (20, 10, 40)), 1010: ((1, 150), (2, 100)), 1044: ((2,),),
+    803: ((100, 23, 2, 3, 200), (100, 31, 3, 2, 300)),
+    906: ((15, 10, 45), (20, 10, 40)), 945: ((),), 955: ((300,),), 995: ((3,),),
+    1010: ((1, 150), (2, 100)), 1012: ((300,),), 1034: ((1,),), 1044: ((2,),),
+    1114: ((2,),), 1207: ((1, 3),), 1219: ((),), 1347: ((2,), (8,)), 1771: ((2,), (3,)),
+    2034: ((100, 2, 2, 50), (100, 28, 2, 50)),
 }
-_RECURRING_5 = {1067: ((4, 3, 2, 3), (4, 2, 2, 3)), 1154: ((3, 200, 0), (4, 20, 1))}
-_MARKERS = {**_MARKERS_4, 1067: '随招回复或吸取', 1154: '随招低血双倍附伤'}
+_RECURRING_5 = {1067: ((4, 3, 2, 3), (4, 2, 2, 3)), 1154: ((3, 200, 0), (4, 20, 1)),
+                2093: ((4, 3, 2, 2, 100),)}
+_MARKERS = {**_MARKERS_4, 1067: '随招回复或吸取', 1154: '随招低血双倍附伤', 2093: '随招吸取或减疗'}
 _TURN_END_5 = {448: tuple((n,) + (-1,)*6 for n in (1, 2, 4)), 762: ((2, 50), (3, 50), (3, 65))}
 _END_MARKERS = {433: '逐回合强化', 165: '逐回合双防', 448: '逐回合弱化对手', 762: '逐回合回复已损体力'}
 _INVALID = {1794: (2, 1, 50), 2086: (), 2280: (), 2593: ()}
@@ -159,6 +170,16 @@ def _reverse(b, u, v, transfer=False):
 @fx.primitive('反转对手强化')
 def _reverse_foe(b, u, v):
     return b.reverse_up(v)
+
+
+@fx.primitive('双倍吸取对手强化')
+def _double_steal(b, u, v):
+    return b.steal(u, v, times=2)
+
+
+@fx.primitive('固定吸取')
+def _fixed_drain(b, u, v, amount):
+    return b.drain(u, v, amount, '固定')
 
 
 @fx.primitive('恢复场下精灵体力')
@@ -306,16 +327,43 @@ def _chain_v5(sid, eid, a):
         return fx.give('攻击先制', *a, start=fx.NEXT)
     if eid == 485:
         return fx.clear().then(fx.heal())
+    if eid == 803:
+        return _try_status(status_name(a[1]), a[0]/100).otherwise(
+            fx.heal(a[2]), fx.give('承伤上限', *a[3:], start=fx.ON_ACTION))
     if eid == 901:
         groups = (fx.change(n, tuple(k for k, amount in zip(STAGES, a) if amount == n))
                   for n in sorted(set(a) - {0}))
         return fx.purge().then(*groups)
     if eid == 906:
         return _rising_damage(sid, eid, *a)
+    if eid == 945:
+        return fx.purge().then(fx.heal())
+    if eid == 955:
+        return _reverse().then(_fixed_drain(a[0]))
+    if eid == 995:
+        return fx.clear().then(fx.drain(a[0]))
     if eid == 1010:
         return fx.clear().then(fx.give('增伤', a[0], a[1]/100, start=fx.NEXT))
+    if eid == 1012:
+        return fx.steal().then(fx.shield(a[0]))
+    if eid == 1034:
+        return fx.purge().then(fx.give('免攻击', a[0], start=fx.NEXT))
     if eid == 1044:
         return fx.steal().then(fx.give('额外增伤', a[0], start=fx.NEXT))
+    if eid == 1114:
+        return fx.purge().then(fx.drain_pp(a[0]))
+    if eid == 1207:
+        return _double_steal().then(fx.give('降先制', *a, start=fx.NEXT, foe=True))
+    if eid == 1219:
+        return fx.purge().then(fx.give('转化', 1, start=fx.NEXT))
+    if eid == 1347:
+        return _reverse_foe().then(fx.inflict(status_name(a[0]))).otherwise(fx.clear())
+    if eid == 1771:
+        return _reverse_foe().then(fx.give('锁弱化', a[0], start=fx.ON_ACTION, foe=True))
+    if eid == 2034:
+        fallback = fx.give('减伤', a[2], a[3]/100, start=fx.ON_ACTION)
+        attempt = _try_status(status_name(a[1]), a[0]/100)
+        return fx.purge().then(attempt.otherwise(fallback)).otherwise(fallback)
     raise ValueError(f'未实现的试验技能组合 {eid}')
 
 
@@ -617,7 +665,7 @@ def _plan(sid, rules_version=CURRENT_RULES):
             continue
         expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID or eid in _PRIORITY
                     or eid in _INVALID_4 or eid in _PRIORITY_4 or eid in _ATTACK_4
-                    or eid in _ATTACK_5 or eid == 1395 else
+                    or eid in _ATTACK_5 or eid in _PRIORITY_5 or eid == 1395 else
                     'unmarked' if eid in (31, 42) else 'iconHit')
         try:
             tag = trigger_tag(eid)
@@ -640,7 +688,8 @@ def _plan(sid, rules_version=CURRENT_RULES):
                           or (rules5 and sid in _ATTACK_5.get(eid, ()))):
                 inherent.add(eid)
             elif (_PRIORITY.get(eid) == a or
-                  (rules_version >= 4 and _PRIORITY_4.get(eid) == a)):
+                  (rules_version >= 4 and _PRIORITY_4.get(eid) == a) or
+                  (rules5 and _PRIORITY_5.get(eid) == a)):
                 inherent.add(eid)
             elif (a in _VERDICT.get(eid, ()) or
                   (rules_version >= 4 and a in _VERDICT_4.get(eid, ())) or
@@ -757,6 +806,12 @@ def priority_bonus(b, u, mid):
         bonus += 1
     if 954 in inherent and u.hp < v.hp:
         bonus += 1
+    if 1117 in inherent and u.low:
+        bonus += 2
+    if 2192 in inherent and not u.up:
+        bonus += 1
+    if 2242 in inherent and u.pp[mid] < u.skills[mid].pp:
+        bonus += 1
     if 1484 in inherent and u.low:
         bonus += 1
     if 2020 in inherent and u.status:
@@ -841,7 +896,7 @@ def verdict(b, c, ko):
         elif eid == 920 and not ko:
             u.give('增伤', 1, args[0]/100, later=True)
             result = True
-        elif eid == 964 and not ko:
+        elif (eid == 964 and not ko) or (eid == 709 and ko):
             for key, amount in u.stages.items():
                 if amount > 0:
                     result |= b.change(u, amount, (key,))
@@ -1005,11 +1060,58 @@ def _cast_effect(b, c, eid, a):
         loss = b.drain(u, v, v.maxhp//a[1])
         u.shield += loss
         return loss
+    if eid in (1414, 1688):
+        # Clear both sides before testing for a reward. A single successful
+        # removal suffices. 1414 must leave all stages intact.
+        changed = False
+        for unit in (u, v):
+            if eid == 1688:
+                changed |= bool(b.clear_stages(unit))
+            changed |= b.purge(unit)
+        if changed:
+            if eid == 1414:
+                b.inflict(u, u, status_name(a[0]))
+                b.inflict(u, v, status_name(a[0]))
+            else:
+                b.drain(u, v, v.maxhp//a[0])
+                b.inflict(u, v, status_name(a[2]), chance=a[1]/100)
+        return changed
     if eid == 1450:
         double = any(pp < a[1] for pp in v.pp.values())
         return b.drain(u, v, a[0]*(2 if double else 1), '固定')
+    if eid == 1451:
+        if u.hp > v.hp:
+            u.shield += a[0]
+            return True
+        return u.hp < v.hp and b.heal(u, u.maxhp//a[1])
+    if eid == 1490 and effectiveness(v.element, u.element) > 1:
+        if not _applied(b, u, v, status_name(a[1]), a[0]/100):
+            v.give('属性命中失效', a[2], later=v.acted)
+        return True
     if eid == 1530 and effectiveness(v.element, u.element) > 1:
         return b.damage(u, v, a[0], '真实')
+    if eid == 1669:
+        double = b.chance(_living(b, u.side)*a[1]/100)
+        return b.change(u, a[0]*(2 if double else 1))
+    if eid == 1799 and not c.first:
+        if not _applied(b, u, v, status_name(a[1]), a[0]/100):
+            v.charges['封攻'] = a[2]
+        return True
+    if eid == 2096:
+        applied = _applied(b, u, v, status_name(a[1]), a[0]/100)
+        if not applied or status_name(a[2]) in v.status:
+            # Glossary 318 invalidates the attack, including its on-hit effects.
+            u.give('免攻', a[3], later=v.acted)
+        return True
+    if eid == 2098:
+        bonus = a[3] if u.temp['本招先制'] > a[2] else a[1]
+        u.give('先制', a[0], bonus, later=True)
+        return True
+    if eid == 2274:
+        restored = b.pp(u, 99)
+        if restored:
+            b.drain(u, v, restored*a[0], '固定')
+        return restored
     if eid == 547:
         name = status_name(a[0])
         own = b.inflict(u, u, name, a[1])
@@ -1151,6 +1253,17 @@ def _on_invalid(b, c, eid, args):
 
 def _recurring(b, c, eid, a):
     u, v = c.user, c.target
+    if eid == 2093:
+        if not v.hp:
+            return False
+        amount = v.maxhp*(2 if u.hp*a[2] < u.maxhp else 1)//a[1]
+        before = v.hp
+        b.drain(u, v, amount)
+        if v.hp >= before:  # 吸取后体力未减少 includes an immediate revival.
+            # skill_effect_param/23 [100] is the same recipient-side rate
+            # as 761, independent of the user's own immunity to healing.
+            v.give('受疗降低', a[3], a[4], later=v.acted)
+        return True
     if eid == 1067:
         if u.hp*a[2] < u.maxhp:
             return b.drain(u, v, v.maxhp//a[3])
