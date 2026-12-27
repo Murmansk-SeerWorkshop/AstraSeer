@@ -441,6 +441,31 @@ class ReinhardtEngine(unittest.TestCase):
                         p.turn = b.turn
                         p.reset_turn()
 
+    @unittest.skipUnless(hasattr(Battle, 'shield_cause'), '当前引擎未区分破盾原因和三泪失效')
+    def test_three_tears_disable_absorption_and_break_reaction_but_not_spending(self):
+        for tears in (2, 3, 4):
+            disabled = tears >= 3
+            for mark in (828, 1985):
+                with self.subTest(mark=mark, tears=tears, move=15966):
+                    b, u, v = self.fixture(mark)
+                    u.memory['蚀砚之泪'] = tears
+                    u.shield = 1
+                    self.assertEqual(b.effective_shield(u), 0 if disabled else 1)
+                    v.give('必中', 1)
+                    c = b.execute(v, 15966, True)
+                    self.assertGreaterEqual(c.hits, 3)
+                    self.assertEqual((u.shield, v.hp), (1, 1200) if disabled else (0, 800))
+                    self.assertEqual(b.shield_cause(u), '')
+            with self.subTest(mark=1985, tears=tears, move=38010):
+                b, u, v = self.fixture(1985)
+                u.memory['蚀砚之泪'] = tears
+                u.shield, u.cover = 400, 99
+                b.resolve_hit(Cast(u, v, u.skills[38010], True))
+                # 2318 always spends the balance for 440. Only an active shield
+                # adds 1985's 400-point break reaction.
+                self.assertEqual((u.shield, u.cover, v.hp), (0, 99, 760 if disabled else 360))
+                self.assertEqual(b.shield_cause(u), '')
+
     def test_1985_invalid_and_missed_attacks_do_not_consume_but_zero_damage_does(self):
         b, u, v = self.fixture(1985)
         u.shield = 1
