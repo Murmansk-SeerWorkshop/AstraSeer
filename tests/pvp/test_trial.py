@@ -1393,3 +1393,86 @@ class TrialEmperorV5(unittest.TestCase):
                 u.hp = 0
             self.assertIsNone(trial_souls.original_lethal_damage(b, u, v, '攻击', 900, None))
             self.assertEqual(v.hp, 3000)
+
+
+class TrialSoulReactionsV5(unittest.TestCase):
+    def test_jetro_uses_bearer_vs_attacker_types_and_only_reduces_attack_damage(self):
+        for soul in (1583, 1905):
+            for kind in ('攻击', '固定', '百分比', '真实', '属性'):
+                for factor in (.5, 1., 1.5, 2., 4.):
+                    with self.subTest(soul=soul, kind=kind, factor=factor):
+                        b, u, v = TrialV5Souls.battle(4358, soul)
+                        c = Cast(v, u, v.skills[17226], True)
+                        with patch.object(trial_souls, 'effectiveness', return_value=factor) as matchup:
+                            amount = trial_souls.original_incoming_damage(b, u, v, kind, 307, c)
+                            expected = int(307/min(factor, 2)) if kind == '攻击' and factor > 1 else 307
+                            self.assertEqual(amount, expected)
+                            if kind == '攻击':
+                                matchup.assert_called_once_with(u.element, v.element)
+                        b.rules_version = 4
+                        self.assertEqual(trial_souls.original_incoming_damage(b, u, v, kind, 307, c), 307)
+
+    def test_jetro_leaves_other_stays_bonus_and_wrong_bindings_untouched(self):
+        for case in ('退场', '额外', '错映射'):
+            b, u, v = TrialV5Souls.battle(4358, 1905)
+            c = Cast(v, u, v.skills[17226], True, bonus=case == '额外')
+            if case == '退场':
+                b.switch(0, 1)
+            if case == '错映射':
+                u.soul_eid = 0
+            with patch.object(trial_souls, 'effectiveness', return_value=2):
+                self.assertEqual(trial_souls.original_incoming_damage(b, u, v, '攻击', 300, c), 300)
+
+    def test_1810_samples_hp_and_weakness_at_start_only_for_fixed_or_percentage(self):
+        for hp, stage, version, less, more in ((699, 0, 5, 60, 0), (701, 1, 5, 0, 30),
+                                               (700, 0, 5, 0, 0), (699, -1, 5, 0, 0),
+                                               (701, -1, 5, 0, 0), (701, 0, 4, 0, 0)):
+            b, u, v = TrialV5Souls.battle(4605, 1810, version)
+            u.hp, v.hp = hp, 700
+            u.stages['spe'] = stage
+            trial_souls.original_start(b, u, v)
+            u.hp, v.hp = v.hp, u.hp
+            u.stages['spe'] = -stage
+            before = b.snapshot(), list(b.log), b.rng.getstate()
+            for kind in ('固定', '百分比', '攻击', '真实', '属性'):
+                eligible = kind in ('固定', '百分比')
+                for _ in range(2):
+                    self.assertEqual(trial_souls.original_before_extra_damage(b, u, v, kind, 107),
+                                     107*(100-less)//100 if eligible else 107)
+                    self.assertEqual(trial_souls.original_extra_damage_bonus(b, u, v, kind),
+                                     more/100 if eligible else 0)
+            self.assertEqual((b.snapshot(), b.log, b.rng.getstate()), before)
+            u.turn += 1
+            self.assertEqual(trial_souls.original_before_extra_damage(b, u, v, '固定', 107), 107)
+            self.assertEqual(trial_souls.original_extra_damage_bonus(b, u, v, '百分比'), 0)
+
+    def test_1690_one_attempt_per_clear_and_failed_petrification_grants_shield_after_purge(self):
+        for case in ('生效', '免疫', '反弹', '转换', '锁回合', '无消除', '旧版'):
+            with self.subTest(case=case):
+                b, u, v = TrialV5Souls.battle(4163, 1690, 4 if case == '旧版' else 5)
+                v.give('先制', 1)
+                u.shield = 20
+                if case in ('免疫', '锁回合'):
+                    v.give('免异常', 1)
+                if case == '锁回合':
+                    v.give('锁回合', 1)
+                if case == '反弹':
+                    v.give('弹控', 1)
+                removed = {} if case == '无消除' else {'atk': 2, 'spa': 3}
+                # A status conversion can return success without petrifying.
+                inflict = b.inflict
+
+                def convert(src, dst, name, *args, **kwargs):
+                    if case == '转换':
+                        dst.status['星赐'] = dst.turn+2
+                        return True
+                    return inflict(src, dst, name, *args, **kwargs)
+
+                with patch.object(b, 'inflict', side_effect=convert) as apply:
+                    trial_souls.original_boosts_cleared(b, u, v, removed)
+                    self.assertEqual(apply.call_count, 2 if case == '反弹' else int(case not in ('无消除', '旧版')))
+                failed = case in ('免疫', '锁回合', '反弹', '转换')
+                self.assertEqual(u.shield, 20+500*failed)
+                self.assertEqual(bool(v.value('先制')), not failed or case == '锁回合')
+                self.assertEqual('石化' in v.status, case == '生效')
+                self.assertEqual('石化' in u.status, case == '反弹')

@@ -2,6 +2,13 @@
 
 对应分支 `codex/pets`。新进展放在最上方，记录日期、目标、改动和依据、验证结果、剩余风险及需要总控协调的接口。提交编号可在交接回复中给出。
 
+## 2026-12-28 规则 5 候选第二十二批 · 杰特洛双向克制、欧根尼克和逆魂消强
+
+- 对照 `11e97b7`、SeerAPI `4c7b35c4`。[1583](https://api.seerapi.com/v1/soulmark/1583) 和 [1905](https://api.seerapi.com/v1/soulmark/1905) 取格式化说明明确的攻击伤害。受击时用自身对对手的属性克制倍数作除数，最高 2，造成攻击伤害仍取反向倍数。暂在普通减伤之后、护盾之前取整，其他伤害不变。
+- [1810](https://api.seerapi.com/v1/soulmark/1810) 回合开始无弱化，体力低于对手时当回合固定和百分比承伤减少 60%，高于对手时此类输出增加 30%，之后升降级与体力变化不重判。暂沿用现有固定和百分比承伤入口，叠加顺序及视强化为弱化待核。[1690](https://api.seerapi.com/v1/soulmark/1690) 一次消除或吸取多项强化只判一次石化，免疫、反弹或转星赐均走未生效分支，先消回合再按自身上限 1/3 加盾。当前在强化被清除后、吸取方实际取得前响应，反转不触发。
+- ①请登记 `original_incoming_damage(b,u,v,kind,amount,c)` 1583/1905，`original_extra_damage_bonus(b,u,v,kind)` 和 `original_before_extra_damage(b,u,v,kind,amount)` 加 1810，`original_boosts_cleared(b,u,v,removed)` 1690。1810 的 `original_start` 走原有入口。
+- Mac 无 `pwsh`，4 项专题、853 项模块、叠② `049d9d7` 共 944 项通过，4,772 场均实际出招并复算，覆盖计数不变。只读① `80f79c9` 以进程内登记回调验证 128 组真实伤害入口、消强或吸取、反转和锁强化，双方位置、规则 4/5 对照通过。
+
 ## 2026-12-28 规则 5 候选第二十一批 · 帝皇之御的保命反弹与沧岚免耗
 
 - 对照 `0824039`、[魂印 821](https://api.seerapi.com/v1/soulmark/821)、[术语 363](https://api.seerapi.com/v1/glossary_entry/363)、[366](https://api.seerapi.com/v1/glossary_entry/366)、[409](https://api.seerapi.com/v1/glossary_entry/409)、[435](https://api.seerapi.com/v1/glossary_entry/435)。首次登场前两回合，每段致死伤害保留 1 点体力，只有致死攻击伤害转为固定伤害反弹，仍过抗性、护罩和固定免疫，不可再次反弹。反弹量暂取承伤盾后、保命前的致死数值，保命入口在实际扣血前，先后与多段待实证。阵亡后标记下只两回合攻击和固定减伤各 50%，献祭、消逝、不触发遗愿均不授予。

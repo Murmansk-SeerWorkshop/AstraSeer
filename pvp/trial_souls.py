@@ -42,6 +42,7 @@ _V3 = {
 }
 
 _JETRO = '对手克制自身时，攻击伤害乘以对手对自身的克制倍数，最高 2 倍'
+_JETRO_REDUCTION = '。克制对手时所受攻击伤害除以自身对对手的克制倍数，除数最高 2'
 _JETRO_MISSING = '受击减伤与回合开始的能力比较及后续效果'
 _V4 = {
     **_V3,
@@ -59,12 +60,14 @@ _CANG = '有护盾时所有技能先制 +1'
 _AFTER_PENDING = '攻击后结算顺序暂定，零攻击伤害时的响应及'
 _V5 = {
     **_V4,
+    1810: replace(_V4[1810], active=_V4[1810].active+'。回合开始无弱化时，比对手血低则当回合固定和百分比承伤减 60%，血高则此类输出加 30%',
+                  missing='视强化为弱化，固定和百分比减伤叠加次序待核'),
     1848: replace(_V4[1848], active='登场克制对手或使用攻击后附星海之浸，必暴，首次抵挡致死伤害并消强消回合、回复和增加双盾',
                   missing='星海之浸的双系消除、逐段判定与保命和禁疗交互待核'),
-    1583: replace(_V4[1583], active=_JETRO+'。回合开始比较体速、双攻和双防，未触发的项数依次解锁回血、先制和消回合',
-                  missing='受击减伤，能力比较取值和触发顺序待核'),
-    1905: replace(_V4[1905], active=_JETRO+'。回合开始比较三组能力，按未触发项数回血和增加先制，三项均未触发则消回合并吸取 PP',
-                  missing='受击减伤，能力比较取值与对应技能槽吸取 PP 待核'),
+    1583: replace(_V4[1583], active=_JETRO+_JETRO_REDUCTION+'。回合开始比较体速、双攻和双防，未触发的项数依次解锁回血、先制和消回合',
+                  missing='减伤取整、能力比较取值和触发顺序待核'),
+    1905: replace(_V4[1905], active=_JETRO+_JETRO_REDUCTION+'。回合开始比较三组能力，按未触发项数回血和增加先制，三项均未触发则消回合并吸取 PP',
+                  missing='减伤取整、能力比较取值与对应技能槽吸取 PP 待核'),
     1999: Partial(4808, 2425, (1, 0),
                   '本次在场首回合攻击先制 +3，攻击后吸取对手最大体力的 50%，每回合分别减 1 和 10 个百分点，最多减 3 次',
                   _AFTER_PENDING+'递减回血、消回合与流血、回合初体力比较、入魅与必中'),
@@ -86,8 +89,8 @@ _V5 = {
                   '开局双攻取原值较高者，登场克制对手或用攻击后附星火之灼，物攻后回血、特攻后附加自身上限 1/3 的百分比伤害',
                   _AFTER_PENDING+'星火之灼双系消除和逐段判定待核'),
     1690: Partial(4163, 2077, (1, 100, 3, 30, 70, 70, 1, 1),
-                  '登场双防 +1，战阶结束无强化则解异常。攻击后有盾时先吸取并尝试石化，失败则全属性 +1，再按正段数附加固伤',
-                  _AFTER_PENDING+'消强反制'),
+                  '登场双防 +1，战阶结束无强化则解异常。强化被消除或吸取时石化对手，未生效则消回合并加盾。攻击后有盾时先吸取并尝试石化，失败则全属性 +1，再按正段数附加固伤',
+                  _AFTER_PENDING+'消强、吸取与反制先后顺序待核'),
 }
 
 
@@ -222,12 +225,46 @@ def original_damage_bonus(b, u, v, c):
     return (base+25*min(8, u.memory['永恒之水']))/100
 
 
+def original_incoming_damage(b, u, v, kind, amount, c):
+    # Both formatted clauses explicitly say attack damage. The multiplier
+    # uses the bearer's own element, opposite to the one in prepare().
+    if (kind == '攻击' and amount > 0 and v is b.enemy(u) and _original_args(b, u, 1583, 1905)
+            and (not c or c.user is v and c.target is u and _same_stay(b, c))):
+        factor = min(2, effectiveness(u.element, v.element))
+        if factor > 1:
+            return int(amount/factor)
+    return amount
+
+
+def original_extra_damage_bonus(b, u, v, kind):
+    if kind in ('固定', '百分比') and _original_args(b, u, 1810):
+        return u.value('固定百分比输出提升')/100
+    return 0
+
+
 def original_before_extra_damage(b, u, v, kind, amount):
+    if kind in ('固定', '百分比') and _original_args(b, u, 1810):
+        return amount*(100-u.value('固定百分比承伤降低'))//100
     # 1932 specifies the entry shield, not a shield regranted after a break.
     if (kind in ('固定', '百分比') and _original_args(b, u, 1932) and u.charges['沧岚登场盾']
             and (shield := owners.effective_shield(b, u))):
         return min(amount, shield)
     return amount
+
+
+def original_boosts_cleared(b, u, v, removed):
+    # The real clear/steal notification carries all lost stages together.
+    args = _original_args(b, u, 1690)
+    if not (args and removed and v.hp and v is b.enemy(u)):
+        return
+    from .trial_effects import _applied
+    if _applied(b, u, v, '石化', args[1]/100):
+        _record(b, u, '强化被消除或吸取后石化')
+        return
+    b.purge(v)
+    if u.hp and u is b.front(u.side):
+        u.shield += u.maxhp//args[2]
+        _record(b, u, '石化未生效后消回合并附加护盾')
 
 
 def original_skip_pp_cost(b, u, v, mid):
@@ -371,9 +408,16 @@ def _jetro_start(b, u, v, args):
 
 
 def original_start(b, u, v):
-    args = _original_args(b, u, 1583, 1905)
-    if args and v.hp:
+    args = _original_args(b, u, 1583, 1905, 1810)
+    if not args or not v.hp or v is not b.enemy(u):
+        return
+    if u.soul != 1810:
         _jetro_start(b, u, v, args)
+    elif not u.down and u.hp != v.hp:
+        # Sample at turn start. Later stage/HP changes cannot flip sides.
+        key, rate = ('固定百分比承伤降低', args[4]) if u.hp < v.hp else ('固定百分比输出提升', args[5])
+        u.give(key, 1, rate, removable=False)
+        _record(b, u, key, percent=rate)
 
 
 def _canglan_finish(b, u, v, args):
