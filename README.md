@@ -2,6 +2,8 @@
 
 赛尔号巅峰对战工具，提供 Windows 实时看板、离线文字模拟器和录像核对。看板记录可见信息，出招由玩家操作。离线建议与录像片段只供对照，不能直接换算为实战胜率。
 
+**在 Mac 上继续开发**　从[项目交接与启动指南](docs/MAC_HANDOFF.md)开始。主分支使用规则 4，可直接[核对八回合实战](replays/field/README.md)。规则 5 与训练草稿单独保存，模型训练暂停。
+
 ## 打开应用
 
 1. 双击 `dist\赛尔号战局看板.exe`。单文件可以复制到可写目录运行，无需安装 Python。若从 Git 获取源码，请先按下方说明[构建 Windows 版](#windows-构建与验证)。
@@ -32,9 +34,12 @@ EXE 支持 `--menu` 打开离线菜单、`--web` 打开网页版、`--no-open` �
 python -B -m pvp --list                # 查看标准精灵池
 python -B -m pvp --experimental --list # 查看试验池
 python -B -m pvp --audit               # 核对留出样本
+python -B -m tools.audit_field --html  # 生成实战逐回合核对页
 python -B -m liveboard.server          # 启动网页版
 python -B -m start                     # 打开离线菜单
 ```
+
+macOS 安装 PySide6-Essentials 后可双击 [文字模拟器.command](tools/macos/文字模拟器.command)，直接进入离线推演。安装和验证步骤见 [Mac 开发交接](docs/MAC_HANDOFF.md)。
 
 ## Windows 构建与验证
 
