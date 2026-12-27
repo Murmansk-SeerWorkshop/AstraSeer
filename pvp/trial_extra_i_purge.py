@@ -1,6 +1,6 @@
 """Trial responses to removed boosts, removed timers and incoming ailments."""
 from .terms import status_name
-from .trial_extra_i_common import active, applied, arm, key
+from .trial_extra_i_common import acted, active, applied, arm, key
 
 
 _CLEAR = ('hit', 'boosts_cleared')
@@ -25,7 +25,7 @@ def hit(b, c, eid, args):
         if not u.up:
             return False
         if not applied(b, u, u, status_name(args[1]), args[0]):
-            u.give('锁强化', args[2], later=v.acted)
+            u.give('锁强化', args[2], later=acted(v))
         return True
     if eid == 2109:
         # The engine spends 免异常 before notifying us. Remember the balance
@@ -34,9 +34,9 @@ def hit(b, c, eid, args):
         u.charges[key(c.id, eid)] = u.charges['免异常']
         return True
     if eid == 2260:
-        u.give('例外免异常', args[0], args[1], later=v.acted)
+        u.give('例外免异常', args[0], args[1], later=acted(v))
         return True
-    return arm(b, u, c.id, eid, args[0], later=v.acted)
+    return arm(b, u, c.id, eid, args[0], later=acted(v))
 
 
 def boosts_cleared(b, u, v, sid, eid, args, removed):
@@ -44,7 +44,7 @@ def boosts_cleared(b, u, v, sid, eid, args, removed):
         return False
     # The engine sets acted only at action end. A clearing move already in
     # progress cannot itself be stopped by the resulting seal or control.
-    later = v.acted or bool(v.temp['行动开始'])
+    later = acted(v) or bool(v.temp['行动开始'])
     if eid == 834:
         v.give('封属', args[1], later=later)
         return True

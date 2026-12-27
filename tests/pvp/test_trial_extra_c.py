@@ -12,8 +12,8 @@ from pvp.terms import references, skill_args, trigger_tag
 
 def fixture(uid, sid, foe=2724, *, first=True, version=5, hp=1200, foe_hp=1200):
     moves = [m.id for m in loadout(uid, experimental=True)]
-    slot = 4 if skill(uid, sid, experimental=True).fifth else 0
-    moves[slot] = sid
+    if sid not in moves:
+        moves[4 if skill(uid, sid, experimental=True).fifth else 0] = sid
     left = dict(uid=uid, moves=moves, panel={'hp': hp})
     right = dict(uid=foe, panel={'hp': foe_hp})
     b = clause_battle([left], [right], seed=11, experimental=True, audit=True, rules_version=version)
@@ -24,19 +24,24 @@ def fixture(uid, sid, foe=2724, *, first=True, version=5, hp=1200, foe_hp=1200):
 def apply(b, c, eid):
     phase = clauses.RULES[eid][1]
     args = skill_args(c.id, eid, len(clauses.RULES[eid][2][c.id]))
-    return getattr(clauses, phase)(b, c, eid, args)
+    return getattr(clauses, phase if isinstance(phase, str) else phase[0])(b, c, eid, args)
 
 
 class ClauseDispatch(unittest.TestCase):
     def test_original_combinations_only_and_no_change_to_rules_one_to_four(self):
         self.assertEqual(set(clauses.TAGS), set(clauses.RULES))
-        self.assertEqual(sum(len(row[2]) for row in clauses.RULES.values()), 46)
+        self.assertEqual(sum(len(row[2]) for row in clauses.RULES.values()), 63)
         for eid, (tag, phase, sources) in clauses.RULES.items():
             self.assertEqual(clauses.TAGS[eid], trigger_tag(eid))
             self.assertEqual(tag, 'iconInherent' if phase == 'priority' else 'iconHit')
+            names = (phase,) if isinstance(phase, str) else phase
+            self.assertEqual(len(set(names)), len(names))
+            for name in names:
+                self.assertTrue(callable(getattr(clauses, name)))
             for sid, args in sources.items():
                 with self.subTest(eid=eid, sid=sid):
                     slot = references()['skills'][str(sid)].index([eid, list(args)])
+                    self.assertTrue(trial_effects.covered(sid, rules_version=5)[slot])
                     self.assertEqual(clauses.compile_clause(sid, eid, args), phase)
                     for version in range(1, 5):
                         self.assertFalse(trial_effects.covered(sid, rules_version=version)[slot])
@@ -51,12 +56,9 @@ class ClauseDispatch(unittest.TestCase):
     def test_pending_combinations_never_claim_partial_coverage(self):
         pending = (
             (10057, 8), (11000, 28), (12009, 112), (28883, 156), (35021, 421),
-            (28585, 464), (34595, 482), (15939, 523), (28833, 533), (29230, 563),
-            (33891, 600), (24740, 658), (28882, 724),
-            (30749, 750), (25783, 764), (33994, 967), (25563, 1039), (25573, 1039),
-            (26429, 1151), (26687, 1151), (30910, 1176), (30930, 1176), (37741, 1212),
-            (37750, 1212), (25783, 1266), (31662, 1313), (26780, 1396), (27346, 1428),
-            (33695, 1501), (33698, 1505), (37917, 1653), (36747, 1673), (36997, 1775),
+            (28585, 464), (34595, 482), (28833, 533), (24740, 658), (30749, 750),
+            (37741, 1212), (37750, 1212), (33695, 1501), (33698, 1505), (37917, 1653),
+            (36997, 1775),
             (37512, 2208), (38147, 2358), (29268, 2416),
         )
         for sid, eid in pending:

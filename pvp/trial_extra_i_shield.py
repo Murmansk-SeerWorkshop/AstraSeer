@@ -1,6 +1,6 @@
 """Rules 5. Landed attacks, shield and cover reactions in trial group I."""
 from .terms import status_name
-from .trial_extra_i_common import active, applied, arm, key
+from .trial_extra_i_common import acted, active, applied, arm, attack_charge, key
 
 
 _RECEIVE = ('hit', 'on_attack')
@@ -22,7 +22,7 @@ RULES = {
 def hit(b, c, eid, args):
     u, v = c.user, c.target
     if eid in (817, 1617):
-        return arm(b, u, c.id, eid, args[0], later=v.acted)
+        return arm(b, u, c.id, eid, args[0], later=acted(v))
     marker = key(c.id, eid)
     if eid == 1793:
         u.charges[marker] = args[0]
@@ -65,8 +65,12 @@ def on_attack(b, u, v, sid, eid, args, c):
 def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
     if eid != 2628 or kind != '攻击' or amount <= 0 or not b._current_attack(c, v, u):
         return amount
-    percent = u.charges.pop(key(sid, eid), 0)
-    return amount*(100-percent)//100
+    percent = attack_charge(u, v, key(sid, eid), c)
+    if not percent:
+        return amount
+    if v.temp['减伤上限']:
+        percent = min(30, percent)
+    return int(amount*(100-percent*(1-c.ignore_reduction))//100)
 
 
 def shield_broken(b, u, v, sid, eid, args, kind):
@@ -78,7 +82,7 @@ def shield_broken(b, u, v, sid, eid, args, kind):
     # Spend before nested damage, status and PP callbacks can re-enter.
     if not u.spend(key(sid, eid)):
         return False
-    later = v.acted or bool(v.temp['行动开始'])
+    later = acted(v) or bool(v.temp['行动开始'])
     if eid == 1351:
         v.charges['封攻'] = max(v.charges['封攻'], args[1])
     elif eid == 1388:

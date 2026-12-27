@@ -1,11 +1,14 @@
 """Exact SeerAPI 4c7b35c4 signatures for the C group of trial rules 5.
 
 The trial compiler owns clause order, native coverage, tags and trigger logs.
-Only complete clauses with a single supported phase are listed here.
+Each registration covers all required phases of its original row.
 """
+from . import trial_extra_c_early as early, trial_extra_c_late as late
 from .catalog import STAGES, effectiveness
 from .peak_terms import stage_change
 from .terms import status_name
+from .trial_extra_c_common import MALE
+from .trial_extra_i_common import acted, actual_cast
 
 
 # Effect ID -> (trigger icon, phase, original skill ID -> argument tuple).
@@ -27,7 +30,6 @@ RULES = {
     610: ('iconInherent', 'priority', {24319: (1,)}),
     622: ('iconHit', 'hit', {24731: (1, 1, 1, 1, 1, 1, 50)}),
     646: ('iconHit', 'hit', {37640: (-2, 0, -2, 0, -2, 0)}),
-    690: ('iconHit', 'hit', {23771: (3,), 28294: (3,)}),
     706: ('iconHit', 'hit', {23837: (2,)}),
     782: ('iconHit', 'hit', {33753: (50, 2, 10, 100)}),
     788: ('iconHit', 'hit', {30906: (1,)}),
@@ -51,18 +53,15 @@ RULES = {
     1925: ('iconHit', 'hit', {36995: (4,)}),
     2025: ('iconInherent', 'priority', {36669: ()}),
 }
+_CALLBACKS = {}
+for _group in (early, late):
+    for _eid, _row in _group.RULES.items():
+        if _eid in RULES:
+            raise ValueError(f'重复的 C 组试验词条 {_eid}')
+        RULES[_eid] = _row
+        for _phase in ((_row[1],) if isinstance(_row[1], str) else _row[1]):
+            _CALLBACKS[_eid, _phase] = getattr(_group, _phase)
 TAGS = {eid: row[0] for eid, row in RULES.items()}
-
-# Parameter 5 index 1 = 雄性. Trial panels omit gender. This is the intersection
-# of the 120 roster IDs with 4c7b35c4 pet_gender/1, checked against pet.gender.
-_MALE = frozenset({
-    2987, 3022, 3056, 3237, 3291, 3311, 3378, 3406, 3407, 3414, 3425, 3432,
-    3467, 3491, 3516, 3524, 3532, 3541, 3550, 3577, 3586, 3637, 3683, 3724,
-    3739, 3741, 3788, 3847, 3886, 3896, 3940, 3941, 3994, 4004, 4125, 4126,
-    4163, 4186, 4187, 4258, 4354, 4355, 4358, 4421, 4422, 4444, 4468, 4502,
-    4515, 4532, 4554, 4586, 4618, 4644, 4648, 4649, 4661, 4676, 4765, 4766,
-    4800, 4902, 4921, 4930, 4933, 4946, 4947, 4995, 13311,
-})
 
 
 def compile_clause(sid, eid, args: tuple):
@@ -75,18 +74,21 @@ def compile_clause(sid, eid, args: tuple):
 
 
 def _eligible(b, u, sid, eid, args, phase):
-    return (b.rules_version >= 5 and u.trial_only and compile_clause(sid, eid, args) == phase
-            and sid in u.skills)
+    phases = compile_clause(sid, eid, args)
+    return (b.rules_version >= 5 and b.experimental and u.trial_only and u.hp > 0
+            and u is b.front(u.side) and sid in u.skills
+            and (phases == phase or isinstance(phases, tuple) and phase in phases))
 
 
 def _active(b, c, eid, args, phase):
     # All non-priority effects in this group are iconHit (glossary 246).
-    return ((c.bypass or not (c.invalid or c.missed or c.hit_muted))
+    return (actual_cast(c, c.user, b.enemy(c.user))
+            and (c.bypass or not (c.invalid or c.missed or c.hit_muted))
             and _eligible(b, c.user, c.id, eid, args, phase))
 
 
 def priority(b, u, mid, eid, args):
-    if not _eligible(b, u, mid, eid, args, 'priority') or not u.hp or b.front(u.side) is not u:
+    if not _eligible(b, u, mid, eid, args, 'priority'):
         return 0
     if eid == 610 and effectiveness(b.enemy(u).element, u.element) > 1:
         return args[0]
@@ -99,6 +101,8 @@ def priority(b, u, mid, eid, args):
 def prepare(b, c, eid, args):
     if not c.move.attack or not _active(b, c, eid, args, 'prepare'):
         return False
+    if callback := _CALLBACKS.get((eid, 'prepare')):
+        return callback(b, c, eid, args)
     # Glossary 3 halves power for a burn. These multiply damage once.
     if ((eid == 64 and {'烧伤', '冻伤', '中毒'}.intersection(c.user.status))
             or (eid == 193 and status_name(args[0]) in c.target.status)
@@ -145,6 +149,8 @@ def _percent(c, base, step, cap):
 def hit(b, c, eid, args):
     if not _active(b, c, eid, args, 'hit'):
         return False
+    if callback := _CALLBACKS.get((eid, 'hit')):
+        return callback(b, c, eid, args)
     u, v = c.user, c.target
     if eid == 36 and v.hp and b.chance(args[0]/100):
         # Glossary 354. The separate 15% accuracy check already ran.
@@ -158,7 +164,7 @@ def hit(b, c, eid, args):
         # 24184 describes attack damage. Reuse the after-attack marker of 417.
         u.give('吸血', args[0], 1/args[1], later=True)
         return True
-    if eid == 131 and v.uid in _MALE:
+    if eid == 131 and v.uid in MALE:
         # Glossaries 322 and 410. True damage is not reducible, and a
         # current-turn grant expires this turn even when moving second.
         for key in ('免攻击', '免固定', '免百分比'):
@@ -192,10 +198,6 @@ def hit(b, c, eid, args):
         return b.change(u, amount*(2 if b.chance(args[-1]/100) else 1), keys)
     if eid == 646 and u.hp > v.hp:
         return b.change(v, *stage_change(args))
-    if eid == 690:
-        # The same 23771 clause in radiance relies on on_boosts_cleared.
-        u.give('失强封属', args[0], later=True)
-        return True
     if eid == 706:
         # As on 25892 / 1289, return only the debuffs actually removed.
         applied = False
@@ -206,7 +208,7 @@ def hit(b, c, eid, args):
         base, code, step, cap = args
         return _applied(b, u, v, code, _percent(c, base, step, cap))
     if eid == 788 and b.clear_stages(v):
-        u.give('免异常', args[0], later=v.acted)  # Glossary 313.
+        u.give('免异常', args[0], later=acted(v))  # Glossary 313.
         return True
     if eid == 814 and c.first:
         total = u.stat('def') + u.stat('spd')
@@ -214,7 +216,7 @@ def hit(b, c, eid, args):
     if eid == 874:
         # 26331 explicitly names attack damage. Glossary 313 delays the
         # three-turn window when the opponent has finished acting.
-        u.give('免小伤', *args, later=v.acted)
+        u.give('免小伤', *args, later=acted(v))
         return True
     if eid in (916, 1000, 1201):
         if eid == 1201 and not c.first:
@@ -285,3 +287,45 @@ def hit(b, c, eid, args):
     if eid == 1925:
         return bool(b.drain(u, v, v.maxhp // args[0]))
     return False
+
+
+def _listener(phase):
+    """Separate a real cast in this slot from the skill that armed the reaction."""
+    def dispatch(b, u, v, sid, eid, args, *payload):
+        fallback = 0 if phase == 'damage_bonus' else False
+        if not _eligible(b, u, sid, eid, args, phase) or b.enemy(u) is not v:
+            return fallback
+        if phase == 'boosts_cleared':
+            removed, = payload
+            if (not isinstance(removed, dict) or not removed
+                    or not all(k in STAGES and type(n) is int and 1 <= n <= 6 for k, n in removed.items())):
+                return False
+        elif phase not in ('action_end', 'turn_end'):
+            c, = payload
+            attacker, target = (v, u) if phase in ('opponent_use', 'opponent_used', 'on_attack') else (u, v)
+            if not actual_cast(c, attacker, target):
+                return fallback
+            if phase in ('on_attack', 'after_attack', 'damage_bonus'):
+                if not c.move.attack or c.invalid or c.missed:
+                    return fallback
+                if phase == 'damage_bonus' and (c.id != sid or not c.allows(eid)):
+                    return 0
+                if phase == 'after_attack' and not c.damage:
+                    return False
+            if phase == 'missed' and (c.id != sid or c.invalid or not c.missed):
+                return False
+        return _CALLBACKS[eid, phase](b, u, v, sid, eid, args, *payload)
+    dispatch.__name__ = phase
+    return dispatch
+
+
+action_end = _listener('action_end')
+boosts_cleared = _listener('boosts_cleared')
+turn_end = _listener('turn_end')
+after_attack = _listener('after_attack')
+damage_bonus = _listener('damage_bonus')
+on_attack = _listener('on_attack')
+used = _listener('used')
+missed = _listener('missed')
+opponent_use = _listener('opponent_use')
+opponent_used = _listener('opponent_used')

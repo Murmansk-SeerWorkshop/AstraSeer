@@ -1,8 +1,7 @@
 """Rule 5 I-group checks using actual learned moves, including non-default slots."""
 import unittest
-from unittest.mock import patch
 
-from pvp import Battle, trial, trial_effects, trial_extra_i as clauses
+from pvp import Battle, trial_effects, trial_extra_i as clauses
 from pvp.catalog import loadout, skill
 from pvp.state import Cast
 from pvp.terms import references, trigger_tag
@@ -40,8 +39,8 @@ def incoming(b, c, eid, damage, kind='攻击', attack=None):
 class Contract(unittest.TestCase):
     def test_each_registered_row_has_its_real_slot_arguments_and_callbacks(self):
         self.assertEqual(set(clauses.TAGS), set(clauses.RULES))
-        self.assertEqual(len(clauses.RULES), 39)
-        self.assertEqual(sum(len(row[2]) for row in clauses.RULES.values()), 59)
+        self.assertEqual(len(clauses.RULES), 41)
+        self.assertEqual(sum(len(row[2]) for row in clauses.RULES.values()), 62)
         for eid, (tag, phases, sources) in clauses.RULES.items():
             self.assertEqual(tag, 'iconHit')
             self.assertEqual(clauses.TAGS[eid], trigger_tag(eid))
@@ -54,10 +53,12 @@ class Contract(unittest.TestCase):
                 with self.subTest(sid=sid, eid=eid):
                     rows = references()['skills'][str(sid)]
                     slot = rows.index([eid, list(args)])
+                    self.assertTrue(trial_effects.covered(sid, rules_version=5)[slot])
                     for version in range(1, 5):
                         self.assertFalse(trial_effects.covered(sid, rules_version=version)[slot])
                     self.assertEqual(clauses.compile_clause(sid, eid, args), phases)
-                    for bad in (list(args), None, args+(0,), args[:-1], tuple(map(float, args))):
+                    bad_types = (args[:-1], tuple(map(float, args))) if args else ((False,),)
+                    for bad in (list(args), None, args+(0,), *bad_types):
                         self.assertIsNone(clauses.compile_clause(sid, eid, bad))
                     self.assertIsNone(clauses.compile_clause(float(sid), eid, args))
                     self.assertIsNone(clauses.compile_clause(sid, float(eid), args))
@@ -67,10 +68,10 @@ class Contract(unittest.TestCase):
 
     def test_unresolved_rows_do_not_compile(self):
         for sid, eid in (
-            (29128, 545), (25584, 1089), (27345, 1089), (29026, 1228), (25678, 1236),
+            (29128, 545), (29026, 1228), (25678, 1236),
             (32662, 1296), (37119, 1296), (25898, 1300), (38010, 1626), (29055, 1687),
             (29188, 1932), (37087, 2006), (28906, 2243), (28989, 2271), (29464, 2271),
-            (38088, 2343), (38087, 2344), (38086, 2345), (29149, 2346), (29150, 2347),
+            (38087, 2344), (38086, 2345), (29149, 2346), (29150, 2347),
             (29330, 2441), (38455, 2456), (29371, 2497), (29399, 2542), (29399, 2543),
             (38624, 2570),
         ):
@@ -265,19 +266,8 @@ class PerHit(unittest.TestCase):
         self.assertFalse(v.value('停动'))
 
 
-@unittest.skipUnless(hasattr(trial_effects, 'listeners'), 'Requires the multi-stage compiler c6f3a73')
 class JointOpening(unittest.TestCase):
     """Use real opening passives, skill execution and the aggregate plan."""
-
-    def setUp(self):
-        providers = trial_effects.EXTRAS
-        if clauses not in providers:
-            override = patch.object(trial_effects, 'EXTRAS', (*providers, clauses))
-            override.start()
-            self.addCleanup(override.stop)
-        for cached in (trial_effects._plan, trial.missing):
-            cached.cache_clear()
-            self.addCleanup(cached.cache_clear)
 
     def battle(self, uid):
         return Battle([dict(uid=uid, panel={'hp': 4000})], [dict(uid=2724, panel={'hp': 4000})],
