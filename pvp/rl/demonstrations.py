@@ -51,8 +51,9 @@ class Game:
     @property
     def replay_key(self):
         # The same logged game cannot be relabeled under new IDs or a second seat.
+        inventory = self.setup.get('inventory', [{}, {}])
         sides = [(self.group_ids[s], [step[key] for step in self.steps],
-                  self.setup.get('inventory', [{}, {}])[s], s == self.setup['host'])
+                  {k: v for k, v in inventory[s].items() if v}, s == self.setup['host'])
                  for s, key in enumerate(('left', 'right'))]
         return digest([self.setup['seed'], sorted(sides, key=canonical)])
 

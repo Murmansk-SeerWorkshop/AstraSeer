@@ -332,3 +332,39 @@ class SingleView(unittest.TestCase):
             encode_report({**report, 'enemy': dict(uid=4422, pct=float('nan'))})
         with self.assertRaises(ValueError):
             encode_report({**report, 'bench': [dict(uid=2724)]})
+
+    def test_item_use_is_public_count_is_private_and_exhausted_slots_stay_empty(self):
+        import numpy as np
+        from pvp.rl.observation import unpack
+        self.assertEqual(ITEM_IDS, (300701, 300749, 300750, 300751))
+        for i, key in enumerate(ITEM_IDS, 10):
+            left = Arena(9, inventory='practice')
+            right = Arena(9, inventory='practice')
+            for env in (left, right):
+                env.reset([4950, 3711], [3056, 4500])
+                self.assertEqual(env.commands(0)[i], f'item:{key}')
+            right.battle.party[1][f'item:{key}'] = 3
+            self.assertTrue(np.array_equal(left.observe(0), right.observe(0)))
+            a, b = left.step(i, i), right.step(i, i)
+            self.assertTrue(np.array_equal(a[0], b[0]))
+            self.assertFalse(np.array_equal(a[1], b[1]))
+            self.assertIsNone(left.commands(0)[i])
+            self.assertIsNone(left.commands(1)[i])
+            self.assertEqual(right.commands(1)[i], f'item:{key}')
+            _, _, moves, _, context, valid = unpack(a[0])
+            self.assertFalse(moves[6:].any())
+            self.assertFalse(valid[i])
+            self.assertEqual(context[GLOBAL.index(f'foe_used_{key}')], 1.)
+            self.assertEqual(context[GLOBAL.index(f'item_{key}')], 0.)
+            with self.assertRaises(ValueError):
+                left.step(i, 0)
+
+    def test_inventory_stream_does_not_change_lineups_builds_or_engine_seed(self):
+        envs = [Arena(13, inventory=mode) for mode in INVENTORY_MODES]
+        for _ in range(3):
+            for env in envs:
+                env.reset()
+            for key in ('left', 'right', 'host', 'seed'):
+                self.assertTrue(all(e.setup[key] == envs[0].setup[key] for e in envs))
+            self.assertEqual(envs[0].commands(0)[10:], (None,)*4)
+            self.assertTrue(all(envs[1].commands(0)[10:]))

@@ -110,3 +110,24 @@ class Demonstrations(unittest.TestCase):
         self.assertTrue(rows[np.arange(len(rows)), actions - ACTION_COUNT].all())
         self.assertTrue(np.isfinite(rows).all())
         self.assertIn(score, (-1, 0, 1))
+
+    def test_integer_inventory_keys_and_item_commands_roundtrip(self):
+        from pvp.items import practice_inventory
+        row = synthetic_game()
+        match = Match(**row['setup'], inventory=practice_inventory())
+        match.play('item:300749', 'item:300750')
+        while not match.battle.done:
+            match.play(*(match.battle.actions(side)[0] for side in (0, 1)))
+        row['setup'] = match.setup
+        row['setup']['inventory'] = practice_inventory()
+        row['steps'] = [dict(left=s['commands'][0], right=s['commands'][1]) for s in match.steps]
+        row['winner'] = match.battle.winner
+        game = validate_game(row)
+        a, b = game.episodes
+        self.assertEqual((a.actions[0], b.actions[0]), (11, 12))
+        self.assertFalse(a.reports[1]['mask'][11])
+        self.assertEqual(a.reports[1]['foe_last_item'], 300750)
+        self.assertEqual(game.setup['inventory'][0]['300749'], 1)
+        row['setup']['inventory'][0][300749] = 0
+        with self.assertRaises(ValueError):
+            validate_game(row)

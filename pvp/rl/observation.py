@@ -4,9 +4,10 @@ from math import prod
 import re
 
 from ..catalog import STAGES
+from ..items import ITEMS, remaining
 from ..state import CONTROL
 from ..terms import combat
-from .actions import ACTION_COUNT, ITEM_IDS, remaining
+from .actions import ACTION_COUNT, ITEM_IDS
 
 PANEL = ('hp', 'atk', 'def', 'spa', 'spd', 'spe')
 RESIST = ('暴击', '固定', '百分比', *dict.fromkeys(combat()['statuses'].values()))
@@ -21,7 +22,8 @@ MOVE = ('attack', 'special', 'power', 'capacity', 'accuracy', 'priority', 'sure'
 GLOBAL = ('turn', 'replacement', 'wait', 'first_equal_base_priority', 'own_loss',
           'foe_loss', 'own_immune', 'foe_immune', 'own_status', 'foe_status',
           'own_failed', 'foe_failed', 'own_alive', 'foes_seen', 'foes_ko',
-          *(f'item_{key}' for key in ITEM_IDS), *(f'known_{key}' for key in ITEM_IDS))
+          *(f'item_{key}' for key in ITEM_IDS), *(f'known_{key}' for key in ITEM_IDS),
+          *(f'own_used_{key}' for key in ITEM_IDS), *(f'foe_used_{key}' for key in ITEM_IDS))
 SHAPES = ((12,), (12, len(ENTITY)), (12, 5), (12, 5, len(MOVE)), (len(GLOBAL),), (ACTION_COUNT,))
 WIDTH = sum(map(prod, SHAPES))
 
@@ -71,6 +73,7 @@ class Seen:
 
 _DAMAGE = re.compile(r'^(?:攻击|固定|百分比|真实)伤害 -(\d+)')
 _CONTROL = frozenset(CONTROL)
+_ITEMS_BY_NAME = {item.name: key for key, item in ITEMS.items()}
 
 
 class Public:
@@ -83,6 +86,7 @@ class Public:
     def begin(self):
         self.casts = []
         self.last = {}
+        self.last_item = [None, None]
         self.immune, self.applied, self.failed = [0, 0], [0, 0], [0, 0]
         self.loss = [0., 0.]
 
@@ -99,6 +103,10 @@ class Public:
         s = u.side
         if msg.startswith('登场') or msg == '退场' or msg.startswith('副位接替'):
             self.front(u)
+        elif msg.startswith('使用道具 '):
+            # The visible item name is public. Never read the remaining stock suffix.
+            name = msg.removeprefix('使用道具 ').partition('，')[0]
+            self.last_item[s] = _ITEMS_BY_NAME.get(name)
         elif msg.startswith('使用 '):
             # A command that was selected but interrupted was never announced.
             m = next((m for m in u.skills.values() if m.name == msg[3:]), None)
@@ -149,6 +157,7 @@ def report_view(b, side, commands):
     result = dict(turn=b.turn, replacement=bool(b.pending), wait=commands[0] == 'wait',
                   me=me, enemy=enemy, bench=own, enemy_bench=seen,
                   inventory=remaining(b, side),
+                  own_last_item=pub.last_item[side], foe_last_item=pub.last_item[other],
                   mask=[action is not None for action in commands])
     if len(pub.casts) == 2 and pub.casts[0][0] != pub.casts[1][0]:
         result['first'] = 'me' if pub.casts[0][0] == side else 'enemy'

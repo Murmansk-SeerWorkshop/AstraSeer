@@ -3,6 +3,7 @@ from functools import lru_cache
 from math import isfinite
 
 from ..catalog import DEFAULT, STAGES, effectiveness, profile, same_type, scaled, skill
+from ..items import ITEMS
 from ..state import CONTROL
 from ..terms import references, trigger_tag
 from .actions import ACTION_COUNT, ITEM_IDS, ITEM_START
@@ -13,7 +14,7 @@ _SELF = _COMMON | {'hp', 'max', 'panel', 'resist', 'reserve_hp', 'shield', 'cove
 _RIVAL = _COMMON | {'revealed', 'hits'}
 _EVENTS = GLOBAL[4:12]
 _REPORT = {'turn', 'me', 'enemy', 'bench', 'enemy_bench', 'skills', 'mask',
-           'first', 'replacement', 'wait', 'inventory', *_EVENTS}
+           'first', 'replacement', 'wait', 'inventory', 'own_last_item', 'foe_last_item', *_EVENTS}
 
 
 def _fields(obj, keys):
@@ -174,7 +175,7 @@ def _inventory(report):
             raise ValueError('未知的药剂编号')
         if int(key) in result:
             raise ValueError('重复的药剂编号')
-        maximum = 99 if int(key) == 300701 else 5
+        maximum = ITEMS[int(key)].maximum
         result[int(key)] = None if amount is None else _number(amount, 0, maximum)
     return [result.get(key) for key in ITEM_IDS]
 
@@ -229,9 +230,13 @@ def encode_report(report):
     events = [_number(data.get(k, 0), 0, 100 if k.endswith('loss') else 1, integer=False)
               for k in _EVENTS]
     inventory = _inventory(data)
+    item_history = (data.get('own_last_item'), data.get('foe_last_item'))
+    if any(key is not None and (type(key) is not int or key not in ITEMS) for key in item_history):
+        raise ValueError('上一动作中的药剂编号无效')
     context[:] = (turn/50, data.get('replacement', False), data.get('wait', False), order,
                   *events, units[:6, 1].sum()/6, len(enemies)/6,
                   ((units[6:, 15] > 0) & (units[6:, 1] == 0)).sum()/6,
-                  *((n or 0)/10 for n in inventory), *(n is not None for n in inventory))
+                  *((n or 0)/10 for n in inventory), *(n is not None for n in inventory),
+                  *(last == key for last in item_history for key in ITEM_IDS))
     valid[:] = _mask(data, skills[me], data.get('bench', ()), inventory)
     return row
