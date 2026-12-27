@@ -2,14 +2,17 @@
 
 The trial compiler checks source ownership, labels and slot order. A match here
 requires the reviewed skill and its exact arguments together, even for EIDs
-also found in standard kits. Unknown or multi-phase clauses stay unbound.
+also found in standard kits. Secondary events require a specific activation.
 """
 from .catalog import STAGES, parts
 from .peak_terms import stage_change
 from .terms import combat, status_name
 
 
-# EID -> phase, {skill ID: original argument tuple}.
+_RATE = ('prepare', 'damage_bonus')
+_DOTS = ('烧伤', '中毒', '冻伤')
+
+# EID -> phases, {skill ID: original argument tuple}.
 _CLAUSES = {
     148: ('hit', {37555: (5, 100, -3)}),
     429: ('hit', {30948: (150, 100, 350)}),
@@ -20,6 +23,7 @@ _CLAUSES = {
         38252: (320, 320, 320, 1),
     }),
     496: ('hit', {37391: ()}),
+    513: (('prepare', 'hit'), {37300: ()}),
     548: ('hit', {37382: (400,)}),
     594: ('hit', {36129: (300, 100, 7), 37132: (260, 100, 7)}),
     633: ('hit', {38064: (1, 100, 100)}),
@@ -43,7 +47,7 @@ _CLAUSES = {
     1146: ('hit', {31404: (1, 60)}),
     1180: ('hit', {30810: (2,), 32670: (2,)}),
     1190: ('hit', {30855: (0, 0, 0, -2, -2, -2)}),
-    1198: ('prepare', {37304: (100,)}),
+    1198: (_RATE, {37304: (100,)}),
     1217: ('hit', {31140: (1,)}),
     1225: ('hit', {36745: (3,)}),
     1238: ('hit', {25679: (1, 222)}),
@@ -52,15 +56,20 @@ _CLAUSES = {
     1302: ('hit', {25899: (1, 50)}),
     1317: ('hit', {31580: (4,), 38161: (2,)}),
     1350: ('hit', {33693: (1,)}),
-    1357: ('prepare', {32664: (60,)}),
+    1357: (_RATE, {32664: (60,)}),
     1366: ('hit', {38274: (33, 33, 99)}),
     1397: ('hit', {28726: (1, 2)}),
-    1472: ('prepare', {37684: (50,)}),
+    1472: (_RATE, {37684: (50,)}),
+    1515: ((*_RATE, 'hit'), {
+        37645: (1000, 100, 1000, 2, 50),
+        38419: (1700, 170, 1700, 4, 17),
+    }),
     1523: ('hit', {37908: (350,)}),
     1529: ('hit', {33889: (200,)}),
     1591: ('hit', {34906: (10, 1)}),
     1639: ('prepare', {35377: ()}),
     1659: ('hit', {38042: (250, 350, 350, 450)}),
+    1727: (('hit', 'incoming_damage', 'on_attack'), {27723: (80, 30, 1, 100)}),
     1740: ('hit', {35439: (150,), 37094: (150,)}),
     1791: ('hit', {35794: (50, 600, 100)}),
     1823: ('hit', {
@@ -79,7 +88,7 @@ _CLAUSES = {
 TAGS = {eid: 'iconInherent' if eid in (1639, 2126) else 'iconHit' for eid in _CLAUSES}
 
 
-def compile_clause(sid: int, eid: int, args: tuple) -> str | None:
+def compile_clause(sid: int, eid: int, args: tuple) -> str | tuple[str, ...] | None:
     if (type(sid) is not int or type(eid) is not int or type(args) is not tuple
             or any(type(n) is not int for n in args)):
         return None
@@ -89,9 +98,16 @@ def compile_clause(sid: int, eid: int, args: tuple) -> str | None:
     return None
 
 
+def _source(b, u, v, sid, eid, args, phase):
+    stages = compile_clause(sid, eid, args)
+    return ((stages == phase or isinstance(stages, tuple) and phase in stages)
+            and b.rules_version >= 5 and u.trial_only and sid in u.skills
+            and u is b.front(u.side) and v is b.enemy(u))
+
+
 def _matches(b, c, eid, args, phase):
-    return (b.rules_version >= 5 and c.user.trial_only and c.id in c.user.skills
-            and compile_clause(c.id, eid, args) == phase)
+    return (_source(b, c.user, c.target, c.id, eid, args, phase)
+            and c.user_entry == c.user.entries and c.target_entry == c.target.entries)
 
 
 def prepare(b, c, eid, args) -> bool:
@@ -100,6 +116,12 @@ def prepare(b, c, eid, args) -> bool:
     if c.hit_muted and not c.bypass and TAGS[eid] != 'iconInherent':
         return False
     u, v = c.user, c.target
+    if eid == 513:
+        if not any(name in u.status for name in _DOTS) or getattr(c, '_trial_513', False):
+            return False
+        c._trial_513 = True
+        c.power *= 2
+        return True
     if eid == 1108:
         extra = u.up*args[0] + v.down*args[1]
         c.hits += extra
@@ -111,10 +133,52 @@ def prepare(b, c, eid, args) -> bool:
         bonus = args[0]
     elif eid == 1472 and u.up:
         bonus = args[0]*(2 if c.first else 1)
+    elif eid == 1515 and v.maxhp > args[0]:
+        bonus = args[1]
     else:
         return False
-    c.multiplier *= 1 + bonus/100
+    # Helper 174. Only the explicit 额外提升 in glossary 325 multiplies
+    # ordinary increases. These rates share the sum with soul and timed buffs.
+    c._trial_f_rate = b.turn, c.id, eid, bonus/100
     return True
+
+
+def damage_bonus(b, u, v, sid, eid, args, c):
+    if (not _source(b, u, v, sid, eid, args, 'damage_bonus') or not u.hp or not v.hp
+            or not b._current_attack(c, u, v) or c.id != sid or not c.allows(eid)):
+        return 0
+    rate = getattr(c, '_trial_f_rate', None)
+    return rate[3] if rate and rate[:3] == (b.turn, sid, eid) else 0
+
+
+def _attack_key(b, u, v, sid, c):
+    # The engine creates a fresh Cast for each segment of the same use.
+    return sid, b.turn, u.entries, v.slot, v.entries, c.id, v.uses[c.id]
+
+
+def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
+    if (kind != '攻击' or amount <= 0 or not u.hp
+            or not _source(b, u, v, sid, eid, args, 'incoming_damage')
+            or not b._current_attack(c, v, u) or c.id not in v.skills):
+        return amount
+    use = _attack_key(b, u, v, sid, c)
+    if u.temp.get('日月安属本招') != use:
+        if not u.spend('日月安属反弹'):
+            return amount
+        if v.uses[c.id]:
+            u.temp['日月安属本招'] = use
+    # 409. Spend before returning a percentage packet. Resistances and cover
+    # apply to the attacker and the reflected amount cannot bounce again.
+    b.damage(u, v, amount*args[3]//100, '百分比', reflected=True, reason='日月安属反弹')
+    return 0
+
+
+def on_attack(b, u, v, sid, eid, args, c) -> bool:
+    # The last packet has been handled. Cleanup alone is not another trigger.
+    if (_source(b, u, v, sid, eid, args, 'on_attack') and b._current_attack(c, v, u)
+            and u.temp.get('日月安属本招') == _attack_key(b, u, v, sid, c)):
+        del u.temp['日月安属本招']
+    return False
 
 
 def invalid(b, c, eid, args) -> bool:
@@ -173,6 +237,9 @@ def hit(b, c, eid, args) -> bool:
         return bool(b.damage(u, v, damage, '固定') or remaining != before)
     if eid == 496 and c.crit:
         return bool(b.heal(u, u.maxhp))
+    if eid == 513:
+        # 37300 runs 2165 first, so this also clears newly transferred ailments.
+        return bool(b.cleanse(u, _DOTS))
     if eid in (548, 660) and b.clear_stages(v):
         # 660 uses skill_effect_param/10 index 0 (opponent's boosts).
         b.heal(u, args[0] if eid == 548 else u.maxhp*args[1]//100)
@@ -278,6 +345,9 @@ def hit(b, c, eid, args) -> bool:
         if any(u.stages[key] > 0 for key in reversed_stages):
             v.give('封攻', args[0], later=True)
         return bool(reversed_stages)
+    if eid == 1515 and v.maxhp < args[2]:
+        # skill_effect_param/2 maps 2 to special attack and 4 to speed.
+        return bool(b.damage(u, v, u.stat(STAGES[args[3]])*args[4]//100, '百分比'))
     if eid == 1523 and b.purge(v):
         b.drain(u, v, args[0], '固定')
         return True
@@ -294,6 +364,11 @@ def hit(b, c, eid, args) -> bool:
         if c.crit:
             return bool(b.drain(u, v, b.rng.randint(*args[2:]), '固定'))
         return bool(b.damage(u, v, b.rng.randint(*args[:2]), '固定'))
+    if eid == 1727:
+        if not _applied(b, u, v, args[1], args[0]):
+            # Only 27723 grants this charge. Refresh without stacking (972).
+            u.charges['日月安属反弹'] = args[2]
+        return True
     if eid == 1740:
         # Inspect immunity before the fixed hit can consume it. A cover or
         # resistance reducing the damage to zero does not qualify.

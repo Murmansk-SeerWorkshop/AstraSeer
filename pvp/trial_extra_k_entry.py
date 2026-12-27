@@ -86,7 +86,7 @@ def enemy_entry(b, u, v, sid, eid, args):
     if eid == 934:
         v.give('降先制', *args)
     elif eid == 1090:
-        v.give('星火抑制', *args)
+        v.give('攻击失效', *args)
     elif eid == 2027:
         return bool(b.pp(v, -args[0]))
     else:

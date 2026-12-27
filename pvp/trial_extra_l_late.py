@@ -60,11 +60,13 @@ def prepare(b, c, eid, args) -> bool:
 def used(b, u, v, sid, eid, args, c) -> bool:
     if eid == 2626:
         return c.id == sid and _shadow(b, c)
-    # The original 1260 can equip 38473 but has no 2121 lightning callback.
-    # Apply 546 only to this skill's grant, under the same attack gate as 2121.
-    if (eid != 2551 or u.soul != 1260 or not c.move.attack or c.bonus or c.invalid
-            or c.missed or not _thunder_active(u, sid)):
+    # Soul 2121 has already spent its layers. Expire the target immediately,
+    # before another grant could restore the count and revive the seal.
+    if (eid != 2551 or not c.move.attack or c.bonus or c.invalid or c.missed
+            or not _thunder_active(u, sid) or u.soul != 1260):
         return False
+    # The original 1260 can equip 38473 but has no lightning callback.
+    # Apply 546 only to this skill's grant, under the same attack gate as 2121.
     count = u.charges['神圣之霆']
     if count < 6:
         del u.charges['神圣之霆']
@@ -114,7 +116,11 @@ def _thunder_active(u, sid):
 
 
 def enemy_entry(b, u, v, sid, eid, args) -> bool:
-    if not _thunder_active(u, sid) or u.charges['圣鸣净界目标']:
+    if not _thunder_active(u, sid):
+        return False
+    if u.charges['圣鸣净界目标']:
+        if (u.charges['圣鸣净界目标'], u.charges['圣鸣净界登场']) != (v.slot + 1, v.entries):
+            _end_thunder(u)
         return False
     u.charges['圣鸣净界目标'] = v.slot + 1
     u.charges['圣鸣净界登场'] = v.entries

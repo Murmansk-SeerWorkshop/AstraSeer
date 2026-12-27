@@ -1,5 +1,6 @@
 """H 169–1162, reviewed skill/argument pairs from SeerAPI 4c7b35c4."""
 from .terms import status_name
+from .trial_extra_a_common import inflict
 from .trial_extra_h_common import actual_use, applied, landed_attack, spend_attack
 
 
@@ -66,10 +67,13 @@ def hit(b, c, eid, args):
 
 def opponent_use(b, u, v, sid, eid, args, c):
     if (u.value(_KEYS[eid]) != sid or not actual_use(v, u, c) or not c.first
-            or not c.move.attack or c.invalid or v.value('封攻') or v.charges['封攻']):
+            or not c.move.attack or c.invalid or v.value('封攻') or v.charges['封攻']
+            or v.value('技能无效') or v.charges['技能无效']):
         return False
-    # execute spends this on the current attack. A pending timed ban can coexist.
-    v.charges['封攻'] = 1
+    # The engine preserves a veto on this cast. A later reaction may interrupt
+    # the use before charges are consumed, so never lend the attacker a charge.
+    # Leave existing bans to the engine: c.invalid short-circuits 技能无效.
+    c.invalid = True
     return True
 
 
@@ -78,7 +82,7 @@ def turn_end(b, u, v, sid, eid, args):
     if u.value(key) != sid or not v.hp:
         return False
     if eid == 169:
-        return b.inflict(u, v, status_name(args[2]), chance=args[1]/100, later=True)
+        return inflict(b, u, v, status_name(args[2]), chance=args[1]/100, later=True)
     if eid == 571 and u.effects[key].stop == u.turn+1:
         del u.effects[key]
         return bool(b.damage(u, v, args[1], '固定'))

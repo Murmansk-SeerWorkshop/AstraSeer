@@ -15,14 +15,14 @@ class Item:
     ailment: bool = False
     stages: bool = False
 
-    def describe(self):
+    def describe(self, *, reverse_hp=False):
         parts = []
         if self.ailment:
             parts.append('解除异常状态')
         if self.stages:
             parts.append('解除能力下降')
         if self.hp:
-            parts.append(f'体力 +{self.hp}')
+            parts.append(f'体力 −{self.hp}（药剂反转）' if reverse_hp else f'体力 +{self.hp}')
         if self.pp:
             parts.append(f'各技能 PP +{self.pp}')
         return ' · '.join(parts)
@@ -84,9 +84,14 @@ def available(b, side):
     return []
 
 
+def _reversed(b, u):
+    return b.rules_version >= 5 and b.experimental and bool(u.value('体力药剂反转'))
+
+
 def describe(b, side, command):
     item = ITEMS[COMMANDS[command]]
-    return f'用药 {item.name} ×{b.party[side].get(command, 0)}  {item.describe()}'
+    detail = item.describe(reverse_hp=_reversed(b, b.front(side)))
+    return f'用药 {item.name} ×{b.party[side].get(command, 0)}  {detail}'
 
 
 def use(b, u, command):
@@ -106,7 +111,18 @@ def use(b, u, command):
         b.cleanse(u)
     if item.stages:
         b.clear_stages(u, positive=False)
-    if item.hp:
+    if item.hp and _reversed(b, u):
+        # 28383 / 69. Provisional for mixed potions: only the printed HP
+        # component becomes a direct debit. This is not an attack or a heal.
+        before = u.hp
+        b.set_hp(u, before-item.hp, '扣除体力', reason='体力药剂反转')
+        b.note(u, f'体力药剂反转，扣除 {before-u.hp} 点体力')
+        if b.ledger is not None:
+            b.ledger.rule(b, u, '体力药剂反转', True, effect_id=69,
+                          item_id=ident, amount=item.hp, loss=before-u.hp)
+        if not u.hp:
+            b.blessing(u)
+    elif item.hp:
         b.heal(u, item.hp, skill=False)
     if item.pp:
         b.pp(u, item.pp)

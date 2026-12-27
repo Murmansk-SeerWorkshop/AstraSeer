@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.pvp.clause_fixture import clause_battle
-from pvp import trial_effects, trial_extra_d as extra
+from pvp import registry, trial_effects, trial_extra_d as extra
 from pvp.attack_rules import crit_rate
 from pvp.catalog import DEFAULT, loadout, skill
 from pvp.state import Cast
@@ -32,18 +32,22 @@ class ClauseBindings(unittest.TestCase):
     def test_only_reviewed_trial_rows_compile_and_old_versions_stay_missing(self):
         trial_moves = {sid for uid, pet in trial_table()['pets'].items() if int(uid) not in DEFAULT
                        for sid, *_ in pet['moves']}
-        self.assertEqual((len(extra.CLAUSES), len(extra.TAGS)), (54, 41))
+        self.assertEqual((len(extra.CLAUSES), len(extra.TAGS)), (74, 57))
         self.assertEqual(set(extra.TAGS), {eid for _, eid, _ in extra.CLAUSES})
         for (sid, eid, args), phase in extra.CLAUSES.items():
             with self.subTest(sid=sid, eid=eid):
                 self.assertIn(sid, trial_moves)
                 i = references()['skills'][str(sid)].index([eid, list(args)])
                 self.assertEqual(extra.TAGS[eid], trigger_tag(eid))
-                expected = ('priority' if eid in (1243, 1807) else
-                            'verdict' if eid in (650, 672) else
-                            'prepare' if eid in (9, 96, 118, 604, 1152, 1315, 1581, 1685, 1718)
-                            else 'hit')
-                self.assertEqual(phase, expected)
+                phases = (phase,) if isinstance(phase, str) else phase
+                primary = ('priority' if eid in (1243, 1807) else
+                           'verdict' if eid in (650, 672, 1663) else
+                           'prepare' if eid in (9, 96, 118, 604, 1152, 1315, 1581, 1685, 1718)
+                           else 'hit')
+                self.assertEqual(phases[0], primary)
+                self.assertEqual(len(set(phases)), len(phases))
+                self.assertTrue(all(callable(getattr(extra, p)) for p in phases))
+                self.assertTrue(trial_effects.covered(sid, rules_version=5)[i])
                 self.assertEqual(extra.compile_clause(sid, eid, args), phase)
                 for v in range(1, 5):
                     self.assertFalse(trial_effects.covered(sid, rules_version=v)[i])
@@ -54,8 +58,8 @@ class ClauseBindings(unittest.TestCase):
                     self.assertIsNone(extra.compile_clause(sid, eid, (float(args[0]),) + args[1:]))
 
     def test_no_guess_for_mixed_tags_cross_phase_or_wrong_skill_parameters(self):
-        for sid, eid, args in ((35741, 1429, (50, 22)), (31537, 1282, (500,)),
-                               (32672, 1412, ()), (38101, 1663, (5,)), (28881, 1937, (240,)),
+        for sid, eid, args in ((35741, 1429, (50, 22)), (31537, 1282, (501,)),
+                               (32672, 1412, ()), (38101, 1663, (4,)), (28881, 1937, (350,)),
                                (12010, 9, (10, 40)), (10074, 9, (20, 150)),
                                (14482, 430, (False, True)), (35646, 1362, (201,))):
             self.assertIsNone(extra.compile_clause(sid, eid, args))
@@ -469,6 +473,31 @@ class TrialConditionalEffects(unittest.TestCase):
             self.assertAlmostEqual(c.multiplier, 1.3+increase)
             u.reset_turn()
             self.assertFalse(u.temp['增伤'])
+
+    def test_ordinary_increase_is_pure_and_only_valid_for_the_prepared_cast(self):
+        for uid, sid, eid, rate in ((4258, 35283, 1152, .5), (4599, 37084, 1581, 2),
+                                    (4258, 35288, 1718, 1)):
+            with self.subTest(eid=eid):
+                b, c, args = bound(uid, sid, eid, first=False, foe_hp=9000)
+                u, v = c.user, c.target
+                v.hp = 4000
+                self.assertEqual(registry.damage_bonus(b, c), 0)
+                self.assertTrue(extra.prepare(b, c, eid, args))
+                self.assertFalse(u.temp['增伤'])
+                before = b.snapshot(), b.rng.getstate(), vars(c).copy(), b.ledger.report(b)['rules'][:]
+                for _ in range(2):
+                    self.assertEqual(registry.damage_bonus(b, c), rate)
+                self.assertEqual(before, (b.snapshot(), b.rng.getstate(), vars(c), b.ledger.report(b)['rules']))
+                other = Cast(u, v, c.move, True, power=50)
+                b.strike(other)
+                self.assertEqual(other.multiplier, 1)
+                self.assertEqual(c.multiplier, 1.5 if eid == 1718 else 1)
+                for flag in ('hit_muted', 'invalid', 'missed', 'bonus'):
+                    setattr(c, flag, True)
+                    self.assertEqual(registry.damage_bonus(b, c), 0)
+                    setattr(c, flag, False)
+                u.turn += 1
+                self.assertEqual(registry.damage_bonus(b, c), 0)
 
     def test_1224_only_successful_purge_grants_next_two_turns(self):
         for active, locked in ((True, False), (True, True), (False, False)):

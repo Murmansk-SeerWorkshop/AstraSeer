@@ -62,6 +62,14 @@ class DelayedEffects(unittest.TestCase):
             self.assertFalse(event(b, c, 169, 'turn_end'))
             self.assertEqual(roll.call_count, 2)
 
+    def test_169_converted_fatigue_cannot_log_a_success(self):
+        b, c = fixture(3389, 25533)
+        activate(b, c, 169)
+        b.party[c.target.side]['星执'] = '疲惫'
+        with patch.object(b.rng, 'random', return_value=0):
+            self.assertFalse(event(b, c, 169, 'turn_end'))
+        self.assertEqual(set(c.target.status), {'星赐'})
+
     def test_571_no_repeat_or_early_damage_and_expiry_is_consumed(self):
         for uid, sid, turns in ((3541, 25940, 2), (4355, 35795, 5), (4599, 37130, 4), (4717, 37749, 3)):
             b, c = fixture(uid, sid)
@@ -117,7 +125,10 @@ class DelayedEffects(unittest.TestCase):
                 v.turn += 1
                 for wrong in (c, replace(incoming, first=False), replace(incoming, move=v.skills[28090])):
                     self.assertFalse(event(b, c, 726, 'opponent_use', wrong))
-                self.assertTrue(event(b, c, 726, 'opponent_use', incoming))
+                current = replace(incoming)
+                self.assertTrue(event(b, c, 726, 'opponent_use', current))
+                self.assertTrue(current.invalid)
+                self.assertFalse(v.charges['封攻'])
                 self.assertTrue(b.execute(v, 36146, True).invalid)
             u.turn += 1
             v.turn += 1
@@ -135,9 +146,21 @@ class DelayedEffects(unittest.TestCase):
         self.assertTrue(event(b, c, 726, 'opponent_use', incoming))
         self.assertTrue(b.execute(v, 36146, True).invalid)
         v.turn += 1
-        self.assertFalse(event(b, c, 726, 'opponent_use', incoming))
+        self.assertFalse(event(b, c, 726, 'opponent_use', replace(incoming, invalid=False)))
         self.assertEqual(v.effects['封攻'], old)
         self.assertFalse(v.charges['封攻'])
+
+    def test_726_does_not_delay_an_existing_one_use_ban(self):
+        for key in ('技能无效', '封攻'):
+            with self.subTest(key=key):
+                b, c = fixture(4444, 38384)
+                u, v = c.user, c.target
+                activate(b, c, 726)
+                b.turn = u.turn = v.turn = 2
+                v.charges[key] = 1
+                self.assertTrue(b.execute(v, 36146, True).invalid)
+                self.assertFalse(v.charges[key])
+                self.assertFalse(b.execute(v, 36146, False).invalid)
 
     def test_726_still_allows_the_invalid_attacks_inherent_purge(self):
         b, c = fixture(4444, 38384)
@@ -148,7 +171,7 @@ class DelayedEffects(unittest.TestCase):
         self.assertTrue(event(b, c, 726, 'opponent_use', incoming))
         self.assertTrue(b.execute(v, 36141, True).invalid)
         u.turn += 1
-        self.assertFalse(event(b, c, 726, 'opponent_use', incoming))
+        self.assertFalse(event(b, c, 726, 'opponent_use', replace(incoming, invalid=False)))
 
 
 class UsedEffects(unittest.TestCase):

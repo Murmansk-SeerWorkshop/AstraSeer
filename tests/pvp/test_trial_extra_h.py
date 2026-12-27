@@ -3,18 +3,17 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, trial_effects, trial_extra_h as extra
-from pvp.catalog import DEFAULT
+from pvp import Battle, registry, trial_effects, trial_extra_h as extra
+from pvp.catalog import DEFAULT, loadout
+from pvp.session import Match
 from pvp.state import Cast
 from pvp.terms import references, trial_table, trigger_tag
+from tests.pvp.clause_fixture import clause_battle
+from tools.exercise_roster import _replay
 
 
 def isolated_battle(left, right, *, version=5, seed=8):
-    # The source worktree predates tests.pvp.clause_fixture. Keep opening
-    # passives out of callback tests while exercising the intended rule set.
-    b = Battle(left, right, seed=seed, experimental=True, audit=True, rules_version=min(4, version))
-    b.rules_version = version
-    return b
+    return clause_battle(left, right, seed=seed, experimental=True, audit=True, rules_version=version)
 
 
 def fixture(uid=4444, sid=38383, *, enemies=(4422,), version=5):
@@ -106,6 +105,73 @@ class HContract(unittest.TestCase):
 
 
 class HRealOpening(unittest.TestCase):
+    def test_726_mirror_only_invalidates_the_first_attacker_in_the_next_two_turns(self):
+        for first in (0, 1):
+            teams = [[dict(uid=4444, panel={'hp': 6000, 'spe': 500 if i == first else 200,
+                                            'atk': 80, 'spa': 80})] for i in range(2)]
+            m = Match(*teams, seed=11, experimental=True, rules_version=5)
+            for turn, move in enumerate((38384, 38383, 38383, 38382), 1):
+                with self.subTest(first=first, turn=turn):
+                    m.play(move, move)
+                    trace = m.steps[-1]['trace']
+                    vetoes = [r['source']['side'] for r in trace['rules']
+                              if r.get('source_skill') == 38384 and
+                              r.get('seerapi') == [dict(effect_id=726, args=[2])]]
+                    blocked = [e['source']['side'] for e in trace['events']
+                               if e['kind'] == '攻击' and e['reason'] == '技能无效']
+                    live = turn in (2, 3)
+                    self.assertEqual(vetoes, [1-first] if live else [])
+                    self.assertEqual(blocked, [first] if live else [])
+                    self.assertFalse(any(m.battle.front(i).charges['封攻'] for i in (0, 1)))
+            self.assertTrue(_replay(m))
+
+    def test_1162_one_reduction_and_1226_all_segments_then_drain(self):
+        for uid, sid, eid in ((4586, 28533, 1162), (4902, 29349, 1226)):
+            with self.subTest(eid=eid):
+                moves = [m.id for m in loadout(uid, experimental=True)]
+                if sid not in moves:
+                    moves[0] = sid
+                b = Battle([dict(uid=uid, moves=moves, panel={'hp': 10000})],
+                           [dict(uid=4422, panel={'hp': 10000})], seed=7, audit=True,
+                           experimental=True, rules_version=5)
+                u, v = b.front(0), b.front(1)
+                u.give('必中', 1)
+                v.give('免异常', 2, removable=False)
+                b.execute(u, sid, True)
+                v.give('必中', 1)
+                attack = b.execute(v, 36147, False)
+                report = b.ledger.report(b)
+                hits = [e for e in report['events'] if e['kind'] == '攻击']
+                self.assertEqual(len(hits), attack.hits)
+                self.assertGreater(len(hits), 1)
+                self.assertTrue(all(0 < e['raw'] <= 300 for e in hits))
+                reduced = 1 if eid == 1162 else attack.hits
+                self.assertEqual([e['loss'] for e in hits],
+                                 [0] * reduced + [e['raw'] for e in hits[reduced:]])
+                self.assertEqual(attack.damage, u.temp['技能承伤'])
+                # 36147 also deals fixed damage. This neither consumes a
+                # reduction nor vetoes 1226's attack-only end condition.
+                self.assertTrue(any(e['kind'] == '固定' and e['loss'] for e in report['events']))
+                hp = v.hp
+                b.finish_conditions(with_hooks=True)
+                self.assertEqual(hp-v.hp, 300 if eid == 1226 else 0)
+
+    def test_interrupted_726_does_not_leave_a_charge_for_a_different_attack(self):
+        b = Battle([4444], [dict(uid=3056, panel={'hp': 5500})], seed=9, experimental=True,
+                   audit=True, rules_version=5)
+        u, v = b.front(0), b.front(1)
+        u.give('必中', 1)
+        b.execute(u, 38384, False)
+        b.turn = u.turn = v.turn = 2
+        move = next(m for m in v.skills.values() if m.attack)
+        incoming = Cast(v, u, move, True)
+        registry.opponent_use(b, incoming)
+        self.assertTrue(incoming.invalid)
+        self.assertFalse(v.charges['封攻'])
+        # Interrupt before the regular seal check. The next use is independent.
+        b.purge(u)
+        self.assertFalse(b.execute(v, move.id, True).invalid)
+
     def test_38248_real_record_and_soul_history_before_and_after_verdict(self):
         b = Battle([4125], [dict(uid=3056, panel={'hp': 7000})], seed=28, audit=True,
                    experimental=True, rules_version=5)
@@ -115,15 +181,13 @@ class HRealOpening(unittest.TestCase):
         self.assertTrue(c.damage and c.target.hp)
         self.assertEqual((u.last_move, u.streak), (c.id, 1))
         # The joint engine also tracks skill type for soul 2051.
-        layers = u.memory['旧日之晷']
-        if layers:
-            self.assertEqual(u.charges['洪荒上次技能'], c.id)
-        self.assertTrue(extra.verdict(b, c, 2400, (), False))
+        self.assertEqual(u.memory['旧日之晷'], 1)
+        self.assertEqual(u.charges['洪荒上次技能'], c.id)
+        b.verdict(c)
         self.assertEqual((u.last_move, u.streak, u.charges['洪荒上次技能']), (0, 0, 0))
         b.execute(u, 38248, True)
         self.assertEqual((u.uses[c.id], u.streak), (2, 1))
-        if layers:
-            self.assertEqual(u.memory['旧日之晷'], layers+1)
+        self.assertEqual(u.memory['旧日之晷'], 2)
 
     def test_38384_first_attack_ban_is_lost_to_the_invalid_attacks_inherent_purge(self):
         b = Battle([4444], [4422], seed=8, experimental=True, rules_version=5)
@@ -132,7 +196,7 @@ class HRealOpening(unittest.TestCase):
         incoming = Cast(v, u, v.skills[36141], True)
 
         def trigger():
-            return extra.opponent_use(b, u, v, c.id, 726, (2,), incoming)
+            return extra.opponent_use(b, u, v, c.id, 726, (2,), replace(incoming))
 
         self.assertFalse(trigger())
         self.assertTrue(extra.hit(b, c, 726, (2,)))

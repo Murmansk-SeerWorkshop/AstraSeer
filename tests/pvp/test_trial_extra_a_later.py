@@ -1,10 +1,13 @@
 """Direct checks of verified trial clauses 826–1371 with real owners and moves."""
 import unittest
+from unittest.mock import patch
 
 from tests.pvp.clause_fixture import clause_battle
 from pvp import trial_extra_a as extra
 from pvp.catalog import loadout, skill
+from pvp.session import Match
 from pvp.state import Cast
+from tests.pvp.test_trial_session import record
 
 
 def cast(uid, sid, *, bench=(), foe=4732):
@@ -19,6 +22,67 @@ def cast(uid, sid, *, bench=(), foe=4732):
 
 
 class LaterHitClauses(unittest.TestCase):
+    def test_826_final_verdict_then_automatic_or_manual_replacement(self):
+        actor = dict(uid=4586, moves=(36999, 28534, 28535, 37004), panel={'spe': 500})
+        foe = dict(uid=4732, moves=(10008, 10037, 20002, 20017), panel={'hp': 10})
+        for manual in (False, True):
+            game = Match([actor], [foe, 3491] + ([3683] if manual else []),
+                         experimental=True, seed=1, rules_version=5)
+            b = game.battle
+            u, fallen = b.front(0), b.front(1)
+            game.play(36999, 20017)
+            self.assertFalse(fallen.hp)
+            if manual:
+                self.assertEqual((b.turn, b.pending, u.attempts), (1, (1,), []))
+                game.play('wait', 'switch:1')
+            v = b.front(1)
+            self.assertEqual((b.turn, v.uid, len(u.attempts)), (2, 3491, 2))
+            self.assertEqual({name for name, _ in u.attempts}, set(v.status))
+            phases = [r['name'] for s in game.steps for r in s['trace']['rules']
+                      if any(z['effect_id'] == 826 for z in r.get('seerapi', []))]
+            self.assertEqual(phases, ['试验·击败判定', '试验·回合开始'])
+            before = b.rng.getstate()
+            self.assertFalse(extra.start(b, u, v, 36999, 826, (2,)))
+            self.assertEqual(b.rng.getstate(), before)
+            self.assertEqual(Match.replay(record(game), experimental=True).battle.snapshot(),
+                             b.snapshot())
+
+    def test_826_miss_failed_ko_and_departure_never_reach_the_next_opponent(self):
+        for reason in ('missed', 'invalid', 'hit_muted', 'survived', 'switch'):
+            b, c = cast(4586, 36999, bench=(3491,))
+            u, v = c.user, c.target
+            if reason not in ('switch', 'survived'):
+                setattr(c, reason, True)
+            self.assertIs(extra.verdict(b, c, 826, (2,), reason != 'survived'), reason == 'switch')
+            self.assertFalse(extra.start(b, u, v, 36999, 826, (2,)))
+            if reason == 'switch':
+                b.switch(0, 1)
+                b.switch(0, 0)
+            b._finish_turn()
+            self.assertFalse(u.attempts)
+
+    def test_1116_two_failed_attempts_required_for_purge(self):
+        for reason in ('converted', 'immune', 'locked', 'one', 'evolved'):
+            b, c = cast(3491, 25810)
+            u, v = c.user, c.target
+            v.give('先制', 3)
+            if reason == 'converted':
+                b.party[1]['星执者'] = 500
+            elif reason == 'evolved':
+                v.charges['终止衍化'] = 1
+                v.resist['疲惫'] = 100
+            else:
+                v.charges['免异常'] = 1 if reason == 'one' else 2
+                if reason == 'locked':
+                    v.give('锁回合', 3)
+            with patch.object(b.rng, 'sample', return_value=['焚烬', '疲惫']) as draw:
+                self.assertIs(extra.hit(b, c, 1116, (2,)), reason != 'locked')
+                draw.assert_called_once()
+            self.assertEqual(u.attempts, [('焚烬', 1), ('疲惫', 1)])
+            self.assertEqual(bool(v.value('先制')), reason in ('locked', 'one', 'evolved'))
+            if reason == 'evolved':
+                self.assertEqual(set(v.status), {'烧伤'})
+
     def test_851_both_distinct_attempts_even_when_first_lands_or_is_blocked(self):
         allowed = {'害怕', '失明', '烧伤', '冻伤', '中毒'}
         for protected in (0, 1, 2):

@@ -1,7 +1,7 @@
 """Rule-5 trial clauses from SeerAPI 4c7b35c4, EIDs 1076–1570."""
 from .state import CONTROL
 from .terms import status_name
-from .trial_extra_g_common import inflict
+from .trial_extra_g_common import inflict, random_statuses
 
 
 CLAUSES = {
@@ -14,6 +14,7 @@ CLAUSES = {
     1295: ('iconHit', 'hit', {31615: (3,), 35288: (2,)}),
     1343: ('iconHit', 'hit', {38252: (1,)}),
     1364: ('iconHit', 'hit', {28701: ()}),
+    1367: ('iconHit', 'hit', {26302: (2, 2)}),
     1370: ('iconHit', 'hit', {33694: (6, 2)}),
     1483: ('iconHit', 'hit', {35071: (2,)}),
     1487: ('iconInherent', 'priority', {38162: ()}),
@@ -74,6 +75,10 @@ def hit(b, c, eid, args):
                 controlled = True
         if not controlled:
             v.give('封属', 2, later=v.acted)
+        return True
+    if eid == 1367 and v.hp:
+        if not random_statuses(b, u, v, args[0]):
+            v.give('封属', args[1], later=v.acted)
         return True
     if eid == 1370:
         # As on 1399, either an empty purge or failed control gets the fallback.

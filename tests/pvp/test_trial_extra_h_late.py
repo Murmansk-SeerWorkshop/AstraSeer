@@ -3,10 +3,10 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
-from pvp import passives, trial_effects, trial_extra_h_late as late
+from pvp import Battle, passives, registry, trial_effects, trial_extra_h_late as late
 from pvp.state import Cast
 from pvp.terms import references, trigger_tag
-from tests.pvp.test_trial_extra_h import isolated_battle
+from tests.pvp.clause_fixture import clause_battle
 
 
 # SeerAPI 4c7b35c4, default trial loadouts and 1-based effect positions.
@@ -19,7 +19,8 @@ SOURCES = {
 
 def fixture(eid, *, hp=1200, bench=(), foe=2724):
     uid, sid, slot = SOURCES[eid]
-    b = isolated_battle([dict(uid=uid, panel={'hp': hp}), *bench], [dict(uid=foe, panel={'hp': 2000})])
+    b = clause_battle([dict(uid=uid, panel={'hp': hp}), *bench], [dict(uid=foe, panel={'hp': 2000})],
+                      seed=8, experimental=True, audit=True, rules_version=5)
     u = b.front(0)
     args = references()['skills'][str(sid)][slot-1][1]
     return b, Cast(u, b.front(1), u.skills[sid], True), tuple(args)
@@ -268,3 +269,141 @@ class TrialExtraHLate(unittest.TestCase):
             for i in range(4):
                 self.assertEqual(bool(v.value('禁换')), foe and i in (1, 2))
                 v.turn += 1
+
+
+def live(uid, foe=3056, *, moves=None):
+    b = Battle([dict(uid=uid, moves=moves, panel={'hp': 1800})],
+               [dict(uid=foe, panel={'hp': 4000})],
+               seed=8, experimental=True, audit=True, rules_version=5)
+    return b, b.front(0), b.front(1)
+
+
+class TrialExtraHLateIntegration(unittest.TestCase):
+    """Run the registered clauses with the actual opening, soul and other slots."""
+
+    def test_only_the_armed_followups_have_secondary_routes(self):
+        for eid, (uid, sid, _) in SOURCES.items():
+            with self.subTest(sid=sid):
+                _, u, _ = live(uid)
+                routes = [(phase, src) for phase in trial_effects.EXTRA_EVENTS
+                          for src, item in trial_effects.listeners(u, phase, 5) if item.eid == eid]
+                if eid in (2035, 2054, 2193, 2230):
+                    self.assertEqual(routes, [('used', sid)])
+                elif eid == 2254:
+                    self.assertEqual(routes, [('damage_bonus', sid)])
+                else:
+                    self.assertEqual(routes, [])
+
+    def test_2035_multi_hit_spends_once_before_soul_2105_rerolls_pp(self):
+        b, u, _ = live(4902, moves=[11409, 29349, 29350, 38389])
+        b.step(29349, 19366)
+        b.pp(u, 9-u.pp[11409], (11409,))
+        b.step(11409, 19366)
+        report = b.ledger.report(b)
+        hits = [e for e in report['events'] if e['skill'] == 11409 and e['kind'] == '攻击']
+        self.assertIn(len(hits), (2, 3))
+        bills = [e for e in report['pp'] if e['move'] == 11409]
+        self.assertEqual([(e['before'], e['after']) for e in bills if e['skill'] == 11409],
+                         [(9, 8), (8, 0)])
+        self.assertEqual((bills[-1]['phase'], bills[-1]['before']), ('回合结束后', 0))
+        self.assertEqual(sum(r.get('source_skill') == 29349 and r['skill'] == 11409
+                             for r in report['rules']), 1)
+
+    def test_2054_muted_hit_can_still_crit_and_grant_immunity(self):
+        b, u, _ = live(3724)
+        b.step(28381, 19366)
+        u.give('必暴', 1)
+        u.charges['命中失效'] = 1
+        c = b.execute(u, 32587, True)
+        self.assertTrue(c.hit_muted and c.crit and c.damage)
+        self.assertEqual(u.charges['免异常'], 1)
+
+    def test_2193_grant_runs_after_2445_and_respects_opening_immunity(self):
+        for foe, immune in ((3056, False), (2724, True)):
+            b, u, v = live(3491, foe)
+            b.execute(u, 29330, True)
+            self.assertEqual('狂暴' in v.status, not immune)
+            self.assertEqual(bool(v.value('封属')), immune)
+            self.assertEqual(set(u.stages.values()), {0 if immune else 1})
+            self.assertNotIn('睡眠', u.status)
+            self.assertFalse(u.value('锁强化'))
+
+    def test_2230_heals_first_then_boils_on_the_next_full_hp_use(self):
+        b, u, v = live(4861)
+        b.set_hp(u, 1050, '消耗')
+        v.give('增伤', 1, .2)
+        b.execute(u, 38227, True)
+        self.assertEqual((u.hp, b.party[0]['幕']), (1800, 3))
+        self.assertNotIn('沸涌', v.status)
+        b.execute(u, 38225, True)
+        self.assertIn('沸涌', v.status)
+        # 1036, armed by the same cast, contributes once on this attack.
+        fixed = [e['raw'] for e in b.ledger.report(b)['events'] if e['kind'] == '固定']
+        self.assertEqual(fixed, [300])
+
+    def test_2254_soul_cap_loss_excluded_and_extra_factor_stays_independent(self):
+        b, u, v = live(4717, moves=[10250, 28941, 28942, 37751])
+        self.assertEqual(u.maxhp, 1620)  # Soul 1919 reduced the original 1800.
+        b.execute(u, 28942, True)
+        self.assertEqual(u.maxhp, 1458)
+        u.give('增伤', 1, .2)
+        u.give('额外增伤', 1, .5)
+        preview = Cast(u, v, u.skills[10250], True)
+        before = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+        self.assertEqual(registry.damage_bonus(b, preview), .16)
+        self.assertEqual((b.snapshot(), b.rng.getstate(), b.ledger.report(b)), before)
+        c = b.execute(u, 10250, True)
+        self.assertAlmostEqual(c.multiplier, (1 + .2 + .16) * 1.5)
+
+    def test_2318_fifth_spends_soul_shield_and_fires_1752_once(self):
+        b, u, v = live(3516)
+        b.step(25873, 19366)
+        self.assertEqual(u.shield, 800)  # Includes 400 from soul 1985 at turn start.
+        b.execute(u, 38010, True)
+        self.assertEqual((u.shield, list(v.pp.values()).count(0)), (0, 2))
+        events = [(e['kind'], e['raw']) for e in b.ledger.report(b)['events']
+                  if e['skill'] == 38010 and e['kind'] != '攻击']
+        self.assertEqual(events, [('固定', 300), ('恢复', 300), ('百分比', 880)])
+
+    def test_2324_fifth_counts_remaining_protection_and_pp_after_cover_reaction(self):
+        b, u, v = live(4219, 3613)
+        v.pp[37195] = 0
+        b.execute(v, 37193, True)  # 琼林 replenishes PP when the cover breaks.
+        v.shield = 1600
+        barriers = v.shield + v.cover
+        b.execute(u, 38042, False)
+        self.assertEqual((v.shield, v.cover), (0, 0))
+        self.assertTrue(all(v.pp[m.id] == m.pp for m in v.skills.values()))
+        attack, extra, *_ = [e for e in b.ledger.report(b)['events'] if e['skill'] == 38042]
+        self.assertEqual((attack['kind'], extra['kind']), ('攻击', '百分比'))
+        self.assertEqual(extra['raw'], (barriers-attack['shield'])//2)
+
+    def test_2360_single_grant_covers_each_segment_of_one_attack(self):
+        b, u, v = live(4902, 4186, moves=[11409, 29349, 29350, 38389])
+        v.cover = 100
+        b.execute(v, 29187, True)
+        self.assertEqual((v.cover, v.charges['免伤反真']), (0, 1))
+        c = b.execute(u, 11409, False)
+        self.assertEqual((c.damage, v.charges['免伤反真']), (0, 0))
+        reflected = [e['loss'] for e in b.ledger.report(b)['events'] if e['kind'] == '真实']
+        self.assertEqual((len(reflected), sum(reflected)), (c.hits, c.raw))
+        self.assertGreater(c.hits, 1)
+
+    def test_2367_cleanse_and_team_heal_precede_both_drains_and_lock_switch(self):
+        b = Battle([dict(uid=4444, panel={'hp': 1800}), dict(uid=3491, panel={'hp': 804})],
+                   [dict(uid=3056, panel={'hp': 4000}), 4422],
+                   seed=8, experimental=True, audit=True, rules_version=5)
+        u, ally = b.teams[0]
+        v = b.front(1)
+        b.set_hp(ally, 150, '消耗')
+        b.set_hp(u, 1050, '消耗')
+        u.status['烧伤'] = v.status['烧伤'] = 3
+        self.assertIn('switch:1', b.actions(1))
+        b.step(29346, 19366)
+        self.assertFalse(u.status or v.status)
+        self.assertEqual((ally.hp, set(u.stages.values())), (351, {2}))
+        self.assertNotIn('switch:1', b.actions(1))
+        events = b.ledger.report(b)['events']
+        active = [(e['kind'], e['raw']) for e in events if e['skill'] == 29346]
+        self.assertEqual(active[:3], [('恢复', 450), ('恢复', 201), ('百分比', 1000)])
+        self.assertTrue(any(e['kind'] == '百分比' and e['phase'] == '回合结束' for e in events))

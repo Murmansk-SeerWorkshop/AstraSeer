@@ -204,6 +204,49 @@ class EarlyHits(unittest.TestCase):
 
 
 class EarlyPriority(unittest.TestCase):
+    def test_1078_only_status_skills_get_two_turns_after_both_attempts_fail(self):
+        for protected in (0, 1, 2):
+            b, c = fixture(3847, 33207)
+            u, v = c.user, c.target
+            v.charges['免异常'] = protected
+            rec = (b, u, v, c.id, 1078, (2, 2, 1))
+            self.assertFalse(extra.start(*rec))
+            with patch.object(b.rng, 'sample', return_value=['烧伤', '冻伤']) as draw:
+                self.assertTrue(extra.hit(b, c, 1078, (2, 2, 1)))
+                draw.assert_called_once()
+            self.assertEqual(u.attempts, [('烧伤', 1), ('冻伤', 1)])
+            self.assertFalse(extra.start(*rec))
+            base = {sid: b.priority(0, sid) for sid in u.skills}
+            for i in range(3):
+                advance(b)
+                active = protected == 2 and i < 2
+                self.assertIs(extra.start(*rec), active)
+                self.assertFalse(extra.start(*rec))
+                before = b.snapshot(), b.rng.getstate()
+                for sid, move in u.skills.items():
+                    self.assertEqual(b.priority(0, sid), base[sid] + int(active and not move.attack))
+                self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+
+    def test_1078_purge_and_leave_retract_only_the_status_modifier(self):
+        for action in ('purge', 'switch'):
+            b, c = fixture(3847, 33207)
+            u, v = c.user, c.target
+            b.party[1]['星执者'] = 500
+            self.assertTrue(extra.hit(b, c, 1078, (2, 2, 1)))
+            self.assertIn('星赐', v.status)
+            advance(b)
+            u.temp.update(先制=2, 攻击先制=3)
+            self.assertTrue(extra.start(b, u, v, c.id, 1078, (2, 2, 1)))
+            self.assertEqual((u.temp['先制'], u.temp['攻击先制']), (3, 2))
+            if action == 'purge':
+                self.assertTrue(b.purge(u))
+            else:
+                b.switch(0, 1)
+                b.switch(0, 0)
+            self.assertEqual((u.temp['先制'], u.temp['攻击先制']), (2, 3))
+            advance(b)
+            self.assertFalse(extra.start(b, u, v, c.id, 1078, (2, 2, 1)))
+
     def test_926_keeps_843_independent_and_expires_after_two_turns(self):
         b, c = fixture(4971, 29529)
         u = c.user

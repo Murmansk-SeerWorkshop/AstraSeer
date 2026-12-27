@@ -15,7 +15,7 @@ CLAUSES = {
     1670: ('iconHit', 'hit', {34900: (50, 7, 30)}),
     1980: ('iconHit', 'hit', {36574: (280, 2)}),
     2055: ('iconHit', 'hit', {36744: ()}),
-    2272: ('iconHit', 'prepare', {37835: (50,)}),
+    2272: ('iconHit', ('prepare', 'damage_bonus'), {37835: (50,)}),
     2371: ('iconHit', 'hit', {29196: (100, 8, 1), 38213: (100, 37, 1)}),
 }
 
@@ -27,11 +27,14 @@ def prepare(b, c, eid, args):
         return True
     if eid == 2272 and any(p is not u and not p.memory['消逝'] and
                            (p.hp or (p.reserve and p.reserve.hp)) for p in b.teams[u.side]):
-        # 37835 is the only cast by this user in a turn. Ordinary damage
-        # increases add in Battle.strike, unlike glossary 325's extra factor.
-        u.temp['增伤'] += args[0] / 100
+        # This is an ordinary additive increase (325) on this cast only.
+        c._trial_2272 = b.turn
         return True
     return False
+
+
+def damage_bonus(b, u, v, sid, eid, args, c):
+    return args[0] / 100 if getattr(c, '_trial_2272', None) == b.turn else 0
 
 
 def hit(b, c, eid, args):

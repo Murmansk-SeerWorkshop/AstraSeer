@@ -1,5 +1,5 @@
 """Rules-5 trial clauses for 3407, 4942 and 4947 (SeerAPI 4c7b35c4)."""
-from .trial_extra_k_basics import inflict
+from .trial_extra_k_basics import _heal_bench, inflict
 
 
 CASES = {
@@ -53,9 +53,7 @@ def _bench_drain(b, u, v, step, amount, cap):
     b.set_hp(v, v.hp-taken, '扣除体力', src=u)
     if not v.hp:
         b.blessing(v)
-    for reserve in b.teams[u.side]:
-        if reserve is not u:
-            b.heal(reserve, taken)
+    _heal_bench(b, u, taken)
     return True
 
 

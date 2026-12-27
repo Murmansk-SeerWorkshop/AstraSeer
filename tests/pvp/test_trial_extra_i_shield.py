@@ -87,6 +87,16 @@ class ReceivedAttack(unittest.TestCase):
             self.assertEqual(react(b, c, 2628, '攻击', 101, attack), 101*(100-percent)//100)
             self.assertEqual(react(b, c, 2628, '攻击', 101, opposing(c)), 101)
 
+    def test_2628_obeys_reduction_ceiling_then_ignore(self):
+        for ceiling, ignore, expected in ((1, 0, 70), (1, .5, 85), (0, .5, 75), (0, 1, 100)):
+            b, c = fixture(4971, 38664)
+            c.target.stages.update(spd=5, acc=5)
+            c.target.temp['减伤上限'] = ceiling
+            self.assertTrue(apply(b, c, 2628))
+            attack = opposing(c, ignore_reduction=ignore)
+            self.assertEqual(react(b, c, 2628, '攻击', 100, attack), expected)
+            self.assertEqual(react(b, c, 2628, '攻击', 100, opposing(c)), 100)
+
 
 class BrokenBarrier(unittest.TestCase):
     def test_1351_cover_spends_only_on_break_and_prevents_one_attack(self):

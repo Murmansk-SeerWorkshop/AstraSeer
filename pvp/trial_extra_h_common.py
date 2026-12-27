@@ -32,12 +32,4 @@ def spend_attack(u, v, c, sid, eid, count):
 
 
 def clear_protection(b, unit):
-    shield = b.clear_shield(unit)
-    cover = unit.cover
-    if cover:
-        if hasattr(b, 'clear_cover'):
-            b.clear_cover(unit)
-        else:
-            # Pre-listener engines clear it directly, as in dragon.remove.
-            unit.cover = 0
-    return shield + cover
+    return b.clear_shield(unit) + b.clear_cover(unit)

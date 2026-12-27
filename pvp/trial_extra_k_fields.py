@@ -6,7 +6,6 @@ from .trial_extra_k_basics import inflict
 CASES = {
     1562: {35847: (100, 0, 3, 100, 28), 37135: (100, 28, 2, 100, 28)},
     1600: {37357: (100, 0, 2, 2, 100, 0)},
-    1800: {27949: (10, 10, 50, 50)},
     1801: {35846: (3,), 37340: (3,)},
     1802: {35846: (1,)},
     1813: {35916: (130, 130, 130, 5, 130, 5)},
@@ -19,7 +18,6 @@ CASES = {
 PHASES = {
     1562: ('hit', 'enemy_entry'),
     1600: ('hit', 'enemy_entry'),
-    1800: ('hit', 'incoming_damage'),
     1801: ('hit', 'after_turn'),
     1802: ('hit', 'after_turn', 'incoming_damage'),
     1813: ('hit', 'start'),
@@ -32,11 +30,10 @@ _POOL, _STAGE = '灵籁泳馆', '星璨舞台'
 
 
 def enemy_entry(b, u, v, sid, eid, args):
-    # Glossary 334. In Battle.step only chosen switches run in 切换.
-    # The engine sets 已切换 *after* enter. Forced arrivals and replacements
-    # are different events, even when the new opponent also knows this move.
+    # 334. The entry batch runs after _arrive sets 已切换 for chosen switches.
+    # A forced arrival during another entry is not itself a voluntary switch.
     slot = b.previous[v.side]
-    if (u.value(_SWITCH) != sid or b.phase != '切换' or slot is None
+    if (u.value(_SWITCH) != sid or b.phase != '切换' or not v.temp['已切换'] or slot is None
             or slot == v.slot or not b.teams[v.side][slot].hp or not v.hp):
         return False
     return inflict(b, u, v, *args[-2:])
@@ -45,22 +42,6 @@ def enemy_entry(b, u, v, sid, eid, args):
 def _living(p):
     # As in trial_effects._living, a paired unit occupies a single live slot.
     return not p.memory['消逝'] and bool(p.hp or (p.reserve and p.reserve.hp))
-
-
-def _flowers(b, u, v, rate, extra_rate, drain, extra_drain):
-    team = b.teams[u.side]
-    alive = sum(p is not u and _living(p) for p in team)
-    fallen = sum(p is not u and p.out and not p.memory['消逝'] for p in team)
-    # Skill 27949 and glossaries 498/499 name the stackable mark 群芳.
-    # Only the formatting override substitutes the single-use 群辉.
-    layers = u.charges['群芳加护']
-    reduction = min(100, alive*rate + layers*extra_rate)
-    previous = u.charges['芳缀山河减粉']
-    if reduction > previous:
-        u.charges['芳缀山河减粉'] = reduction
-    amount = fallen*drain + layers*extra_drain
-    taken = amount and b.drain(u, v, amount, '固定')
-    return bool(taken or reduction > previous)
 
 
 def after_turn(b, u, v, sid, eid, args):
@@ -72,21 +53,29 @@ def after_turn(b, u, v, sid, eid, args):
 
 
 def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
-    if amount <= 0 or sid not in CASES.get(eid, {}) or sid not in u.skills:
+    if (eid != 1802 or kind != '攻击' or amount <= 0 or sid not in u.skills
+            or CASES[eid].get(sid) != args or not b._current_attack(c, v, u)
+            or c.id not in v.skills or not v.skills[c.id].attack):
         return amount
-    if eid == 1800 and kind in ('固定', '百分比'):
-        percent = u.charges.pop('芳缀山河减粉', 0)
-        return amount * (100-percent) // 100
-    if (eid == 1802 and kind == '攻击' and u.charges['繁星限伤次数']
-            and b._current_attack(c, v, u) and c.id in v.skills):
-        # Same bypasses as the engine's ordinary attack caps. Resolve the
-        # engine helpers only at dispatch, after provider registration.
+    # Glossary 598 and 972 count one attack per use. Each segment gets a
+    # fresh Cast, but the entries and per-move use counter stay constant.
+    use = v.uses[c.id]
+    key = f'繁星余量·{u.entries}/{v.slot}/{v.entries}/{c.id}/{use}'
+    if key not in u.temp:
+        if not u.charges['繁星限伤次数']:
+            return amount
+        # As in the engine's ordinary attack caps, a bypass spends nothing.
         from . import passives, registry
-        if (not v.value('穿限') and not passives.ignores_caps(c)
-                and not registry.trial_attack_has(c, 697, rules_version=b.rules_version)):
-            u.spend('繁星限伤次数')
-            return min(amount, u.charges.pop('繁星限伤'))
-    return amount
+        if (v.value('穿限') or passives.ignores_caps(c)
+                or registry.trial_attack_has(c, 697, rules_version=b.rules_version)):
+            return amount
+        u.spend('繁星限伤次数')
+        remaining = u.charges.pop('繁星限伤')
+    else:
+        remaining = u.temp[key]
+    if use:
+        u.temp[key] = max(0, remaining-amount)
+    return min(remaining, amount)
 
 
 def _field_hit(b, c, args):
@@ -174,8 +163,6 @@ def hit(b, c, eid, args):
         if eid == 1600:
             u.give('必暴', args[2], later=True)
             return True
-    if eid == 1800:
-        return _flowers(b, u, v, *args)
     if eid in (1801, 1802):
         if u.turn <= 1 or u.charges['星谱承伤回合'] != u.turn-1:
             return False

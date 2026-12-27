@@ -22,14 +22,38 @@ def cast(uid, sid, *, version=5):
 
 
 class TrialExtraBContract(unittest.TestCase):
+    def test_status_replaced_by_star_is_not_a_successful_infliction(self):
+        for uid, sid, eid in ((3389, 13604, 20), (3954, 26948, 155), (3237, 16963, 181),
+                              (4706, 37646, 640), (3532, 24507, 786), (4444, 24700, 771)):
+            with self.subTest(eid=eid):
+                b, c = cast(uid, sid)
+                u, v = c.user, c.target
+                recipient = u if eid in (20, 155) else v
+                b.party[recipient.side]['星执者'] = 1
+                args = tuple(dict(references()['skills'][str(sid)])[eid])
+                with patch.object(b.rng, 'random', return_value=0):
+                    if eid == 771:
+                        self.assertTrue(extra.hit(b, c, eid, args))
+                        b.turn = u.turn = v.turn = 2
+                        follow = Cast(u, v, u.skills[38383], True)
+                        result = extra.used(b, u, v, sid, eid, args, follow)
+                    else:
+                        result = extra.hit(b, c, eid, args)
+                self.assertEqual(set(recipient.status), {'星赐'})
+                self.assertFalse(result)
+
     def test_whitelist_uses_real_trial_slots_and_never_backports(self):
         moves = {sid for uid, pet in trial_table()['pets'].items() if int(uid) not in DEFAULT
                  for sid, *_ in pet['moves']}
         for eid, (tag, phase, sources) in extra._CLAUSES.items():
             self.assertEqual(tag, extra.TAGS[eid])
             self.assertEqual(tag, trigger_tag(eid))
-            self.assertIn(phase, ('hit', 'prepare', 'priority', 'verdict', 'invalid'))
-            self.assertTrue(callable(getattr(extra, phase)))
+            phases = (phase,) if isinstance(phase, str) else phase
+            self.assertTrue(phases and len(phases) == len(set(phases)))
+            if tag == 'iconHit':
+                self.assertTrue(set(phases) & {'hit', 'prepare', 'verdict'})
+            for name in phases:
+                self.assertTrue(callable(getattr(extra, name)))
             for sid, args in sources.items():
                 with self.subTest(eid=eid, sid=sid):
                     self.assertIn(sid, moves)
@@ -49,15 +73,14 @@ class TrialExtraBContract(unittest.TestCase):
                     (35810, 983, None), (35810, [], (1,)), (35810, 1174, ()),
                     (33460, 831, (20,)), (38147, 831, (30,)),
                     (14486, 500, (50,)), (37118, 1538, (0,)), (16961, 714, (3,)),
-                    (28739, 1028, (3, -2, 0, -2, 0, -2, -2, 3)),
-                    (28881, 1911, (240,)), (38102, 1911, (350,)), (29267, 2415, ())):
+                    (28739, 1028, (3, -2, 0, -2, 0, -2, -2, 2)),
+                    (28881, 1911, (350,)), (38102, 1911, (240,)), (29267, 2415, ())):
             with self.subTest(row=row):
                 self.assertIsNone(extra.compile_clause(*row))
 
     def test_rejects_clauses_missing_the_required_timing_data(self):
-        # 1126 must distinguish a miss from a landed attack dealing zero damage.
-        # The other moves can lose HP to an on-use reaction before hit.
-        for eid, sid in ((1126, 35282), (1652, 37002), (1672, 28724), (1672, 34897),
+        # An on-use reaction may lower HP before hit.
+        for eid, sid in ((1652, 37002), (1672, 28724), (1672, 34897),
                          (1672, 37642), (1762, 28935)):
             args = tuple(dict(references()['skills'][str(sid)])[eid])
             self.assertIsNone(extra.compile_clause(sid, eid, args))

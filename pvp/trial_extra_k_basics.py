@@ -3,6 +3,7 @@ from .terms import status_name
 
 
 CASES = {
+    69: {28383: (5,)},
     587: {33755: (3, 500), 37559: (3, 500)},
     897: {33756: (1, 50), 36670: (1, 50)},
     1101: {38523: (100, 3, 1)},
@@ -61,7 +62,10 @@ def _hurt_bench(b, u, v, *, unplayed=False):
 
 def hit(b, c, eid, args):
     u, v = c.user, c.target
-    if eid == 587:
+    if eid == 69:
+        # The item phase precedes skill hits. The five affected turns start next turn.
+        v.give('体力药剂反转', args[0], later=True)
+    elif eid == 587:
         u.give('被击败扣血', args[0], c.id, later=v.acted)
     elif eid == 1101:
         if not v.hp or not b.chance(args[0]/100):
@@ -118,6 +122,7 @@ def defeated(b, u, v, sid, eid, args):
 
 def _current(b, c, user, target):
     return (not c.bonus and c.user is user and c.target is target and c.id in user.skills
+            and c.move.attack == user.skills[c.id].attack
             and user is b.front(user.side) and target is b.enemy(user)
             and c.user_entry == user.entries and c.target_entry == target.entries)
 

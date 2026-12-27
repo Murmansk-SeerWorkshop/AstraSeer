@@ -2,25 +2,28 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, trial_effects, trial_extra_j as extra
+from pvp import Battle, registry, trial_effects, trial_extra_j as extra
 from pvp.attack_rules import crit_rate
 from pvp.catalog import DEFAULT, STAGES, effectiveness, skill
 from pvp.state import Cast
 from pvp.terms import references, trial_table, trigger_tag
 from tests.pvp.test_trial_extra_d import bound, fixture
+from tests.pvp.test_trial_extra_d_early import member
+from tests.pvp.test_trial_extra_d_late import battle
 
 
 class Bindings(unittest.TestCase):
     def test_exact_trial_tuples_and_complete_callbacks(self):
         trial_moves = {sid for uid, pet in trial_table()['pets'].items() if int(uid) not in DEFAULT
                        for sid, *_ in pet['moves']}
-        self.assertEqual((len(extra.CLAUSES), len(extra.TAGS)), (41, 28))
+        self.assertEqual((len(extra.CLAUSES), len(extra.TAGS)), (42, 29))
         self.assertEqual(set(extra.TAGS), {eid for _, eid, _ in extra.CLAUSES})
         for (sid, eid, args), plan in extra.CLAUSES.items():
             with self.subTest(sid=sid, eid=eid):
                 self.assertIn(sid, trial_moves)
                 index = references()['skills'][str(sid)].index([eid, list(args)])
                 self.assertEqual(extra.TAGS[eid], trigger_tag(eid))
+                self.assertTrue(trial_effects.covered(sid, rules_version=5)[index])
                 self.assertEqual(extra.compile_clause(sid, eid, args), plan)
                 phases = (plan,) if isinstance(plan, str) else plan
                 self.assertIsInstance(phases, tuple)
@@ -616,19 +619,13 @@ class LateClauses(unittest.TestCase):
             self.assertNotIn('禁换', v.effects)
             self.assertNotIn('封属', v.effects)
 
-    def test_2492_uses_engine_break_events_when_available(self):
+    def test_2492_emits_real_cover_break_events_on_both_sides(self):
         b, c, args = bound(4000, 38420, 2492)
         u, v = c.user, c.target
         u.shield, u.cover, v.cover = 80, 35, 45
-        broken = []
-
-        def clear_cover(unit):
-            broken.append(unit)
-            unit.cover = 0
-
-        with patch.object(b, 'clear_cover', clear_cover, create=True):
+        with patch.object(b, '_barrier_broken', wraps=b._barrier_broken) as broken:
             self.assertTrue(extra.hit(b, c, 2492, args))
-        self.assertEqual(broken, [u, v])
+        self.assertEqual([call.args for call in broken.call_args_list], [(u, '盾'), (u, '罩'), (v, '罩')])
         self.assertEqual(v.value('封属'), 1)
 
     def test_2500_best_matchup_retains_divine_stab_and_lasts_one_strike(self):
@@ -747,3 +744,114 @@ class LateClauses(unittest.TestCase):
         self.assertTrue(extra.prepare(b, c, 1840, (100,)))
         c.crit = True
         self.assertEqual(extra.damage_bonus(b, u, v, c.id, 1840, (100,), c), 1)
+
+
+class LiveEventOrder(unittest.TestCase):
+    """Full dispatch, including opening passives and native effects in other slots."""
+
+    def test_mirror_127_applies_before_the_second_180_removes_it(self):
+        for side in (0, 1):
+            b, u, v = battle(2724, 17226, foe=2724, side=side)
+            u.give('必中', 1)
+            v.give('必中', 1)
+            b.step(17226, 17226)
+            effects = [(rule['source']['side'], e['effect_id'])
+                       for rule in b.ledger.report(b)['rules'] if rule['triggered']
+                       for e in rule.get('seerapi', ()) if e['effect_id'] in (127, 180)]
+            self.assertEqual(effects, [(side, 127), (side, 180), (side, 127),
+                                       (1-side, 127), (1-side, 180)])
+            self.assertFalse(u.value('受伤减半'))
+            self.assertEqual((v.effects['受伤减半'].start, v.effects['受伤减半'].stop), (2, 4))
+            v.cover = 30
+            self.assertEqual(b.damage(u, v, 101, '固定'), 20)
+            self.assertEqual(b.damage(v, u, 101, '百分比'), 101)
+            self.assertEqual(b.damage(u, v, 101, '真实'), 101)
+
+    def test_850_roll_covers_all_segments_and_only_the_current_entry(self):
+        for seed, guarded in ((1, True), (5, False)):
+            b, u, v = battle(3378, 25501, foe=member(4995, 10703), allies=(2724,), seed=seed)
+            b.execute(u, 25501, True)
+            v.give('必中', 1)
+            c = b.execute(v, 10703, False)
+            self.assertGreater(c.hits, 1)
+            self.assertEqual(c.damage, 0 if guarded else c.raw)
+            self.assertEqual(b.damage(v, u, 110, '百分比'), 110)
+            b.switch(0, 1)
+            b.switch(0, 0)
+            self.assertEqual(b.damage(v, u, 101, '攻击'), 101)
+            b.execute(u, 25501, True)
+            self.assertEqual(u.temp['源生免伤入场'], u.entries)
+            b.turn += 1
+            b.start()
+            self.assertEqual(u.temp['源生免伤入场'], u.entries)
+            before = b.rng.getstate()
+            registry.trial_event(b, u, 'start')
+            self.assertEqual(b.rng.getstate(), before)
+            b.purge(u)
+            self.assertEqual(b.damage(v, u, 103, '攻击'), 103)
+
+    def test_802_control_immunity_has_its_own_clock(self):
+        b, u, v = battle(4677, 37513, foe=2724)
+        b.execute(u, 37513, True)
+        self.assertFalse(b.inflict(v, u, '麻痹'))
+        self.assertTrue(b.inflict(v, u, '烧伤'))
+        self.assertEqual(u.effects['免控制类异常'].stop, 6)
+        b.purge(u)
+        self.assertTrue(b.inflict(v, u, '麻痹'))
+
+    def test_1984_follows_ordinary_reduction_before_shield(self):
+        b, u, v = battle(4800, 29158, foe=2724)
+        b.execute(u, 29158, True)
+        u.give('减伤', 1, .25)
+        u.shield = 25
+        c = Cast(v, u, v.skills[12011], False)
+        self.assertEqual(b.damage(v, u, 401, '攻击', cast=c), 125)
+        self.assertEqual(b.damage(v, u, 401, '固定'), 401)
+        for gate in ('invalid', 'missed', 'bonus'):
+            other = Cast(v, u, v.skills[12011], False, **{gate: True})
+            self.assertEqual(extra.incoming_damage(b, u, v, 29158, 1984, (2, 50),
+                                                   '攻击', 301, other), 301)
+
+    def test_1242_retry_needs_a_landed_failed_roll(self):
+        for case in ('invalid', 'muted', 'missed', 'blocked', 'landed'):
+            b, u, v = battle(3896, 33462, foe=2724)
+            if case == 'blocked':
+                u.give('必暴', 1)
+                v.give('免暴', 1)
+            elif case == 'invalid':
+                u.charges['技能无效'] = 1
+            elif case == 'muted':
+                u.charges['命中失效'] = 1
+            elif case == 'missed':
+                v.temp['闪避'] = 1
+            c = b.execute(u, 33462, True)
+            self.assertEqual(hasattr(c, '_trial_1242'), case in ('blocked', 'landed'))
+            self.assertEqual(u.charges['33462·下次翻倍提升'], int(case == 'landed'))
+
+    def test_ordinary_bonuses_sum_with_native_effects_and_never_leak_to_another_cast(self):
+        for uid, sid, rate in ((4258, 35283, .5), (4599, 37084, 2), (4258, 35288, 1),
+                               (3954, 36669, 1), (13311, 38625, 1), (4186, 38148, .2),
+                               (3683, 38526, 2)):
+            for muted in (False, True):
+                with self.subTest(sid=sid, muted=muted):
+                    b, u, v = battle(uid, sid, foe=2724)
+                    u.give('必中', 1)
+                    u.give('必暴', 1)
+                    u.give('增伤', 1, .25)
+                    if sid == 35283:
+                        v.stages['atk'] = 1  # Disable the independent native 1021.
+                    if sid == 37084:
+                        v.hp = 2000
+                    if sid == 35288:
+                        u.hp = 2000
+                    if sid == 38526:
+                        v.status['中毒'] = 2
+                    u.charges['命中失效'] = int(muted)
+                    c = b.execute(u, sid, sid != 35288)
+                    # 4186 has a separate 30% increase. 1718 has an extra factor.
+                    expected = 1.25 + .3 * (uid == 4186) + (0 if muted else rate)
+                    if sid == 35288 and not muted:
+                        expected *= 1.5
+                    self.assertAlmostEqual(c.multiplier, expected)
+                    self.assertEqual(registry.damage_bonus(b, c), 0 if muted else rate)
+                    self.assertEqual(registry.damage_bonus(b, Cast(u, v, c.move, c.first)), 0)

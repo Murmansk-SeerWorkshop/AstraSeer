@@ -26,9 +26,11 @@ def hit(b, c, eid):
 
 
 class TrialExtraAMiddle(unittest.TestCase):
-    def test_missing_reactions_and_nonlethal_damage_stay_unbound(self):
-        self.assertIsNone(extra.compile_clause(38104, 525, (3, 65)))
-        self.assertTrue({592, 614, 675, 712, 755}.isdisjoint(extra.TAGS))
+    def test_525_exact_variants_and_remaining_exclusions(self):
+        self.assertEqual(extra.compile_clause(38104, 525, (3, 65)), ('hit', 'incoming_damage'))
+        self.assertEqual(extra.compile_clause(24319, 525, (2, 100)), 'hit')
+        self.assertIsNone(extra.compile_clause(24319, 525, (3, 65)))
+        self.assertTrue({675, 712, 755}.isdisjoint(extra.TAGS))
 
     def test_498_next_five_turns_and_removal(self):
         b, c = cast(3541, 23269)

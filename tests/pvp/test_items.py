@@ -134,3 +134,93 @@ class BattleItems(TestCase):
         data['setup']['inventory'][0]['300749'] = 3
         with self.assertRaises(ValueError):
             Match.replay(data)
+
+
+class ReversePotion(TestCase):
+    """28383 / 69. The first turn is a real cast against a standard combatant."""
+
+    def opener(self, *, hp=700, right=None, count=2):
+        from pvp.items import practice_inventory
+        inv = practice_inventory()
+        inv[0][300701] = inv[1][300701] = count
+        game = Match([dict(uid=4532, panel={'hp': 3000, 'spe': 950})],
+                     [dict(uid=3432, panel={'hp': hp, 'spe': 70}), *(right or ())],
+                     experimental=True, inventory=inv)
+        game.play(28383, 38551)
+        u = game.battle.front(1)
+        self.assertTrue(u.value('体力药剂反转'))
+        self.assertEqual((u.hp, u.pp[38551]), (hp, 19))
+        return game
+
+    def test_nominal_healing_reverses_at_full_hp_other_properties_are_independent(self):
+        for ident, cost, pp in ((300701, 150, 20), (300749, 170, 19),
+                                (300750, 0, 20), (300751, 330, 19)):
+            with self.subTest(ident=ident):
+                game = self.opener()
+                b, action = game.battle, f'item:{ident}'
+                self.assertEqual('反转' in describe(b, 1, action), bool(cost))
+                game.play('item:300750', action)
+                u = b.front(1)
+                self.assertEqual((u.hp, u.pp[38551]), (700-cost, pp))
+                self.assertEqual(b.party[1][action], int(ident == 300701))
+                trace = game.steps[-1]['trace']
+                self.assertFalse(any(e['residual'] for e in trace['net']))
+                losses = [e for e in trace['events'] if e['kind'] == '扣除体力']
+                self.assertEqual([e['loss'] for e in losses], [cost] if cost else [])
+                self.assertFalse(any(r['reason'] == '出招' for r in trace['pp']))
+                with TemporaryDirectory() as folder:
+                    path = Path(folder)/'match.json'
+                    game.save(path)
+                    replay = Match.replay(json.loads(path.read_text('utf8')), experimental=True)
+                    self.assertEqual(replay.battle.snapshot(), b.snapshot())
+                    self.assertEqual(replay.battle.rng.getstate(), b.rng.getstate())
+
+    def test_lethal_reversal_stops_attack_and_preserves_manual_replacement(self):
+        game = self.opener(hp=100, right=[4510, 3056])
+        b = game.battle
+        before = b.front(0).pp[36748]
+        game.play(36748, 'item:300751')
+        self.assertEqual(b.pending, (1,))
+        self.assertEqual(b.party[1]['item:300751'], 0)
+        self.assertEqual(b.front(0).pp[36748], before)
+        debit = next(e for e in game.steps[-1]['trace']['events'] if e['kind'] == '扣除体力')
+        self.assertEqual((debit['raw'], debit['loss']), (330, 100))
+        self.assertEqual(b.actions(1), ['switch:1', 'switch:2'])
+        game.play('wait', 'switch:1')
+        self.assertNotIn('反转', describe(b, 1, 'item:300701'))
+
+    def test_reversed_ailment_cure_and_independent_stage_reset(self):
+        b = self.opener().battle
+        u = b.front(1)
+        u.status['麻痹'] = 8
+        u.stages['atk'] = -3
+        u.shield = u.cover = 44
+        b.step('item:300701', 'item:300749')
+        self.assertNotIn('麻痹', u.status)
+        self.assertEqual((u.hp, u.shield, u.cover, u.stages['atk']), (530, 44, 44, -3))
+        b.step('item:300701', 'item:300750')
+        self.assertEqual((u.hp, u.stages['atk']), (530, 0))
+
+    def test_five_rounds_and_purge_then_recover_normally(self):
+        game = self.opener(hp=1500, count=7)
+        b = game.battle
+        for turn in range(2, 8):
+            self.assertEqual('反转' in describe(b, 1, 'item:300701'), turn <= 6)
+            game.play('item:300701', 'item:300701')
+        self.assertEqual(b.front(1).hp, 1500 - 5*150 + 150)
+        b = self.opener().battle
+        u = b.front(1)
+        self.assertTrue(b.purge(u))
+        u.hp = 300
+        b.step('item:300701', 'item:300701')
+        self.assertEqual(u.hp, 450)
+
+    def test_410_recovery_may_hide_reversal_in_final_bar(self):
+        from pvp.items import practice_inventory
+        game = Match([4532], [dict(uid=3056, panel={'hp': 700})], inventory=practice_inventory(),
+                     experimental=True)
+        game.play(28383, 19366)
+        game.play('item:300750', 'item:300701')
+        events = game.steps[-1]['trace']['events']
+        self.assertEqual([(e['phase'], e['after']) for e in events if e['target']['side'] == 1],
+                         [('使用药剂', 550), ('回合结束后', 700)])
