@@ -44,10 +44,20 @@ def type_cap(b, c):
     return None
 
 
+def sure_attack(b, u, move):
+    """Precision for mixed loadouts, before accuracy, never a status move."""
+    return bool(_live(b, u) and move.attack and move.id in u.skills
+                and u.soul in (2139, 1555, 1735) and _owner(u, u.soul) and tail.sure_attack(u))
+
+
 def blocks_status(b, u, status):
     """The immunity check precedes the notification that an immunity occurred."""
     if not _live(b, u):
         return False
+    if late.pact_immunity(b, u):
+        return True
+    if _owner(u, 2098) and middle.blocks_status(b, u, b.enemy(u), status):
+        return True
     # 427/428. Record the triggering status first. Only later applications
     # this turn can be stopped, even if a different ally is now in front.
     if any(p.hp and p.temp['双龙免异常'] and _owner(p, 2028) for p in members(b, u.side)):
@@ -144,7 +154,7 @@ def team_enter(b, u):
     if u.slot == 0 and u.entries == 1 and b.turn == 1:
         for p in members(b, u.side):
             if p is not u and p.hp and _owner(p, 2139) and '执行者' not in p.memory:
-                tail._executors(b, p, 5)
+                tail.initialize(b, p, v)
     if (u.slot == 0 and u.entries == 1 and b.turn == 1 and not u.memory['已领神照']
             and (p := _oracle(b, u.side)) and p is not u):
         u.memory['已领神照'] = 1
@@ -218,22 +228,54 @@ def _ghost(b, u):
 
 def team_finish(b, u):
     """One battle-end tick. A canceled battle-end phase does not tick."""
-    if not _live(b, u):
+    if not _live(b, u) or u.temp.get('B组战阶已判') == u.entries:
         return
-    if (p := _totem(b, u)) and p is not u and p.memory['贤之庇护']:
-        b.heal(u, 300, skill=False)
     v = b.enemy(u)
+    totem = _totem(b, u)
+    if not (totem or v.temp.get('神印登场') == v.entries or u.value('鬼火缠绕')):
+        return
+    u.temp['B组战阶已判'] = u.entries
+    if totem and totem is not u and totem.memory['贤之庇护']:
+        b.heal(u, 300, skill=False)
+    if not _live(b, u) or b.enemy(u) is not v:
+        return
     if (v.temp.get('神印登场') == v.entries and (p := _oracle(b, u.side))
             and p is not u and not blocks_bench_target(b, p, v)):
         middle.finish(b, p, v)
-    if origin := _ghost(b, u):
+    if _live(b, u) and (origin := _ghost(b, u)):
         b.damage(origin, u, u.value('鬼火伤害'), '百分比', reason='鬼火缠绕')
 
 
-def received_damage(b, u, kind, amount, c=None):
+def _dark_owner(b, u):
+    return next((p for p in members(b, 1-u.side)
+                 if p.soul in (1204, 1834) and _owner(p, p.soul)), None)
+
+
+def team_after_turn(b, u):
+    """Tick the front carrier's mark once. Bench planters never borrow a slot."""
+    if (_live(b, u) and ('黑暗之种' in u.memory or u.memory['晦暗之因'])
+            and (p := _dark_owner(b, u))):
+        middle.tick_darkness(b, p, u)
+
+
+def heal_reduction(b, u):
+    """Return a percentage for the common healing modifier, with no side effects."""
+    if (b.rules_version >= 5 and b.experimental and u.hp and not u.memory['消逝']
+            and u.memory['晦暗之因'] >= 5 and (p := _dark_owner(b, u))):
+        return middle.darkness_heal_reduction(b, p, u)
+    return 0
+
+
+def received_damage(b, u, kind, amount, c=None, *, src=None, reflected=False):
     """One positive packet, before reduction. True damage stays untouched."""
     if amount <= 0 or not _live(b, u) or (c and c.bonus):
         return amount
+    # A counter can be detached from the cast that caused it. Do not infer
+    # an attacker from b.enemy(u), or apply its tether to a reflected packet.
+    if not reflected and src is not None:
+        adjusted = late.tether_damage(b, src, u, kind, amount, c)
+        if adjusted is not None:
+            amount = adjusted
     if kind in ('固定', '百分比') and u.value('命运之轮·易伤'):
         return amount * (100 + u.value('命运之轮·易伤')) // 100
     if kind == '攻击' and b._current_attack(c, b.enemy(u), u):
@@ -248,7 +290,8 @@ def received_damage(b, u, kind, amount, c=None):
 def attacked(b, c):
     """Call once for the entire landed attack, including zero damage (466)."""
     u = c.target
-    if (_live(b, u) and b._current_attack(c, b.enemy(u), u)
+    if (_live(b, u) and b._current_attack(c, b.enemy(u), u) and not getattr(c, '_ghost_hit', False)
             and (not c.hit_muted or c.bypass or c.raw or c.damage) and _ghost(b, u)):
+        c._ghost_hit = True
         step, limit = tail.MARKS[1569][2][3:5]
         u.effects['鬼火易伤'].value = min(limit, u.value('鬼火易伤') + step)

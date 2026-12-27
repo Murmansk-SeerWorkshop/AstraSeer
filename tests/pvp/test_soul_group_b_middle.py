@@ -4,7 +4,7 @@ import unittest
 from pvp import soul_group_b_middle as souls
 from pvp.engine import Battle
 from pvp.settlement import count_survivors
-from pvp.state import Cast
+from pvp.state import Body, Cast
 from pvp.terms import references
 from pvp.trial_souls import get_hook
 
@@ -29,6 +29,104 @@ def advance(u):
 
 
 class TrialDarknessAndMaple(unittest.TestCase):
+    def test_1204_purging_a_future_skill_does_not_erase_inherent_reflection(self):
+        b, u, v = battle(1204)
+        u.give('弹控', 4, later=True)
+        souls.finish(b, u, v)
+        self.assertTrue(b.purge(u))
+        self.assertFalse(souls.reflect_status(b, u, v, '烧伤'))
+        advance(u)
+        self.assertFalse(b.inflict(v, u, '烧伤'))
+        self.assertIn('烧伤', v.status)
+        self.assertFalse(u.status)
+        advance(u)
+        self.assertTrue(souls.reflect_status(b, u, v, '烧伤'))
+        advance(u)
+        self.assertFalse(souls.reflect_status(b, u, v, '烧伤'))
+
+    def test_1204_seed_skips_creation_turn_matures_at_four_and_ticks_once(self):
+        b, u, v = battle(1204)
+        original = sum(v.pp.values())
+        souls.tick_darkness(b, u, v)
+        self.assertNotIn('黑暗之种', v.memory)
+        v.memory['黑暗之种'] = 0
+        v.memory['黑暗之种附加回合'] = b.turn
+        souls.tick_darkness(b, u, v)
+        self.assertEqual(sum(v.pp.values()), original)
+        for expected in (1, 2, 3, 4):
+            b.turn += 1
+            advance(v)
+            souls.tick_darkness(b, u, v)
+            souls.tick_darkness(b, u, v)
+            self.assertEqual(v.memory['黑暗之种'], expected)
+            self.assertEqual(sum(v.pp.values()), original - expected)
+        b.turn += 1
+        advance(v)
+        before = v.pp.copy()
+        souls.tick_darkness(b, u, v)
+        self.assertEqual(v.memory['黑暗之种'], 4)
+        self.assertEqual(v.pp, {sid: max(0, n-1) for sid, n in before.items()})
+        self.assertEqual(souls.darkness_heal_reduction(b, u, v), 0)
+
+    def test_1834_cause_ticks_transfer_only_slots_with_actual_loss(self):
+        b, u, v = battle(1834, 4586)
+        b.pp(u, -2)
+        own = u.pp.copy()
+        v.pp[next(iter(v.pp))] = 0
+        original = v.pp.copy()
+        v.memory['晦暗之因'] = 3
+        souls.tick_darkness(b, u, v)
+        souls.tick_darkness(b, u, v)
+        self.assertEqual(v.memory['晦暗之因'], 4)
+        self.assertEqual(v.pp, {sid: max(0, n-1) for sid, n in original.items()})
+        self.assertEqual(list(u.pp.values()), [n + int(j < len(v.pp) and j > 0)
+                                              for j, n in enumerate(own.values())])
+        b.turn += 1
+        advance(v)
+        b.index[0] = 1
+        prior = u.pp.copy()
+        souls.tick_darkness(b, u, v)
+        self.assertEqual(v.memory['晦暗之因'], 5)
+        self.assertEqual(u.pp, prior)
+        self.assertEqual(souls.darkness_heal_reduction(b, u, v), 25)
+        b.turn += 1
+        advance(v)
+        prior = v.pp.copy()
+        v.give('受疗降低', 2, 70)
+        souls.tick_darkness(b, u, v)
+        self.assertEqual(v.pp, prior)
+        self.assertEqual(v.value('受疗降低'), 70)
+        v.memory.pop('晦暗之因')
+        self.assertEqual(souls.darkness_heal_reduction(b, u, v), 0)
+
+    def test_darkness_rejects_wrong_identity_side_version_and_vanished_units(self):
+        for condition in ('owner', 'target', 'wrong_side', 'wrong_eid', 'old', 'standard', 'benched'):
+            with self.subTest(condition=condition):
+                b = Battle([dict(uid=3941, soul=1834), 4586], [2724, 4586],
+                           experimental=True, rules_version=4)
+                b.rules_version = 5
+                u, v = b.front(0), b.front(1)
+                if condition == 'owner':
+                    u.memory['消逝'] = 1
+                elif condition == 'target':
+                    v.memory['消逝'] = 1
+                elif condition == 'wrong_side':
+                    v = b.teams[0][-1]
+                elif condition == 'wrong_eid':
+                    u.soul_eid = 0
+                elif condition == 'old':
+                    b.rules_version = 4
+                elif condition == 'standard':
+                    b.experimental = False
+                elif condition == 'benched':
+                    b.index[1] = 1
+                v.memory['晦暗之因'] = 2
+                souls.tick_darkness(b, u, v)
+                self.assertEqual(v.memory['晦暗之因'], 2)
+                v.memory['晦暗之因'] = 5
+                if condition != 'benched':
+                    self.assertEqual(souls.darkness_heal_reduction(b, u, v), 0)
+
     def test_earlier_rules_and_wrong_eid_never_route_callbacks(self):
         for soul in souls.MARKS:
             b, u, v = battle(soul)
@@ -249,6 +347,104 @@ class TrialDarknessAndMaple(unittest.TestCase):
 
 
 class TrialGuardianAndTeam(unittest.TestCase):
+    def test_2098_element_packets_independent_attack_notifications_once_per_cast(self):
+        b, u, v = battle(2098, 4586)
+        v.temp['使用技能'] = 1
+        u.hp = 650
+        souls.element_loss(b, u, v, 100)
+        self.assertEqual((u.hp, v.hp), (1050, 3000))
+        souls.element_loss(b, u, v, 10)
+        self.assertEqual((u.hp, v.hp), (1200, 2935))
+        c = cast(v, u, damage=40, hits=3)
+        souls.on_attack(b, u, v, c)
+        souls.on_attack(b, u, v, c)
+        self.assertEqual(v.hp, 2935-104)
+
+    def test_2098_reflection_uses_the_heal_before_a_post_heal_drain(self):
+        b, u, v = battle(2098, 4586)
+        u.give('星火之灼', 1)
+        souls.element_loss(b, u, v, 1)
+        self.assertEqual(v.hp, 3000)
+        u.effects.pop('星火之灼')
+        u.hp -= 100
+        heal = b.heal
+
+        def drain(p, amount, **kwargs):
+            gain = heal(p, amount, **kwargs)
+            p.hp -= 30
+            return gain
+
+        b.heal = drain
+        souls.element_loss(b, u, v, 1)
+        self.assertEqual((u.hp, v.hp), (1170, 3000-78))
+
+    def test_2098_element_loss_rejects_zero_wrong_source_fallen_and_legacy(self):
+        b, u, v = battle(2098, 4586)
+        u.hp = 900
+        for value in (0, -2, True, 1.5):
+            souls.element_loss(b, u, v, value)
+        souls.element_loss(b, u, b.teams[0][1], 1)
+        v.hp = 0
+        souls.element_loss(b, u, v, 1)
+        v.hp = 3000
+        b.rules_version = 4
+        souls.element_loss(b, u, v, 1)
+        b.rules_version = 5
+        b.teams[0][1].memory['消逝'] = 1
+        souls.element_loss(b, u, v, 1)
+        self.assertEqual((u.hp, v.hp), (900, 3000))
+        u.hp = 0
+        b.teams[0][1].memory.pop('消逝')
+        souls.element_loss(b, u, v, 1)
+        self.assertEqual((u.hp, v.hp), (0, 3000))
+
+    def test_2098_reflection_cannot_reenter_and_guard_releases_on_error(self):
+        b, u, v = battle(2098, 4586)
+        original = b.damage
+        def nested(src, dst, amount, kind, **kwargs):
+            self.assertTrue(kwargs['reflected'])
+            self.assertEqual(kind, '真实')
+            souls.element_loss(b, u, v, 1)
+            raise RuntimeError('受伤回调中断')
+
+        b.damage = nested
+        with self.assertRaisesRegex(RuntimeError, '受伤回调中断'):
+            souls.element_loss(b, u, v, 1)
+        b.damage = original
+        souls.element_loss(b, u, v, 1)
+        self.assertEqual(v.hp, 2896)
+
+    def test_2098_immediate_weakening_query_requires_real_adjacent_defeat(self):
+        b, u, v = battle(2098, 4586, 2724)
+        _, adjacent, distant = b.teams[0]
+        distant.hp, distant.out = 0, True
+        adjacent.hp = 0
+        self.assertFalse(souls.blocks_weakening(b, u))
+        adjacent.out = True
+        adjacent.reserve = Body('副位', 1, {})
+        self.assertFalse(souls.blocks_weakening(b, u))
+        adjacent.reserve = None
+        original = b.snapshot()
+        self.assertTrue(souls.blocks_weakening(b, u))
+        self.assertEqual(b.snapshot(), original)
+        adjacent.memory['消逝'] = 1
+        self.assertFalse(souls.blocks_weakening(b, u))
+
+    def test_2098_newly_fallen_slots_block_packets_and_status_before_next_start(self):
+        b, u, v = battle(2098, 4586, 2724)
+        souls.enter(b, u, v)
+        self.assertIsNone(souls.incoming_damage(b, u, v, '固定', 50, None))
+        self.assertFalse(souls.blocks_status(b, u, v, '中毒'))
+        b.teams[0][-1].hp = 0
+        self.assertFalse(souls.blocks_status(b, u, v, '中毒'))
+        self.assertIsNone(souls.incoming_damage(b, u, v, '固定', 50, None))
+        b.teams[0][-1].out = True
+        self.assertTrue(souls.blocks_status(b, u, v, '中毒'))
+        self.assertEqual(souls.incoming_damage(b, u, v, '固定', 50, None), 0)
+        self.assertIsNone(souls.incoming_damage(b, u, v, '百分比', 50, None))
+        self.assertIsNone(souls.incoming_damage(b, u, v, '真实', 50, None))
+        self.assertIsNone(souls.incoming_damage(b, u, v, '属性', 50, None))
+
     def test_2098_defeat_dispatch_filters_suppression_and_vanishing(self):
         for suppressed, vanished in ((False, False), (True, False), (False, True)):
             # Check the grant while replacement is pending. A lone automatic
@@ -404,6 +600,116 @@ class TrialGuardianAndTeam(unittest.TestCase):
 
 
 class TrialLightning(unittest.TestCase):
+    def test_2176_leave_and_early_boundary_restore_cast_bonus(self):
+        for switch in (False, True):
+            b, u, v = battle(2176)
+            souls.enter(b, u, v)
+            souls.start(b, u, v)
+            u.temp['增伤'] = .25
+            c = cast(u, v)
+            souls.pre_use(b, u, v, c)
+            souls.prepare(b, c)
+            self.assertAlmostEqual(u.temp['增伤'], 1.45)
+            if switch:
+                souls.leave(b, u, v, '驱逐')
+                u.reset_field()
+                u.entries += 1
+                souls.used(b, c)
+            else:
+                souls.action_end(b, u, v)
+            self.assertEqual(u.temp['增伤'], .25)
+
+    def test_1253_first_extra_packet_reflected_ko_stops_remaining_bonus(self):
+        b, u, v = battle(1253)
+        u.hp = 100
+        v.give('弹粉', 1)
+        souls.enter(b, u, v)
+        souls.start(b, u, v)
+        c = cast(u, v, damage=400, hits=4)
+        souls.prepare(b, c)
+        souls.after_attack(b, c)
+        self.assertEqual((u.hp, v.hp), (0, 3000))
+        packets = [ev['raw'] for ev in b.ledger.report(b)['events'] if ev['kind'] == '百分比']
+        self.assertEqual(packets, [200, 200])
+
+    def test_2121_status_conversion_is_not_an_infliction(self):
+        b, u, v = battle(2121)
+        souls.enter(b, u, v)
+        u.hp = 600
+        u.status['烧伤'] = u.turn+1
+        self.assertTrue(b.convert_status(u, '麻痹'))
+        b.change(v, 1)
+        souls.finish(b, u, v)
+        souls.after_turn(b, u, v)
+        self.assertIn('麻痹', u.status)
+        self.assertTrue(v.up)
+
+    def test_2121_extending_existing_paralysis_is_not_a_new_status(self):
+        b, u, v = battle(2121)
+        u.status['麻痹'] = u.turn+1
+        souls.start(b, u, v)
+        self.assertTrue(b.inflict(v, u, '麻痹', turns=2))
+        souls.finish(b, u, v)
+        souls.after_turn(b, u, v)
+        self.assertIn('麻痹', u.status)
+
+    def test_2176_pre_use_spends_once_and_real_attack_does_not_grow_twice(self):
+        b, u, v = battle(2176)
+        u.memory['狂怒之雷'] = 2
+        souls.enter(b, u, v)
+        for opts in (dict(attack=False), dict(bonus=True)):
+            souls.pre_use(b, u, v, cast(u, v, **opts))
+        self.assertEqual((u.element, u.charges['狂怒必暴']), ('电战斗', 2))
+        c = cast(u, v)
+        souls.pre_use(b, u, v, c)
+        self.assertEqual((u.element, u.charges['狂怒必暴']), ('电', 1))
+        souls.prepare(b, c)
+        self.assertTrue(c.crit)
+        self.assertEqual(u.charges['狂怒必暴'], 1)
+        souls.used(b, c)
+        souls.action_end(b, u, v)
+        self.assertEqual(u.memory['狂怒之雷'], 4)
+
+    def test_lightning_early_exit_does_not_affect_replacement(self):
+        for soul in (2176, 2121):
+            b, u, v = battle(soul)
+            souls.enter(b, u, v)
+            c = cast(u, v)
+            souls.pre_use(b, u, v, c)
+            v.entries += 1  # The pre-attack reaction aborted the use.
+            souls.action_end(b, u, v)
+            souls.action_end(b, u, v)
+            self.assertEqual(u.memory['狂怒之雷'], 2 if soul == 2176 else 0)
+            self.assertFalse(u.charges['神圣之霆'] or v.status or v.memory['鸣銮之罚'])
+
+    def test_2121_early_exit_and_normal_use_do_not_duplicate_layer_gain(self):
+        for early in (True, False):
+            b, u, v = battle(2121)
+            souls.enter(b, u, v)
+            c = cast(u, v)
+            souls.pre_use(b, u, v, c)
+            c.invalid = True
+            if not early:
+                souls.used(b, c)
+            souls.action_end(b, u, v)
+            souls.action_end(b, u, v)
+            self.assertEqual(u.memory['神圣之霆增量'], 1)
+            self.assertEqual(v.memory['荣光之裁'], 1)
+            self.assertIn('麻痹', v.status)
+
+    def test_2121_purge_scheduled_for_original_entry_only(self):
+        b, u, v = battle(2121)
+        souls.enter(b, u, v)
+        u.temp['圣光受到麻痹'] = u.entries
+        u.status['烧伤'] = u.turn+2
+        souls.finish(b, u, v)
+        v.entries += 1
+        v.give('免异常', 1)
+        b.change(v, 1)
+        souls.after_turn(b, u, v)
+        self.assertFalse(u.status)
+        self.assertTrue(v.up and v.value('免异常'))
+
     def test_engine_zero_damage_guard_separates_landed_hits_from_damage(self):
         for sid, mid, loss in ((1834, 37239, 160), (1253, 33950, 800), (2176, 38677, 960)):
             with self.subTest(soul=sid):

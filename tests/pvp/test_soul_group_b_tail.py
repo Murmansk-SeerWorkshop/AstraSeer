@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, soul_group_b_tail as soul
+from pvp import Battle, soul_group_b as group, soul_group_b_tail as soul
 from pvp.state import Cast
 
 
@@ -24,6 +24,24 @@ def next_turn(b, u, v):
 
 
 class Source(unittest.TestCase):
+    def test_collapse_reentrant_callback_counts_cast_once_and_aborts_stale_seal(self):
+        b, u, v = fixture(2139)
+        u.hp = 400
+        c = Cast(u, v, u.skills[35285], True, hits=4, damage=500)
+        damage = b.damage
+
+        def counter(*args, **kwargs):
+            group.used(b, c)
+            loss = damage(*args, **kwargs)
+            v.entries += 1
+            return loss
+
+        with patch.object(b, 'damage', side_effect=counter) as call:
+            group.used(b, c)
+            self.assertEqual(call.call_count, 1)
+        self.assertEqual((u.hp, v.hp), (800, 1000))
+        self.assertFalse(v.value('封攻') or v.value('封属'))
+
     def test_collapse_threshold_and_both_clocks(self):
         for damage, key in ((300, '封属'), (301, '封攻')):
             with self.subTest(damage=damage):
@@ -59,14 +77,24 @@ class Source(unittest.TestCase):
         soul.used(b, Cast(u, v, u.skills[35285], True, damage=301))
         self.assertFalse(v.effects)
 
+    def test_vanished_target_is_not_an_active_recipient(self):
+        b, u, v = fixture(2139)
+        v.memory['消逝'] = 1
+        group.used(b, Cast(u, v, u.skills[35285], True, damage=400))
+        self.assertEqual(v.hp, v.maxhp)
+        self.assertFalse(v.effects)
+
     def test_barrier_pp_only_after_turn_and_capped_by_move(self):
         b, u, v = fixture(2139)
         b.pp(u, -99)
         soul.opponent_used(b, u, Cast(v, u, v.skills[27680], False))
         soul.after_turn(b, u, v)
         self.assertFalse(any(u.pp.values()))
-        soul.opponent_used(b, u, Cast(v, u, v.skills[35285], False, damage=300))
+        c = Cast(v, u, v.skills[35285], False, damage=300, hits=3)
+        soul.opponent_used(b, u, c)
         self.assertFalse(any(u.pp.values()))
+        soul.after_turn(b, u, v)
+        soul.opponent_used(b, u, c)
         soul.after_turn(b, u, v)
         self.assertEqual(u.pp, {35285: 8, 27680: 2, 27681: 2, 35287: 2, 38515: 2})
         self.assertFalse(v.effects)
@@ -112,6 +140,51 @@ class Wheel(unittest.TestCase):
 
 
 class Totem(unittest.TestCase):
+    def test_interrupted_cast_or_extra_segment_cannot_release_blessings(self):
+        b, u, v = fixture(1509)
+        u.memory['贤之庇护'] = 1
+        for attr in ('segment', 'interrupted'):
+            c = Cast(u, v, u.skills[35442], False)
+            setattr(c, attr, 1)
+            self.assertIsNone(soul.release_blessings(b, c))
+            self.assertTrue(u.memory['贤之庇护'])
+
+    def test_release_reads_live_blessings_once_and_distinguishes_an_empty_totem(self):
+        for attrs in ({'invalid': True}, {'missed': True}, {'hit_muted': True}, {'bonus': True}, {}):
+            b, u, v = fixture(1509)
+            u.memory.update(贤之庇护=1, 霸之庇护=1, 图腾免控记录=3)
+            u.charges['图腾回气'] = 1
+            c = Cast(u, v, u.skills[35442], False, **attrs)
+            group.use(b, u, v, c)
+            self.assertEqual(bool(u.charges['图腾回气']), c.bonus)
+            self.assertTrue(u.memory['图腾免控记录'])
+            if attrs:
+                self.assertIsNone(soul.release_blessings(b, c))
+                self.assertTrue(u.memory['贤之庇护'] and u.memory['霸之庇护'])
+                continue
+            self.assertEqual(soul.release_blessings(b, c), ('贤之庇护', '霸之庇护'))
+            self.assertFalse(u.memory['图腾免控记录'])
+            self.assertIsNone(soul.release_blessings(b, c))
+            u.memory['威之庇护'] = 1
+            group.used(b, c)
+            self.assertTrue(u.memory['威之庇护'])
+            u.memory.pop('威之庇护')
+            self.assertEqual(soul.release_blessings(b, Cast(u, v, u.skills[35442], False)), ())
+
+    def test_totem_records_successful_cleanses_only(self):
+        from pvp import soul_group_b_special as field
+
+        b, u, v = fixture(1509)
+        group.enter(b, u, v)
+        u.status.update(麻痹=4, 石化=4)
+        cleanse = b.cleanse
+        with patch.object(b, 'cleanse', side_effect=lambda target, keys: cleanse(target, ['麻痹'])):
+            group.finish(b, u, v)
+        self.assertTrue(field.blocks_status(b, u, '麻痹'))
+        self.assertFalse(field.blocks_status(b, u, '石化'))
+        with patch.object(b, 'rules_version', 4):
+            self.assertFalse(field.blocks_status(b, u, '麻痹'))
+
     def test_three_distinct_blessings_on_first_turn(self):
         b, u, v = fixture(1509)
         soul.enter(b, u, v)
@@ -275,6 +348,64 @@ def live(mark, *, other=3291, version=5):
 
 
 class Executor(unittest.TestCase):
+    def test_initialize_allows_only_real_bench_owner_during_opening(self):
+        b = Battle([4766, 4258], [3673], experimental=True, rules_version=4)
+        p, v = b.teams[0][1], b.front(1)
+        base = p.base['atk']
+        b._phase('开局')
+        group.initialize(b, p, v)
+        self.assertFalse(p.memory['执行者'])
+        b.rules_version = 5
+        for target, field, other in ((b, 'phase', '选招'), (p, 'entries', 1), (p, 'soul_eid', 0)):
+            with patch.object(target, field, other):
+                group.initialize(b, p, v)
+                self.assertFalse(p.memory['执行者'])
+        group.initialize(b, p, v)
+        group.initialize(b, p, v)
+        self.assertEqual((p.memory['执行者'], p.base['atk']), (5, base+40))
+        self.assertFalse(p.value('必中'))
+        b.switch(0, 1)
+        self.assertEqual((p.memory['执行者'], p.base['atk']), (5, base+40))
+
+    def test_match_form_and_critical_only_without_copying_unrelated_immunities(self):
+        b, u, v = live(2139, other=4554)
+        self.assertTrue(u.value('免固定'))
+        self.assertFalse(u.value('免百分比') or u.value('固有免控'))
+        v.memory['形态'] = 1
+        self.assertEqual(soul._copyable(b, v), ('百分比',))
+        v.memory['消逝'] = 1
+        self.assertFalse(soul._copyable(b, v))
+        for rival in (4950, dict(uid=3896, soul=1165)):
+            b = Battle([4258], [rival], experimental=True)
+            u, v = b.front(0), b.front(1)
+            self.assertTrue(u.value('免暴伤'))
+            self.assertFalse(u.value('免攻击') or u.value('免暴') or u.charges['抵暴'])
+            if rival == 4950:
+                v.reserve = None
+            else:
+                v.entries = 3
+            self.assertFalse(soul._copyable(b, v))
+
+    def test_mixed_accuracy_attack_query_does_not_make_status_moves_sure(self):
+        from pvp import soul_group_b_special as field
+
+        for sid, moves in ((2139, [35285, 27680, 20241, 35287]), (1555, [35660, 20491, 27863, 35664]),
+                           (1735, [35660, 20491, 27863, 35664])):
+            b = Battle([dict(uid=soul.MARKS[sid][0], soul=sid, moves=moves)], [4766], experimental=True)
+            u, v = b.front(0), b.front(1)
+            if sid != 2139:
+                self.assertFalse(field.sure_attack(b, u, u.skills[moves[0]]))
+                u.stages['atk'] = u.stages['spa'] = 6
+                b.trigger('battle_end', u)
+                next_turn(b, u, v)
+            self.assertFalse(u.value('必中'))
+            before = b.snapshot(), b.rng.getstate()
+            for move in u.skills.values():
+                self.assertEqual(field.sure_attack(b, u, move), move.attack)
+            self.assertEqual(before, (b.snapshot(), b.rng.getstate()))
+            b.rules_version = 4
+            self.assertFalse(field.sure_attack(b, u, u.skills[moves[0]]))
+
     def test_bench_executors_start_once_and_do_not_reset_on_switch(self):
         from pvp import soul_group_b_special as field
 
@@ -348,6 +479,19 @@ class Executor(unittest.TestCase):
 
 
 class FieldEffects(unittest.TestCase):
+    def test_wheel_distinguishes_two_active_entries_in_one_turn(self):
+        b, u, _ = live(1499)
+        for slot in (1, 2, 1):
+            b.switch(1, slot)
+            v = b.enemy(u)
+            group.enemy_entry(b, u, v)
+            self.assertTrue(v.value('禁疗'))
+            self.assertEqual(u.temp['命运之轮·补恒'], (slot, v.entries))
+            before = b.snapshot(), b.rng.getstate(), list(b.log)
+            group.enemy_entry(b, u, v)
+            self.assertEqual(before, (b.snapshot(), b.rng.getstate(), b.log))
+        self.assertEqual(set(u.stages.values()), {1})
+
     def test_active_switch_completes_wheel_exactly_once(self):
         from pvp import registry, soul_group_b_special as field
 
@@ -477,6 +621,7 @@ class FieldEffects(unittest.TestCase):
         ally = b.front(0)
         self.assertEqual(v.value('鬼火伤害'), expected)
         field.team_finish(b, v)
+        field.team_finish(b, v)
         # 3586 keeps the standard 15-point additional resistance.
         self.assertEqual(v.hp, 4000-expected*85//100)
         move = next(m for m in ally.skills.values() if m.attack)
@@ -487,6 +632,7 @@ class FieldEffects(unittest.TestCase):
             c = Cast(ally, v, move, True, damage=0, hits=3)
             for _ in range(3):
                 self.assertEqual(field.received_damage(b, v, '攻击', 100, c), amount)
+            field.attacked(b, c)
             field.attacked(b, c)
             self.assertEqual(field.received_damage(b, v, '真实', 100, c), 100)
         b.switch(1, 1)
@@ -510,3 +656,15 @@ class FieldEffects(unittest.TestCase):
                 field.team_finish(b, v)
                 self.assertEqual(v.hp < old, version == 5 and not mode and turn < 7)
                 next_turn(b, b.front(0), v)
+
+    def test_ghost_simultaneous_paired_fall_uses_current_body_at_defeat(self):
+        # 413 defines the host's priority. The paired takeover order is a
+        # simulator convention here, not independent evidence of live timing.
+        for host in (0, 1):
+            b = Battle([4344, 4766], [4950], host=host, experimental=True)
+            u, v = b.front(0), b.front(1)
+            u.hp = v.hp = 0
+            b.resolve_ko()
+            self.assertTrue(v.hp)
+            self.assertIsNone(v.reserve)
+            self.assertEqual('鬼火缠绕' in v.effects, host == 1)

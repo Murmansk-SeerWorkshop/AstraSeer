@@ -9,7 +9,7 @@ _SWEEP = '回血。战阶末低于 1/3 血时每场一次解除异常和弱化�
 MARKS = {
     1016: (3741, 1317, (1, 50, 20, 40, 50, 200, 400),
            '回合初体力较高时攻击增伤 50%、用招时附对方已失体力 20%～40%，较低时攻击减伤 50% 并在战阶末回复 200～400。回合初异常则致死攻击留 1 解控',
-           '使用时、实扣致死回调待接线。原文死亡时与排版致死攻击范围有异，多段保命与随机分布待核'),
+           '原文死亡时与排版致死攻击范围有异，多段保命与随机分布待核'),
     1120: (3847, 1436, (3, 300, 80, 80, 1, 80, 1),
            _DRAIN+'高于 300 时反弹 80% 并 80% 疲惫，低于 300 时下回合先制 +1、攻击增伤 80%',
            '反伤类型原文与排版有异，暂按百分比。额外行动与累计承伤待核'),
@@ -18,16 +18,16 @@ MARKS = {
            '额外行动与累计承伤待核'),
     1155: (3886, 1473, (2, 60, 2, 100, 100, 1, 200, 1),
            _ICE+'，冰封失败则下次攻击承伤上限 200。承伤高于半血额外减 60%，低于半血附等量百分比伤害',
-           '暂按盾前正攻击伤害逐段判定。附伤取值、限伤顺序与无视强化的非攻防交互待核'),
+           '暂按盾前正攻击伤害逐段分档、盾后应扣值附伤。过量伤害、限伤顺序与无视强化的非攻防交互待核'),
     1971: (3886, 2341, (60, 1),
-           _ICE+'，失败或回合初无魄时附肃霜之禁。在场时限伤、按魄衰减。红伤额外减 60%，减免不足 200 则战阶末双方等量真伤、自损增魄，超过 200 且有魄则冻伤 3 回合',
-           '其他真伤增魄、无视先制、下场后的肃霜之禁、无视强化的非攻防交互。暂按盾前逐段减免值'),
+           _ICE+'，失败或回合初无魄时附肃霜之禁，限制对方队伍技能伤害，按在场魄数衰减。攻击和属性伤害额外减 60%，减免不足 200 则战阶末双方等量真伤，超过 200 且有魄则冻伤 3 回合。真伤增魄至 3',
+           '暂按盾前逐段减免值。跨队限伤依赖队伍事件，同换时魄数、献祭与其他强化交互待核'),
     1165: (3896, 1487, (2, 1, 80, 1),
            '前两次登场首回合免暴伤与弱化。'+_GAMMA+'攻击命中 80% 害怕，失败则消回合。低血攻击另附回合初体力差固伤',
            '抵暴范围、固伤时点与体力差取值待核'),
     1959: (3896, 2375, (1, 0),
            '登场抵首次暴击，此前免弱化，抵挡后解异常并超频 3 回合。超频时致死留 1 解其他异常。有替补但禁换时重置并附加、解除自身异常。'+_GAMMA+'使用攻击后害怕，失败则消回合。低血攻击使用时附体力差 70% 真伤',
-           '使用时、实扣致死回调待接线。无替补与异常附加时长待核，抵暴联动暂在用招后结算'),
+           '无替补与异常附加时长待核，抵暴联动在无即时通知时延至后续伤害或用招后结算'),
     1203: (3940, 1538, (100, 50, 3, 3, 3, 100, 1),
            _LU+' 50% '+_SWEEP+'下 3 回合攻击先制 +3、增伤 100%',
            '横扫千军按原文取 3 回合，排版写下回合。附伤计入与否、回血顺序待核'),
@@ -131,6 +131,20 @@ def priority_bonus(b, u, mid):
     return 0
 
 
+def _sweep_use(c):
+    # Later segments have their own Cast but share this paid skill use.
+    return c.user_entry, c.id, c.user.uses[c.id]
+
+
+def _spend_sweep(b, u):
+    if not u.value('横扫千军') or not u.spend('横扫千军'):
+        return False
+    if not u.charges['横扫千军']:
+        u.effects.pop('横扫千军')
+    _record(b, u, '横扫千军耗次', remaining=u.charges['横扫千军'])
+    return True
+
+
 def pre_use(b, u, v, c):
     # Glossary 476. This is a paid use, before invalidation and accuracy.
     if (c.bonus or not u.hp or not v.hp or c.user is not u or c.target is not v
@@ -144,24 +158,62 @@ def pre_use(b, u, v, c):
         gap = abs(u.hp-v.hp)
         loss = b.damage(u, v, gap*70//100, '真实')
         _record(b, u, '攻击使用时体力差真伤', loss, gap=gap, loss=loss)
+    elif u.soul == 1241:
+        # A counter can terminate the move before used(). The final paid
+        # attack still owns the bonus even though its last charge is gone.
+        u.temp.pop('横扫本招', None)
+        if _spend_sweep(b, u):
+            u.temp['横扫本招'] = _sweep_use(c)
+
+
+def _settle_critical(b, u):
+    # 2375. Only strike() spends 抵暴. The paired token lets a later
+    # segment see that block even before the aggregate Cast reports crit.
+    if u.charges['抵暴'] or not u.spend('伽玛抵暴'):
+        return
+    immunity = u.effects.get('免弱化')
+    if immunity and not immunity.removable:
+        del u.effects['免弱化']
+    b.cleanse(u)
+    applied = b.inflict(u, u, '超频', turns=3)
+    _record(b, u, '抵暴解控并超频', overclock=applied)
+
+
+def crit_blocked(b, u, v, c):
+    # An unrelated 免暴 leaves the paired charge untouched.
+    if u.soul == 1959:
+        _settle_critical(b, u)
+
+
+def _retention(b, u, v, kind, c):
+    if u.out or (c and c.bonus) or (kind == '攻击' and c and not b._current_attack(c, v, u)):
+        return
+    if u.soul == 1016 and kind == '攻击' and u.value('魔尊保命'):
+        return '魔尊致死攻击留一', u.value('魔尊保命'), None
+    if u.soul == 1959 and kind in ('攻击', '属性', '固定', '百分比', '真实'):
+        if u.hp:
+            _settle_critical(b, u)
+        if '超频' in u.status:
+            return '超频致死伤害留一', 1, set(u.status) - {'超频'}
+
+
+def lethal_damage(b, u, v, kind, amount, c):
+    # Glossaries 363, 366 and 435. Shields, conversion, sharing and other
+    # guards have already settled. The shared resolver performs the HP write.
+    if not amount >= u.hp > 0 or not (plan := _retention(b, u, v, kind, c)):
+        return
+    name, keep, remove = plan
+    pending = max(0, u.hp-keep)
+    cleared = b.cleanse(u, remove)
+    _record(b, u, name, cleared=cleared, kind=kind, prevented=amount-pending)
+    return pending
 
 
 def survive_damage(b, u, v, kind, loss, c):
-    # Glossaries 363, 366 and 435. Run after actual HP loss, before ordinary
-    # survival effects. No early cap: it would change attack credit and race
-    # shields, conversions and 37872's separate resistance to a noncritical.
-    if u.hp or u.out or loss <= 0 or (c and c.bonus):
+    # Compatibility for the earlier zero-HP callback. A retained unit is alive.
+    if u.hp or loss <= 0 or not (plan := _retention(b, u, v, kind, c)):
         return
-    if u.soul == 1016 and kind == '攻击' and u.value('魔尊保命'):
-        name = '魔尊致死攻击留一'
-        keep = u.value('魔尊保命')
-        remove = None
-    elif u.soul == 1959 and '超频' in u.status and kind in ('攻击', '固定', '百分比', '真实'):
-        name = '超频致死伤害留一'
-        keep = 1
-        remove = set(u.status) - {'超频'}
-    else:
-        return
+    name, keep, remove = plan
     b.set_hp(u, keep, '保命', reason=name)
     cleared = b.cleanse(u, remove)
     _record(b, u, name, cleared=cleared, kind=kind, loss=loss)
@@ -174,7 +226,8 @@ def damage_bonus(b, u, v, c):
     if u.soul == 1016:
         return u.value('魔尊增伤')/100
     if ((u.soul in (1120, 1620) and u.value('天循道先制'))
-            or (u.soul in (1203, 1241) and u.value('横扫千军'))):
+            or (u.soul in (1203, 1241) and u.value('横扫千军'))
+            or (u.soul == 1241 and u.temp.get('横扫本招') == _sweep_use(c))):
         return MARKS[u.soul][2][5]/100
 
 
@@ -193,8 +246,8 @@ def prepare(b, c):
 
 def after_attack(b, c):
     u = c.user
-    if (u.soul in (1203, 1241) and u.value('吕布回血') and c.move.attack
-            and not c.invalid and not c.missed and c.damage > 0):
+    if (u.soul in (1203, 1241) and u.value('吕布回血') and c.damage > 0
+            and b._current_attack(c, u, c.target)):
         gained = b.heal(u, c.damage*u.value('吕布回血')//100, skill=False)
         _record(b, u, '按攻击伤害回血', gained, recovered=gained)
 
@@ -222,39 +275,88 @@ def _gain_soul(b, u):
 
 
 def _decay(b, u, v):
-    # Glossary 472. Consult the current count, not the opening snapshot.
+    # Glossary 472. A benched owner's retained souls are not in front.
     party = b.party[v.side]
-    step = 200 - 50*u.memory['寂杀之魄']
+    layers = min(3, u.memory['寂杀之魄']) if u.hp and u is b.enemy(v) else 0
+    step = 200 - 50*layers
     remaining = max(0, party.pop('肃霜之禁') - step)
     if remaining:
         party['肃霜之禁'] = remaining
     _record(b, u, '肃霜之禁衰减', remaining=remaining)
 
 
-def enemy_entry(b, u, v):
-    if u.soul != 1971 or not b.party[v.side].get('肃霜之禁'):
+def _sanction_owner(b, src):
+    if b.rules_version < 5 or not b.experimental or not b.party[src.side].get('肃霜之禁'):
         return
-    old = b.previous[v.side]
-    if old is not None and not b.teams[v.side][old].hp:
-        b.party[v.side].pop('肃霜之禁')
-        _record(b, u, '对手阵亡解除肃霜之禁')
+    from .soul_group_b_roster import members
+    from .soul_group_b_special import _owner
+    foe = b.enemy(src)
+    if _owner(foe, 1971):
+        return foe
+    return next((p for p in members(b, foe.side) if _owner(p, 1971)), None)
+
+
+def team_cap(b, src, dst, kind, amount, c):
+    """After incoming_damage. A native 1971 target already capped in _chill."""
+    if (kind not in ('攻击', '属性') or amount <= 0 or not src.hp or not dst.hp
+            or src is not b.front(src.side) or dst is not b.enemy(src)
+            or src.memory['消逝'] or dst.memory['消逝']
+            or (c and not b._current_attack(c, src, dst))):
+        return amount
+    owner = _sanction_owner(b, src)
+    cap = b.party[src.side].get('肃霜之禁', 0)
+    if (not owner or owner is dst or amount <= cap
+            or (kind == '攻击' and _bypasses_cap(b, src, c))):
+        return amount
+    _decay(b, owner, src)
+    return cap
+
+
+def _depart(b, old, reason):
+    # reset_field keeps temp until the next turn, including both switch hooks.
+    if (reason != ('主动' if old.hp else '阵亡') or old.temp.get('肃霜离场') == old.entries
+            or not (owner := _sanction_owner(b, old))):
+        return
+    old.temp['肃霜离场'] = old.entries
+    if reason == '阵亡':
+        b.party[old.side].pop('肃霜之禁')
+        _record(b, owner, '对手阵亡解除肃霜之禁')
+    else:
+        _decay(b, owner, old)
+
+
+def team_leave(b, u, reason):
+    """Notify before resetting the departing front, including standard units."""
+    if u is b.front(u.side):
+        _depart(b, u, reason)
+
+
+def enemy_entry(b, u, v):
+    # Fallback for an engine that only notifies the active soul on arrival.
+    slot = b.previous[v.side]
+    if u.soul != 1971 or slot is None or u is not b.enemy(v) or v is not b.front(v.side):
+        return
+    old = b.teams[v.side][slot]
+    if not old.hp and not old.temp['主动退场']:
+        _depart(b, old, '阵亡')
     elif v.temp['已切换']:
-        _decay(b, u, v)
+        _depart(b, old, '主动')
 
 
 def leave(b, u, v, reason):
-    # The available damage hook only sees packets addressed to this owner.
-    # Do not revive a stale, unobserved cap on a later re-entry.
+    # Only the deferred retaliation belongs to the outgoing 1971 itself.
     if u.soul == 1971:
         u.temp.pop('寂杀待结算', None)
-        if b.party[v.side].pop('肃霜之禁', None):
-            _record(b, u, '持有者离场停止试验限伤', departure=reason)
 
 
-def _chill(b, u, v, amount, c):
-    adjusted = _extra_reduction(v, amount, c, MARKS[1971][2][0])
+def _chill(b, u, v, kind, amount, c):
+    # The engine distinguishes skill damage (attack or elemental) from
+    # additional fixed/percentage damage. Attack penetration only affects red.
+    rate = MARKS[1971][2][0]
+    adjusted = (_extra_reduction(v, amount, c, rate) if kind == '攻击'
+                else amount*(100-rate)//100)
     saved = amount-adjusted
-    _record(b, u, '寂杀额外减伤', saved, prevented=saved)
+    _record(b, u, '寂杀额外减伤', saved, kind=kind, prevented=saved)
     if 0 < saved < 200:
         # Keep a packet per segment. Immutable values also survive advice.fork
         # without a preview adding packets to the real battle.
@@ -263,22 +365,31 @@ def _chill(b, u, v, amount, c):
         applied = _inflict(b, u, v, '冻伤', turns=3)
         _record(b, u, '有魄减伤超过 200 时冻伤', applied)
     cap = b.party[v.side].get('肃霜之禁')
-    if cap and adjusted > cap and not _bypasses_cap(b, v, c):
+    if cap and adjusted > cap and (kind == '属性' or not _bypasses_cap(b, v, c)):
         adjusted = cap
         _decay(b, u, v)
     return adjusted
 
 
 def incoming_damage(b, u, v, kind, amount, c):
-    if u.soul not in (1155, 1971) or amount <= 0 or (c and c.bonus):
+    if (u.soul not in (1155, 1971, 1959) or amount <= 0 or not u.hp
+            or u is not b.front(u.side) or v is not b.enemy(u)):
+        return
+    if c and (c.bonus or c.user is not v or c.target is not u
+              or c.user_entry != v.entries or c.target_entry != u.entries):
         return
     if kind == '真实' and u.soul == 1971:
         _gain_soul(b, u)
         return
-    if kind != '攻击' or (c and not b._current_attack(c, v, u)):
+    if kind == '攻击' and c and not b._current_attack(c, v, u):
         return
-    if u.soul == 1971:
-        return _chill(b, u, v, amount, c)
+    if u.soul == 1959:
+        _settle_critical(b, u)
+        return
+    if u.soul == 1971 and kind in ('攻击', '属性'):
+        return _chill(b, u, v, kind, amount, c)
+    if kind != '攻击':
+        return
     a = MARKS[1155][2]
     adjusted = amount
     if amount*a[0] > u.maxhp:
@@ -288,22 +399,31 @@ def incoming_damage(b, u, v, kind, amount, c):
         u.spend('下次冰封限伤')
         adjusted = min(adjusted, a[6])
         _record(b, u, '消耗冰封限伤', adjusted=adjusted)
-    # Classify once, before this mark reduces or caps the attack. In
-    # particular, large packets reduced below half cannot trigger both arms.
-    if amount*a[2] < u.maxhp and v.hp:
-        loss = b.damage(u, v, adjusted*a[3]//100, '百分比')
-        _record(b, u, '低于半血附加百分比伤害', loss, loss=loss)
+    # The same Cast reaches the post-shield callback for this segment.
+    # A large hit reduced below half must never trigger both branches.
+    if c:
+        c._ice_low_hit = amount*a[2] < u.maxhp
     return adjusted
+
+
+def pending_damage(b, u, v, kind, amount, c):
+    """1155. Only the portion left after conversion and shields can respond."""
+    if (u.soul != 1155 or kind != '攻击' or not c or not c.__dict__.pop('_ice_low_hit', False)
+            or amount <= 0 or not u.hp or not v.hp or not b._current_attack(c, v, u)):
+        return
+    # 附加 is distinct from 反弹 (409). Allow 弹粉 to return this packet once.
+    loss = b.damage(u, v, amount*MARKS[1155][2][3]//100, '百分比')
+    _record(b, u, '低于半血附加百分比伤害', loss, loss=loss, pending=amount)
+    if not u.hp or not b._current_attack(c, v, u):
+        return 0  # Reflection killed the recipient, or this entry is gone.
 
 
 def used(b, c):
     u, v = c.user, c.target
-    if u.soul not in MARKS:
+    if u.soul not in MARKS or c.bonus or c.user_entry != u.entries:
         return
-    if u.soul == 1241 and u.value('横扫千军') and u.spend('横扫千军'):
-        if not u.charges['横扫千军']:
-            u.effects.pop('横扫千军')
-        _record(b, u, '横扫千军耗次', remaining=u.charges['横扫千军'])
+    if u.soul == 1241 and u.temp.pop('横扫本招', None) != _sweep_use(c):
+        _spend_sweep(b, u)  # Older rule-5 resolver without the use event.
     if not c.move.attack or not v.hp or v is not b.enemy(u) or v.entries != c.target_entry:
         return
     # 1959 says 攻击使用后. The remaining branches require a landed attack,
@@ -338,20 +458,20 @@ def used(b, c):
             _record(b, u, '害怕或消回合', applied or purged, fear=applied, purged=purged)
 
 
+def _same_foe_use(b, u, c):
+    return (u.hp and u is b.front(u.side) and c.target is u and u.entries == c.target_entry
+            and c.user is b.enemy(u) and c.user.entries == c.user_entry)
+
+
 def opponent_used(b, u, c):
     v = c.user
-    if not c.move.attack or c.target is not u or u.entries != c.target_entry:
+    if c.bonus or not c.move.attack or not _same_foe_use(b, u, c):
         return
     if u.soul == 1959:
         # A critical on a later segment consumes 抵暴 but the outer Cast only
         # inherits crit. A block by another effect leaves the charge intact.
-        if not c.bonus and c.crit and not u.charges['抵暴'] and u.spend('伽玛抵暴'):
-            immunity = u.effects.get('免弱化')
-            if immunity and not immunity.removable:
-                del u.effects['免弱化']
-            b.cleanse(u)
-            applied = b.inflict(u, u, '超频', turns=3)
-            _record(b, u, '抵暴解控并超频', overclock=applied)
+        if c.crit:
+            _settle_critical(b, u)
         return
     if u.soul not in (1120, 1620):
         return
@@ -362,11 +482,15 @@ def opponent_used(b, u, c):
     if damage < threshold:
         u.give('天循道先制', 1, priority, later=True, removable=False)
         _record(b, u, '下回合先制与攻击增伤', attack_damage=damage)
-    elif damage > threshold and v.hp and v is b.enemy(u) and v.entries == c.user_entry:
+    elif damage > threshold and v.hp:
         purged = u.soul == 1620 and b.purge(v)
+        if not v.hp or not _same_foe_use(b, u, c):
+            _record(b, u, '反伤前消回合', purged)
+            return
         loss = b.damage(u, v, damage*ratio//100, '百分比', reflected=True)
         # The attacker has used its action, though acted is only set on return.
-        tired = bool(v.hp and _inflict(b, u, v, '疲惫', chance/100, later=True))
+        tired = bool(v.hp and _same_foe_use(b, u, c)
+                     and _inflict(b, u, v, '疲惫', chance/100, later=True))
         _record(b, u, '反伤与疲惫', purged or loss or tired, purged=purged, loss=loss, tired=tired)
 
 
