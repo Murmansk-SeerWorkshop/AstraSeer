@@ -20,13 +20,15 @@ def spend_pp(u, mid, cost):
     return max(0, u.pp[mid]-cost)
 
 
-def stat(u, key, ignore_boost):
+def stat(u, key, ignore_boost, map_stage=None):
     if u.uid == 4510 and key in ('def', 'spd'):
-        return min(u.stat(k, ignore_boost=ignore_boost) for k in ('atk', 'spa'))
+        return min(u.stat(k, ignore_boost=ignore_boost, map_stage=map_stage) for k in ('atk', 'spa'))
     n = u.base[key]
     if (key == 'atk' and u.lead == '钺') or (key == 'spe' and u.lead == '御'):
         n += 100
     stage = u.stage(key)
+    if map_stage is not None:
+        stage = map_stage(stage)
     if ignore_boost or u.value('强化失效'):
         stage = min(0, stage)
     return scaled(n, stage)

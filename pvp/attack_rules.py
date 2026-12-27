@@ -3,6 +3,7 @@ from . import ancient, armor, machines, monica, registry, rong, serpent, trial_e
 from .catalog import best_type, effectiveness, same_type, scaled
 from .peak_terms import params, with_effect
 from .skill_terms import DAMAGE, special_args
+from .state import CURRENT_RULES
 
 NO_WEAK = with_effect(760)
 TYPE_BONUS = with_effect(1616)
@@ -72,17 +73,27 @@ def power_and_type(b, c):
     return stab
 
 
-def stats(c, offense, defense):
+def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
     u, v = c.user, c.target
-    attack = max(u.stat('atk'), u.stat('spa')) if c.id == 37920 else u.stat(offense)
+    # Project stages for this segment only. Preserve the owner's panel rules
+    # and leave real stages intact for subsequent actions and critical hits.
+    attack_stage = abs if registry.trial_attack_has(c, 1874, rules_version=rules_version) else None
+    defense_stage = (lambda n: -abs(n)) if registry.trial_attack_has(c, 1767, rules_version=rules_version) else None
+    attack = (max(u.stat('atk'), u.stat('spa')) if c.id == 37920
+              else u.stat(offense, map_stage=attack_stage))
     if c.id == 38484 and u.stages[offense] < 0:
         attack = scaled(u.base[offense], -u.stages[offense])
-    defense_stat = v.stat(defense, ignore_boost=c.crit or (c.id == 38074 and c.allows(2327))
-                          or u.value('无视强化'))
+    ignore = c.crit or (c.id == 38074 and c.allows(2327)) or u.value('无视强化')
+    defense_stat = v.stat(defense, ignore_boost=ignore, map_stage=defense_stage)
     if c.id == 38393 and v.stages[defense] > 0:
         defense_stat = scaled(v.base[defense], -v.stages[defense])
     if u.spend('破防'):
         defense_stat = max(1, defense_stat*(100-machines.PIERCE)//100)
+    if rules_version >= 4 and u.trial_only:
+        # 1304 is a timed percentage of the actual defense value, not a charge.
+        percent = u.value('忽略双防')
+        if type(percent) is int and 0 < percent <= 100:
+            defense_stat = max(1, defense_stat*(100-percent)//100)
     return attack, defense_stat
 
 

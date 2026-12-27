@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from pvp import Battle, trial_effects
 from pvp.session import Match
+from pvp.state import CURRENT_RULES
 from pvp.advice import rank
 
 
@@ -35,7 +36,7 @@ class Trace(unittest.TestCase):
                 new = Match([4510, 4676], [3586], seed=42, experimental=trial)
                 new.play(28318, 26056)
                 saved = record(new)
-                self.assertEqual(saved['setup']['rules_version'], 3)
+                self.assertEqual(saved['setup']['rules_version'], CURRENT_RULES)
                 current = Match.replay(saved, experimental=trial)
                 self.assertEqual(current.battle.front(1).info()['effects']['迷梦']['left'], 2)
                 saved['setup']['rules_version'] = 1
@@ -43,11 +44,14 @@ class Trace(unittest.TestCase):
                     Match.replay(saved, experimental=trial)
 
     def test_unknown_rule_version_is_rejected_before_play(self):
-        data = record(Match())
-        for invalid in (True, 0, 4, None, '2'):
-            data['setup']['rules_version'] = invalid
-            with self.assertRaisesRegex(ValueError, 'rules_version'):
-                Match.replay(data)
+        self.assertEqual(Match(rules_version=4).battle.rules_version, 4)
+        for trial in (False, True):
+            data = record(Match(experimental=trial))
+            for invalid in (True, 0, CURRENT_RULES + 1, None, '2', 3.0):
+                with self.subTest(trial=trial, invalid=invalid):
+                    data['setup']['rules_version'] = invalid
+                    with self.assertRaisesRegex(ValueError, 'rules_version'):
+                        Match.replay(data, experimental=trial)
 
     def test_published_6v6_decision_before_optional_hooks(self):
         # Values recorded on cdf2ee7. The 769 and soul 881 branches differ
@@ -78,6 +82,28 @@ class Trace(unittest.TestCase):
                     del data['setup']['rules_version']
                     with self.assertRaisesRegex(ValueError, 'opening'):
                         Match.replay(data, experimental=True)
+
+    def test_published_rules_3_trial_verdict_and_draws(self):
+        # Recorded on d9f16f9. Soul 881 grants priority and 1128 checks KO.
+        # The still-unimplemented 1040 clause must not draw a fatigue roll.
+        m = Match([3577], [dict(uid=2724, panel={'hp': 4000})],
+                  seed=9, experimental=True, rules_version=3)
+        m.play(31847, 23977)
+        data = record(m)
+        self.assertEqual(data['setup']['rules_version'], 3)
+        step = data['steps'][0]
+        self.assertIn('先制+1', step['actions'][0])
+        trace = step['trace']
+        self.assertEqual(trace['draws'], [['random', 0.46300735781502145], ['bits', 6, 23]])
+        self.assertEqual([(e['kind'], e['net_loss']) for e in trace['events']],
+                         [('攻击', 336), ('百分比', 1333), ('恢复', -1333)])
+        self.assertEqual([r['skipped'] for r in trace['rules'] if 'skipped' in r], [['1040']])
+        verdicts = [r for r in trace['rules'] if r['phase'] == '击败判定']
+        self.assertEqual([(r['skill'], r['seerapi'], r['triggered']) for r in verdicts],
+                         [(31847, [{'effect_id': 1128, 'args': [1]}], False)])
+        replay = Match.replay(data, experimental=True)
+        self.assertEqual(record(replay), data)
+        self.assertEqual(Match(**replay.setup).battle.rules_version, 3)
 
     def test_separate_pp_cost_and_enemy_effect(self):
         m = Match([dict(uid=4950, panel={'atk': 160})],

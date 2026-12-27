@@ -292,7 +292,7 @@ class Battle(Effects):
             resistance = v.resist['暴击'] + passives.extra_resistance(v)
             mul *= 2 * max(0, 100-resistance)/100
         power = c.power // 2 if '烧伤' in u.status else c.power
-        attack, defense_stat = attack_rules.stats(c, offense, defense)
+        attack, defense_stat = attack_rules.stats(c, offense, defense, rules_version=self.rules_version)
         # A legal custom panel of 1 can round down to 0 after a stage drop.
         defense_stat = max(1, defense_stat)
         roll = self.rng.randint(217, 255)

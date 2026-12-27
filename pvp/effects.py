@@ -1,7 +1,7 @@
 """Shared state transitions. Keep ability stages, ailments, counters and timed effects separate."""
 from .catalog import STAGES, NAMES
 from .state import CONTROL, WEAK
-from . import conditions, passives
+from . import conditions, passives, registry
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
 
@@ -37,11 +37,15 @@ class Effects:
         if u.value('锁回合'):
             return False
         keys = [k for k, effect in u.effects.items() if effect.removable]
+        removed = {}
         for k in keys:
-            del u.effects[k]
+            effect = u.effects.pop(k)
+            if effect.start <= u.turn < effect.stop:
+                removed[k] = effect.value
         if keys:
             self.note(u, '消除回合效果 ' + '、'.join(keys))
             passives.on_purge(self, u, keys)
+            registry.on_purge(self, u, removed)
         return bool(keys)
 
     def change(self, u, n, keys=STAGES):
@@ -375,7 +379,8 @@ class Effects:
                 if extra:
                     amount = int(amount*(1-min(ceiling, extra)*(1-ignore)))
                 amount = passives.remaining_reductions(self, dst, amount, ignore, ceiling)
-                if not src.value('穿限') and not passives.ignores_caps(cast):
+                if (not src.value('穿限') and not passives.ignores_caps(cast)
+                        and not registry.trial_attack_has(cast, 697, rules_version=self.rules_version)):
                     if src.value('输出上限'):
                         amount = min(amount, src.value('输出上限'))
                     if dst.temp['芳馨上限']:

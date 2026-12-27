@@ -52,6 +52,89 @@ class Registry(unittest.TestCase):
             shared.assert_not_called()
 
 
+class PurgeDispatch(unittest.TestCase):
+    # Stand in for the trial catalogue. 28700 / 1400 [4, 100, 27] is iconHit.
+    @staticmethod
+    def mark(b, c):
+        c.user.give('消回合反制', 4, c.id, later=c.target.acted)
+
+    def test_one_reaction_after_removal_targets_the_current_opponent(self):
+        for immune in (False, True):
+            b = Battle([4633], [2724, 4422, 4946], experimental=True)
+            u = b.front(0)
+            with patch.object(trial_effects, 'hit', self.mark):
+                b.execute(u, 28700, True)
+            u.give('弹控', 4)
+            u.give('先制', 2, 2, later=True)
+            u.give('保留', 1, removable=False)
+            b.switch(1, 1)
+            v = b.front(1)
+            v.charges['免异常'] = int(immune)
+
+            def react(battle, owner, foe, removed):
+                self.assertEqual((battle, owner, foe), (b, u, v))
+                self.assertEqual(removed, {'消回合反制': 28700, '弹控': 1})
+                self.assertTrue(removed.keys().isdisjoint(owner.effects))
+                battle.inflict(owner, foe, '感染')
+
+            with patch.object(trial_effects, 'on_purge', side_effect=react, create=True) as hook:
+                # 场下雷伊的辰律触发消除，反制目标仍为当前对手。
+                b.party[1]['辰律待触发'] = True
+                b.team_phase()
+                self.assertFalse(b.purge(u))
+            hook.assert_called_once()
+            self.assertEqual(u.attempts, [('感染', 1)])
+            self.assertEqual(('感染' in v.status, v.charges['免异常'], u.value('保留')),
+                             (not immune, 0, 1))
+
+    def test_only_an_active_removed_marker_on_a_living_front_can_react(self):
+        for case in ('锁回合', '未生效', '已过期', '到期', '不可消', '换下', '阵亡', '场下', '技能无效', '属性命中失效'):
+            with self.subTest(case=case), patch.object(trial_effects, 'on_purge', create=True) as hook:
+                b = Battle([4633, 2724], [4422], experimental=True)
+                u = b.front(0)
+                if case == '场下':
+                    b.switch(0, 1)
+                if case in ('技能无效', '属性命中失效'):
+                    u.give(case, 1)
+                    with patch.object(trial_effects, 'hit', self.mark):
+                        b.execute(u, 28700, True)
+                    self.assertNotIn('消回合反制', u.effects)
+                else:
+                    u.give('消回合反制', 1, 28700, later=case == '未生效', removable=case != '不可消')
+                if case == '锁回合':
+                    u.give('锁回合', 1)
+                elif case == '已过期':
+                    u.turn += 1  # Expired but still in the mapping before reset_turn.
+                elif case == '到期':
+                    b.turn += 1
+                    b.start()
+                elif case == '换下':
+                    b.switch(0, 1)
+                elif case == '阵亡':
+                    u.hp = 0
+                u.give('其他', 1)
+                self.assertEqual(b.purge(u), case != '锁回合')
+                if case == '锁回合':
+                    self.assertEqual(u.value('消回合反制'), 28700)
+                hook.assert_not_called()
+
+    def test_missing_callback_and_old_or_standard_owners(self):
+        with patch.object(trial_effects, 'on_purge', None, create=True):
+            b = Battle([4633], [4422], experimental=True)
+            b.front(0).give('消回合反制', 4, 28700)
+            self.assertTrue(b.purge(b.front(0)))
+        with patch.object(trial_effects, 'on_purge', create=True) as hook:
+            for uid, version in [(4633, 1), (4633, 2), (4633, 3), (4422, 4)]:
+                b = Battle([uid], [2724], experimental=True, rules_version=version)
+                u = b.front(0)
+                u.give('消回合反制', 4, 28700)
+                if uid == 4422:
+                    u.give('大雨', 4)
+                self.assertTrue(b.purge(u))
+                self.assertEqual('冰封' in b.front(1).status, uid == 4422)
+            hook.assert_not_called()
+
+
 class EffectTables(unittest.TestCase):
     def test_effects_are_inspectable_and_replayable(self):
         available = {s['id'] for row in data().values() for s in row['skills']}
