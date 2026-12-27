@@ -127,6 +127,7 @@ SOURCE_ONLY_TESTS = (
     "tests.pvp.test_rl_env",
     "tests.pvp.test_rl_learning",
     "tests.pvp.test_record_demo",
+    "tests.pvp.test_merge_demos",
     "tests.pvp.test_rl_pipeline",
     "tests.pvp.test_rl_prior",
     "tests.pvp.test_rl_prior_fit",

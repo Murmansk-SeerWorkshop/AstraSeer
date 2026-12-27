@@ -2,8 +2,10 @@
 import argparse
 from contextlib import contextmanager, nullcontext
 import getpass
+from math import isclose
 import os
 from pathlib import Path
+from random import Random
 import re
 import secrets
 import signal
@@ -14,8 +16,10 @@ import warnings
 from pvp import catalog, items
 from pvp.rl.actions import ACTION_COUNT, INVENTORY_MODES, ITEM_START, SKILL_SLOTS
 from pvp.rl.artifacts import canonical, digest, fingerprint, write_json
+from pvp.rl.baselines import BASELINES, choose
 from pvp.rl.demonstrations import read_games, validate_game
 from pvp.rl.env import Arena
+from pvp.rl.reports import encode_report
 from pvp.session import lineup
 from training import SPLITS
 
@@ -29,6 +33,69 @@ class TextArena(Arena):
     """Use the referee's pre-decision reports without encoding NumPy arrays."""
     def views(self):
         return self.report(0), self.report(1)
+
+
+class _Opponent:
+    """One seat of one game. Only that seat's pre-decision report crosses this boundary."""
+    def __init__(self, name, seed, side, predictor=None):
+        self.name = name
+        self.rng = Random(f'record-demo/{seed}/{side}')
+        self.predictor = predictor
+        self.state = None
+
+    def __call__(self, view):
+        mask = view['mask']
+        legal = [i for i, on in enumerate(mask) if on]
+        if len(mask) != ACTION_COUNT or not legal or any(type(x) is not bool for x in mask):
+            raise ValueError('单侧动作掩码不完整。')
+        if self.name == 'first':
+            return legal[0]
+        if self.name == 'random':
+            return self.rng.choice(legal)
+        row = encode_report(view)
+        if list(row[-ACTION_COUNT:]) != mask:
+            raise ValueError('单侧战报无法还原合法掩码。')
+        if self.predictor is None:
+            index = choose(self.name, row, self.rng)
+            if type(index) is not int or index not in legal:
+                raise ValueError('基线未返回合法动作。')
+            return index
+        prediction = self.predictor.predict(row, self.state)
+        probs = prediction.probabilities
+        if (probs is None or len(probs) != ACTION_COUNT
+                or any(not 0 <= p <= 1 or (p and not mask[i]) for i, p in enumerate(probs))
+                or not isclose(sum(probs), 1., abs_tol=1e-5)):
+            raise ValueError('模型未返回合法的动作分布。')
+        self.state = prediction.state
+        return max(legal, key=probs.__getitem__)
+
+
+def _opponents(spec, seed, humans, diagnostic):
+    """Resolve dependencies and validate a trusted local checkpoint before the first prompt."""
+    predictor = None
+    path = None if spec in ('first', *BASELINES) else Path(spec)
+    if path is not None and (path.suffix.lower() != '.pt' or path.is_symlink() or not path.is_file()):
+        raise ValueError('请选择 first、random、damage、balanced 或可信的本地 .pt 策略。')
+    if spec not in ('first', 'random'):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            raise ValueError('damage 和 balanced 需要 NumPy，本地策略还需要 PyTorch。') from None
+    if path is not None:
+        try:
+            from pvp.rl.inference import Predictor
+            predictor = Predictor.from_checkpoint(path, device='cpu', view='full')
+        except ImportError:
+            raise ValueError('本地策略需要 NumPy 和 PyTorch。') from None
+        except Exception:
+            # Checkpoint readers may include private paths and metadata in errors.
+            raise ValueError('策略读取失败，请核对文件、模型格式与本地指纹。') from None
+        if not diagnostic and not predictor.trained:
+            raise ValueError('仅允许正式已训练策略。诊断需使用 --auto --split validation --diagnostic。')
+        if diagnostic:
+            print(f'validation · 仅诊断 · 策略用途 {predictor.purpose}')
+        spec = 'model'
+    return {s: _Opponent(spec, seed, s, predictor) for s in (0, 1) if s not in humans}
 
 
 def _name(unit):
@@ -186,7 +253,7 @@ def _review(side, history, outcome, split, shared):
             raise EOFError
 
 
-def _play(arena, views, humans):
+def _play(arena, views, humans, opponents):
     """Request both seats against the same pre-step state. Never auto-fill a human turn."""
     history = [[], []]
     steps = []
@@ -194,18 +261,18 @@ def _play(arena, views, humans):
         if len(steps) >= 128:
             raise ValueError('对局超过整局验收步数。')
         slots = [arena.commands(s) for s in (0, 1)]
-        chosen = []
+        # Finish non-human decisions before requesting any input for this step.
+        chosen = [None, None]
+        for side, opponent in opponents.items():
+            chosen[side] = opponent(views[side])
         phase = '补位' if views[0]['replacement'] else '出招'
         turn = views[0]['turn']
-        for side, view in enumerate(views):
-            if side in humans:
-                index = _choose(side, view, len(humans) == 2)
-                history[side].append(f"{turn} 回合 {phase} · {_name(view['me'])} · "
-                                     f"槽 {index} · {label(view, index)}")
-            else:
-                # Fixed, reproducible baseline sees its own mask only.
-                index = view['mask'].index(True)
-            chosen.append(index)
+        for side in humans:
+            view = views[side]
+            index = _choose(side, view, len(humans) == 2)
+            history[side].append(f"{turn} 回合 {phase} · {_name(view['me'])} · "
+                                 f"槽 {index} · {label(view, index)}")
+            chosen[side] = index
         step = dict(turn=turn, decision=phase,
                     left=slots[0][chosen[0]], right=slots[1][chosen[1]])
         views = arena.step(*chosen)
@@ -285,6 +352,10 @@ def main(argv=None):
     mode.add_argument('--auto', action='store_true', help='自动练习，只打印摘要，禁止保存')
     mode.add_argument('--list', action='store_true', help='列出该分组有首选配置的标准精灵')
     mode.add_argument('--human', choices=HUMANS, help='人工侧 left、right 或 both，默认 left')
+    parser.add_argument('--opponent', '--against', metavar='POLICY',
+                        help='非人工侧策略 first（默认）、random、damage、balanced 或可信本地 .pt')
+    parser.add_argument('--diagnostic', action='store_true',
+                        help='仅限 --auto --split validation 用 .pt 练习，可检查非正式权重')
     parser.add_argument('--split', choices=SPLITS, help='人工示范须显式选组')
     parser.add_argument('--seed', type=int, help='非负 63 位整数，未填时人工随机，练习默认 1')
     parser.add_argument('--left', help='左方编号或全名，多个用逗号分隔')
@@ -295,6 +366,11 @@ def main(argv=None):
     parser.add_argument('--game-id', help='可选的唯一匿名局号，默认按对局生成')
     parser.add_argument('--output', type=Path, help='新 .jsonl 文件，默认在 .cache/human/records/')
     args = parser.parse_args(argv)
+    if args.opponent is not None and (args.list or args.human == 'both'):
+        parser.error('列名单或双人局不能指定非人工策略。')
+    if args.diagnostic and not (args.auto and args.split == 'validation'
+                                and args.opponent and Path(args.opponent).suffix.lower() == '.pt'):
+        parser.error('诊断仅限 --auto --split validation --opponent 本地策略.pt。')
     if args.auto or args.list:
         if any(v is not None for v in (args.source_id, args.game_id, args.output)):
             parser.error('练习或列名单不能使用记录参数。')
@@ -323,18 +399,26 @@ def main(argv=None):
         except (OSError, ValueError):
             parser.error('请检查记录目录和文件格式、已有局号及来源所属分组。')
     try:
+        policy = 'first' if args.opponent is None else args.opponent
+        opponents = _opponents(policy, seed, humans, args.diagnostic)
+    except OSError:
+        parser.error('无法访问本地策略。')
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
         shared = len(humans) == 2
         with (_terminal(shared) if humans else nullcontext(),
               _screen() if shared else nullcontext()):
             if humans:
+                rival = ' · 对练 ' + next(iter(opponents.values())).name if opponents else ''
                 print(f'标准首选 · {args.split} · 人工{"、".join(SIDES[i] for i in humans)}'
-                      ' · 非人工侧使用首个合法槽。q 随时放弃。')
-            steps = _play(arena, views, humans)
+                      f'{rival}。q 随时放弃。')
+            steps = _play(arena, views, humans, opponents)
     except (KeyboardInterrupt, EOFError):
         print('已放弃整局，未保存。', file=sys.stderr)
         return 1
-    except (ValueError, OSError, ImportError):
-        print('无法安全交互或结算，未保存。请使用支持隐藏输入的前台终端。', file=sys.stderr)
+    except (ValueError, OSError, ImportError, RuntimeError):
+        print('交互、策略或结算失败，未保存。请核对前台终端和对练策略。', file=sys.stderr)
         return 1
     if not humans:
         print('自动练习结束，未创建示范。')
