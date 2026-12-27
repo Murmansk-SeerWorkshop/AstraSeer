@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import start
-from tests import CORE_TESTS, DESKTOP_TESTS
+from tests import CORE_TESTS, DESKTOP_TESTS, SOURCE_ONLY_TESTS
 
 
 class Layout(TestCase):
@@ -17,7 +17,8 @@ class Layout(TestCase):
                 '.'.join(p.relative_to(start.ROOT).with_suffix('').parts)
                 for p in (start.ROOT / 'tests').rglob('test_*.py')
             ]
-            self.assertCountEqual(installed, CORE_TESTS + DESKTOP_TESTS)
+            self.assertCountEqual(installed, CORE_TESTS + DESKTOP_TESTS + SOURCE_ONLY_TESTS)
+            self.assertTrue(set(SOURCE_ONLY_TESTS).isdisjoint(start.TESTS))
 
     def test_default_resources_and_existing_training_records(self):
         with TemporaryDirectory() as folder, patch.object(start, 'RECORDS', Path(folder)):

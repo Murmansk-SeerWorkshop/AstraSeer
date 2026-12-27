@@ -1,0 +1,73 @@
+# 离线训练配置抽样
+
+给定精灵编号，在每局开始时抽一套战前配置。性格、个体、学习力、三枚刻印、套装、六维、三项减免和六个异常抗性槽来自同一条公开背包分享。抽完后整局沿用，换人再上场也沿用。模块只用 Python 3.10+ 标准库，复制整个 `training/` 即可离线使用。抽样不导入战斗引擎、看板或旧版训练器。
+
+## 开始使用
+
+在仓库根目录运行。命令行输出 UTF-8 JSON。
+
+```powershell
+python -X utf8 -B -m training --seed 42 --standard-only 4950 3056 4766 3711 4500 4946
+python -X utf8 -B -m training --seed 42 --standard-only --review 4950 3414 4510 4661
+python -X utf8 -B -m training --review --coverage
+```
+
+| 可用范围 | 可抽精灵 | 配置组 | 有多套可抽 |
+| --- | ---: | ---: | ---: |
+| 默认，首选 | 97 / 120 | 238 | 77 |
+| `--review`，另允许待核配置 | 110 / 120 | 258 | 82 |
+| `--standard-only`，首选 | 21 / 24 | 53 | 15 |
+| `--standard-only --review` | 24 / 24 | 58 | 16 |
+
+`standard_only` 约束精灵名单，`review` 约束证据等级。正式训练和评测只使用标准名单的首选数据。含待核样本或扩展精灵的实验单独记录。补充池只覆盖首选为零的精灵。
+
+```python
+from training import Sampler, resistance_percentages
+
+sampler = Sampler(seed=42, standard_only=True)
+team = sampler.sample_team([4950, 3056, 4766, 3711, 4500, 4946])
+opponent = sampler.sample_team([3788, 3432, 3586, 3673, 4930, 4797])
+lead = team[0]
+print(lead["sprite_name"], lead["group_id"], lead["base_snapshot"])
+print(lead["damage_reduction_pp"], resistance_percentages(lead))
+gaps = [r for r in sampler.coverage() if not r["groups"]]
+```
+
+- 调用方先确定阵容。每个进程用独立种子创建一次 `Sampler`，连续调用 `sample(id)` 或 `sample_team(ids)`。同一数据版本、种子和调用顺序可复现。两队返回的嵌套对象相互独立。
+- 每只精灵内部按去重组等概率抽取。相同编号、六维、三减免、异常编号与抗性和全局加成的多份分享只计一组。单组精灵总是返回原配置。分享数不代表出场率。
+- `sample_team` 保留 1～6 个编号的输入顺序。名单内无配置抛出 `MissingBuild`，名单外或长度有误抛出 `ValueError`。失败时不会返回半队或消耗随机数。阵容合法性与 BP 由调用方负责。
+- `coverage()` 列出编号、名称、是否属于标准名单、可抽组数 `groups` 和来源层 `tier`。空缺时 `tier` 为 `null`，`gap` 解释首选缺失原因。启用待核后仍保留该说明。
+- 双方真实配置供环境初始化。策略端应屏蔽对方未公开的面板、刷法、抗性、组号和分享号。训练与验证按精灵编号及 `group_id` 分割，避免同组泄漏。
+
+## 数值口径
+
+`base_snapshot` 是分享时的六维，按字段名读取。已有学习力和刻印贡献。保留套装信息用于追溯，抽样时不推算额外套装数值、战中魂印或形态变化。帝皇之戎（4950）首选 6 组，体力 916～1020。每次只取该组的一个体力值。
+
+`damage_reduction_pp` 的 `critical`、`fixed`、`percent` 分别表示致命、固定和百分比伤害减免，35 表示 35%。`resistance` 同时保留六槽原等级和推算百分数。按[客户端抗性表](https://github.com/SeerAPI/config-sources/blob/c7a4b0b74afe69c342004e6db39cda0afedd3b2a/unity/resistance.json)换算，推算消耗 200 绿宝石时已计入 5 个百分点全局加成。`resistance_percentages(build)` 展开为 29 种异常，未绑定的异常只取全局加成。编号 0 的麻痹、等级 0、个体 0 和重复刻印均有效。这些推算还需正式服核验。
+
+## 23 只首选缺口
+
+[待核池](data/review.jsonl)保留 13 只的 20 组原始快照。表内编号为公开分享号，可以用 `reference_share_id` 追溯。保留来源数值，未按猜测改写。
+
+| 层级 | 精灵与分享号 | 待核事项 |
+| --- | --- | --- |
+| `hp_review`，8 只 13 组 | 重生之翼 1647、841，大威势明王 1658，格劳恩斯 1672，帝皇之御 1693，天启帝君 1704，上古魔尊·库贝萨 1748、801，杰特洛 1852、1404、758，圣灵谱尼 2043、666 | 缺体力上限加成字段。按 0 复算时，原体力高 20，其余五维吻合。抽样直接用原体力，不再加 20。 |
+| `title_review`，2 只 2 组 | 混沌魔君索伦森 2177，不灭地威·萨瑞卡 2169 | 缺称号，假定称号加成为零时六维吻合。 |
+| `special_review`，2 只 4 组 | 卫岳 2446、2324、1162，无为觉者 2396 | 原面板可复算，需要另核战中变化。2324 的异常编号按类别和名称唯一匹配。 |
+| `custom_review`，1 只 1 组 | 阿尔蒂克 1667 | [种族值可以自定义](https://news.7k7k.com/51seer/20170503-883342.html)。按[总和 715](https://news.4399.com/gonglue/seer/tujian/749255.htm)反推，攻、防、特攻、特防、速、体为 70、106、140、100、129、170 时可复现。原始分配与体力上限加成待核。 |
+
+剩下 10 只在两种模式下都不可抽取。按下表收集同一只精灵、同一套配置的完整材料，避免拿其他形态或不同分享补槽。
+
+| 精灵 | 仍需补充 |
+| --- | --- |
+| 4902 莱布缇 | 分享 1294 体力 740，复算 758。需同套体力上限、刻印实际数值及面板。 |
+| 4648 星光·鲁斯王 | 532 缺套装等加成信息，2143 异常全零含义不明，2079 含 BOSS 套装且抗性冲突。需完整巅峰背包与异常页。 |
+| 4377 蒂朵、3022 王之哈莫 | 905、60 仅有手配且缺异常槽，60 还缺三减免。需背包配置和抗性页。 |
+| 4502 迹、3437 艾欧丽娅、4636 西塔伦、4344 潘克多斯、3389 费德约克 | 尚无同编号单宠公开分享。需原形态面板、学习力、刻印、加成和抗性。 |
+| 2724 幻影蝶 | 缺同编号面板。图鉴标记不可开启抗性，补录时单独记为不适用，避免当作普通六槽全零。 |
+
+## 数据与复核
+
+- 2026-12-27 整理自 [SEER 图鉴](https://crispww.cn/SEER/)的[公开配置分享](https://www.bilibili.com/video/BV1nFG463EU8)。采用 [SeerAPI 快照](https://github.com/SeerAPI/api-data/tree/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data)核对编号、种族值与刻印。仅保留训练所需字段及公开分享号。
+- [首选数据](data/core.jsonl)保留 238 组原始导出。[名单](data/roster.json)按编号区分标准与扩展精灵。[异常字典](data/abnormal.json)记录名称和类型。每次补录要核对同源六维、抗性、装备与编号，先按组去重，再在同精灵内重新归一化。新增首选时同步移出对应待核组，更新名单与回归基准。
+- 在根目录执行 `python -X utf8 -B -m unittest tests.pvp.test_training_randomizer`。该测试随源码全量回归运行，不进入看板打包清单。

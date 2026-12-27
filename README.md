@@ -17,6 +17,7 @@ EXE 支持 `--menu` 打开离线菜单、`--web` 打开网页版、`--no-open` �
 | --- | --- |
 | [liveboard/](liveboard/) | [看板说明](liveboard/README.md)，包括窗口接入、OCR、阵容、估血和截图校准 |
 | [pvp/](pvp/) | [文字模拟器说明](pvp/README.md)，包括巅峰对战规则、技能魂印、逐击明细与实战证据 |
+| [training/](training/README.md) | 离线训练配置抽样，按精灵编号整套抽取六维、刷法、刻印和抗性，附首选与待核数据清单 |
 | [data/](data/) | [精灵图鉴](data/roster/)、[榜单快照](data/rankings/)和[旧版练习规则](data/rules/规则说明.md) |
 | [replays/](replays/) | [逐回合核对页](replays/逐回合核对.html)、[复现与字段](replays/复现与字段.md)、[结算核对](replays/结算核对.md) |
 | [legacy/](legacy/) | [旧版训练指南](docs/legacy.md)，包括早期 3v3、数值练习、事件模式和自博弈记录 |

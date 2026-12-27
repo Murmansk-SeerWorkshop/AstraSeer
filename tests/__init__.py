@@ -44,3 +44,8 @@ DESKTOP_TESTS = (
     "tests.liveboard.test_fastocr",
     "tests.liveboard.test_desktop",
 )
+
+# Discovered in a checkout only. Never import training datasets into the app.
+SOURCE_ONLY_TESTS = (
+    "tests.pvp.test_training_randomizer",
+)

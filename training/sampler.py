@@ -1,0 +1,94 @@
+"""Pick complete per-species builds at episode setup, before battle effects."""
+
+from collections.abc import Iterable
+from functools import lru_cache
+import json
+from pathlib import Path
+from random import Random
+
+
+DATA = Path(__file__).with_name('data')
+
+
+class MissingBuild(ValueError):
+    """A known species has no eligible observation in the requested pool."""
+
+
+@lru_cache(maxsize=2)
+def _catalog(review):
+    roster = {row['sprite_id']: dict(row, tier=None) for row in
+              json.loads((DATA / 'roster.json').read_text(encoding='utf-8'))}
+    builds = {}
+    groups = set()
+    # Cache immutable rows. Decoding just the selected row gives each draw
+    # fresh nested objects, including the two teams in a mirror match.
+    pools = ('core', 'review') if review else ('core',)
+    for pool in pools:
+        for line in (DATA / f'{pool}.jsonl').read_text(encoding='utf-8').splitlines():
+            row = json.loads(line)
+            uid = row['sprite_id']
+            entry = roster[uid]
+            tier = row.get('tier', 'core')
+            if (row['group_id'] in groups or entry['sprite_name'] != row['sprite_name']
+                    or ('gap' in entry) != (pool == 'review')
+                    or (tier == 'core') != (pool == 'core')
+                    or entry['tier'] not in (None, tier)):
+                raise ValueError(f'训练配置重复或分池错误 {uid} / {row["group_id"]}')
+            groups.add(row['group_id'])
+            entry['tier'] = tier
+            builds.setdefault(uid, []).append(line)
+    return roster, {uid: tuple(lines) for uid, lines in builds.items()}
+
+
+@lru_cache(maxsize=1)
+def _effect_names():
+    effects = json.loads((DATA / 'abnormal.json').read_text(encoding='utf-8'))
+    return tuple(v['name'] for v in effects.values())
+
+
+def resistance_percentages(build: dict) -> dict[str, int]:
+    """Estimated percentage points. Bound slots already include the global bonus."""
+    values = dict.fromkeys(_effect_names(), build['included_global_bonus_pp'])
+    values.update((r['name'], r['estimated_percent']) for r in build['resistance'])
+    return values
+
+
+class Sampler:
+    """One independent RNG per worker. Select the species before its build."""
+
+    def __init__(self, seed: int | None = None, *, review: bool = False,
+                 standard_only: bool = False):
+        if type(review) is not bool or type(standard_only) is not bool:
+            raise TypeError('review 和 standard_only 只接受布尔值')
+        self._rng = Random(seed)
+        roster, self._builds = _catalog(review)
+        self._roster = {uid: row for uid, row in roster.items() if not standard_only or row['standard']}
+
+    def coverage(self) -> list[dict]:
+        """List the selected roster, including unsupported IDs and their reasons."""
+        return [dict(row, groups=len(self._builds.get(uid, ())))
+                for uid, row in self._roster.items()]
+
+    def _options(self, uid: int) -> tuple[str, ...]:
+        if type(uid) is not int or uid not in self._roster:
+            raise ValueError(f'当前名单不含精灵编号 {uid!r}')
+        if uid not in self._builds:
+            row = self._roster[uid]
+            raise MissingBuild(f"{uid} {row['sprite_name']} 暂不可抽取，{row.get('gap', '无配置')}")
+        return self._builds[uid]
+
+    def _draw(self, rows: tuple[str, ...]) -> dict:
+        build = json.loads(self._rng.choice(rows))
+        build.setdefault('tier', 'core')
+        return build
+
+    def sample(self, sprite_id: int) -> dict:
+        """Return a fresh whole build, uniformly by group within this species."""
+        return self._draw(self._options(sprite_id))
+
+    def sample_team(self, sprite_ids: Iterable[int]) -> list[dict]:
+        """Validate the whole team before advancing the RNG."""
+        options = [self._options(uid) for uid in sprite_ids]
+        if not 1 <= len(options) <= 6:
+            raise ValueError('一队需要 1 到 6 只精灵')
+        return [self._draw(rows) for rows in options]
