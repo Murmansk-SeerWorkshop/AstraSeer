@@ -204,6 +204,8 @@ class Battle(Effects):
         old = self.front(side)
         transfer = field_rules.transfer(self, old, entering, replacement)
         self.trigger('leave', old)
+        if not replacement and old.hp:
+            registry.leave(self, old, reason='驱逐' if entering else '主动')
         old.reset_field()
         if self.rules_version >= 3:
             # A forced return in the same turn is a new entry, with no command.
@@ -580,6 +582,7 @@ class Battle(Effects):
         if u.hp:
             self.trigger('acted', u)
         field_rules.action_end(self, u)
+        registry.action_end(self, u)
 
     def end_phase(self, *, interrupted=False):
         # A fall at the first action boundary cancels only the battle-end window.
@@ -647,6 +650,8 @@ class Battle(Effects):
             self.note(u, '退场')
             if not u.temp['不触发遗愿'] and not u.memory['消逝']:
                 self.trigger('defeated', u)
+            # Cleanup also applies on the last KO or while awaiting a manual choice.
+            registry.leave(self, u, reason='献祭' if u.temp['主动退场'] else '阵亡')
         live = [any(u.hp for u in team) for team in self.teams]
         if not all(live):
             self.done = True

@@ -12,6 +12,118 @@ def sacrifice():
                  [dict(uid=4510, panel={'hp': 1600}), 3432, 3586], seed=42)
 
 
+class TrialBoundaries(unittest.TestCase):
+    """Action and departure boundaries for trial field effects (glossary 426)."""
+
+    def setUp(self):
+        self.ends = []
+        self.exits = []
+
+        def ended(b, u, v):
+            self.assertIs(u, b.front(u.side))
+            self.assertIs(v, b.enemy(u))
+            self.assertTrue(u.hp)
+            self.ends.append((u.uid, v.uid, b.phase))
+
+        def left(b, u, v, *, reason):
+            self.assertIs(u, b.front(u.side))
+            self.assertIs(v, b.enemy(u))
+            self.exits.append((u.uid, v.uid, reason, u.value('先制')))
+
+        self.enterContext(patch.multiple(trial_effects, create=True, action_end=ended, leave=left))
+
+    def test_switches_finish_departures_before_both_arrivals_and_only_new_owners_act(self):
+        b = Battle([4861, 2724], [3577, 3022], experimental=True)
+        b.front(0).give('先制', 1, 3)
+        b.front(1).give('先制', 1, 2)
+        b.step('switch:1', 'switch:1')
+        self.assertEqual(self.exits, [(3577, 4861, '主动', 2), (4861, 3577, '主动', 3)])
+        self.assertEqual(self.ends, [(3022, 2724, '行动结束'), (2724, 3022, '行动结束')])
+        self.assertFalse(b.teams[0][0].value('先制'))
+
+    def test_expulsion_is_distinct_and_stale_owners_do_not_receive_action_end(self):
+        b = Battle([4861, 3577], [3586], experimental=True)
+        old = b.front(0)
+        old.give('先制', 1, 4)
+        self.assertTrue(b.expel(old))
+        b.action_end(old)
+        self.assertEqual(self.exits, [(4861, 3586, '驱逐', 4)])
+        self.assertEqual(self.ends, [])
+        b.action_end(b.front(0))
+        self.assertEqual(self.ends, [(3577, 3586, b.phase)])
+
+    def test_action_end_rechecks_survival_and_active_owner_after_field_rules(self):
+        for active in (True, False):
+            b = Battle([4861, 2724], [3586], experimental=True)
+            u = b.front(0)
+            action = (lambda game, actor: game.sacrifice(actor)) if active else (
+                lambda game, actor: game.switch(actor.side, 1))
+            with patch('pvp.field_rules.action_end', side_effect=action):
+                b.action_end(u)
+        self.assertEqual(self.ends, [])
+
+    def test_first_action_end_damage_interrupts_and_manual_replacement_never_ticks_again(self):
+        b = Battle([4861], [dict(uid=2724, panel={'hp': 399}), 3577, 3022],
+                   experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.give('先制', 1, 10)
+        actions = []
+
+        def twice(game, actor, foe):
+            actions.append((actor, foe, game.phase))
+            for _ in range(2):
+                game.damage(actor, foe, 200, '真实')
+
+        with patch.object(trial_effects, 'action_end', twice):
+            b.step(29242, 23977)
+            self.assertEqual(b.pending, (1,))
+            self.assertEqual([e['net_loss'] for e in b.ledger.report(b)['events']], [200, 199])
+            self.assertEqual(self.exits, [(2724, 4861, '阵亡', 0)])
+            b.step('wait', 'switch:1')
+        self.assertEqual(actions, [(u, v, '行动结束')])
+        self.assertEqual(len(self.exits), 1)
+        self.assertEqual((b.turn, b.front(1).uid), (2, 3577))
+
+    def test_ko_cleanup_occurs_once_with_or_without_a_replacement_even_if_last_wish_blocked(self):
+        for reserve in ([], [2724]):
+            b = Battle([4861, *reserve], [3586], experimental=True)
+            u = b.front(0)
+            u.temp['不触发遗愿'] = 1
+            b.ko(b.front(1), u)
+            b.resolve_ko()
+            b.resolve_ko()
+            self.assertEqual(b.done, not reserve)
+        self.assertEqual(self.exits, [(4861, 3586, '阵亡', 0)]*2)
+
+    def test_sacrifice_and_new_entry_death_have_separate_reasons(self):
+        b = Battle([4861, 2724, 3577], [3586], experimental=True)
+        b.sacrifice(b.front(0))
+        b.resolve_ko()
+        self.assertEqual(self.exits, [(4861, 3586, '献祭', 0)])
+        enter = b.enter
+
+        def lethal(unit):
+            enter(unit)
+            if unit.uid == 2724:
+                b.ko(b.enemy(unit), unit)
+
+        with patch.object(b, 'enter', lethal):
+            b.step('switch:1', 'wait')
+        self.assertEqual(self.exits[1:], [(2724, 3586, '阵亡', 0)])
+        self.assertEqual((b.front(0).uid, self.ends), (3577, []))
+
+    def test_no_hooks_on_standard_or_historical_owners_and_missing_module_is_safe(self):
+        for version in range(1, 6):
+            b = Battle([4861 if version < 5 else 3586, 3022], [3311], experimental=True,
+                       rules_version=version)
+            b.action_end(b.front(0))
+            b.switch(0, 1)
+        self.assertEqual((self.ends, self.exits), ([], []))
+        with patch.multiple(trial_effects, leave=None, action_end=None):
+            b.action_end(b.front(0))
+            self.assertTrue(b.expel(b.front(0)))
+
+
 class Displacement(unittest.TestCase):
     def test_invalid_expel_never_chooses_a_replacement_or_spends_randomness(self):
         # Glossaries 189 and 402. Only the living front can be displaced.
