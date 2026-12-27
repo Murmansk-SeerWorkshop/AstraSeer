@@ -94,7 +94,10 @@ _GRANTS_5 = {
     # 37742 [20, 100] is deliberately skipped. No rule for zero max HP.
     883: {34898: (10, 30), 35441: (20, 40), 19230: (13, 52)},
     816: {29463: (1,), 37134: (1,), 27496: (1,), 25848: (1,), 26919: (1,), 29135: (2,)},
+    972: {29149: (1,), 31405: (1,)},
+    2255: {28937: (15,)},
 }
+_PURGE_5 = {28439: (5, 2, 50), 28976: (3, 2, 50), 29502: (3, 1, 100)}
 _RETIRE_5 = {574: {28297: (), 28384: ()}, 753: {23975: (5,), 25861: (5,)}, 754: {23976: (2,)}}
 _CONVERT_5 = {24639: (1,), 35913: (1,), 37392: (1,)}
 _AFTER_TURN_5 = {
@@ -115,8 +118,11 @@ _VERDICT_5 = {66: ((3,), (5,)), 582: ((2,),), 709: ((),), 920: ((65,), (100,)),
 _POWER_5 = {
     842: ((75,), (100,), (150,)), 986: ((30,), (50,)), 1021: ((50,), (100,)),
     1439: ((50,), (100,)), 1395: ((),),
+    882: ((10,), (30,)), 921: ((20, 2, 2), (25, 2, 2)), 1103: ((75,), (100,)),
+    2100: ((),), 2377: ((10,), (30,)),
 }
 _CAST_5 = {
+    456: ((260,), (280,)),
     22: ((35, 2), (30, 2), (100, 2)), 405: ((75,), (150,), (300,)),
     626: ((3, 1), (4, 1)), 723: ((1, 2), (1, 3)), 963: ((3,),),
     1066: ((300, 300, 150),), 1209: ((35,), (50,)), 1305: ((100, 100), (120, 80)),
@@ -778,6 +784,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                   rules5 and a in _POWER_5.get(eid, ())):
                 if eid == 1395:
                     inherent.add(eid)
+                if eid == 921:
+                    hits.append((eid, a))
                 prep.append((eid, a))
             elif rules5 and eid == 128 and a == _CONVERT_5.get(sid):
                 marker = fx.give('攻击转化', a[0], start=fx.ON_ACTION)
@@ -795,11 +803,13 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             elif rules_version >= 4 and eid == 1304 and a == _IGNORE_DEFENSE_4.get(sid):
                 marker = fx.give('忽略双防', *a, start=fx.NEXT)
                 hits.append(replace(marker, terms=((eid, a),)))
-            elif rules_version >= 4 and eid == 1400 and a == _PURGE_4.get(sid):
-                status_name(a[2])
+            elif (rules_version >= 4 and eid == 1400 and a == _PURGE_4.get(sid) or
+                  rules5 and eid == 1886 and a == _PURGE_5.get(sid)):
+                if eid == 1400:
+                    status_name(a[2])
                 marker = fx.give('消回合反制', a[0], sid, start=fx.ON_ACTION)
                 hits.append(replace(marker, terms=((eid, a),)))
-                on_purge = a
+                on_purge = (eid, a)
             elif (rules_version >= 4 and a in _CAST_4.get(eid, ()) or
                   rules5 and (a in _CAST_5.get(eid, ()) or a == _GRANTS_5.get(eid, {}).get(sid))):
                 hits.append((eid, a))
@@ -1003,14 +1013,19 @@ def on_purge(b, u, v, removed):
     sid = removed.get('消回合反制')
     if type(sid) is not int or sid not in u.skills:
         return
-    args = _plan(sid, b.rules_version).on_purge
-    if not args:
+    reaction = _plan(sid, b.rules_version).on_purge
+    if not reaction:
         return
+    eid, args = reaction
     # One attempt per removal, regardless of how many other markers were lost.
-    triggered = b.inflict(u, v, status_name(args[2]), chance=args[1]/100)
+    if eid == 1886:
+        v.give('输出降低', args[1], args[2]/100, later=True)
+        triggered = True
+    else:
+        triggered = b.inflict(u, v, status_name(args[2]), chance=args[1]/100)
     if b.ledger is not None:
         b.ledger.rule(b, u, '试验·消回合反制', triggered, source_skill=sid,
-                      seerapi=[dict(effect_id=1400, args=list(args))])
+                      seerapi=[dict(effect_id=eid, args=list(args))])
 
 
 def turn_end(b, u, v):
@@ -1075,12 +1090,20 @@ def after_turn(b, u, v):
                           seerapi=[dict(effect_id=eid, args=list(args))])
 
 
+def _capture_hp(c, plan):
+    args = _GRANTS_5[972].get(c.id)
+    if args is not None and (972, args) in plan.hits:
+        c._trial_972_low = c.user.hp < c.target.hp
+
+
 def prepare(b, c):
     """Attack preparation for trial users only, in place of basic.prepare."""
     u, v = c.user, c.target
+    plan = _plan(c.id, b.rules_version)
+    _capture_hp(c, plan)
     if b.rules_version >= 3:
         trial_souls.prepare(b, c)
-    for entry in _plan(c.id, b.rules_version).prepare:
+    for entry in plan.prepare:
         if isinstance(entry, _Extra):
             if c.allows(entry.eid):
                 entry.run(b, c, '试验·攻击准备')
@@ -1119,6 +1142,18 @@ def prepare(b, c):
             c.ignore_shield = True
         elif eid == 1395 and c.first:
             c.crit = True
+        elif eid == 882:
+            c.power += a[0]*u.up
+        elif eid == 2377:
+            c.power += a[0]*v.down
+        elif eid == 1103 and v.up:
+            c.multiplier *= 1 + a[0]/100
+        elif eid == 2100 and u.shield:
+            c.multiplier *= 2
+        elif eid == 921:
+            c._trial_921_failed = not b.chance(a[0]/100)
+            if not c._trial_921_failed:
+                c.multiplier *= a[1]
         elif ((eid == 842 and u.up) or (eid == 986 and c.first)
               or (eid == 1439 and v.down) or (eid == 1021 and not v.up)):
             c.multiplier *= 1 + a[0]/100
@@ -1136,6 +1171,27 @@ def _cast_effect(b, c, eid, a):
     u, v = c.user, c.target
     if eid in _RETIRE_5:
         return b.sacrifice_with_effect(u, eid, *a)
+    if eid == 2255:
+        if not v.hp or v is not b.enemy(u):
+            return False
+        element = combat()['elements'][str(a[0])]
+        present = element in parts(v.element)
+        changed = b.override_element(v, element)
+        if present:
+            v.charges['技能无效'] = max(v.charges['技能无效'], 1)
+        return changed or present
+    if eid == 972:
+        return getattr(c, '_trial_972_low', False) and b.grant_attack_immunity(u, a[0])
+    if eid == 456:
+        if not 0 < v.hp < a[0]:
+            return False
+        b.ko(u, v)
+        return True
+    if eid == 921:
+        if not getattr(c, '_trial_921_failed', False):
+            return False
+        v.give('封属', a[2], later=v.acted)
+        return True
     if eid == 1655:
         u.give(_AFTER_KEYS[eid], a[0], c.id)
         return True
@@ -1353,6 +1409,9 @@ def hit(b, c):
     if (c.invalid or c.missed or c.hit_muted) and not c.bypass:
         return
     plan = _plan(c.id, b.rules_version)
+    # Status moves skip prepare(). In 29149, 945 can restore HP before 972.
+    if not c.move.attack:
+        _capture_hp(c, plan)
     if b.rules_version >= 4 and any(isinstance(row, tuple) and row[0] in (1040, 2351)
                                    for row in plan.verdict):
         # The engine resets 限制攻效 after use. 迷梦 may also change before
