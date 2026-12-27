@@ -8,7 +8,7 @@ from .peak_terms import SOULS
 
 # Shared by Battle and the trial effect compiler. File layout and roster
 # selection are independent of the rules used to resolve each action.
-CURRENT_RULES = 4
+CURRENT_RULES = 5
 
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
@@ -218,10 +218,14 @@ class Cast:
     reflect: bool = False
     damage_guard: bool = False  # Carries across segments of this attack only.
     hit_muted: bool = False
+    ignore_defense: int | None = None  # None until the first direct attack formula.
+    reflect_guard: bool = False  # 816 has spent one charge for this skill.
     user_entry: int = field(init=False)
+    target_entry: int = field(init=False)
 
     def __post_init__(self):
         self.user_entry = self.user.entries
+        self.target_entry = self.target.entries
 
     def allows(self, eid):
         """For reviewed clauses that run outside the regular hit handler."""
