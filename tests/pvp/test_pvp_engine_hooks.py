@@ -107,14 +107,15 @@ class InherentAttacks(unittest.TestCase):
             self.assertEqual(self.formula(b, 38676)['defense'], 802)
 
 
-class TrialSkillEvents(unittest.TestCase):
+class TrialListeners(unittest.TestCase):
     """Supply listeners without importing any particular skill group."""
 
     def setUp(self):
         self.handlers = {}
 
         def dispatch(game, owner, phase, *args):
-            self.assertTrue(owner.trial_only and game.experimental and owner.hp)
+            self.assertTrue(owner.trial_only and game.experimental)
+            self.assertTrue(owner.hp or phase in ('leave', 'defeated'))
             self.assertIs(owner, game.front(owner.side))
             self.assertGreaterEqual(game.rules_version, 5)
             if phase in self.handlers:
@@ -126,6 +127,8 @@ class TrialSkillEvents(unittest.TestCase):
         self.enterContext(patch.object(trial_effects, 'hit'))
         self.enterContext(patch.multiple(trial_effects, create=True, on_opponent_use=None, damage_bonus=None))
 
+
+class TrialSkillEvents(TrialListeners):
     def test_event_gate_only_allows_live_active_trial_owners_in_new_rules(self):
         self.handlers['probe'] = lambda b, u, *payload: (u, payload)
         for version in range(1, 6):
@@ -242,6 +245,211 @@ class TrialSkillEvents(unittest.TestCase):
                 self.assertEqual(b.damage(u, v, 200, kind), 200)
             b.purge(u)
             self.assertEqual(b.damage(u, v, 200, '攻击'), 100)
+
+
+class TrialFieldEvents(TrialListeners):
+    def test_both_entries_complete_before_opening_or_switch_listeners(self):
+        arrivals = []
+
+        def record(b, u, phase):
+            foe = b.enemy(u)
+            self.assertIs(foe.rival, u)
+            self.assertTrue(u.entries and foe.entries)
+            arrivals.append((phase, u.uid, foe.uid))
+
+        self.handlers.update(enter=lambda b, u: record(b, u, 'self'),
+                             enemy_entry=lambda b, u: record(b, u, 'foe'))
+        b = Battle([3541, 3022], [2724, 3577], experimental=True, host=1)
+        self.assertEqual(arrivals, [('self', 2724, 3541), ('foe', 3541, 2724),
+                                    ('self', 3541, 2724), ('foe', 2724, 3541)])
+        arrivals.clear()
+        b.step('switch:1', 'switch:1')
+        self.assertEqual(arrivals, [('self', 3022, 3577), ('foe', 3577, 3022),
+                                    ('self', 3577, 3022), ('foe', 3022, 3577)])
+        arrivals.clear()
+        b.step(24707, 26031)
+        self.assertFalse(arrivals)
+
+    def test_manual_replacement_and_expulsion_notify_once_after_field_effects(self):
+        b = Battle([3541, 3022, 3577], [2724], experimental=True)
+        arrivals = []
+        self.handlers['enter'] = lambda b, u: arrivals.append((u.uid, u.shield))
+        self.handlers['enemy_entry'] = lambda b, u: arrivals.append((u.uid, b.enemy(u).uid))
+        b.party[0]['后继护盾'] = 125
+        b.ko(b.front(1), b.front(0))
+        b.resolve_ko()
+        self.assertEqual((b.pending, arrivals), ((0,), []))
+        b.step('switch:2', 'wait')
+        self.assertTrue(b.expel(b.front(0)))
+        self.assertEqual(arrivals, [(3577, 125), (2724, 3577), (3022, 0), (2724, 3022)])
+
+    def test_an_entry_listener_cannot_let_an_expired_pair_notify_twice(self):
+        b = Battle([3541, 3022, 3577], [2724], experimental=True)
+        arrivals = []
+
+        def enter(game, u):
+            if u.uid == 3022:
+                game.switch(u.side, 2, entering=True)
+
+        self.handlers.update(enter=enter, enemy_entry=lambda b, u: arrivals.append(b.enemy(u).uid))
+        b.switch(0, 1)
+        self.assertEqual(arrivals, [3577])
+
+    def test_breaking_or_clearing_each_defense_runs_one_listener_only_while_active(self):
+        b, u, v = attack_pair(3541, 31663)
+        events = []
+        self.handlers['shield_broken'] = lambda game, actor, kind: events.append(
+            (kind, actor.shield, actor.cover))
+        v.shield, v.cover = 120, 80
+        self.assertEqual(b.damage(u, v, 70, '攻击'), 0)
+        self.assertFalse(events)
+        self.assertEqual(b.damage(u, v, 90, '攻击'), 40)
+        self.assertEqual(b.damage(u, v, 120, '固定'), 40)
+        self.assertEqual((b.clear_shield(v), b.clear_cover(v)), (0, 0))
+        v.shield, v.cover = 25, 35
+        self.assertEqual((b.clear_cover(v), b.clear_shield(v)), (35, 25))
+        self.assertEqual(events, [('盾', 0, 80), ('罩', 0, 0), ('罩', 25, 0), ('盾', 0, 0)])
+        b = Battle([3541, 3022], [2724], experimental=True)
+        b.front(0).shield = b.front(0).cover = 100
+        b.switch(0, 1)
+        self.assertEqual(len(events), 4)
+
+    def test_boost_loss_payload_is_positive_and_cannot_change_stolen_levels(self):
+        b, u, v = attack_pair(3541, 31663)
+        removed = []
+
+        def receive(game, owner, changes):
+            self.assertIs(owner, v)
+            self.assertFalse(owner.up)
+            removed.append(changes.copy())
+            changes.clear()
+
+        self.handlers['boosts_cleared'] = receive
+        v.stages.update(atk=2, spa=3, spe=-1)
+        self.assertEqual(b.clear_stages(v, False), {'spe': 1})
+        v.give('锁强化', 1)
+        self.assertFalse(b.steal(u, v))
+        self.assertFalse(removed)
+        b.purge(v)
+        self.assertTrue(b.steal(u, v))
+        self.assertEqual((u.stages['atk'], u.stages['spa']), (2, 3))
+        self.assertFalse(b.clear_stages(v))
+        v.stages['acc'] = 2
+        self.assertEqual(b.clear_stages(v), {'acc': 2})
+        self.assertEqual(removed, [{'atk': 2, 'spa': 3}, {'acc': 2}])
+
+    def test_status_immunity_notifies_only_the_successful_defender(self):
+        b, u, v = attack_pair(3541, 31663)
+        events = []
+        self.handlers['status_immunity'] = lambda game, owner, status: events.append((owner, status))
+        v.give('免控制类异常', 1)
+        v.charges['免异常'] = 1
+        self.assertFalse(b.inflict(u, v, '疲惫', chance=0))
+        self.assertFalse(b.inflict(u, v, '睡眠'))
+        self.assertEqual(v.charges['免异常'], 1)
+        self.assertFalse(b.inflict(u, v, '烧伤'))
+        self.assertTrue(b.inflict(u, v, '烧伤'))
+        self.assertTrue(b.inflict(v, v, '疲惫'))
+        v.give('弹控', 1)
+        self.assertFalse(b.inflict(u, v, '害怕'))
+        self.assertIn('害怕', u.status)
+        self.assertEqual(events, [(v, '睡眠'), (v, '烧伤')])
+
+    def test_except_one_status_handles_zero_code_and_an_inactive_timer(self):
+        b, u, v = attack_pair(3541, 31663)
+        events = []
+        self.handlers['status_immunity'] = lambda game, owner, status: events.append(status)
+        v.give('例外免异常', 1, 0, later=True)
+        self.assertTrue(b.inflict(u, v, '烧伤'))
+        v.turn += 1
+        self.assertTrue(b.inflict(u, v, '麻痹'))
+        self.assertFalse(b.inflict(u, v, '中毒'))
+        v.turn += 1
+        self.assertTrue(b.inflict(u, v, '中毒'))
+        self.assertEqual(events, ['中毒'])
+
+    def test_except_one_and_control_immunity_remain_purgeable_and_versioned(self):
+        for version in (4, 5):
+            b, u, v = attack_pair(3541, 31663, version)
+            v.give('例外免异常', 2, 8)
+            self.assertTrue(b.inflict(u, v, '睡眠'))
+            self.assertEqual(b.inflict(u, v, '麻痹'), version == 4)
+            v.give('免控制类异常', 2)
+            b.cleanse(v)
+            self.assertEqual(b.inflict(u, v, '睡眠'), version == 4)
+            self.assertTrue(b.purge(v))
+            b.cleanse(v)
+            self.assertTrue(b.inflict(u, v, '睡眠'))
+            self.assertTrue(b.inflict(u, v, '麻痹'))
+
+    def test_incoming_damage_after_reductions_before_shields_and_true_damage_is_read_only(self):
+        b, u, v = attack_pair(3541, 31663)
+        seen = []
+
+        def reduce(game, owner, kind, amount, cast):
+            self.assertIs(owner, v)
+            seen.append((kind, amount, cast))
+            return amount//2
+
+        self.handlers['incoming_damage'] = reduce
+        v.give('减伤', 1, .5)
+        v.give('承伤上限', 1, 100)
+        v.resist.update({'固定': 50, '百分比': 50})
+        c = Cast(u, v, u.skills[31663], True)
+        v.shield = 20
+        self.assertEqual(b.damage(u, v, 400, '攻击', cast=c), 30)
+        for kind in ('固定', '百分比'):
+            v.cover = 20
+            self.assertEqual(b.damage(u, v, 200, kind), 30)
+        self.assertEqual(b.damage(u, v, 200, '真实'), 200)
+        self.assertEqual(seen, [('攻击', 100, c), ('固定', 100, None), ('百分比', 100, None),
+                                ('真实', 200, None)])
+        events = b.ledger.report(b)['events']
+        self.assertEqual([e['adjusted'] for e in events[:3]], [50, 50, 50])
+        self.assertEqual(events[-1]['pending'], 200)
+
+    def test_no_damage_listener_on_zero_immunity_bonus_or_bench(self):
+        self.handlers['incoming_damage'] = lambda *args: self.fail('not eligible')
+        b = Battle([3541], [3524, 2724], experimental=True)
+        u, v = b.front(0), b.teams[1][1]
+        b.damage(u, v, 80, '固定')
+        b.switch(1, 1)
+        b.damage(u, v, 0, '固定')
+        v.give('免固定', 1)
+        b.damage(u, v, 80, '固定')
+        b.damage(u, v, 80, '攻击', cast=Cast(u, v, u.skills[31663], True, bonus=True))
+        b.grant_attack_immunity(v, 1)
+        b.damage(u, v, 80, '攻击', cast=Cast(u, v, u.skills[31663], True))
+
+    def test_mirrored_damage_listeners_cannot_reenter_on_the_same_owner(self):
+        b, u, v = attack_pair(3541, 31663)
+        seen = []
+
+        def retaliate(game, owner, kind, amount, cast):
+            seen.append(owner.uid)
+            self.assertLessEqual(len(seen), 2)
+            game.damage(owner, game.enemy(owner), 10, '固定')
+
+        self.handlers['incoming_damage'] = retaliate
+        b.damage(u, v, 40, '固定')
+        self.assertEqual(seen, [2724, 3541])
+        self.assertEqual((u.maxhp-u.hp, v.maxhp-v.hp), (10, 50))
+        self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
+        seen.clear()
+        b.damage(v, u, 40, '固定')
+        self.assertEqual(seen, [3541, 2724])
+
+    def test_invalid_damage_listener_is_rejected_and_does_not_block_future_notifications(self):
+        b = Battle([3586], [2724], experimental=True)
+        u, v = b.front(0), b.front(1)
+        for invalid in (-1, True, .5):
+            self.handlers['incoming_damage'] = lambda *args: invalid
+            with self.assertRaisesRegex(ValueError, '承伤'):
+                b.damage(u, v, 120, '固定')
+            self.assertNotIn('受伤监听中', v.temp)
+        self.handlers['incoming_damage'] = lambda *args: 20
+        self.assertEqual(b.damage(u, v, 120, '固定'), 20)
+        self.assertNotIn('受伤监听中', v.temp)
 
 
 class SoulEvents(unittest.TestCase):

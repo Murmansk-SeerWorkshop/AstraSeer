@@ -1,6 +1,7 @@
 """Shared state transitions. Keep ability stages, ailments, counters and timed effects separate."""
 from .catalog import STAGES, NAMES, parts
 from .state import CONTROL, WEAK
+from .terms import status_name
 from . import conditions, passives, registry
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
@@ -189,6 +190,8 @@ class Effects:
             self.note(u, '清除强化' if positive else '解除弱化')
             if positive:
                 passives.on_boosts_cleared(self, u)
+                if u.trial_only:
+                    registry.trial_event(self, u, 'boosts_cleared', gone.copy())
         return gone
 
     def steal(self, u, v, times=1):
@@ -263,6 +266,16 @@ class Effects:
     def star_aid(self, u):
         return passives.star_aid(self, u)
 
+    def _conditional_immunity(self, u, status):
+        if self.rules_version < 5 or not u.trial_only or u is not self.front(u.side):
+            return False
+        if status in CONTROL and u.value('免控制类异常'):
+            return True
+        # 2260. Status ID 0 is 麻痹, so a falsy value can be an active exception.
+        effect = u.effects.get('例外免异常')
+        return bool(effect and effect.start <= u.turn < effect.stop
+                    and status != status_name(effect.value))
+
     def inflict(self, src, dst, status, turns=1, chance=1, *, reflected=False, later=False):
         if not dst.hp:
             return False
@@ -289,13 +302,15 @@ class Effects:
                     self.inflict(dst, src, status, turns, reflected=True, later=later)
                 return False
             blocked = (self.immune(dst, '异常') or (status in CONTROL and '凝滞' in dst.status)
-                       or (status in WEAK and dst.value('免弱化异常')) or dst.spend('免异常'))
+                       or (status in WEAK and dst.value('免弱化异常'))
+                       or self._conditional_immunity(dst, status) or dst.spend('免异常'))
             blocked = passives.status_protection(self, dst, status, blocked)
             if not blocked and self.party[dst.side].get('免异常次数'):
                 self.party[dst.side]['免异常次数'] -= 1
                 blocked = True
             if blocked or self.chance(passives.status_resistance(self, dst, status) / 100):
                 self.note(dst, '免疫' + status)
+                registry.trial_event(self, dst, 'status_immunity', status)
                 return False
         status, turns = passives.incoming_status(self, dst, status, turns)
         stop = conditions.deadline(self, dst, status, turns, later)
@@ -407,11 +422,25 @@ class Effects:
         self.heal(u, loss, skill=skill)
         return loss
 
+    def _barrier_broken(self, u, kind):
+        if kind == '盾':
+            passives.shield_broken(self, u)
+        else:
+            passives.cover_broken(self, u)
+        registry.trial_event(self, u, 'shield_broken', kind)
+
     def clear_shield(self, u):
         value, u.shield = u.shield, 0
         if value:
-            passives.shield_broken(self, u)
+            self._barrier_broken(u, '盾')
             self.note(u, f'护盾消失 {value}')
+        return value
+
+    def clear_cover(self, u):
+        value, u.cover = u.cover, 0
+        if value:
+            self._barrier_broken(u, '罩')
+            self.note(u, f'护罩消失 {value}')
         return value
 
     def on_attacked(self, src, dst, n):
@@ -514,13 +543,14 @@ class Effects:
                         amount = reduced
                 if dst.value('粉伤上限'):
                     amount = min(amount, dst.value('粉伤上限'))
+                amount = registry.incoming_damage(self, dst, kind, amount, cast)
                 absorb = min(amount, dst.cover)
                 if event:
                     event.update(adjusted=amount, cover=absorb)
                 dst.cover -= absorb
                 amount -= absorb
                 if absorb and not dst.cover:
-                    passives.cover_broken(self, dst)
+                    self._barrier_broken(dst, '罩')
             elif kind == '攻击':
                 ignore = cast.ignore_reduction if cast else 0
                 ceiling = .3 if src.temp['减伤上限'] else 1
@@ -564,6 +594,7 @@ class Effects:
                     return 0
                 if self._charged_guard(src, dst, cast, amount, event):
                     return 0
+                amount = registry.incoming_damage(self, dst, kind, amount, cast)
                 if event:
                     event['adjusted'] = amount
             else:
@@ -587,10 +618,12 @@ class Effects:
                     if absorb:
                         self.note(dst, f'护盾抵挡 {absorb}')
                         if not dst.shield:
-                            passives.shield_broken(self, dst)
+                            self._barrier_broken(dst, '盾')
             amount = passives.share_damage(self, dst, amount, event)
         elif dst is not self.front(dst.side):
             amount = min(amount, dst.hp - 1)
+        else:
+            registry.incoming_damage(self, dst, kind, amount, cast)
         if event:
             event['pending'] = max(0, int(amount))
         loss = min(dst.hp, max(0, int(amount)))
