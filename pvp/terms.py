@@ -112,6 +112,11 @@ def _soul_binding(soul):
     from .peak_terms import SOULS
     if soul in SOULS:
         return 'EID 已核对。参数未提供具体结算规则，按魂印说明和术语由本地脚本处理。'
+    from .trial_souls import PARTIAL
+    if soul in PARTIAL:
+        mark = PARTIAL[soul]
+        return (f'试验池部分接入。{mark.active}。{mark.missing}未实现。'
+                '暂按攻击伤害大于零才判断，零伤、溢出治疗及与其他效果的先后顺序待实战核实。')
     return '仅试验池可选，魂印效果未实现，不参与结算。'
 
 

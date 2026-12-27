@@ -2,7 +2,7 @@
 from functools import lru_cache
 import json
 
-from . import catalog, terms, trial_effects
+from . import catalog, terms, trial_effects, trial_souls
 
 
 def source_versions():
@@ -128,4 +128,7 @@ def skill_detail(uid, sid):
 def soul_note(uid, soul):
     if uid in catalog.DEFAULT:
         return ''
+    mark = trial_souls.PARTIAL.get(soul)
+    if mark and uid == mark.owner:
+        return f'魂印 {soul} 部分接入，{mark.missing}未实现'
     return f'魂印 {soul} 未实现'

@@ -7,14 +7,23 @@ from pvp import Battle
 from pvp.advice import rank
 from pvp.catalog import DEFAULT, data, loadout, profile, skill
 from pvp.session import Match, canonical
-from pvp.state import Unit
+from pvp.state import Cast, Unit
 from pvp.terms import ROOT, combat, explain, references, trigger_tag, trial_table
 from pvp.trial import missing, skill_detail, skill_note, soul_note
-from pvp.trial_effects import covered
+from pvp.trial_effects import covered, used
 from tools import audit_trial
 
 
 class TrialReport(unittest.TestCase):
+    def test_partial_souls_are_identified_separately_from_skill_coverage(self):
+        from pvp.trial_souls import PARTIAL
+        report = audit_trial.report()
+        self.assertIn(f'{len(PARTIAL)} 个仅部分接入', report)
+        self.assertEqual(report.count('（部分接入）'), len(PARTIAL))
+        for sid, mark in PARTIAL.items():
+            self.assertEqual(references()['souls'][str(sid)], [mark.eid, list(mark.expected)])
+            self.assertIn(f'| {mark.eid} | {mark.active} | {mark.missing} |', report)
+
     def test_coverage_includes_separate_default_fifth_subset(self):
         lines = audit_trial.report().splitlines()
         self.assertIn('## 默认配招高频缺失词条', lines)
@@ -41,6 +50,99 @@ class TrialReport(unittest.TestCase):
              patch.object(audit_trial, 'covered', side_effect=flags.__getitem__):
             ranked = audit_trial.frequent_missing(owners, {2})
         self.assertEqual(ranked, [(40, 5, 1, 2), (10, 4, 3, 2), (20, 4, 2, 2)])
+
+
+class TrialAttackSouls(unittest.TestCase):
+    @staticmethod
+    def attack(uid, mid, damage, soul=None, **flags):
+        b = Battle([dict(uid=uid, soul=soul, panel={'hp': 1800})],
+                   [dict(uid=2724, panel={'hp': 1200})], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.hp = 500
+        return b, Cast(u, v, u.skills[mid], True, damage=damage, **flags)
+
+    def test_oscar_recovery_and_one_turn_bonus_for_each_version(self):
+        for soul, bonus in ((740, .5), (1030, 1)):
+            for damage in (598, 600):
+                with self.subTest(soul=soul, damage=damage):
+                    b, c = self.attack(3425, 31056, damage, soul)
+                    u = c.user
+                    u.give('禁疗', 3)
+                    used(b, c)
+                    self.assertEqual(u.hp, 500+damage//2)
+                    self.assertFalse(u.value('增伤'))
+                    b.purge(u)
+                    u.turn += 1
+                    self.assertEqual(u.value('增伤'), bonus if damage < 600 else 0)
+                    used(b, c)
+                    self.assertEqual(u.hp, 500+damage//2+(damage if damage < 600 else damage//2))
+                    u.turn += 1
+                    self.assertFalse(u.value('增伤'))
+        b, c = self.attack(3425, 31056, 600)
+        c.user.hp = 1799
+        used(b, c)
+        c.user.turn += 1
+        self.assertEqual(c.user.value('增伤'), 1)
+
+    def test_attack_thresholds_are_strict_and_use_different_damage_kinds(self):
+        for uid, mid, threshold in ((3577, 31846, 280), (3739, 32664, 300)):
+            for delta in (-1, 0, 1):
+                with self.subTest(uid=uid, delta=delta):
+                    b, c = self.attack(uid, mid, threshold+delta)
+                    u, v = c.user, c.target
+                    v.resist.update(固定=20, 百分比=25)
+                    used(b, c)
+                    if uid == 3577:
+                        self.assertEqual(v.hp, 900 if delta else 1200)
+                        self.assertEqual(u.hp, 800 if delta < 0 else 500)
+                    else:
+                        self.assertEqual((u.hp, v.hp), (740, 960) if delta > 0 else (500, 1200))
+                    self.assertFalse(v.value('封属') or u.value('必暴'))
+                    u.turn += 1
+                    v.turn += 1
+                    self.assertEqual(bool(v.value('封属')), uid == 3577 and delta > 0)
+                    self.assertEqual(bool(u.value('必暴')), delta < 0)
+
+    def test_soul_requires_positive_attack_damage_and_correct_owner_and_eid(self):
+        for uid, atk, status in ((3577, 31846, 26032), (3425, 31056, 25635), (3739, 32664, 26426)):
+            for mid, damage, flags in ((status, 400, {}), (atk, 0, {}), (atk, 200, {'missed': True}),
+                                       (atk, 400, {'invalid': True})):
+                b, c = self.attack(uid, mid, damage, **flags)
+                before = b.snapshot()
+                used(b, c)
+                self.assertEqual(b.snapshot(), before)
+        for key in ('uid', 'soul', 'soul_eid', 'trial_only'):
+            b, c = self.attack(3577, 31846, 100)
+            setattr(c.user, key, 0)
+            before = b.snapshot()
+            used(b, c)
+            self.assertEqual(b.snapshot(), before)
+
+    def test_real_attack_and_audit_distinguish_partial_soul_from_skill(self):
+        b, c = self.attack(3577, 31846, 0)
+        c.user.give('必中', 1)
+        attack = b.execute(c.user, c.id, True)
+        self.assertGreater(attack.damage, 0)
+        self.assertEqual(c.target.hp, 1200-attack.damage-400)
+        rules = [r for r in b.ledger.report(b)['rules'] if r.get('soul') == 881]
+        self.assertEqual([r['eid'] for r in rules], [1164])
+        for uid, soul in ((3425, 740), (3425, 1030), (3577, 881), (3739, 1017)):
+            self.assertIn('部分接入', soul_note(uid, soul))
+            self.assertIn('未实现', explain('soul', soul))
+            self.assertIn('部分接入', explain('soul', soul))
+        self.assertIn('未实现', soul_note(4586, 1791))
+        self.assertIn('未实现', soul_note(4586, 881))
+        self.assertEqual(soul_note(4950, 2149), '')
+
+    def test_next_turn_soul_bonus_does_not_remove_an_existing_longer_effect(self):
+        for damage, key in ((281, '封属'), (279, '必暴')):
+            b, c = self.attack(3577, 31846, damage)
+            unit = c.target if damage > 280 else c.user
+            unit.give(key, 3)
+            used(b, c)
+            self.assertTrue(unit.value(key))
+            unit.turn += 2
+            self.assertTrue(unit.value(key))
 
 
 class TrialPool(unittest.TestCase):

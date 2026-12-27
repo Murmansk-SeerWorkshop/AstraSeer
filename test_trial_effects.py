@@ -593,3 +593,113 @@ class TrialConditionalHits(unittest.TestCase):
         c.target.give('免固定', 1)
         trial.hit(b, c)
         self.assertEqual((c.user.hp, c.target.hp), (300, 1200))
+
+
+class TrialDefense(unittest.TestCase):
+    def test_741_large_attack_immunity_starts_after_an_acted_target_and_is_strict(self):
+        b, c = fixture(38417)
+        u, v = c.user, c.target
+        v.acted = True
+        trial.hit(b, c)
+        self.assertEqual(b.damage(v, u, 401, '攻击'), 401)
+        u.turn += 1
+        self.assertEqual(b.damage(v, u, 401, '攻击'), 0)
+        self.assertEqual(b.damage(v, u, 400, '攻击'), 400)
+        u.turn += 2
+        self.assertFalse(u.value('免大伤'))
+
+    def test_766_requires_clearing_a_boost_before_applying_an_output_cap(self):
+        for sid, cap in ((38417, 170), (35911, 250)):
+            for boost, locked in ((1, False), (0, False), (1, True)):
+                b, c = fixture(sid)
+                u, v = c.user, c.target
+                v.stages['atk'] = boost
+                if locked:
+                    v.give('锁强化', 2)
+                trial.hit(b, c)
+                self.assertEqual(b.damage(v, u, 355, '攻击'), cap if boost and not locked else 355)
+                self.assertEqual(b.damage(v, u, 355, '固定'), 355)
+
+    def test_1478_switch_lock_uses_the_move_duration_and_can_be_purged(self):
+        for sid, duration in ((26781, 2), (35660, 1)):
+            b, c = fixture(sid)
+            trial.hit(b, c)
+            self.assertFalse(c.target.value('禁换'))
+            c.target.turn += duration
+            self.assertTrue(c.target.value('禁换'))
+            c.target.turn += 1
+            self.assertFalse(c.target.value('禁换'))
+            trial.hit(b, c)
+            b.purge(c.target)
+            c.target.turn += 1
+            self.assertFalse(c.target.value('禁换'))
+
+    def test_1314_converts_one_attack_and_skips_fixed_damage(self):
+        b, c = fixture(28976)
+        u, v = c.user, c.target
+        trial.hit(b, c)
+        u.hp = 500
+        b.damage(v, u, 100, '固定')
+        self.assertEqual(u.hp, 400)
+        b.damage(v, u, 100, '攻击')
+        self.assertEqual(u.hp, 500)
+        b.damage(v, u, 100, '攻击')
+        self.assertEqual(u.hp, 400)
+
+
+class TrialInvalidEffects(unittest.TestCase):
+    def test_normal_missed_or_muted_use_is_not_invalidation(self):
+        for sid in (35813, 36998, 38548, 38524):
+            for options in ({}, {'missed': True}, {'hit_muted': True}):
+                with self.subTest(sid=sid, options=options):
+                    b, c = fixture(sid, **options)
+                    c.user.hp = 400
+                    c.target.give('先制', 2)
+                    c.target.stages['atk'] = 1
+                    before = b.snapshot()
+                    trial.used(b, c)
+                    self.assertEqual(b.snapshot(), before)
+
+    def test_1794_heals_half_and_halves_only_the_next_attack(self):
+        b, c = fixture(35813, invalid=True)
+        u, v = c.user, c.target
+        u.hp = 400
+        trial.used(b, c)
+        self.assertEqual((u.hp, u.charges['减半']), (1000, 1))
+        self.assertEqual(b.damage(v, u, 200, '固定'), 200)
+        self.assertEqual(b.damage(v, u, 200, '攻击'), 100)
+        self.assertEqual(b.damage(v, u, 200, '攻击'), 200)
+
+    def test_2086_attempts_both_removals_and_curses_once_if_either_succeeds(self):
+        for timed, boosted in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(timed=timed, boosted=boosted):
+                b, c = fixture(36998, invalid=True)
+                if timed:
+                    c.target.give('先制', 2)
+                if boosted:
+                    c.target.stages['atk'] = 2
+                trial.used(b, c)
+                self.assertFalse(c.target.value('先制') or c.target.up)
+                self.assertEqual('诅咒' in c.target.status, timed or boosted)
+                self.assertEqual(len(c.user.attempts), int(timed or boosted))
+
+    def test_2593_petrifies_even_if_there_is_nothing_to_purge(self):
+        for timed in (True, False):
+            with self.subTest(timed=timed):
+                b, c = fixture(38548, invalid=True)
+                if timed:
+                    c.target.give('先制', 2)
+                trial.used(b, c)
+                self.assertFalse(c.target.value('先制'))
+                self.assertIn('石化', c.target.status)
+
+    def test_2280_invalid_fifth_prevents_voluntary_switch_only_next_turn(self):
+        b = Battle([4942], [2724, 4586], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.give('技能无效', 1)
+        self.assertTrue(b.execute(u, 38524, True).invalid)
+        self.assertIn('switch:1', b.actions(1))
+        v.turn += 1
+        self.assertNotIn('switch:1', b.actions(1))
+        v.turn += 1
+        self.assertIn('switch:1', b.actions(1))

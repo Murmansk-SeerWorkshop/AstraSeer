@@ -7,12 +7,13 @@ and duplicate IDs. Unsupported clauses have no gameplay or RNG side effects.
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from . import primitives as fx, skill_terms as shared
+from . import primitives as fx, skill_terms as shared, trial_souls
 from .catalog import STAGES, effectiveness, parts
 from .terms import references, status_name, trigger_tag
 
 
 _INHERENT = {881, 699, 760}  # priority, pierce and effectiveness live in Battle
+_INVALID = {1794: (2, 1, 50), 2086: (), 2280: (), 2593: ()}
 _SHARED = {3, 10, 11, 14, 15, 29, 33, 42, 43, 46, 48, 54, 58, 191, 417, 570, 749}
 _PREPARE = {2: 0, 30: 0, 31: 2, 37: 2, 40: 0, 88: 2, 447: 1, 511: 3, 567: 0,
             645: 2, 769: 1, 795: 2, 925: 1, 1048: 1, 1129: 2, 1568: 0, 1930: 3}
@@ -22,12 +23,13 @@ _ON_HIT = {1: 0, 52: 1, 101: 1, 475: 2, 499: 1, 700: 1, 792: 0, 821: 1, 877: 1,
 _STATUS = {12: '烧伤', 16: '睡眠', 99: '混乱'}
 _TIMED = {47: ('免弱化', fx.ON_ACTION, False), 478: ('封属', fx.ON_ACTION, True),
           486: ('无视强化', fx.NEXT, False), 679: ('禁疗', fx.ON_ACTION, True),
-          922: ('反馈', fx.NOW, False), 1683: ('锁强化', fx.ON_ACTION, False),
-          1684: ('锁弱化', fx.ON_ACTION, True)}
-_CHARGES = {1440: '免异常', 1926: '穿免攻'}
+          922: ('反馈', fx.NOW, False), 1478: ('禁换', fx.NEXT, True),
+          1683: ('锁强化', fx.ON_ACTION, False), 1684: ('锁弱化', fx.ON_ACTION, True)}
+_CHARGES = {1314: '攻击转化', 1440: '免异常', 1926: '穿免攻'}
 _PAIRED = {77: ('用招回复', fx.NOW, False), 125: ('承伤上限', fx.ON_ACTION, False),
            408: ('抵减', fx.ON_ACTION, False), 440: ('耗竭', fx.ON_ACTION, True),
-           619: ('降先制', fx.NEXT, True), 843: ('先制', fx.NEXT, False)}
+           619: ('降先制', fx.NEXT, True), 741: ('免大伤', fx.ON_ACTION, False),
+           843: ('先制', fx.NEXT, False)}
 _BOOSTS = {885, 893, 911, 946, 962, 993, 1001, 1014, 1326}
 _PULSES = {57: ('随招恢复', 2), 532: ('随招恢复附伤', 2), 597: ('随招吸取', 2),
            677: ('随招吸强', 1), 707: ('低血恢复', 3), 717: ('吸取低血加疗', 3),
@@ -280,6 +282,8 @@ def _effect(sid, eid, a):
         return fx.change(-a[0]).otherwise(fx.inflict(status_name(a[1])))
     if eid == 1119 and len(a) == 2 and min(a) > 0:
         return fx.clear_both().then(fx.give('先制', *a, start=fx.NEXT))
+    if eid == 766 and len(a) == 2 and min(a) > 0:
+        return fx.clear().then(fx.give('输出上限', *a, start=fx.ON_ACTION, foe=True))
     if eid == 2158 and len(a) == 1:
         return fx.cleanse().then(fx.inflict(status_name(a[0])))
     if eid == 636 and len(a) == 2 and a[0] == 0:
@@ -361,6 +365,7 @@ class _Plan:
     prepare: tuple
     hits: tuple
     pulses: tuple
+    invalid: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -389,7 +394,7 @@ def _plan(sid):
     flags = [False] * len(rows)
     if str(sid) in refs['conflicts']:
         return _Plan(tuple(flags), frozenset(), (), (), ())
-    inherent, prep, hits, pulses = set(), [], [], []
+    inherent, prep, hits, pulses, invalid = set(), [], [], [], []
     stage_rows, indices = [], set()
 
     def flush():
@@ -404,7 +409,7 @@ def _plan(sid):
             flush()
             continue
         eid, a = row[0], tuple(row[1])
-        expected = ('iconInherent' if eid in _INHERENT else
+        expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID else
                     'unmarked' if eid in (31, 42) else 'iconHit')
         try:
             tag = trigger_tag(eid)
@@ -425,6 +430,9 @@ def _plan(sid):
         try:
             if eid in _INHERENT and not a:
                 inherent.add(eid)
+            elif eid in _INVALID and a == _INVALID[eid]:
+                inherent.add(eid)
+                invalid.append((eid, a))
             elif eid in _PREPARE and _valid(eid, a, _PREPARE):
                 prep.append((eid, a))
             elif eid in _ON_HIT and _valid(eid, a, _ON_HIT):
@@ -440,7 +448,7 @@ def _plan(sid):
             continue  # an unknown status or invalid shared shape affects just this clause
         flags[i] = True
     flush()
-    return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses))
+    return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses), tuple(invalid))
 
 
 def covered(sid):
@@ -575,11 +583,33 @@ def hit(b, c):
             _record(b, c, '试验·命中', eid, a, _cast_effect(b, c, eid, a))
 
 
+def _on_invalid(b, c, eid, args):
+    u, v = c.user, c.target
+    if eid == 1794:
+        b.heal(u, u.maxhp//args[0])
+        u.charges['减半'] = args[1]  # Only the reviewed 50% shape can use this charge.
+    elif eid == 2086:
+        purged, cleared = b.purge(v), b.clear_stages(v)
+        if not (purged or cleared):
+            return False
+        b.inflict(u, v, '诅咒')
+    elif eid == 2280:
+        v.give('禁换', 1, later=True)
+    elif eid == 2593:
+        purged = b.purge(v)
+        return b.inflict(u, v, '石化') or purged
+    return True
+
+
 def used(b, c):
     """Recurring effects owned by trial kits. Shared markers remain in after_use."""
     u, v = c.user, c.target
     if not u.hp:
         return
+    if c.invalid:
+        for eid, args in _plan(c.id).invalid:
+            _record(b, c, '试验·技能无效', eid, args, _on_invalid(b, c, eid, args))
+    trial_souls.after_attack(b, c)
     for eid, (key, _) in _PULSES.items():
         sid = u.value(key)
         if not sid:

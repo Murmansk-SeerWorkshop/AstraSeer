@@ -7,6 +7,7 @@ from pvp.catalog import DEFAULT, data, loadout
 from pvp.terms import references
 from pvp.trial import missing
 from pvp.trial_effects import covered
+from pvp.trial_souls import PARTIAL
 
 MIN_MISSING = 4
 
@@ -31,6 +32,9 @@ def report():
     trial = {uid: p for uid, p in pool.items() if uid not in DEFAULT}
     moves = {m['id'] for p in trial.values() for m in p['skills']}
     defaults = {uid: loadout(uid, experimental=True) for uid in trial}
+    souls = {s['id']: uid for uid, p in trial.items() for s in p['souls']}
+    if any(souls.get(soul) != mark.owner for soul, mark in PARTIAL.items()):
+        raise ValueError('已接入的试验魂印与当前图鉴归属不一致')
     owners = defaultdict(set)
     fifths = set()
     for uid, team in defaults.items():
@@ -41,7 +45,7 @@ def report():
     lines = [
         '# 双榜 120 试验版覆盖清单', '',
         '名单采用项目内 2026-12-25 全段位竞技快照。标准池仍为原 24 只，'
-        '其余 96 只仅用于试验，全部新增魂印暂不结算。各范围按技能编号去重，默认配招包含第五技能。'
+        '其余 96 只仅用于试验。各范围按技能编号去重，默认配招包含第五技能。'
         '同一技能内重复的效果编号逐条计数。空数组没有可统计的普通效果。', '',
         '| 新增精灵范围 | 不同技能 | 已接入普通效果 | 未实现普通效果 | 接入率 |', '|---|---:|---:|---:|---:|']
     for title, ids in [('默认配招', owners), ('默认第五技能', fifths), ('全部可选招式', moves)]:
@@ -55,14 +59,23 @@ def report():
               '| 效果编号 | 缺失次数 | 其中第五技能 | 涉及精灵数 |', '|---|---:|---:|---:|']
     for eid, count, fifth, pets in frequent_missing(owners, fifths):
         lines.append(f'| [{eid}](https://api.seerapi.com/v1/skill_effect_type/{eid}) | {count} | {fifth} | {pets} |')
+    lines += ['', '## 试验魂印', '',
+              f'新增 {len(souls)} 个魂印中，{len(PARTIAL)} 个仅部分接入，{len(souls)-len(PARTIAL)} 个未实现。'
+              '魂印单列，不计入普通技能效果。下表仅在造成正数攻击伤害时判定。零伤、溢出治疗、'
+              '效果能否被消除及与随招效果的顺序待实战核实。', '',
+              '| 精灵 | 魂印 | EID | 部分接入 | 未实现 |', '|---|---|---|---|---|']
+    for soul, mark in PARTIAL.items():
+        lines.append(f"| {trial[mark.owner]['name']} | [{soul}](https://api.seerapi.com/v1/soulmark/{soul}) "
+                     f"| {mark.eid} | {mark.active} | {mark.missing} |")
     lines += ['', '## 逐只缺项', '', '招式按图鉴角色、先制和威力等信息推选，可自行改配。'
               '下表的「无缺项」只表示当前解释器能处理所列普通词条，不能用于推断实战准确率。'
-              '点精灵名可查 SeerAPI 学习表，点魂印编号可查来源。', '',
-              '| 精灵 | 未实现的魂印 | 默认招式与缺失效果编号 |',
+              '点精灵名可查 SeerAPI 学习表，点魂印编号可查来源。未标注部分接入的魂印均未实现。', '',
+              '| 精灵 | 试验魂印 | 默认招式与缺失效果编号 |',
               '|---|---|---|']
     for uid, p in trial.items():
         pet = f"[{uid} {p['name']}](https://api.seerapi.com/v1/pet/{uid})"
-        marks = '、'.join(f"[{s['id']}](https://api.seerapi.com/v1/soulmark/{s['id']})" for s in p['souls'])
+        marks = '、'.join(f'[{sid}](https://api.seerapi.com/v1/soulmark/{sid})'
+                         + ('（部分接入）' if sid in PARTIAL else '') for sid in (s['id'] for s in p['souls']))
         notes = []
         for m in defaults[uid]:
             detail = '、'.join(missing(uid, m.id)) or '无缺项'
