@@ -1038,3 +1038,345 @@ class TrialHitRosterV5(TestCase):
                     self.assertTrue(v.value('增伤'))
                     self.assertFalse(u.up or u.attempts or '攻击先制' in u.effects)
                     self.assertEqual((u.hp, u.shield, u.cover, v.hp), (100, 11, 17, v.maxhp))
+
+
+class TrialPresetChainsV5(TestCase):
+    """Default moves with conditional clauses. Compare live state, not only coverage."""
+    cast = staticmethod(TrialHitGrantsV5.cast)
+
+    def test_only_observed_trial_clauses_are_enabled(self):
+        from pvp import trial_effects as trial
+        from pvp.terms import trigger_tag, trial_table
+        from pvp.catalog import DEFAULT
+        counts = {1117: 1, 2192: 1, 2242: 2, 709: 2, 803: 2, 945: 1, 955: 1, 995: 1,
+                  1012: 2, 1034: 1, 1114: 2, 1207: 2, 1219: 2, 1347: 2, 1414: 3,
+                  1451: 2, 1490: 3, 1669: 3, 1688: 2, 1771: 2, 1799: 2, 2034: 2,
+                  2093: 3, 2096: 1, 2098: 2, 2274: 1}
+        moves = {sid for key, pet in trial_table()['pets'].items() if int(key) not in DEFAULT
+                 for sid, *_ in pet['moves']}
+        seen = dict.fromkeys(counts, 0)
+        for sid in sorted(moves):
+            for i, (eid, _) in enumerate(references()['skills'][str(sid)]):
+                if eid not in counts:
+                    continue
+                with self.subTest(sid=sid, eid=eid):
+                    seen[eid] += 1
+                    inherent = eid in (1117, 2192, 2242)
+                    self.assertEqual(trigger_tag(eid), 'iconInherent' if inherent else 'iconHit')
+                    self.assertEqual(trial.has(sid, eid, rules_version=5), inherent)
+                    self.assertEqual([trial.covered(sid, rules_version=n)[i] for n in (5, 4, 1, 2, 3, 5)],
+                                     [True, False, False, False, False, True])
+        self.assertEqual(seen, counts)
+
+    def test_1117_2192_and_2242_are_pure_skill_priority_queries(self):
+        for uid, sid in ((3512, 25861), (4861, 38226), (4697, 28906), (4697, 37683)):
+            with self.subTest(sid=sid):
+                b, c = self.cast(uid, sid)
+                u = c.user
+                base = c.move.priority
+                if uid == 3512:  # Soul 821's first-entry bonus is separate.
+                    u.entries = 2
+                for active in (True, False, True):
+                    u.hp = u.maxhp//2 - int(active)
+                    u.stages['def'] = -1 if active else 1
+                    u.pp[sid] = c.move.pp - int(active)
+                    before = b.snapshot(), b.rng.getstate()
+                    for _ in range(2):
+                        self.assertEqual(b.priority(0, sid), base + (2 if uid == 3512 else 1)*active)
+                    self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+                    u.give('失先', 1)
+                    self.assertEqual(b.priority(0, sid), 0)
+                    u.effects.clear()
+                    b.rules_version = 4
+                    self.assertEqual(b.priority(0, sid), base)
+                    b.rules_version = 5
+
+    def test_2098_uses_cast_priority_not_action_order_or_newly_given_haste(self):
+        for uid, sid in ((4586, 28535), (3740, 28972)):
+            for priority in (-1, 0, 1):
+                b, c = self.cast(uid, sid, first=priority <= 0)
+                u = c.user
+                u.temp['本招先制'] = priority
+                b.resolve_hit(c)
+                for expected in (0, 2 + (priority > 0), 2 + (priority > 0), 0):
+                    self.assertEqual(u.value('先制'), expected)
+                    u.turn += 1
+
+    def test_2093_low_hp_double_drain_comes_before_blocked_heal_fallback(self):
+        from pvp import trial_effects as trial
+        for uid, sid in ((4586, 28535), (3407, 29361), (4942, 29445)):
+            for hp, cover, loss in ((749, 0, 2000), (750, 0, 1000), (749, 1999, 1), (749, 2000, 0)):
+                with self.subTest(sid=sid, hp=hp, cover=cover):
+                    b, c = self.cast(uid, sid)
+                    u, v = c.user, c.target
+                    u.hp, v.cover, v.acted = hp, cover, True
+                    u.give('禁疗', 2)
+                    b.resolve_hit(c)
+                    trial.used(b, c)
+                    self.assertEqual((u.hp, v.maxhp-v.hp), (hp, loss))
+                    self.assertFalse(v.value('受疗降低'))
+                    for expected in (100, 100, 0):
+                        v.turn += 1
+                        self.assertEqual(v.value('受疗降低'), expected if not loss else 0)
+
+    def test_2093_judges_the_foes_hp_after_a_revival(self):
+        from pvp import trial_effects as trial
+        b, c = self.cast(4586, 28535)
+        u, v = c.user, c.target
+        u.hp, v.hp, v.temp['无圣显'] = 100, 10, 1
+        b.resolve_hit(c)
+        trial.used(b, c)
+        self.assertEqual((v.hp, u.hp), (v.maxhp, 110))
+        self.assertEqual(v.value('受疗降低'), 100)
+
+    def test_2093_expires_after_four_uses_and_can_be_purged(self):
+        from pvp import trial_effects as trial
+        for purged in (False, True):
+            b, c = self.cast(4586, 28535)
+            u, v = c.user, c.target
+            b.resolve_hit(c)
+            for index in range(5):
+                if purged and index == 1:
+                    b.purge(u)
+                v.hp = v.maxhp
+                trial.used(b, c)
+                self.assertEqual(v.maxhp-v.hp, 1000 if index < (1 if purged else 4) else 0)
+                u.turn += 1
+
+    def test_945_and_2274_purge_and_restore_real_pp_including_the_spent_slot(self):
+        for purge, spent, resist in ((False, 0, 0), (True, 3, 25), (False, 4, 100)):
+            b, c = self.cast(4800, 29149)
+            u, v = c.user, c.target
+            u.hp = 100
+            if purge:
+                v.give('先制', 1)
+            other = next(sid for sid in u.pp if sid != c.id)
+            u.pp[other] -= spent
+            v.resist['固定'] = resist
+            b.execute(u, c.id, True)
+            loss = (spent+1)*40*(100-resist)//100
+            self.assertEqual(u.pp, {mid: m.pp for mid, m in u.skills.items()})
+            self.assertEqual((u.hp, v.maxhp-v.hp), (u.maxhp if purge else 100+loss, loss))
+            self.assertNotIn('先制', v.effects)
+            v.hp = v.maxhp
+            b.resolve_hit(c)  # Nothing to replenish when every slot is full.
+            self.assertEqual(v.hp, v.maxhp)
+
+    def test_803_failed_status_grants_both_healing_and_delayed_cap(self):
+        for uid, sid, status, divisor, turns, cap in ((4762, 29047, '诅咒', 2, 3, 200),
+                                                     (4861, 38226, '臣服', 3, 2, 300)):
+            for immune, blocked in ((False, False), (True, False), (True, True)):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                u.hp, v.acted = 100, True
+                if immune:
+                    v.charges['免异常'] = 1
+                if blocked:
+                    u.give('禁疗', 1)
+                b.resolve_hit(c)
+                self.assertEqual(status in v.status, not immune)
+                self.assertEqual(u.hp, 100 + (u.maxhp//divisor if immune and not blocked else 0))
+                self.assertEqual(u.value('承伤上限'), 0)
+                u.turn += turns
+                self.assertEqual(u.value('承伤上限'), cap if immune else 0)
+                u.turn += 1
+                self.assertEqual(u.value('承伤上限'), 0)
+
+    def test_955_requires_successful_reversal_and_drains_fixed_damage(self):
+        for stage, locked in ((0, False), (-2, False), (-3, True)):
+            b, c = self.cast(4853, 38172)
+            u, v = c.user, c.target
+            u.hp, u.stages['atk'], v.resist['固定'] = 200, stage, 25
+            if locked:
+                u.give('锁弱化', 1)
+            b.resolve_hit(c)
+            delta = 225 if stage and not locked else 0
+            self.assertEqual(u.stages['atk'], stage if locked else -stage)
+            self.assertEqual((u.hp, v.maxhp-v.hp), (200+delta, delta))
+
+    def test_995_and_1219_have_independent_prerequisites_and_durations(self):
+        for boosts, effects in ((True, False), (False, True), (True, True), (False, False)):
+            b, c = self.cast(3512, 31502)
+            u, v = c.user, c.target
+            u.hp = 100
+            v.stages['atk'] = int(boosts)
+            if effects:
+                v.give('先制', 1)
+            b.resolve_hit(c)
+            self.assertEqual((u.hp, v.maxhp-v.hp), (1100, 1000) if boosts else (100, 0))
+            self.assertEqual(u.value('转化'), 0)
+            u.turn += 1
+            self.assertEqual(u.value('转化'), int(effects))
+            b.damage(v, u, 30, '固定')
+            self.assertEqual(u.hp, (1100 if boosts else 100) + (30 if effects else -30))
+            u.turn += 1
+            self.assertFalse(u.value('转化'))
+
+    def test_1012_and_1207_steal_only_real_boosts_and_cap_each_stage(self):
+        for uid, sid, double in ((4633, 37300, False), (4647, 37375, False),
+                                 (4163, 34779, True), (3994, 38676, True)):
+            for stage, locked in ((0, False), (2, True), (2, False)):
+                with self.subTest(sid=sid, stage=stage, locked=locked):
+                    b, c = self.cast(uid, sid)
+                    u, v = c.user, c.target
+                    v.stages.update(spe=stage, atk=-1)
+                    u.stages.update(spe=3)
+                    if locked:
+                        v.give('锁强化', 1)
+                    b.resolve_hit(c)
+                    n = 0 if locked else stage
+                    self.assertEqual(v.stages['spe'], stage-n)
+                    self.assertEqual(u.stages['spe'], min(6, 3 + n*(1+double)))
+                    self.assertEqual((v.stages['atk'], u.stages['atk']), (-1, 0))
+                    self.assertEqual(u.shield, 300 if n and not double else 0)
+                    self.assertFalse(v.value('降先制'))
+                    v.turn += 1
+                    self.assertEqual(v.value('降先制'), 3 if n and double else 0)
+
+    def test_1034_and_1114_require_a_successful_purge(self):
+        for uid, sid in ((4163, 34774), (3986, 33889)):
+            for active, locked in ((False, False), (True, False), (True, True)):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                if active:
+                    v.give('先制', 2)
+                if locked:
+                    v.give('锁回合', 1)
+                before = b.rng.getstate()
+                b.resolve_hit(c)
+                success = active and not locked
+                self.assertEqual(list(v.pp.values()).count(0), 2 if uid == 3986 and success else 0)
+                self.assertEqual(before != b.rng.getstate(), uid == 3986 and success)
+                self.assertFalse(u.value('免攻击'))
+                u.turn += 1
+                self.assertEqual(bool(u.value('免攻击')), uid == 4163 and success)
+                u.turn += 1
+                self.assertFalse(u.value('免攻击'))
+
+    def test_1347_and_1771_respect_immunity_to_weakenings(self):
+        for uid, sid, status, turns in ((4853, 38171, '烧伤', 0), (4000, 38420, '睡眠', 0),
+                                        (4329, 35660, '', 2), (4933, 38493, '', 3)):
+            for boost, immune in ((2, False), (0, False), (2, True)):
+                with self.subTest(sid=sid, boost=boost, immune=immune):
+                    b, c = self.cast(uid, sid)
+                    v = c.target
+                    v.stages['spe'] = boost
+                    if immune:
+                        v.give('免弱化', 3, removable=False)
+                    b.resolve_hit(c)
+                    expected = (0 if status else boost) if immune else -boost
+                    self.assertEqual(v.stages['spe'], expected)
+                    success = bool(boost and not immune)
+                    self.assertEqual(status in v.status, bool(success and status))
+                    self.assertEqual(bool(v.value('锁弱化')), bool(success and turns))
+                    v.turn += turns
+                    self.assertFalse(v.value('锁弱化'))
+
+    def test_2034_does_not_require_two_successful_burn_rolls(self):
+        for uid, sid, name in ((4853, 38171, '烧伤'), (4717, 37751, '束缚')):
+            for purge, immune in ((False, False), (True, False), (True, True)):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                if purge:
+                    v.give('增伤', 2)
+                if immune:
+                    v.charges['免异常'] = 1
+                b.resolve_hit(c)
+                applied = purge and not immune
+                self.assertEqual(name in v.status, applied)
+                self.assertEqual(u.value('减伤'), 0 if applied else .5)
+                self.assertEqual(len(u.attempts), int(purge))
+
+    def test_2096_immunity_to_the_attack_invalidates_all_of_it(self):
+        for burn, immune in ((False, False), (True, False), (False, True)):
+            b, c = self.cast(4853, 29215)
+            u, v = c.user, c.target
+            if burn:
+                v.status['烧伤'] = 3
+            if immune:
+                v.give('免异常', 1)
+            b.resolve_hit(c)
+            self.assertEqual('焚烬' in v.status, not immune)
+            self.assertEqual(bool(u.value('免攻')), burn or immune)
+            self.assertFalse(u.value('免攻击'))
+            v.status.clear()
+            mid = next(mid for mid, m in v.skills.items() if m.attack)
+            self.assertEqual(b.execute(v, mid, False).invalid, burn or immune)
+
+    def test_1451_uses_raw_health_difference_and_equal_hp_grants_neither(self):
+        for uid, sid, shield in ((4618, 28649, 300), (4647, 28735, 400)):
+            for diff in (-1, 0, 1):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                u.hp, v.hp = 500+diff, 500
+                b.resolve_hit(c)
+                self.assertEqual(u.shield, shield if diff > 0 else 0)
+                self.assertEqual(u.hp, 500+diff+(750 if diff < 0 else 0))
+
+    def test_1669_living_slots_include_the_user_and_never_count_both_bodies(self):
+        for uid, sid, percent in ((13311, 29503, 35), (4364, 27950, 20)):
+            for extra, roll in ((0, 2*percent/100), (0, 2*percent/100-.001), (1, .99)):
+                b, c = self.cast(uid, sid, bench=(4950, 4586))
+                b.teams[0][2].hp = extra
+                threshold = (2+extra)*percent/100
+                with patch.object(b.rng, 'random', return_value=roll) as rng:
+                    b.resolve_hit(c)
+                    self.assertEqual(c.user.stages['atk'], 1 + (roll < threshold))
+                    self.assertEqual(rng.call_count, int(threshold < 1))
+
+    def test_1414_and_1688_remove_all_applicable_effects_before_the_reward(self):
+        for uid, sid, name in ((4761, 29056, '沉默'), (4219, 27578, '烧伤'), (4921, 38450, '衰弱')):
+            for active, locked in ((False, False), (True, True), (True, False)):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                u.hp = 100
+                for p in (u, v):
+                    if active:
+                        p.give('减伤', 2)
+                        p.stages['atk'] = 2
+                    if locked:
+                        p.give('锁强化', 1)
+                        p.give('锁回合', 1)
+                b.resolve_hit(c)
+                success = active and not locked
+                self.assertEqual(name in v.status, success)
+                self.assertEqual(name in u.status, success and uid == 4761)
+                self.assertEqual(bool(v.value('减伤')), active and locked)
+                self.assertEqual(bool(v.up), active and (locked or uid == 4761))
+                self.assertEqual(u.hp, 1100 if success and uid != 4761 else 100)
+
+    def test_1490_only_checks_immunity_on_a_counter_type(self):
+        from pvp.catalog import effectiveness
+        for uid, sid, chance in ((4532, 36572, .5), (4502, 36572, .5), (4532, 36748, 1)):
+            for counter, roll in ((False, 0), (True, .49), (True, .5)):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                v.element = next(p['element'] for p in data(experimental=True).values()
+                                 if (effectiveness(p['element'], u.element) > 1) == counter)
+                with patch.object(b.rng, 'random', return_value=roll):
+                    b.resolve_hit(c)
+                self.assertEqual('害怕' in v.status, counter and roll < chance)
+                self.assertEqual(bool(v.value('属性命中失效')), counter and roll >= chance)
+
+    def test_1799_only_a_failed_late_status_grants_the_attack_lock(self):
+        for uid, sid, status in ((4749, 37881, '害怕'), (4921, 38452, '混乱')):
+            for early, blocked in ((True, False), (False, False), (False, True)):
+                b, c = self.cast(uid, sid, first=early)
+                v = c.target
+                if blocked:
+                    v.charges['免异常'] = 1
+                b.resolve_hit(c)
+                self.assertEqual(status in v.status, not early and not blocked)
+                self.assertEqual(v.charges['封攻'], int(not early and blocked))
+
+    def test_709_after_ko_only_caps_positive_stages(self):
+        for uid, sid in ((4163, 34778), (4421, 36131)):
+            for ko, muted in ((True, False), (False, False), (True, True)):
+                b, c = self.cast(uid, sid, hit_muted=muted)
+                u, v = c.user, c.target
+                u.stages.update(atk=4, spe=1, acc=-2)
+                if ko:
+                    v.hp = 0
+                b.verdict(c)
+                self.assertEqual((u.stages['atk'], u.stages['spe'], u.stages['acc']),
+                                 (6, 2, -2) if ko and not muted else (4, 1, -2))
