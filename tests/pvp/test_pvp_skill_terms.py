@@ -650,3 +650,391 @@ class TrialPurgeV4(TestCase):
         u, v = b.front(0), b.front(1)
         trial.on_purge(b, u, v, {'大雨': 1, self.key: 28090})
         self.assertFalse(u.attempts or v.status)
+
+
+class TrialHitGrantsV5(TestCase):
+    # owner, move, raw arguments. Only 19230 occupies the dedicated fifth slot.
+    rows = {
+        886: ((4586, 28530, 30), (4186, 27497, 45), (4186, 29188, 50),
+              (4288, 27755, 45), (3022, 24717, 45)),
+        883: ((4186, 34898, 10, 30), (4288, 35441, 20, 40), (3022, 19230, 13, 52)),
+        816: ((4995, 29463, 1), (4605, 37134, 1), (4186, 27496, 1),
+              (3507, 25848, 1), (3940, 26919, 1), (3940, 29135, 2)),
+    }
+    hooks = {886: 'grant_next_ignore_defense', 883: 'reduce_next_entry_hp', 816: 'grant_attack_reflect'}
+
+    @staticmethod
+    def cast(uid, sid, version=5, *, first=True, bench=(), **flags):
+        from pvp.catalog import loadout
+        from pvp.state import CURRENT_RULES
+        moves = [m.id for m in loadout(uid, experimental=True)]
+        if sid not in moves:
+            source = next(m for m in data(experimental=True)[uid]['skills'] if m['id'] == sid)
+            moves[4 if source['fifth'] else 1] = sid
+        b = Battle([dict(uid=uid, moves=moves, panel={'hp': 1500}), *bench],
+                   [dict(uid=2724, panel={'hp': 3000}), dict(uid=4358, panel={'hp': 1000})],
+                   experimental=True, rules_version=min(version, CURRENT_RULES), audit=True)
+        b.rules_version = version
+        u = b.front(0)
+        return b, Cast(u, b.front(1), u.skills[sid], first, power=u.skills[sid].power, **flags)
+
+    def test_grants_and_entry_caps_with_the_supported_engine(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(4, min(5, CURRENT_RULES)+1):
+            for eid, sources in self.rows.items():
+                for uid, sid, *args in sources:
+                    with self.subTest(version=version, sid=sid):
+                        b, c = self.cast(uid, sid, version, bench=(3432,))
+                        b.resolve_hit(c)
+                        rows = [r['triggered'] for r in b.ledger.report(b)['rules']
+                                if r['name'] == '试验·命中' and
+                                r.get('seerapi') == [dict(effect_id=eid, args=args)]]
+                        self.assertEqual(rows, [True] if version == 5 else [])
+                        if eid == 883:
+                            percent, cap = args
+                            for _ in range(cap//percent):
+                                b.resolve_hit(c)
+                            self.assertEqual(b.teams[1][1].maxhp, 1000)
+                            b.switch(1, 1)
+                            self.assertEqual(b.front(1).maxhp, 1000-10*cap if version == 5 else 1000)
+                        else:
+                            key = '下次忽略双防' if eid == 886 else '免伤反真'
+                            self.assertEqual(c.user.charges[key], args[0] if version == 5 else 0)
+                            b.switch(0, 1)
+                            self.assertFalse(c.user.charges[key] or b.front(0).charges[key])
+
+    def test_observed_sources_dispatch_once_on_hit_with_the_original_arguments(self):
+        from pvp import registry, trial_effects as trial
+        from pvp.terms import trigger_tag
+        for eid, sources in self.rows.items():
+            self.assertEqual(trigger_tag(eid), 'iconHit')
+            for uid, sid, *args in sources:
+                with self.subTest(sid=sid, eid=eid):
+                    b, c = self.cast(uid, sid)
+                    self.assertEqual(c.move.fifth, sid == 19230)
+                    self.assertEqual(c.move.attack, eid == 883 or sid == 37134)
+                    index = references()['skills'][str(sid)].index([eid, args])
+                    self.assertEqual([trial.covered(sid, rules_version=n)[index] for n in range(1, 6)],
+                                     [False, False, False, False, True])
+                    target = c.target if eid == 883 else c.user
+                    with patch.object(b, self.hooks[eid], create=True, return_value=True) as grant:
+                        if c.move.attack:
+                            registry.prepare(b, c)
+                        grant.assert_not_called()
+                        b.resolve_hit(c)
+                        grant.assert_called_once_with(target, *args)
+                        trial.used(b, c)
+                        trial.verdict(b, c, False)
+                        grant.assert_called_once_with(target, *args)
+
+    def test_older_versions_suppression_and_bypass(self):
+        for eid, (uid, sid, *args) in ((886, self.rows[886][0]), (883, self.rows[883][-1]),
+                                      (816, self.rows[816][-1])):
+            with self.subTest(eid=eid):
+                for version in range(1, 5):
+                    b, c = self.cast(uid, sid, version)
+                    with patch.object(b, self.hooks[eid], create=True) as grant:
+                        b.resolve_hit(c)
+                        grant.assert_not_called()
+                for flag in ('invalid', 'missed', 'hit_muted'):
+                    b, c = self.cast(uid, sid, **{flag: True})
+                    with patch.object(b, self.hooks[eid], create=True) as grant:
+                        b.resolve_hit(c)
+                        grant.assert_not_called()
+                b, c = self.cast(uid, sid, hit_muted=True, bypass=True)
+                with patch.object(b, self.hooks[eid], create=True, return_value=True) as grant:
+                    b.resolve_hit(c)
+                    grant.assert_called_once_with(c.target if eid == 883 else c.user, *args)
+
+    def test_37742_remains_skipped_even_with_the_next_entry_hook(self):
+        from pvp.trial import missing, skill_note
+        self.assertEqual(references()['skills']['37742'], [[883, [20, 100]]])
+        for version in (4, 5):
+            b, c = self.cast(4712, 37742, version)
+            with patch.object(b, self.hooks[883], create=True) as grant:
+                b.resolve_hit(c)
+                grant.assert_not_called()
+            self.assertEqual(missing(4712, 37742, rules_version=version), ('883',))
+            self.assertIn('883', skill_note(4712, 37742, rules_version=version))
+
+    def test_engine_decline_is_audited_without_retrying_or_claiming_success(self):
+        for eid, sources in self.rows.items():
+            uid, sid, *args = sources[0]
+            with self.subTest(eid=eid):
+                b, c = self.cast(uid, sid)
+                with patch.object(b, self.hooks[eid], create=True, return_value=False) as grant:
+                    b.resolve_hit(c)
+                grant.assert_called_once_with(c.target if eid == 883 else c.user, *args)
+                row, = (r for r in b.ledger.report(b)['rules']
+                        if r.get('seerapi') == [dict(effect_id=eid, args=args)])
+                self.assertFalse(row['triggered'])
+
+    def test_malformed_unreviewed_or_inherent_rows_never_grant(self):
+        from pvp import trial_effects as trial
+        self.addCleanup(trial._plan.cache_clear)
+        for eid, bad in ((886, [[35], [30, 1], [False]]), (883, [[10, 40], [100, 20], [20]]),
+                         (816, [[0], [3], [True]])):
+            uid, sid, *args = self.rows[eid][0]
+            for tag, variants in (('iconHit', bad), ('iconInherent', [args])):
+                with self.subTest(eid=eid, tag=tag):
+                    b, c = self.cast(uid, sid)
+                    trial._plan.cache_clear()
+                    rows = [[eid, a] for a in variants]
+                    with patch.dict(references()['skills'], {str(sid): rows}), \
+                            patch.object(trial, 'trigger_tag', return_value=tag), \
+                            patch.object(b, self.hooks[eid], create=True) as grant:
+                        self.assertEqual(trial.covered(sid, rules_version=5), (False,)*len(rows))
+                        b.resolve_hit(c)
+                        grant.assert_not_called()
+
+
+class TrialAttackPhasesV5(TestCase):
+    cast = staticmethod(TrialHitGrantsV5.cast)
+
+    def test_66_waits_for_a_ko_and_respects_anti_healing_and_the_hp_cap(self):
+        from pvp import trial_effects as trial
+        for uid, sid, divisor in ((4902, 10771, 3), (3637, 12221, 5), (4468, 36389, 3)):
+            with self.subTest(sid=sid):
+                b, c = self.cast(uid, sid)
+                u = c.user
+                u.hp = 100
+                b.resolve_hit(c)
+                self.assertEqual(u.hp, 100)
+                trial.verdict(b, c, False)
+                self.assertEqual(u.hp, 100)
+                u.give('禁疗', 1)
+                trial.verdict(b, c, True)
+                self.assertEqual(u.hp, 100)
+                u.turn += 1
+                trial.verdict(b, c, True)
+                self.assertEqual(u.hp, 100+u.maxhp//divisor)
+                u.hp = u.maxhp-1
+                trial.verdict(b, c, True)
+                self.assertEqual(u.hp, u.maxhp)
+
+    def test_920_non_ko_grants_ordinary_damage_only_for_the_next_turn(self):
+        from pvp import trial_effects as trial
+        for uid, sid, bonus in ((4800, 38101, .65), (4921, 38452, 1), (3406, 30949, 1)):
+            with self.subTest(sid=sid):
+                b, c = self.cast(uid, sid)
+                u = c.user
+                trial.verdict(b, c, True)
+                self.assertNotIn('增伤', u.effects)
+                trial.verdict(b, c, False)
+                for expected in (0, bonus, 0):
+                    self.assertEqual((u.value('增伤'), u.value('额外增伤')), (expected, 0))
+                    u.turn += 1
+                trial.verdict(b, c, False)
+                b.purge(u)
+                u.turn += 1
+                self.assertFalse(u.value('增伤'))
+
+    def test_964_only_doubles_positive_user_stages_after_non_ko(self):
+        from pvp import trial_effects as trial
+        for uid, sid in ((4186, 38148), (4765, 37908), (3437, 31117)):
+            with self.subTest(sid=sid):
+                b, c = self.cast(uid, sid)
+                u, v = c.user, c.target
+                u.stages.update(atk=2, spe=-1, acc=5)
+                v.stages['def'] = 3
+                before = u.stages.copy()
+                trial.verdict(b, c, True)
+                self.assertEqual(u.stages, before)
+                trial.verdict(b, c, False)
+                self.assertEqual(u.stages, before | {'atk': 4, 'acc': 6})
+                self.assertEqual(v.stages['def'], 3)
+
+    def test_66_920_and_964_skip_older_rules_and_suppressed_hits(self):
+        from pvp import trial_effects as trial
+        for uid, sid, ko in ((4902, 10771, True), (4800, 38101, False), (4186, 38148, False)):
+            for version, flags in ((4, {}), (5, dict(hit_muted=True)), (5, dict(missed=True)),
+                                   (5, dict(invalid=True))):
+                with self.subTest(sid=sid, version=version, flags=flags):
+                    b, c = self.cast(uid, sid, version, **flags)
+                    u = c.user
+                    u.hp, u.stages['atk'] = 100, 2
+                    trial.verdict(b, c, ko)
+                    self.assertEqual((u.hp, u.stages['atk']), (100, 2))
+                    self.assertNotIn('增伤', u.effects)
+
+    def test_1395_first_move_crit_is_inherent_and_never_cancels_other_crits(self):
+        from pvp import registry, trial_effects as trial
+        for uid, sid in ((4126, 34599), (4800, 38088)):
+            for version, first, muted, prior in ((4, True, False, False), (5, True, False, False),
+                                                  (5, True, True, False), (5, False, False, False),
+                                                  (5, False, False, True)):
+                with self.subTest(sid=sid, version=version, first=first, muted=muted, prior=prior):
+                    b, c = self.cast(uid, sid, version, first=first, hit_muted=muted, crit=prior)
+                    self.assertEqual(trial.has(sid, 1395, rules_version=version), version == 5)
+                    registry.prepare(b, c)
+                    self.assertEqual(c.crit, prior or (version == 5 and first))
+
+    def test_842_986_1439_and_1021_multiply_damage_without_changing_power(self):
+        from pvp import registry, trial_souls
+        cases = {842: ((4853, 38212, 150), (4532, 36569, 75), (4502, 36569, 75), (4532, 36746, 100)),
+                 986: ((4808, 32457, 50), (4622, 37219, 30), (3237, 30133, 50)),
+                 1439: ((4358, 35814, 50), (4329, 35664, 100), (4275, 35376, 100)),
+                 1021: ((4258, 35283, 50), (3994, 33953, 100), (3994, 38678, 100))}
+        for eid, sources in cases.items():
+            for uid, sid, percent in sources:
+                for version, active, muted in ((4, True, False), (5, False, False),
+                                               (5, True, False), (5, True, True)):
+                    with self.subTest(sid=sid, uid=uid, version=version, active=active, muted=muted):
+                        b, c = self.cast(uid, sid, version, first=active if eid == 986 else False,
+                                         hit_muted=muted, multiplier=1.25)
+                        if eid == 842:
+                            c.user.stages.update(spe=2 if active else 0, atk=-1)
+                        elif eid == 1439:
+                            c.target.stages.update(acc=-2 if active else 0, atk=1)
+                        elif eid == 1021:
+                            c.target.stages.update(atk=0 if active else 1, spe=-1)
+                        # 杰特洛 can have a separate soul multiplier.
+                        with patch.object(trial_souls, 'prepare'):
+                            registry.prepare(b, c)
+                        factor = 1+percent/100 if version == 5 and active and not muted else 1
+                        self.assertAlmostEqual(c.multiplier, 1.25*factor)
+                        self.assertEqual(c.power, c.move.power)
+
+    def test_1959_does_not_freeze_before_a_critical_strike_is_invalidated(self):
+        from pvp.trial import missing
+        for version in (4, 5):
+            b = Battle([dict(uid=4942, panel={'hp': 3000, 'spe': 100})],
+                       [dict(uid=3524, panel={'hp': 3000, 'spe': 300}), 3311, 3378, 2724],
+                       experimental=True, seed=31, rules_version=4)
+            b.rules_version = version
+            log = b.step(38524, 29142)
+            self.assertTrue(any('技能无效' in line for line in log))
+            self.assertFalse(b.front(1).status)
+            self.assertIn('禁换', b.front(1).effects)  # 2280 still applies.
+            self.assertIn('1959', missing(4942, 38524, rules_version=version))
+
+    def test_1959_sleep_stays_pending_until_the_engine_can_preserve_it(self):
+        from pvp import trial
+        b, c = self.cast(4329, 36696)
+        self.assertIn('1959', trial.missing(4329, 36696, rules_version=5))
+        c.target.give('增伤', 2)
+        b.execute(c.user, c.id, True)
+        self.assertTrue(c.target.value('增伤'))
+        self.assertFalse(c.user.attempts)
+
+
+class TrialHitRosterV5(TestCase):
+    cast = staticmethod(TrialHitGrantsV5.cast)
+
+    def test_22_uses_the_three_turn_duration_at_param_18_index_two(self):
+        for uid, sid, pct in ((4355, 16769, 35), (4000, 14899, 30), (5000, 20499, 100)):
+            for acted, immune, roll in ((False, False, pct-1), (True, False, pct-1),
+                                       (False, False, pct), (False, True, 0)):
+                with self.subTest(sid=sid, acted=acted, immune=immune, roll=roll):
+                    b, c = self.cast(uid, sid)
+                    v = c.target
+                    v.acted = acted
+                    v.charges['免异常'] = int(immune)
+                    with patch.object(b.rng, 'random', return_value=min(.999, roll/100)):
+                        b.resolve_hit(c)
+                    self.assertEqual(c.user.attempts, [('疲惫', 3)])
+                    success = not immune and (pct == 100 or roll < pct)
+                    self.assertEqual(v.status.get('疲惫'), v.turn+3+acted if success else None)
+
+    def test_481_affects_only_attacks_starting_next_turn(self):
+        for uid, sid, turns, bonus in ((13311, 23687, 2, 1), (4840, 24001, 1, 1), (3532, 24508, 2, 2)):
+            with self.subTest(sid=sid):
+                b, c = self.cast(uid, sid)
+                u = c.user
+                attack = next(mid for mid, m in u.skills.items() if m.attack)
+                prior, status = b.priority(0, attack), b.priority(0, sid)
+                b.resolve_hit(c)
+                for delta in (0, *([bonus]*turns), 0):
+                    self.assertEqual((b.priority(0, attack), b.priority(0, sid)), (prior+delta, status))
+                    u.turn += 1
+                b.resolve_hit(c)
+                b.purge(u)
+                u.turn += 1
+                self.assertEqual(b.priority(0, attack), prior)
+
+    def test_901_boosts_exact_stages_only_after_successful_purge(self):
+        cases = ((3740, 19861, (2, 0, 0, 0, 0, 0)), (3941, 37239, (0, 1, 2, 1, 2, 1)),
+                 (4344, 35740, (0, 2, 0, 2, 0, 0)))
+        for uid, sid, vector in cases:
+            for case in ('active', 'empty', 'locked', 'blocked'):
+                with self.subTest(sid=sid, case=case):
+                    b, c = self.cast(uid, sid)
+                    u, v = c.user, c.target
+                    if case != 'empty':
+                        v.give('增伤', 2)
+                    if case == 'locked':
+                        v.give('锁回合', 1)
+                    if case == 'blocked':
+                        u.give('禁止强化', 1)
+                    b.resolve_hit(c)
+                    self.assertEqual(bool(v.value('增伤')), case == 'locked')
+                    self.assertEqual(tuple(u.stages.values()), vector if case == 'active' else (0,)*6)
+
+    def test_626_randomly_boosts_distinct_stages_and_respects_boost_block(self):
+        for sid, count in ((30906, 3), (30928, 3), (31114, 4)):
+            with self.subTest(sid=sid):
+                samples = set()
+                for seed in range(4):
+                    b, c = self.cast(3437, sid)
+                    b.rng.seed(seed)
+                    b.resolve_hit(c)
+                    stages = tuple(c.user.stages.values())
+                    self.assertEqual(sorted(stages), [0]*(6-count)+[1]*count)
+                    samples.add(stages)
+                self.assertGreater(len(samples), 1)
+                b, c = self.cast(3437, sid)
+                c.user.give('禁止强化', 1)
+                b.resolve_hit(c)
+                self.assertFalse(c.user.up)
+
+    def roster(self, uid, sid, **flags):
+        b, c = self.cast(uid, sid, bench=(4950, 4355, 4510, 4605, 4422), **flags)
+        u, pair, pending, fallen, other, gone = b.teams[0]
+        pair.hp = pending.hp = 0  # A living reserve counts once. A pending KO counts neither way.
+        for ally in (fallen, other, gone):
+            ally.hp, ally.out = 0, True
+        gone.memory['消逝'] = 1
+        u.hp, u.shield, u.cover = 100, 11, 17
+        return b, c
+
+    def test_2245_adds_to_existing_shield_and_cover_per_fallen_slot(self):
+        for uid, sid, amount in ((4800, 38103, 65), (4706, 37647, 80), (4706, 37835, 100)):
+            with self.subTest(sid=sid):
+                b, c = self.roster(uid, sid)
+                b.resolve_hit(c)
+                self.assertEqual((c.user.shield, c.user.cover), (11+2*amount, 17+2*amount))
+                b, c = self.cast(uid, sid)
+                b.resolve_hit(c)
+                self.assertEqual((c.user.shield, c.user.cover), (0, 0))
+
+    def test_1305_living_heal_and_fallen_fixed_damage_are_independent(self):
+        for uid, sid, heal, damage in ((4677, 28836, 100, 100), (3550, 31581, 100, 100), (4600, 37122, 120, 80)):
+            for case in ('both', 'anti_heal', 'immune', 'all_alive'):
+                with self.subTest(sid=sid, case=case):
+                    if case == 'all_alive':
+                        b, c = self.cast(uid, sid, bench=(4950, 4355))
+                        c.user.hp = 100
+                    else:
+                        b, c = self.roster(uid, sid)
+                    u, v = c.user, c.target
+                    if case == 'anti_heal':
+                        u.give('禁疗', 1)
+                    if case == 'immune':
+                        v.give('免固定', 1)
+                    b.resolve_hit(c)
+                    living = 3 if case == 'all_alive' else 2
+                    self.assertEqual(u.hp, 100 if case == 'anti_heal' else 100+living*heal)
+                    self.assertEqual(v.maxhp-v.hp, 0 if case in ('immune', 'all_alive') else 2*damage)
+
+    def test_older_rules_and_muted_hits_skip_all_six_effects(self):
+        for uid, sid in ((5000, 20499), (3532, 24508), (3941, 37239), (3437, 31114),
+                         (4706, 37647), (4600, 37122)):
+            for version in (4, 5):
+                with self.subTest(sid=sid, version=version):
+                    b, c = self.roster(uid, sid, version=version, hit_muted=version == 5)
+                    u, v = c.user, c.target
+                    v.give('增伤', 1)
+                    b.resolve_hit(c)
+                    self.assertTrue(v.value('增伤'))
+                    self.assertFalse(u.up or u.attempts or '攻击先制' in u.effects)
+                    self.assertEqual((u.hp, u.shield, u.cover, v.hp), (100, 11, 17, v.maxhp))
