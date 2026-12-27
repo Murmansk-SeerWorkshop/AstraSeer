@@ -15,6 +15,47 @@ def events(b, eid):
 
 
 class AttackResponse(unittest.TestCase):
+    def test_1228_attempts_both_on_the_attacker_and_only_purges_if_both_fail(self):
+        for immune in (0, 1, 2):
+            with self.subTest(immune=immune):
+                b, source = fixture(4749, 29026, hp=7000, foe_hp=7000)
+                u, v = source.user, source.target
+                b.execute(u, source.id, True)
+                v.give('先制', 3)
+                v.charges['免异常'] = immune
+                with patch.object(b.rng, 'sample', return_value=['中毒', '疲惫']) as sample:
+                    b.execute(v, 12011, False)
+                    sample.assert_called_once_with(_STATUS_POOL, 2)
+                self.assertEqual(u.attempts[-2:], [('中毒', 1), ('疲惫', 1)])
+                self.assertFalse(u.status)
+                self.assertEqual(list(v.status), ['中毒', '疲惫'][immune:])
+                self.assertEqual(bool(v.value('先制')), immune < 2)
+                self.assertEqual(events(b, 1228)[-1]['source_skill'], 29026)
+
+    def test_1228_requires_an_active_marker_and_an_actual_attack_use(self):
+        for invalid in (True, False):
+            b, source = fixture(4749, 29026, hp=7000, foe_hp=7000)
+            u, v = source.user, source.target
+            v.acted = True
+            b.execute(u, source.id, False)
+            marker = u.effects[key(source.id, 1228)]
+            self.assertEqual((marker.start, marker.stop), (2, 5))
+            with patch.object(b.rng, 'sample', return_value=['中毒', '疲惫']) as sample:
+                b.execute(v, 12011, True)
+                u.turn = v.turn = b.turn = 2
+                b.execute(v, next(mid for mid, m in v.skills.items() if not m.attack), True)
+                sample.assert_not_called()
+                if invalid:
+                    v.give('技能无效', 1)
+                else:
+                    u.give('闪避攻击', 1)
+                result = b.execute(v, 17226, True)
+                self.assertEqual((result.invalid, result.missed), (invalid, not invalid))
+                sample.assert_called_once_with(_STATUS_POOL, 2)
+                u.turn = v.turn = b.turn = 5
+                b.execute(v, 12011, True)
+                self.assertEqual(sample.call_count, 1)
+
     def test_1089_control_and_periodic_effect_use_different_clocks(self):
         # After the opponent acts, our own action can still tick poison this turn.
         for already_started in (False, True):

@@ -10,6 +10,7 @@ RULES = {
     1351: ('iconHit', _BREAK, {26195: (350, 1)}),
     1388: ('iconHit', _BREAK, {28586: (300, 1)}),
     1617: ('iconHit', _RECEIVE, {27437: (4, 100, 9, 1)}),
+    1626: ('iconHit', 'hit', {38010: (40,)}),
     1751: ('iconHit', _BREAK, {25915: (400, 400, 50, 7), 26301: (400, 400, 100, 20),
                              26427: (400, 400, 100, 28), 34779: (400, 200, 50, 9)}),
     1752: ('iconHit', _BREAK, {25873: (400, 300, 2)}),
@@ -21,6 +22,14 @@ RULES = {
 
 def hit(b, c, eid, args):
     u, v = c.user, c.target
+    if eid == 1626:
+        # 372, 409. Reflect absorbed damage before 2318 spends any remaining
+        # shield. Breaking or replenishing one is independent of this total.
+        absorbed = u.temp['本回合护盾承伤']
+        if c.first or not v.hp or type(absorbed) is not int or absorbed <= 0:
+            return False
+        amount = absorbed * args[0] // 100
+        return bool(amount and b.damage(u, v, amount, '百分比', reflected=True, reason='护盾承伤反弹'))
     if eid in (817, 1617):
         return arm(b, u, c.id, eid, args[0], later=acted(v))
     marker = key(c.id, eid)

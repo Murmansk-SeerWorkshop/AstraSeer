@@ -1,10 +1,19 @@
 """Cast identity and field-slot timers shared by trial groups C and I."""
+from dataclasses import replace
+
+from .state import CONTROL
 
 
 def actual_cast(c, user, target):
-    return (c is not None and not c.bonus and c.user is user and c.target is target
-            and c.user_entry == user.entries and c.target_entry == target.entries
-            and c.id in user.skills and c.move == user.skills[c.id])
+    if (c is None or c.bonus or c.user is not user or c.target is not target
+            or c.user_entry != user.entries or c.target_entry != target.entries):
+        return False
+    learned = user.skills.get(c.id)
+    # EID 696 and soul 2059 can replace the per-cast move during prepare.
+    # The attack category, power and all other learned fields remain fixed.
+    if learned is None:
+        return False
+    return c.move is learned or c.move == replace(learned, crit=c.move.crit, element=c.move.element)
 
 
 def acted(u):
@@ -45,3 +54,11 @@ def applied(b, u, v, name, percent=100, turns=1, *, later=False):
     before = v.status.get(name, 0)
     return (b.inflict(u, v, name, turns, chance=percent/100, later=later)
             and v.status.get(name, 0) > before)
+
+
+def random_pair(b, u, v, pool, count, *, later=True):
+    """Draw before either attempt. Immunity never grants a replacement draw."""
+    # Delay lost actions only. Periodic statuses have their own tick in deadline().
+    results = [applied(b, u, v, name, later=later and (name in CONTROL or name == '臣服'))
+               for name in b.rng.sample(pool, count)]
+    return any(results)

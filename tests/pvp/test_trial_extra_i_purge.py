@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from pvp import trial_extra_i as clauses
+from pvp.state import CONTROL
 from pvp.terms import references
 from pvp.trial_extra_i_common import key
 from tests.pvp.test_trial_extra_i import apply, fixture
@@ -14,12 +15,154 @@ def react(b, c, eid, payload):
         callback = clauses.purged
     elif eid == 2109:
         callback = clauses.status_immunity
+    elif eid in (1687, 1932):
+        callback = clauses.reflect_status
     else:
         callback = clauses.boosts_cleared
     return callback(b, c.user, c.target, c.id, eid, args, payload)
 
 
 class PurgeReactions(unittest.TestCase):
+    def test_1687_and_1932_only_decide_which_incoming_status_to_reflect(self):
+        for uid, sid, eid in ((4761, 29055, 1687), (4186, 29188, 1932)):
+            with self.subTest(sid=sid):
+                b, c = fixture(uid, sid)
+                self.assertFalse(react(b, c, eid, '麻痹'))
+                self.assertTrue(apply(b, c, eid))
+                before = b.snapshot(), b.rng.getstate()
+                for status in CONTROL:
+                    self.assertTrue(react(b, c, eid, status))
+                for status in ('中毒', '失明', '沉默', '星赐', '凝滞'):
+                    self.assertIs(react(b, c, eid, status), eid == 1932)
+                for status in ('狂暴', '', None, 14, '未知异常'):
+                    self.assertFalse(react(b, c, eid, status))
+                # The engine reapplies status with the original duration and recursion guard.
+                self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+                self.assertFalse(c.user.attempts)
+                self.assertTrue(b.purge(c.user))
+                self.assertFalse(react(b, c, eid, '石化'))
+
+    def test_reflect_late_start_expiry_reset_and_muted_hits(self):
+        for uid, sid, eid, turns in ((4761, 29055, 1687, 3), (4186, 29188, 1932, 5)):
+            b, c = fixture(uid, sid)
+            c.target.acted = True
+            c.hit_muted = True
+            self.assertFalse(apply(b, c, eid))
+            c.hit_muted = False
+            self.assertTrue(apply(b, c, eid))
+            for offset, expected in ((0, False), (1, True), (turns, True), (turns+1, False)):
+                c.user.turn = c.target.turn = b.turn = 1+offset
+                self.assertIs(react(b, c, eid, '神游'), expected)
+            c.target.acted = False
+            self.assertTrue(apply(b, c, eid))
+            c.user.reset_field()
+            self.assertFalse(react(b, c, eid, '神游'))
+
+    def test_2271_clear_or_steal_attempts_one_status_and_grants_only_on_failure(self):
+        for uid, sid, name, count in ((4706, 28989, '瘫痪', 1), (4995, 29464, '石化', 2)):
+            for mode in ('applied', 'immune', 'converted', 'duplicate'):
+                with self.subTest(sid=sid, mode=mode):
+                    b, c = fixture(uid, sid)
+                    u, v = c.user, c.target
+                    with patch.object(b, 'grant_next_crit', create=True, return_value=True) as grant:
+                        self.assertTrue(apply(b, c, 2271))
+                        self.assertFalse(b.clear_stages(u))
+                        self.assertFalse(u.attempts)
+                        u.stages.update(atk=3, spe=2)
+                        v.temp['行动开始'] = 1
+                        if mode == 'immune':
+                            v.give('免异常', 1)
+                        elif mode == 'converted':
+                            b.party[v.side]['星执'] = name
+                        elif mode == 'duplicate':
+                            v.status[name] = v.turn+2
+                        if mode in ('immune', 'applied'):
+                            self.assertTrue(b.steal(v, u))
+                        else:
+                            self.assertTrue(b.clear_stages(u))
+                        self.assertEqual(u.attempts, [(name, 1)])
+                        self.assertEqual('星赐' in v.status, mode == 'converted')
+                        if mode == 'applied':
+                            self.assertEqual(v.status[name], v.turn+2)
+                            grant.assert_not_called()
+                        else:
+                            grant.assert_called_once_with(u, count)
+                        self.assertNotIn('下次命中必暴', b.party[u.side])
+
+    def test_2271_absent_crit_api_never_arms_or_applies_partial_status(self):
+        b, c = fixture(4706, 28989)
+        with patch.object(b, 'grant_next_crit', create=True, new=None):
+            self.assertFalse(apply(b, c, 2271))
+            self.assertNotIn(key(c.id, 2271), c.user.effects)
+            c.user.give(key(c.id, 2271), 3, c.id)
+            self.assertFalse(react(b, c, 2271, {'atk': 2}))
+            self.assertFalse(c.user.attempts)
+
+    def test_2271_actual_cast_requires_a_valid_rule_5_hit(self):
+        for uid, sid, count in ((4706, 28989, 1), (4995, 29464, 2)):
+            for version, block in ((4, None), (5, '技能无效'), (5, '属性命中失效'), (5, None)):
+                with self.subTest(sid=sid, version=version, block=block):
+                    b, c = fixture(uid, sid, version=version)
+                    u, v = c.user, c.target
+                    if block:
+                        u.give(block, 1)
+                    with patch.object(b, 'grant_next_crit', create=True, return_value=True) as grant:
+                        # Moving second keeps 2144 from emptying the enemy's
+                        # lowest PP slot and forcing the otherwise muted hit.
+                        cast = b.execute(u, sid, False)
+                        self.assertFalse(cast.bypass)
+                        v.give('免异常', 1)
+                        u.stages['atk'] = 2
+                        self.assertTrue(b.clear_stages(u))
+                        if version == 5 and not block:
+                            grant.assert_called_once_with(u, count)
+                        else:
+                            grant.assert_not_called()
+                            self.assertNotIn(key(sid, 2271), u.effects)
+
+    def test_2271_purge_and_expiry_stop_the_reaction(self):
+        for uid, sid, turns in ((4706, 28989, 3), (4995, 29464, 4)):
+            b, c = fixture(uid, sid)
+            c.target.acted = True
+            with patch.object(b, 'grant_next_crit', create=True, return_value=True) as grant:
+                self.assertTrue(apply(b, c, 2271))
+                c.target.give('免异常', 10)
+                for offset, expected in ((0, False), (turns, True), (turns+1, False)):
+                    c.user.turn = c.target.turn = b.turn = 1+offset
+                    self.assertIs(react(b, c, 2271, {'atk': 1}), expected)
+                c.target.acted = False
+                self.assertTrue(apply(b, c, 2271))
+                self.assertTrue(b.purge(c.user))
+                self.assertFalse(react(b, c, 2271, {'atk': 1}))
+                self.assertEqual(grant.call_count, 1)
+
+    def test_2109_other_immunities_and_enemy_2059_have_independent_charges(self):
+        for foe, sid, absorbed in ((4554, 28441, 200), (4622, 28659, 200), (4872, 29269, 99)):
+            with self.subTest(sid=sid):
+                b, c = fixture(4600, 28586, foe=foe)
+                u, v = c.user, c.target
+                b.execute(v, sid, True)
+                if foe == 4554:
+                    # 28441 selects the form with 1764's standing immunity.
+                    # Switch forms before testing the independent 2059 charge.
+                    b.execute(v, 28442, True)
+                    self.assertEqual(v.memory['形态'], 1)
+                b.cleanse(u)
+                b.execute(u, 28586, False)
+                v.give('先制', 3)
+                v.stages['atk'] = 1
+                boosts = v.stages.copy()
+                self.assertFalse(b.inflict(u, v, '中毒'))
+                self.assertEqual((v.charges['免异常吸取'], u.cover), (1, 300-absorbed))
+                u.give('免异常', 1)
+                self.assertFalse(b.inflict(v, u, '中毒'))
+                self.assertEqual((v.value('先制'), v.stages, u.charges['免异常']), (1, boosts, 1))
+                u.turn += 1
+                self.assertFalse(b.inflict(v, u, '中毒'))
+                self.assertEqual((v.value('先制'), v.up, u.charges['免异常']), (0, 0, 0))
+                self.assertNotIn(key(28586, 2109), u.charges)
+                self.assertEqual(v.charges['免异常吸取'], 1)
+
     def test_573_sleep_or_fatigue_once_per_clear_with_two_turn_duration(self):
         for uid, sid, ailment in ((3491, 24587, '睡眠'), (3847, 26688, '疲惫'),
                                   (4187, 27499, '疲惫')):

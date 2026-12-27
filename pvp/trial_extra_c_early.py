@@ -8,7 +8,7 @@ from .trial_extra_i_common import acted, active, arm, key
 RULES = {
     523: ('iconHit', ('hit', 'action_end'), {15939: (0, 0, 1, 0, 0, 0)}),
     563: ('iconHit', ('hit', 'after_attack'), {29230: (2,)}),
-    600: ('iconHit', ('hit', 'damage_bonus'), {33891: (1, 100, 50, 7)}),
+    600: ('iconHit', ('before_damage', 'hit'), {33891: (1, 100, 50, 7)}),
     690: ('iconHit', ('hit', 'boosts_cleared'), {23771: (3,), 28294: (3,)}),
     724: ('iconHit', ('hit', 'on_attack'), {28882: (4, 50, 1)}),
     764: ('iconHit', ('hit', 'opponent_use'), {25783: (4, 3)}),
@@ -28,7 +28,7 @@ def hit(b, c, eid, args):
         return arm(b, u, c.id, eid, args[0], later=True)
     if eid == 600:
         # Param 5 index 1 is male. Only the other branch rolls at hit.
-        return v.uid in MALE or b.inflict(u, v, status_name(args[3]), chance=args[2]/100)
+        return v.uid not in MALE and b.inflict(u, v, status_name(args[3]), chance=args[2]/100)
     if eid in (724, 764):
         return arm(b, u, c.id, eid, args[0], later=acted(v))
     return False
@@ -52,9 +52,17 @@ def after_attack(b, u, v, sid, eid, args, c):
             and b.inflict(u, v, '烧伤'))
 
 
-def damage_bonus(b, u, v, sid, eid, args, c):
-    # Helper 174: ordinary increase, not an independent multiplier.
-    return args[1]/100 if eid == 600 and v.uid in MALE else 0
+def before_damage(b, u, v, sid, eid, args, c):
+    if v.uid not in MALE:
+        return False
+    # Helper 174. Only for 33891, the ordinary rate query is read-only. Add
+    # to its existing factor after the veto and leave extra factors alone.
+    from .attack_rules import damage_bonus
+    rate = damage_bonus(b, c, u.value('增伤') + u.temp['增伤'])
+    if '星赐' in u.status:
+        rate += .3
+    c.multiplier = c.multiplier / (1 + rate) * (1 + rate + args[1]/100)
+    return True
 
 
 def boosts_cleared(b, u, v, sid, eid, args, removed):

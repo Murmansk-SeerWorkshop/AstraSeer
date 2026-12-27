@@ -6,12 +6,13 @@ from .trial_extra_i_common import acted, active, arm
 RULES = {
     1039: ('iconHit', ('hit', 'used'), {25563: (4, 3, 2), 25573: (4, 3, 2)}),
     1151: ('iconHit', ('hit', 'opponent_use'), {26429: (3, 1), 26687: (3, 1)}),
-    1176: ('iconHit', ('prepare', 'hit'), {30910: (30, 2, 300), 30930: (25, 4, 300)}),
+    1176: ('iconHit', ('before_damage', 'hit'), {30910: (30, 2, 300), 30930: (25, 4, 300)}),
     1266: ('iconHit', ('hit', 'opponent_used'), {25783: (4, 1)}),
     1313: ('iconHit', ('hit', 'missed'), {31662: (500,)}),
     1396: ('iconHit', ('hit', 'turn_end'), {26780: (4, 3, 2, 2)}),
     1428: ('iconHit', ('hit', 'turn_end'), {27346: (100, 3, 0, 0, 0, 0, -1, -1)}),
-    1673: ('iconHit', ('prepare', 'hit'), {36747: (6, 666)}),
+    1653: ('iconHit', 'hit', {37917: (10, 30)}),
+    1673: ('iconHit', ('before_damage', 'hit'), {36747: (6, 666)}),
 }
 
 
@@ -21,10 +22,10 @@ def _roll_hit_branch(b, eid, args):
     return not success if eid == 1176 else success
 
 
-def prepare(b, c, eid, args):
-    # Each reviewed move contains exactly one branching clause. Like 921,
-    # only report a preparation trigger when it changes the attack formula.
-    if c.invalid or c.missed or hasattr(c, '_trial_c_hit_branch'):
+def before_damage(b, u, v, sid, eid, args, c):
+    # Each reviewed move contains exactly one branching clause. Keep the
+    # same draw for the complementary hit effect even when damage is zero.
+    if hasattr(c, '_trial_c_hit_branch'):
         return False
     c._trial_c_hit_branch = _roll_hit_branch(b, eid, args)
     if c._trial_c_hit_branch:
@@ -32,10 +33,11 @@ def prepare(b, c, eid, args):
     if eid == 1176:
         c.multiplier *= args[1]
         return True
-    # As on 447, strike applies the floor before mitigation/conversion.
+    # The initial formula has already run. Apply the minimum before mitigation.
     if c.floor >= args[1]:
         return False
     c.floor = args[1]
+    c.raw = max(c.raw, c.floor)
     return True
 
 
@@ -48,7 +50,7 @@ def hit(b, c, eid, args):
     if eid in (1151, 1266):
         return arm(b, u, c.id, eid, args[0], later=acted(v))
     if eid in (1176, 1673):
-        # Glossary 246. Forced execution can skip prepare altogether. Only
+        # Glossary 246. Forced execution can skip the strike altogether. Only
         # the on-hit result can still take effect, never restore attack damage.
         if c.bypass and not hasattr(c, '_trial_c_hit_branch'):
             c._trial_c_hit_branch = _roll_hit_branch(b, eid, args)
@@ -68,6 +70,15 @@ def hit(b, c, eid, args):
         if b.chance(args[0]/100):
             b.change(v, -1)
         return arm(b, u, c.id, eid, args[1])
+    if eid == 1653:
+        # 37917 measures full 10% steps at release, before even 1269 can
+        # heal the target. Neither prepare nor hit has the original HP.
+        hp = getattr(c, 'target_hp_at_use', None)
+        cap = getattr(c, 'target_maxhp_at_use', None)
+        if type(hp) is not int or type(cap) is not int or not 0 < hp <= cap:
+            return False
+        steps = hp * 100 // (cap * args[0])
+        return bool(steps and b.damage(u, v, steps * args[1], '固定'))
     return False
 
 
