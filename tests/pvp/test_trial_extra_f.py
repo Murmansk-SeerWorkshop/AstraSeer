@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.pvp.clause_fixture import clause_battle
-from pvp import trial_extra_f as extra
+from pvp import Battle, registry, trial_extra_f as extra
 from pvp.catalog import DEFAULT, loadout, skill
 from pvp.state import Cast
 from pvp.terms import references, skill_args, trial_table, trigger_tag
@@ -50,19 +50,24 @@ class ClauseBindings(unittest.TestCase):
                     seen.add(eid)
                     bound.add((sid, eid))
                     self.assertEqual(extra.TAGS[eid], trigger_tag(eid))
-                    self.assertEqual(phase, 'invalid' if eid == 2126 else
-                                     'prepare' if eid in (1108, 1198, 1357, 1472, 1639) else 'hit')
+                    expected = {513: ('prepare', 'hit'), 1108: 'prepare', 1639: 'prepare',
+                                1515: ('prepare', 'damage_bonus', 'hit'),
+                                1727: ('hit', 'incoming_damage', 'on_attack'), 2126: 'invalid'}
+                    if eid in (1198, 1357, 1472):
+                        self.assertEqual(phase, ('prepare', 'damage_bonus'))
+                    else:
+                        self.assertEqual(phase, expected.get(eid, 'hit'))
                     for malformed in (raw, args + (0,), tuple(map(float, args)) if args else (False,)):
                         self.assertIsNone(extra.compile_clause(int(sid), eid, malformed))
                     self.assertIsNone(extra.compile_clause(sid, eid, args))
                     self.assertIsNone(extra.compile_clause(int(sid), float(eid), args))
         self.assertEqual(seen, set(extra.TAGS))
-        self.assertEqual((len(seen), len(bound), len({sid for sid, _ in bound})), (55, 73, 70))
+        self.assertEqual((len(seen), len(bound), len({sid for sid, _ in bound})), (58, 77, 73))
 
     def test_no_fallback_for_unsupported_rows_or_other_sources(self):
-        for row in ((37300, 513, ()), (37645, 1515, (1000, 100, 1000, 2, 50)),
-                    (38419, 1515, (1700, 170, 1700, 4, 17)), (27021, 1536, (1,)),
-                    (27723, 1727, (80, 30, 1, 100)), (28941, 2253, (100, 226)),
+        for row in ((37304, 513, ()), (38419, 1515, (1000, 100, 1000, 2, 50)),
+                    (37645, 1515, (1700, 170, 1700, 4, 17)), (27021, 1536, (1,)),
+                    (27723, 1727, (80, 30, 2, 100)), (28941, 2253, (100, 226)),
                     (34906, 1591, (10, True)), (36574, 1843, (250, 100, 6)),
                     (17908, 807, ()), (35377, -1, ()), (35377, 1639, None)):
             self.assertIsNone(extra.compile_clause(*row), row)
@@ -92,7 +97,8 @@ class ClauseBindings(unittest.TestCase):
         c.bypass = True
         self.assertIs(invoke(b, c, 1198, 'prepare'), True)
         self.assertIs(invoke(b, c, 1823), True)
-        self.assertEqual((c.multiplier, c.target.status), (2, {'中毒': 2}))
+        self.assertEqual((c.multiplier, c.target.status), (1, {'中毒': 2}))
+        self.assertEqual(registry.damage_bonus(b, c), 1)
 
     def test_no_inherent_callbacks_for_old_rules_or_an_unequipped_move(self):
         for version in range(1, 5):
@@ -258,11 +264,16 @@ class TrialEarlyHits(unittest.TestCase):
                 self.assertEqual((u.stages['spe'], v.stages['spe']), (boost, 0) if ok else (0, boost))
                 self.assertEqual([k for k, n in v.pp.items() if not n], selected if ok else [])
 
-    def test_513_cannot_run_half_a_clause(self):
-        b, c = cast(4633, 37300, power=100)
-        c.user.status['烧伤'] = 2
-        self.assertIs(extra.hit(b, c, 513, ()), False)
-        self.assertEqual((c.power, c.user.status), (100, {'烧伤': 2}))
+    def test_513_doubles_once_and_never_cleanses_after_a_critical_veto(self):
+        b, c = cast(4633, 37300, power=90, crit=True)
+        c.user.status.update(烧伤=2, 中毒=3, 冻伤=4)
+        c.target.give('免暴', 1)
+        self.assertTrue(extra.prepare(b, c, 513, ()))
+        self.assertFalse(extra.prepare(b, c, 513, ()))
+        b.strike(c)
+        self.assertEqual((c.power, c._formula['power'], c.invalid), (180, 90, True))
+        self.assertFalse(extra.hit(b, c, 513, ()))
+        self.assertEqual(c.user.status, {'烧伤': 2, '中毒': 3, '冻伤': 4})
 
 
 class TrialMiddleClauses(unittest.TestCase):
@@ -414,7 +425,7 @@ class TrialMiddleClauses(unittest.TestCase):
         self.assertIs(extra.prepare(b, c, 1198, args), False)
         c.target.stages['acc'] = 0
         self.assertIs(extra.prepare(b, c, 1198, args), True)
-        self.assertEqual((c.multiplier, c.hits), (3, 1))
+        self.assertEqual((c.multiplier, c.hits, registry.damage_bonus(b, c)), (1.5, 1, 1))
 
     def test_1124_and_1180_grant_two_future_turns_only_after_success(self):
         for uid, sid, eid, key in ((3724, 32587, 1124, '额外增伤'), (4697, 33470, 1124, '额外增伤'),
@@ -573,7 +584,8 @@ class TrialUpperClauses(unittest.TestCase):
             c.user.stages['acc'] = stage
             c.user.temp['本招先制'] = 3
             self.assertIs(extra.prepare(b, c, eid, skill_args(sid, eid, 1)), multiplier != 1)
-            self.assertAlmostEqual(c.multiplier, 1.5*multiplier)
+            self.assertAlmostEqual(registry.damage_bonus(b, c), multiplier-1)
+            self.assertEqual(c.multiplier, 1.5)
             self.assertEqual((c.power, c.user.temp['本招先制']), (100, 3))
 
     def test_1366_uses_lifetime_count_and_credited_attack_damage(self):
@@ -823,3 +835,180 @@ class TrialLateEffects(unittest.TestCase):
             u.status['中毒'] = 2
             self.assertTrue(invoke(b, c, 2482))
             self.assertEqual((u.hp, u.status), (1000, {}))
+
+
+class TrialFJointEffects(unittest.TestCase):
+    def test_37300_power_before_2165_transfer_and_selective_cleanse_after_it(self):
+        for side in (0, 1):
+            for poisoned in (False, True):
+                teams = [[dict(uid=4633, panel={'hp': 6000})], [dict(uid=2724, panel={'hp': 6000})]]
+                b = Battle(teams[side], teams[1-side], experimental=True, rules_version=5, audit=True)
+                u, v = b.front(side), b.front(1-side)
+                if poisoned:
+                    u.status['中毒'] = 3
+                v.status.update(烧伤=2, 冻伤=4, 失神=2)
+                u.give('必中', 1)
+                c = b.execute(u, 37300, True)
+                self.assertEqual(c.power, 180 if poisoned else 90)
+                self.assertEqual((u.status, v.status), ({'失神': 2}, {}))
+                events = b.ledger.report(b)
+                ids = [row['effect_id'] for r in events['rules'] if r['name'] == '试验·命中'
+                       for row in r.get('seerapi', [])]
+                self.assertEqual(ids[-2:], [2165, 513])
+                self.assertIn(900, [e['raw'] for e in events['events'] if e['kind'] == '固定'])
+
+    def test_old_rules_and_blocked_uses_do_not_consume_marks_or_apply_new_clauses(self):
+        for version, mode in [(n, None) for n in range(1, 5)] + [(5, m) for m in ('mute', 'invalid', 'miss')]:
+            for uid, mid in ((4633, 37300), (4911, 38419), (4275, 27723)):
+                b, c = battle(uid, mid, hp=2000, version=version)
+                u, v = c.user, c.target
+                u.status['中毒'] = 4
+                v.give('固有免控', 1, removable=False)
+                if mode == 'mute':
+                    u.charges['首招附加失效'] = 1
+                elif mode == 'invalid':
+                    u.give('技能无效', 1)
+                elif mode == 'miss':
+                    u.skills[mid] = replace(c.move, sure=False, accuracy=0)
+                else:
+                    u.give('必中', 1)
+                actual = b.execute(u, mid, True)
+                if mode:
+                    self.assertTrue({'invalid': actual.invalid, 'miss': actual.missed,
+                                     'mute': actual.hit_muted}[mode])
+                self.assertEqual(actual.power, c.move.power)
+                self.assertFalse(hasattr(actual, '_trial_f_rate'))
+                self.assertIn('中毒', u.status)
+                self.assertFalse(u.charges['日月安属反弹'])
+
+    def test_1515_strict_threshold_and_live_stat_after_earlier_rows(self):
+        for uid, sid, limit, key, percent in ((4706, 37645, 1000, 'spa', 50),
+                                               (4911, 38419, 1700, 'spe', 17)):
+            for delta in (-1, 0, 1):
+                b, ref = battle(uid, sid, hp=limit+delta)
+                u, v = ref.user, ref.target
+                u.give('必中', 1)
+                u.temp['增伤'] = .3
+                v.give('增伤', 1)
+                v.shield = 4000
+                c = b.execute(u, sid, True)
+                if sid == 38419:
+                    self.assertEqual(u.stages['spe'], 1)  # 959 precedes 1515
+                self.assertEqual(c.damage, 0)
+                self.assertAlmostEqual(c.multiplier, 1.3 + (limit/1000 if delta > 0 else 0))
+                self.assertEqual(v.maxhp-v.hp, u.stat(key)*percent//100 if delta < 0 else 0)
+
+    def test_additive_rates_need_this_cast_and_do_not_change_the_preview(self):
+        for uid, sid, eid, boost, first, expected in (
+                (4633, 37304, 1198, 0, True, 1), (3739, 32664, 1357, 0, False, .6),
+                (4697, 37684, 1472, 1, True, 1), (4911, 38419, 1515, 0, True, 1.7)):
+            b, c = battle(uid, sid, hp=5000, multiplier=1.2, power=100)
+            u, v = c.user, c.target
+            u.stages['spe'] = boost
+            c.first = first
+            u.give('增伤', 1, .3)
+            u.give('额外增伤', 1, .4)
+            self.assertEqual(registry.damage_bonus(b, c), 0)
+            self.assertTrue(invoke(b, c, eid, 'prepare'))
+            before = (b.rng.getstate(), b.snapshot(), vars(c).copy(), len(b.ledger.report(b)['rules']))
+            self.assertEqual([registry.damage_bonus(b, c) for _ in range(2)], [expected, expected])
+            self.assertEqual(registry.damage_bonus(b, replace(c)), 0)
+            self.assertEqual((b.rng.getstate(), b.snapshot(), vars(c), len(b.ledger.report(b)['rules'])), before)
+            b.strike(c)
+            self.assertAlmostEqual(c.multiplier, 1.2*(1+.3+expected)*1.4)
+            b.turn += 1
+            self.assertEqual(registry.damage_bonus(b, c), 0)
+
+    def test_1727_probability_boundary_immunity_and_consumption_on_positive_attack_only(self):
+        for roll, immune, armed in ((.799, False, False), (.8, False, True), (.1, True, True)):
+            b, c = battle(4275, 27723, opponent=4422)
+            u, v = c.user, c.target
+            if immune:
+                v.give('固有免控', 1, removable=False)
+            with patch.object(b.rng, 'random', return_value=roll):
+                self.assertTrue(invoke(b, c, 1727))
+            self.assertEqual('沉默' in v.status, not armed)
+            self.assertEqual(bool(u.charges['日月安属反弹']), armed)
+            attack = Cast(v, u, v.skills[36141], True)
+            self.assertEqual(b.damage(v, u, 30, '固定'), 30)
+            self.assertEqual(b.damage(v, u, 40, '真实'), 40)
+            self.assertTrue(b.grant_attack_immunity(u, 1))
+            self.assertEqual(b.damage(v, u, 50, '攻击', cast=attack), 0)
+            self.assertEqual(bool(u.charges['日月安属反弹']), armed)
+            attack = Cast(v, u, v.skills[36141], True)
+            self.assertEqual(b.damage(v, u, 100, '攻击', cast=attack), 0 if armed else 100)
+            self.assertEqual(v.maxhp-v.hp, 100 if armed else 0)
+            self.assertFalse(u.charges['日月安属反弹'])
+
+    def test_1727_every_segment_reflects_once_with_resistance_and_cover_then_expires(self):
+        for side in (0, 1):
+            teams = [[dict(uid=4275, panel={'hp': 6000})], [dict(uid=3986, panel={'hp': 6000})]]
+            b = Battle(teams[side], teams[1-side], experimental=True, rules_version=5, seed=2, audit=True)
+            u, v = b.front(side), b.front(1-side)
+            b.pp(u, 99)
+            b.pp(v, 99)
+            v.give('固有免控', 2, removable=False)
+            u.give('必中', 1)
+            self.assertFalse(b.execute(u, 27723, True).invalid)
+            self.assertTrue(u.charges['日月安属反弹'])
+            b.purge(u)
+            u.shield = 500
+            v.cover, v.resist['百分比'] = 10, 25
+            v.give('必中', 2)
+            c = b.execute(v, 33889, False)
+            rows = b.ledger.report(b)
+            packets = [e['raw'] for e in rows['events'] if e['kind'] == '攻击']
+            echoes = [e['raw'] for e in rows['events'] if e['reason'] == '日月安属反弹']
+            self.assertEqual((len(echoes), echoes), (c.hits, packets))
+            self.assertGreaterEqual(c.hits, 3)
+            self.assertEqual((c.damage, u.shield, v.cover), (0, 500, 0))
+            self.assertEqual(v.maxhp-v.hp, sum(n*75//100 for n in packets)-10)
+            self.assertFalse(any(e['residual'] for e in rows['net']))
+            self.assertNotIn('日月安属本招', u.temp)
+            u.shield = 0
+            standalone = Cast(v, u, v.skills[33889], False)
+            self.assertEqual(b.damage(v, u, 25, '攻击', cast=standalone), 25)
+            self.assertGreater(b.execute(v, 33889, False).damage, 0)
+
+    def test_1727_invalid_then_miss_keep_the_charge_until_an_attack_with_muted_hits(self):
+        for side in (0, 1):
+            teams = [[dict(uid=4275, panel={'hp': 9000})], [dict(uid=4468, panel={'hp': 9000})]]
+            b = Battle(teams[side], teams[1-side], experimental=True, rules_version=5, seed=2, audit=True)
+            u, v = b.front(side), b.front(1-side)
+            u.give('必先', 1)
+            v.give('固有免控', 2, removable=False)
+            for mode in ('invalid', 'miss', 'muted'):
+                b.pp(u, 99)
+                b.pp(v, 99)
+                (v if mode == 'invalid' else u).give('技能无效', 1)
+                if mode == 'miss':
+                    v.skills[36386] = replace(v.skills[36386], sure=False, accuracy=0)
+                if mode == 'muted':
+                    v.give('必中', 1)
+                    v.charges['命中失效'] = 1
+                b.step(*((36386, 27723) if side else (27723, 36386)))
+                self.assertEqual(bool(u.charges['日月安属反弹']), mode != 'muted')
+                events = b.ledger.report(b)['events']
+                echoes = [e for e in events if e['reason'] == '日月安属反弹']
+                self.assertEqual(len(echoes), int(mode == 'muted'))
+                self.assertNotIn('日月安属本招', u.temp)
+
+    def test_1727_reflected_damage_is_not_reflected_again_and_leaving_drops_pending_charge(self):
+        b = Battle([4275, 4633], [4422], experimental=True, rules_version=5, audit=True)
+        u, v = b.front(0), b.front(1)
+        c = Cast(u, v, u.skills[27723], True)
+        v.give('固有免控', 2, removable=False)
+        v.give('弹粉', 1)
+        attack = Cast(v, u, v.skills[36141], False)
+        for _ in range(2):
+            self.assertTrue(invoke(b, c, 1727))
+        self.assertEqual(u.charges['日月安属反弹'], 1)
+        hp = u.hp
+        self.assertEqual(b.damage(v, u, 80, '攻击', cast=attack), 0)
+        self.assertEqual(u.hp, hp)
+        self.assertFalse(u.charges['日月安属反弹'])
+        self.assertTrue(invoke(b, c, 1727))
+        b.switch(0, 1)
+        b.switch(0, 0)
+        self.assertFalse(u.charges['日月安属反弹'])
+        self.assertFalse(invoke(b, c, 1727))

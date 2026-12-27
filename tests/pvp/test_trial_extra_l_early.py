@@ -3,7 +3,7 @@ from functools import partial
 import unittest
 from unittest.mock import patch
 
-from pvp import trial_extra_l as extra
+from pvp import Battle, trial_extra_l as extra
 from pvp.state import Cast
 from pvp.terms import skill_args
 from tests.pvp.test_trial_extra_l import isolated
@@ -193,3 +193,108 @@ class EarlyTrialActions(unittest.TestCase):
             if not lock:
                 self.assertTrue(b.execute(v, 36141, True).invalid)
                 self.assertFalse(v.charges['技能无效'])
+
+
+def live_battle(uid, side=0, *, foe=4422, fast=True, version=5):
+    teams = ([dict(uid=uid, panel={'hp': 10000, 'spe': 500 if fast else 100}), 2724],
+             [dict(uid=foe, panel={'hp': 10000, 'spe': 300}), 2724])
+    b = Battle(*(teams[::-1] if side else teams), seed=2, experimental=True,
+               rules_version=version, audit=True)
+    return b, b.front(side), b.front(1-side)
+
+
+class EarlyBattleIntegration(unittest.TestCase):
+    def test_862_keeps_layers_after_crit_block_then_pays_on_next_hit(self):
+        b, u, v = live_battle(2987)
+        b.execute(u, 24640, True)
+        self.assertEqual(u.memory['神耀能量'], 2)
+        u.give('必暴', 1)
+        v.charges['抵暴'] = 1
+        before = u.pp[19103]
+        blocked = b.execute(u, 19103, True)
+        self.assertTrue(blocked.invalid)
+        self.assertEqual((blocked.power, u.memory['神耀能量']), (270, 2))
+        landed = b.execute(u, 19103, True)
+        self.assertFalse(landed.invalid)
+        self.assertEqual((landed.power, u.memory['神耀能量'], u.pp[19103]), (270, 0, before-2))
+
+    def test_914_freezes_only_one_action_in_either_order(self):
+        for side in (0, 1):
+            for first in (True, False):
+                b, u, v = live_battle(3886, side, foe=2987, fast=first)
+                v.status['冻伤'] = 4
+                before = v.pp[19103]
+                b.step(*((19103, 37810) if side else (37810, 19103)))
+                self.assertEqual(b.initiative[0] == side, first)
+                self.assertEqual(v.pp[19103], before-1)
+                events = [e for e in b.ledger.report(b)['events'] if e['skill'] == 19103]
+                self.assertEqual(events[0]['reason'] == '技能无效', first)
+                self.assertEqual(b.execute(v, 24640, True).invalid, not first)
+
+    def test_1500_all_segments_precede_single_purge_and_pp_clear(self):
+        for shield, muted, count in ((True, False, 8), (False, False, 5), (True, True, 1)):
+            b, u, v = live_battle(3986)
+            self.assertTrue(u.shield)  # Soul 1246, from the actual opening.
+            if not shield:
+                b.clear_shield(u)
+            if muted:
+                u.charges['命中失效'] = 1
+            u.give('必中', 1)
+            v.give('减伤', 1, .1)
+            v.stages['atk'] = 2
+            with patch.object(b.rng, 'randint', side_effect=lambda low, high: high):
+                c = b.execute(u, 33889, True)
+            self.assertEqual(c.hits, count)
+            report = b.ledger.report(b)
+            events = [e['kind'] for e in report['events'] if e['skill'] == 33889]
+            self.assertEqual(events, ['攻击']*count + ([] if muted else ['真实']))
+            self.assertEqual(sum(n == 0 for n in v.pp.values()), 0 if muted else 2)
+            self.assertEqual(v.stages['atk'], 2 if muted else 0)
+
+    def test_1738_open_blessing_still_seals_when_fear_is_immune(self):
+        for opened in (False, True):
+            b, u, v = live_battle(4288)
+            if opened:
+                u.stages['atk'] = -1
+            b.end_phase()
+            b.turn += 1
+            b.start()
+            self.assertEqual(u.memory['威之庇护'], int(opened))
+            u.stages['def'] = 1
+            v.give('免异常', 1, removable=False)
+            b.execute(u, 27754, True)
+            self.assertFalse(v.status)
+            self.assertEqual(b.execute(v, 28091, False).invalid, opened)
+            v.turn += 1
+            self.assertFalse(v.value('封属'))
+
+    def test_1774_slower_user_beats_attack_only_at_real_selection_in_rules_five(self):
+        for side in (0, 1):
+            for version in range(1, 6):
+                for other in (19103, 24640):
+                    b, u, v = live_battle(3941, side, foe=2987, fast=False, version=version)
+                    b.step(*((other, 28668) if side else (28668, other)))
+                    self.assertEqual(b.initiative[0] == side, version == 5 and other == 19103)
+
+    def test_1858_counts_before_soul_gain_and_1859_uses_new_count(self):
+        b, u, v = live_battle(4421)
+        u.memory['龙胆'] = 6
+        b.execute(u, 28088, True)
+        self.assertEqual(u.memory['龙胆'], 7)
+        self.assertFalse(any(e.removable for e in v.effects.values()))
+        b.execute(u, 36132, True)
+        events = [(e['skill'], e['kind'], e['raw']) for e in b.ledger.report(b)['events']
+                  if e['kind'] in ('固定', '真实')]
+        self.assertEqual(events, [(28088, '固定', 300), (36132, '真实', 250)])
+
+    def test_1876_checks_immunity_after_slot_one_purge(self):
+        for first, removable in ((True, True), (True, False), (False, True)):
+            b, u, v = live_battle(4644)
+            u.stages['atk'] = -2
+            v.give('免异常', 1, removable=False)
+            v.give('免弱化', 1, removable=removable)
+            b.execute(u, 37354, first)
+            transferred = first and removable
+            self.assertEqual((u.down, v.stages['atk']), (0, -2 if transferred else 0))
+            self.assertEqual(b.execute(v, 28091, not first).invalid, transferred)
+            self.assertFalse(v.charges['技能无效'])

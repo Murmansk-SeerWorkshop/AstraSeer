@@ -137,9 +137,10 @@ class LiveFront(unittest.TestCase):
         u, v = b.front(0), b.front(1)
         v.stages['spe'] = 3
         v.give('增伤', 1)
-        c = Cast(u, v, u.skills[38662], True)
-        self.assertTrue(extra.hit(b, c, 2625, (2,)))
-        self.assertTrue(extra.hit(b, c, 1438, (2,)))
+        u.give('必中', 1)
+        c = b.execute(u, 38662, True)
+        self.assertFalse(c.invalid or c.missed or c.hit_muted)
+        self.assertTrue(v.value('封属'))
         self.assertTrue(b.execute(v, 28090, False).invalid)
         self.assertFalse(b.execute(v, 36141, False).invalid)
         self.assertEqual((v.stages['spe'], v.value('增伤')), (-3, 0))
@@ -151,10 +152,7 @@ class LiveFront(unittest.TestCase):
         u.give('必中', 1)
         c = b.execute(u, 24640, True)
         self.assertFalse(c.invalid or c.missed or c.hit_muted)
-        # In the standalone tree the registry and soul extensions are both
-        # absent. Once registered, a second award here would mask double credit.
-        if not trial_effects.covered(c.id, rules_version=5)[2] and not u.memory['神耀能量']:
-            self.assertTrue(extra.hit(b, c, 860, (2,)))
+        self.assertTrue(trial_effects.covered(c.id, rules_version=5)[2])
         self.assertEqual(u.memory['神耀能量'], 2)
         self.assertFalse(b.change(u, -1))
         self.assertFalse(b.inflict(c.target, u, '害怕'))

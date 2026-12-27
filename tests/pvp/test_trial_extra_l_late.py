@@ -1,8 +1,10 @@
 """Group L, real cast arguments on the last four trial owners."""
+from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
 from pvp import Battle, trial_extra_l as extra
+from pvp.catalog import effectiveness
 from pvp.state import Cast
 from pvp.terms import skill_args
 from tests.pvp.test_trial_extra_l import isolated
@@ -131,8 +133,7 @@ class OtherOwners(unittest.TestCase):
             u, v = c.user, c.target
             v.give('封属', 1)
             prepared = not (c.invalid or c.missed)
-            # Base tree predates fb59a7d. The integration test uses its real override.
-            with patch.object(b, 'override_element', create=True, return_value=True) as change:
+            with patch.object(b, 'override_element', wraps=b.override_element) as change:
                 self.assertIs(extra.prepare(b, c, 2626, ()), prepared)
                 self.assertIs(extra.used(b, u, v, c.id, 2626, (), c), not prepared)
                 self.assertFalse(extra.used(b, u, v, c.id, 2626, (), c))
@@ -144,7 +145,7 @@ class OtherOwners(unittest.TestCase):
         v.give('封属', 2, later=True)
         v.give('属性命中失效', 1)
         v.give('封攻', 1)
-        with patch.object(b, 'override_element', create=True, return_value=True) as change:
+        with patch.object(b, 'override_element', wraps=b.override_element) as change:
             self.assertFalse(extra.prepare(b, c, 2626, ()))
             v.charges['封属'] = 1
             self.assertFalse(extra.used(b, u, v, c.id, 2626, (), c))
@@ -271,3 +272,89 @@ class Thunder(unittest.TestCase):
                 self.assertFalse(triggered)
                 self.assertEqual(self.u.charges['神圣之霆'], 2)
                 self.assertFalse(v.status)
+
+
+class JointCasts(unittest.TestCase):
+    def test_three_turn_form_boundary_controls_both_skills_until_departure(self):
+        for side in (0, 1):
+            for loss, status, element in ((539, '疲惫', '光'), (540, '害怕', '混沌')):
+                teams = [[dict(uid=4872, panel={'hp': 1000}), 4422], [dict(uid=4468, panel={'hp': 9000})]]
+                b = Battle(teams[side], teams[1-side], experimental=True, rules_version=5, seed=2, audit=True)
+                u, v = b.front(side), b.front(1-side)
+                b.damage(v, u, loss, '真实')
+                for left in (3, 2, 1):
+                    self.assertEqual(u.charges['百天浮世络'], left)
+                    u.give('技能无效', 1)
+                    v.give('技能无效', 1)
+                    b.step(*((28212, 29269) if side else (29269, 28212)))
+                self.assertFalse(u.charges['百天浮世络'])
+                b.execute(u, 29269, True)
+                self.assertIn(status, v.status)
+                v.status.clear()
+                v.status['烧伤'] = b.turn + 2
+                v.shield = 5000
+                c = b.execute(u, 38275, True)
+                self.assertEqual((c.move.element, c.damage, v.shield), (element, 0, 5000-c.raw))
+                self.assertIn(status, v.status)
+                self.assertNotIn('烧伤', v.status)
+                self.assertEqual(u.shield, v.shield*99//100 if loss == 539 else 0)
+                self.assertEqual(v.value('受疗降低'), 0 if loss == 539 else 99)
+                b.switch(side, 1)
+                b.switch(side, 0)
+                self.assertEqual(u.charges['百天浮世络'], 3)
+                self.assertFalse(u.charges['怀生菩怜态'] or u.charges['拒赦怒威态'])
+
+    def test_2626_snapshot_precedes_the_formula_and_survives_failed_uses(self):
+        for mode in ('hit', 'muted', 'invalid', 'miss', 'unsealed'):
+            b = Battle([4971], [dict(uid=4422, panel={'hp': 4000}), 4468],
+                       experimental=True, rules_version=5, audit=True)
+            u, v = b.front(0), b.front(1)
+            element = v.element
+            if mode != 'unsealed':
+                v.give('封属', 1)
+            if mode == 'invalid':
+                u.give('技能无效', 1)
+            if mode == 'muted':
+                u.charges['首招附加失效'] = 1
+            if mode == 'miss':
+                u.skills[38663] = replace(u.skills[38663], sure=False, accuracy=0)
+            else:
+                u.give('必中', 1)
+            c = b.execute(u, 38663, True)
+            self.assertEqual((c.invalid, c.missed, c.hit_muted),
+                             (mode == 'invalid', mode == 'miss', mode == 'muted'))
+            self.assertEqual(v.element, element if mode == 'unsealed' else '暗影')
+            if not c.invalid and not c.missed:
+                self.assertEqual(c.factor, effectiveness(c.move.element, v.element))
+            b.switch(1, 1)
+            b.switch(1, 0)
+            self.assertEqual(v.element, element)
+
+    def test_2551_ko_auto_replacement_and_layer_consumption_on_both_souls(self):
+        for side in (0, 1):
+            for soul in (1260, 2121):
+                for amount in (0, 2, 5):
+                    teams = [[dict(uid=4004, soul=soul, advanced=True, panel={'hp': 9000}), 4633],
+                             [4422, dict(uid=4468, panel={'hp': 9000})]]
+                    b = Battle(teams[side], teams[1-side], experimental=True, rules_version=5, seed=9, audit=True)
+                    u, foe = b.front(side), b.front(1-side)
+                    u.give('必中', 3)
+                    u.give('必先', 1)
+                    u.memory['神圣之霆增量'] = amount
+                    foe.hp = 1
+                    b.step(*((28090, 38473) if side else (38473, 28090)))
+                    v = b.enemy(u)
+                    self.assertEqual((b.turn, v.uid, u.charges['神圣之霆']), (2, 4468, amount+1))
+                    v.give('必中', 2)
+                    first = b.execute(v, 28212, True)
+                    self.assertTrue(first.hit_muted and not first.invalid)
+                    self.assertFalse(v.charges['首招附加失效'])
+                    self.assertFalse(b.execute(u, 38471, False).invalid)
+                    self.assertEqual(u.charges['神圣之霆'], 6 if amount == 5 else 0)
+                    self.assertEqual(bool(u.charges['圣鸣净界来源']), amount == 5)
+                    v.status.clear()
+                    self.assertEqual(b.execute(v, 28212, False).hit_muted, amount == 5)
+                    b.switch(side, 1)
+                    b.switch(side, 0)
+                    self.assertFalse(u.charges['圣鸣净界来源'])
+                    self.assertFalse(b.execute(v, 28212, False).hit_muted)
