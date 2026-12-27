@@ -119,6 +119,14 @@ class EntryAndHp(unittest.TestCase):
 
 
 class Rebirth(unittest.TestCase):
+    def setUp(self):
+        # This fixture tests the soul fallback without the skill implementation.
+        # The integrated case below checks that a registered skill pays only once.
+        from pvp.terms import references
+        def unavailable(sid, **kwargs):
+            return (False,) * len(references()['skills'][str(sid)])
+        self.enterContext(patch('pvp.trial_effects.covered', side_effect=unavailable))
+
     def test_372_574_hit_energy_and_layer_caps(self):
         for sid, cap in ((372, 5), (574, 6)):
             with self.subTest(mark=sid):
@@ -227,6 +235,22 @@ class Rebirth(unittest.TestCase):
         self.assertEqual(u.memory['神耀能量'], 2)
         event = b.ledger.report(b)['rules'][-1]
         self.assertEqual((event['soul'], event['eid'], event['layers']), (372, 685, 2))
+
+
+class RebirthIntegration(unittest.TestCase):
+    def test_registered_reward_and_spend_share_one_source(self):
+        for mark in (372, 574):
+            b = Battle([dict(uid=2987, soul=mark)], [dict(uid=4422, panel={'hp': 12000})],
+                       rules_version=5, experimental=True, audit=True, seed=11)
+            u, v = b.front(0), b.front(1)
+            b.execute(u, 24640, True)
+            self.assertEqual(u.memory['神耀能量'], 2)
+            self.assertTrue(b.immune(u, '异常'))
+            u.give('必中', 1)
+            c = b.execute(u, 19103, True)
+            self.assertEqual(c.power, c.move.power + 100)
+            self.assertEqual(u.memory['神耀能量'], 0)
+            self.assertFalse(b.immune(u, '异常'))
 
 
 class Artic(unittest.TestCase):

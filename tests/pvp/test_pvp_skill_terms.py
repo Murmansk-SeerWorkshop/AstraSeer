@@ -1234,7 +1234,8 @@ class TrialPresetChainsV5(TestCase):
                     self.assertEqual(v.stages['spe'], stage-n)
                     self.assertEqual(u.stages['spe'], min(6, 3 + n*(1+double)))
                     self.assertEqual((v.stages['atk'], u.stages['atk']), (-1, 0))
-                    self.assertEqual(u.shield, 300 if n and not double else 0)
+                    # 34779 has an independent 1751 shield, even when steal fails.
+                    self.assertEqual(u.shield, 400 if sid == 34779 else 300 if n and not double else 0)
                     self.assertFalse(v.value('降先制'))
                     v.turn += 1
                     self.assertEqual(v.value('降先制'), 3 if n and double else 0)

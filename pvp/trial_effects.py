@@ -11,7 +11,8 @@ from functools import lru_cache
 from . import primitives as fx, skill_terms as shared, trial_souls
 from .trial_hooks import dispatch as events
 from . import (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
-               trial_extra_e, trial_extra_f)
+               trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
+               trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l)
 from .catalog import DEFAULT, STAGES, effectiveness, parts
 from .peak_terms import stage_change
 from .state import CONTROL, CURRENT_RULES
@@ -644,7 +645,8 @@ def _effect(sid, eid, a):
 # The release integrator explicitly registers reviewed modules. Never discover
 # handlers from the file system or trust an EID alone as evidence of coverage.
 EXTRAS = (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
-          trial_extra_e, trial_extra_f)
+          trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
+          trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l)
 EXTRA_EVENTS = frozenset({
     'enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end', 'defeated',
     'enemy_entry', 'used', 'missed', 'after_attack', 'on_attack', 'opponent_use', 'opponent_used',

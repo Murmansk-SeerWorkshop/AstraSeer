@@ -1775,7 +1775,9 @@ class TrialConditionalHitsV5(unittest.TestCase):
                 u.hp, u.shield, v.cover = 100, 20, earlier+50
                 u.give('禁疗', 1)
                 trial.hit(b, replace(c, damage=damage))
-                self.assertEqual((u.hp, v.hp, u.shield), (100, 1200-loss, 20+loss))
+                # 38064 clears both shields via 1294 before the 1327 reward.
+                base = 0 if sid == 38064 else 20
+                self.assertEqual((u.hp, v.hp, u.shield), (100, 1200-loss, base+loss))
 
     def test_1450_any_low_pp_slot_including_fifth_doubles_fixed_drain_once(self):
         for uid, sid, amount, threshold in ((4618, 37203, 300, 2), (4866, 29255, 320, 3)):
@@ -1789,8 +1791,16 @@ class TrialConditionalHitsV5(unittest.TestCase):
                 for mid in v.pp:
                     v.pp[mid] = threshold-int(mid in low)
                 trial.hit(b, c)
-                loss = amount if low else amount//2
+                # 2031 synchronizes the slots before 1450 tests its threshold.
+                if sid == 29255:
+                    self.assertEqual(set(v.pp.values()), {5})
+                loss = amount if low and sid != 29255 else amount//2
                 self.assertEqual((u.hp, v.hp), (100+loss, 1200-loss))
+            if sid == 29255:
+                u.hp, v.hp, u.pp[sid] = 100, 1200, threshold-1
+                trial.hit(b, c)
+                self.assertEqual(set(v.pp.values()), {threshold-1})
+                self.assertEqual((u.hp, v.hp), (100+amount, 1200-amount))
 
     def test_1209_counts_only_cleared_positive_and_negative_levels_on_both_sides(self):
         for uid, sid, rate in ((4355, 35794, 50), (4717, 28941, 35)):
@@ -2593,6 +2603,8 @@ class TrialLatePhasesV5(unittest.TestCase):
             u, v = c.user, c.target
             trial.hit(b, c)
             u.hp = 900
+            if version >= 5:
+                self.assertFalse(b.inflict(v, u, '沉默'))  # First charge of 2109.
             self.assertTrue(b.inflict(v, u, '沉默'))
             b.finish_conditions(with_hooks=True)
             self.assertEqual(u.hp, 1200 if version == 5 else 750)
