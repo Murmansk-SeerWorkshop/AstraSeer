@@ -5,7 +5,7 @@ from .state import Cast
 from .trial_extra_h_common import actual_use
 
 
-_AT_USE = {1708: 'total_damage_taken_at_use', 2461: 'user_up_at_use'}
+_AT_USE = {1708: 'damage_taken_at_use', 2461: 'user_up_at_use'}
 _CLAUSES = {}
 _HANDLERS = {}
 for _group in (early, middle, late, tail, events, snapshot):

@@ -14,9 +14,9 @@ _DRAIN = '零时诳语额外吸取'
 def hit(b, c, eid, args):
     u, v = c.user, c.target
     if eid == 1708:
-        # 37340 explicitly says 攻击伤害 in 1801, but 1708 says 伤害.
-        # Damage in response to this use occurs after the snapshot.
-        if c.total_damage_taken_at_use:
+        # Unity helper 169 and skill 27776 / 1031. Unqualified 伤害 here
+        # means attack damage. Reactions to this use are already too late.
+        if c.damage_taken_at_use:
             return False
         v.give('降先制', *args, later=True)
         return True

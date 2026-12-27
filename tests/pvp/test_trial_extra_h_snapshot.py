@@ -42,26 +42,49 @@ class SnapshotClauses(unittest.TestCase):
                 self.assertEqual(references()['skills'][str(sid)][slot-1], [eid, list(entries[sid])])
                 for version in range(1, 5):
                     self.assertFalse(trial_effects.covered(sid, rules_version=version)[slot-1])
-                ready = {1708: 'total_damage_taken_at_use' in Cast.__dataclass_fields__,
+                ready = {1708: 'damage_taken_at_use' in Cast.__dataclass_fields__,
                          2461: 'user_up_at_use' in Cast.__dataclass_fields__,
                          2388: hasattr(Battle, 'element_damage')}
                 self.assertEqual(trial_effects.covered(sid, rules_version=5)[slot-1], ready[eid])
 
-    def test_1708_reads_earlier_damage_and_delays_each_observed_penalty(self):
+    def test_1708_reads_earlier_attack_loss_and_delays_each_observed_penalty(self):
         for uid, sid, _, eid in SOURCES:
             if eid != 1708:
                 continue
             b, c = fixture(uid, sid)
             turns, penalty = args = snapshot.CLAUSES[eid][2][sid]
-            c.total_damage_taken_at_use = 1
+            c.damage_taken_at_use = 1
             self.assertFalse(snapshot.hit(b, c, eid, args))
             self.assertNotIn('降先制', c.target.effects)
-            c.total_damage_taken_at_use = 0
+            c.damage_taken_at_use = 0
             b.damage(c.target, c.user, 10, '攻击')
             self.assertTrue(snapshot.hit(b, c, eid, args))
             for offset in range(turns+2):
                 self.assertEqual(c.target.value('降先制'), penalty if 1 <= offset <= turns else 0)
                 c.target.turn += 1
+
+    def test_1708_only_counts_attack_loss_before_use_in_the_current_turn(self):
+        b, c = fixture(4502, 28296)
+        u, v = c.user, c.target
+
+        def at_use():
+            cast = Cast(u, v, c.move, True)
+            if not hasattr(cast, 'damage_taken_at_use'):
+                # Match the pending Cast interface on the older branch.
+                cast.damage_taken_at_use = u.temp.get('实受攻击伤害', u.temp['技能承伤'])
+            return snapshot.hit(b, cast, 1708, (1, 2))
+
+        for kind in ('固定', '百分比', '真实'):
+            self.assertEqual(b.damage(v, u, 10, kind), 10)
+        u.shield = 20
+        self.assertEqual(b.damage(v, u, 20, '攻击'), 0)
+        self.assertTrue(at_use())
+        self.assertEqual(b.damage(v, u, 1, '攻击'), 1)
+        b.heal(u, u.maxhp)
+        self.assertEqual(u.hp, u.maxhp)
+        self.assertFalse(at_use())
+        u.reset_turn()
+        self.assertTrue(at_use())
 
     def test_2388_cleanse_and_debit_precede_element_hit_even_without_status(self):
         for current, status in ((701, True), (701, False), (1, False)):
@@ -127,8 +150,8 @@ class SnapshotClauses(unittest.TestCase):
         self.assertFalse(pulse(b, c))
 
 
-requires_damage = unittest.skipUnless('total_damage_taken_at_use' in Cast.__dataclass_fields__,
-                                     '需要用招前全部承伤快照')
+requires_damage = unittest.skipUnless('damage_taken_at_use' in Cast.__dataclass_fields__,
+                                     '需要用招前攻击承伤快照')
 requires_stages = unittest.skipUnless('user_up_at_use' in Cast.__dataclass_fields__,
                                      '需要用招前能力提升快照')
 requires_element = unittest.skipUnless(hasattr(Battle, 'element_damage'), '需要按系别结算属性伤害')
@@ -136,26 +159,28 @@ requires_element = unittest.skipUnless(hasattr(Battle, 'element_damage'), '需�
 
 class SnapshotIntegration(unittest.TestCase):
     @requires_damage
-    def test_1708_counts_prior_hp_damage_even_after_healing_but_not_cost_or_full_block(self):
-        kinds = ['攻击', '固定', '百分比', '真实', '消耗', '抵挡']
+    def test_1708_only_attack_loss_disables_priority_drop_even_after_healing(self):
+        kinds = ['攻击', '固定', '百分比', '真实', '消耗', '全挡', '部分吸收']
         if hasattr(Battle, 'element_damage'):
             kinds.append('属性')
         for kind in kinds:
             with self.subTest(kind=kind):
                 b, c = fixture(4502, 28296, live=True, foe=3741)
                 u, v = c.user, c.target
+                loss = {'攻击': 20, '部分吸收': 1}.get(kind, 0)
                 if kind == '消耗':
                     b.set_hp(u, u.hp-20, kind)
-                elif kind == '抵挡':
-                    u.shield = 200
-                    self.assertEqual(b.damage(v, u, 20, '攻击'), 0)
+                elif kind in ('全挡', '部分吸收'):
+                    u.shield = 20 - loss
+                    self.assertEqual(b.damage(v, u, 20, '攻击'), loss)
                 elif kind == '属性':
                     self.assertGreater(b.element_damage(v, u, 20, '远古'), 0)
                 else:
                     self.assertGreater(b.damage(v, u, 20, kind), 0)
                     b.heal(u, 20)
-                b.execute(u, c.id, True)
-                self.assertEqual('降先制' in v.effects, kind in ('消耗', '抵挡'))
+                actual = b.execute(u, c.id, True)
+                self.assertEqual(actual.damage_taken_at_use, loss)
+                self.assertEqual('降先制' in v.effects, loss == 0)
 
     @requires_damage
     def test_1708_mystic_response_is_after_the_use_snapshot(self):
@@ -166,7 +191,7 @@ class SnapshotIntegration(unittest.TestCase):
         self.assertFalse(u.value('迷梦'))
         before = u.hp
         actual = b.execute(u, c.id, True)
-        self.assertEqual((actual.total_damage_taken_at_use, before-u.hp), (0, 1500))
+        self.assertEqual((actual.damage_taken_at_use, before-u.hp), (0, 1500))
         self.assertEqual(v.effects['降先制'].value, 2)
 
     @requires_element
