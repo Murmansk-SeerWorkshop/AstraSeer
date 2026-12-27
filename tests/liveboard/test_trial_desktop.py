@@ -267,6 +267,35 @@ class TrialDesktop(unittest.TestCase):
             game.rebuild(experimental=experimental)
             self.assertNotIn('旧版规则', game.windowTitle())
 
+    def test_visual_playback_paints_vanished_front_and_bench(self):
+        from PySide6.QtGui import QImage, QPainter
+        from liveboard.simulation import Timeline
+        from liveboard.simulation_view import BattleStage
+
+        stage = self.dialog(BattleStage)
+        image = QImage(460, 210, QImage.Format.Format_ARGB32)
+        for version in (1, 4):
+            m = self.ui.Match([4950], [dict(uid=4643, panel={'hp': 100}), 3711],
+                              rules_version=version, seed=17)
+            m.play(38567, 37349)
+            frames = Timeline(m).frames
+            i = next(i for i, f in enumerate(frames) if f.front(1).maxhp == 0)
+            self.assertEqual(frames[i-1].front(1).maxhp, 100)
+            self.assertEqual(frames[-1].active[1], 1)
+            for j in (i-1, i, len(frames)-1):
+                stage.display(frames[j], frames[j-1], True)
+                painter = QPainter(image)
+                try:
+                    stage._team(painter, 1, image.width(), image.height())
+                finally:
+                    painter.end()
+                if j < i:
+                    self.assertNotIn('消逝', stage.toolTip())
+                else:
+                    self.assertEqual(frames[j].teams[1][0].maxhp, 0)
+                    self.assertIn('消逝', stage.toolTip())
+                    self.assertEqual('消逝' in stage.accessibleName(), j == i)
+
     def test_visual_playback_controls_timer_and_trial_sample(self):
         from liveboard.simulation_view import Playback
         game = self.dialog(self.ui.Arena)

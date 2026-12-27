@@ -30,6 +30,15 @@ class Member:
     maxhp: int
     tags: tuple
 
+    @property
+    def hp_fraction(self):
+        # 消逝 removes the entire maximum. Keep the real 0/0 in the snapshot.
+        return self.hp / self.maxhp if self.maxhp else 0.
+
+    @property
+    def hp_label(self):
+        return f'{self.hp} / {self.maxhp}' if self.maxhp else '消逝'
+
 
 def _member(u):
     tags = []
