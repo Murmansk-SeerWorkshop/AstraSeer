@@ -457,16 +457,205 @@ class SoulEvents(unittest.TestCase):
         self.hooks = {}
 
         def resolve(b, u, phase, *, allow_dead=False):
-            if phase not in ('defeated', 'opponent_action_end', 'reflect_status',
-                             'before_extra_damage', 'after_extra_damage'):
+            if phase not in registry.GROUP_SOUL_PHASES:
                 return
             self.assertGreaterEqual(b.rules_version, 5)
             self.assertTrue(u.trial_only and (u.hp or allow_dead))
-            self.assertIs(b.front(u.side), u)
+            if phase == 'initialize':
+                self.assertIn(u, b.teams[u.side])
+            else:
+                self.assertIs(b.front(u.side), u)
             self.assertEqual(allow_dead, phase in ('defeated', 'opponent_action_end'))
             return self.hooks.get((u.soul, phase))
 
         self.enterContext(patch.object(trial_souls, 'get_hook', resolve, create=True))
+
+    def test_initialize_only_for_selected_souls_on_both_teams_before_either_entry(self):
+        seen = []
+
+        def initialize(b, u, v):
+            self.assertIs(b.enemy(u), v)
+            self.assertTrue(all(not p.entries for team in b.teams for p in team))
+            seen.append((u.side, u.slot, u.soul))
+
+        self.hooks[396, 'initialize'] = self.hooks[849, 'initialize'] = initialize
+        b = Battle([3541, 3022, 3586], [3550, 3022, 2724], experimental=True, host=1, audit=True)
+        self.assertEqual(seen, [(1, 0, 849), (1, 1, 396), (0, 1, 396)])
+        self.assertEqual([(e['side'], e['slot'], e['soul']) for e in b.timeline
+                          if e.get('hook') == 'initialize'], seen)
+        b.switch(0, 1)
+        b.switch(1, 1)
+        b.trigger('initialize', b.teams[1][0])
+        self.assertEqual(len(seen), 3)
+
+    def test_use_before_move_reactions_after_pp_even_on_a_miss_or_invalid_skill(self):
+        order = []
+
+        def actor(game, owner, target, cast):
+            self.assertIs(owner, cast.user)
+            self.assertIs(target, cast.target)
+            self.assertEqual(owner.pp[cast.id], start-1)
+            self.assertFalse(cast.invalid or cast.missed)
+            order.append(('soul', cast.id))
+
+        self.hooks[1209, 'use'] = actor
+        for sid, flag in ((31114, 'missed'), (31116, 'invalid'), (25665, 'attribute')):
+            b = Battle([3437], [panel(3056)], experimental=True, audit=True, seed=1)
+            u, v = b.front(0), b.front(1)
+            start = u.pp[sid]
+            v.temp['闪避'] = int(flag == 'missed')
+            u.charges['技能无效'] = int(flag == 'invalid')
+            with patch('pvp.move_rules.on_use', side_effect=lambda b, c: order.append(('move', c.id))), \
+                    patch.object(trial_effects, 'on_use', create=True,
+                                 side_effect=lambda b, c: order.append(('skill', c.id))):
+                c = b.execute(u, sid, True)
+            self.assertEqual((c.invalid, c.missed), (flag == 'invalid', flag == 'missed'))
+            self.assertEqual(order, [('soul', sid), ('move', sid), ('skill', sid)])
+            order.clear()
+
+    def test_use_stops_the_cast_if_either_participant_falls_or_reenters(self):
+        for side in (0, 1):
+            for mode in ('ko', 'return'):
+                b = Battle([3437, 4422], [2724, 3022], experimental=True)
+                u = b.front(0)
+
+                def react(game, owner, target, c):
+                    if mode == 'ko':
+                        game.ko(game.front(1-side), game.front(side))
+                    else:
+                        game.switch(side, 1)
+                        game.switch(side, 0)
+
+                self.hooks[1209, 'use'] = react
+                with patch('pvp.move_rules.on_use') as move:
+                    c = b.execute(u, 31116, True)
+                self.assertTrue(c.invalid)
+                self.assertEqual((u.uses[31116], c.damage), (1, 0))
+                move.assert_not_called()
+
+    def test_use_skips_non_skill_actions_and_supplementary_attacks(self):
+        self.hooks[1209, 'use'] = lambda *args: self.fail('not an ordinary use')
+        b = Battle([3437, 4422], [2724, 3022], experimental=True)
+        u, v = b.front(0), b.front(1)
+        u.pp[31116] = 0
+        self.assertIsNone(b.execute(u, 31116, True))
+        u.give('停动', 1)
+        self.assertIsNone(b.execute(u, 31114, True))
+        b.strike(Cast(u, v, u.skills[31116], True, bonus=True, power=10))
+        b.step('switch:1', 'switch:1')
+
+    def test_blocks_status_after_reflection_before_ordinary_and_team_immunity_charges(self):
+        seen = []
+
+        def protect(b, u, v, status):
+            seen.append(status)
+            return status == '麻痹'
+
+        self.hooks[2093, 'blocks_status'] = protect
+        b = Battle([3056], [3407], experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.charges['免异常'] = v.charges['免异常吸取'] = 1
+        b.party[1]['免异常次数'] = 1
+        v.give('弹控', 1)
+        self.assertFalse(b.inflict(u, v, '麻痹'))
+        del v.effects['弹控']
+        self.assertFalse(b.inflict(u, v, '麻痹', chance=0))
+        self.assertEqual(seen, [])
+        with patch.object(trial_effects, 'events', create=True) as events:
+            self.assertFalse(b.inflict(u, v, '麻痹'))
+            events.assert_called_once_with(b, v, 'status_immunity', '麻痹')
+        self.assertEqual((v.charges['免异常'], b.party[1]['免异常次数'], v.charges['免异常吸取']), (1, 1, 1))
+        self.assertFalse(b.inflict(u, v, '烧伤'))
+        self.assertEqual((seen, v.charges['免异常']), (['麻痹', '烧伤'], 0))
+
+    def test_reflect_extra_before_immunity_only_once_even_if_both_can_return_it(self):
+        seen = []
+
+        def reflect(b, owner, other, kind):
+            seen.append((owner, other, kind))
+            return kind == '固定'
+
+        self.hooks[574, 'reflect_extra_damage'] = reflect
+        b = Battle([2987], [2987], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        v.give('免固定', 1)
+        u.cover = 10
+        self.assertEqual(b.damage(u, v, 100, '固定'), 0)
+        self.assertEqual((u.hp, v.hp, u.cover), (u.maxhp-90, v.maxhp, 0))
+        self.assertEqual(seen, [(v, u, '固定')])
+        trace = b.ledger.report(b)
+        self.assertEqual([(e['parent'], e['raw'], e['loss']) for e in trace['events']],
+                         [(None, 100, 0), (1, 100, 90)])
+        self.assertFalse(any(e['residual'] for e in trace['net']))
+        self.assertEqual(b.damage(u, v, 60, '百分比'), 60)
+        self.assertEqual(seen[-1], (v, u, '百分比'))
+
+    def test_reflect_extra_excludes_other_sources_converted_true_and_silent_packets(self):
+        self.hooks[574, 'reflect_extra_damage'] = lambda *args: self.fail('not a reflectable packet')
+        b = Battle([3311, 4422], [2987, 2724], experimental=True)
+        u, v = b.front(0), b.front(1)
+        b.damage(v, v, 10, '固定')
+        b.damage(b.teams[0][1], v, 10, '固定')
+        b.damage(u, v, 10, '固定', reflected=True)
+        b.damage(u, v, 10, '百分比', cast=Cast(u, v, next(iter(u.skills.values())), True, bonus=True))
+        u.element = '神灵'
+        b.damage(u, v, 10, '固定')
+
+    def test_lethal_only_after_shields_cover_and_sharing_including_true_damage(self):
+        seen = []
+
+        def save(b, owner, other, kind, amount, c):
+            seen.append((kind, amount, owner.hp, c))
+            return owner.hp-1
+
+        self.hooks[128, 'lethal_damage'] = save
+        for kind in ('攻击', '固定', '百分比', '真实'):
+            b = Battle([3056], [panel(2724, 100)], experimental=True, audit=True)
+            u, v = b.front(0), b.front(1)
+            c = Cast(u, v, u.skills[19368], True) if kind == '攻击' else None
+            v.shield = v.cover = 50
+            self.assertEqual(b.damage(u, v, 99 if kind == '真实' else 149, kind, cast=c), 99)
+            self.assertFalse(seen)
+            b.set_hp(v, 100, '重置')
+            v.shield = v.cover = 50
+            with patch('pvp.passives.share_damage', side_effect=lambda b, v, n, e: n-20):
+                self.assertEqual(b.damage(u, v, 100 if kind == '真实' else 170, kind, cast=c), 99)
+            self.assertEqual(seen, [(kind, 100, 100, c)])
+            self.assertEqual(v.hp, 1)
+            event = b.ledger.report(b)['events'][-1]
+            self.assertEqual((event['pending'], event['loss'], event['prevented']), (99, 99, 1))
+            self.assertEqual(b.damage(u, v, 1, kind, cast=c), 0)
+            self.assertEqual(v.hp, 1)
+            self.assertEqual(len(seen), 2)
+            seen.clear()
+
+    def test_lethal_skips_bench_bonus_direct_assignment_and_ko(self):
+        self.hooks[128, 'lethal_damage'] = lambda *args: self.fail('not eligible')
+        b = Battle([3056], [4422, 2724], experimental=True)
+        u, v = b.front(0), b.teams[1][1]
+        b.damage(u, v, v.maxhp, '固定')
+        b.set_hp(v, v.maxhp, '重置')
+        b.switch(1, 1)
+        self.assertEqual(b.damage(u, v, v.hp, '攻击', cast=Cast(u, v, u.skills[19368], True,
+                                                               bonus=True)), v.maxhp)
+        b.set_hp(v, 1, '重置')
+        b.set_hp(v, 0, '扣除体力')
+        b.set_hp(v, 1, '重置')
+        b.ko(u, v)
+        self.assertEqual(v.hp, 0)
+
+    def test_lethal_rejects_negative_inflated_or_non_integer_results(self):
+        for value in (-1, 101, 1.0, True):
+            b = Battle([3056], [panel(3467, 100)], experimental=True)
+            self.hooks[782, 'lethal_damage'] = lambda *args: value
+            with self.assertRaisesRegex(ValueError, '致死'):
+                b.damage(b.front(0), b.front(1), 100, '真实')
+
+    def test_none_or_an_older_ruleset_cannot_change_a_lethal_packet(self):
+        for version in range(1, 6):
+            b = Battle([3056], [panel(3467, 100)], rules_version=version, experimental=True)
+            self.hooks[782, 'lethal_damage'] = lambda *args: None
+            self.assertEqual(b.damage(b.front(0), b.front(1), 110, '真实'), 100)
 
     def test_death_grants_only_the_selected_successor_two_actual_uses(self):
         def grant(b, u, v):

@@ -308,7 +308,10 @@ class Effects:
                 return False
             blocked = (self.immune(dst, '异常') or (status in CONTROL and '凝滞' in dst.status)
                        or (status in WEAK and dst.value('免弱化异常'))
-                       or self._conditional_immunity(dst, status) or dst.spend('免异常'))
+                       or self._conditional_immunity(dst, status)
+                       or (self.rules_version >= 5 and dst.trial_only
+                           and self.trigger('blocks_status', dst, status))
+                       or dst.spend('免异常'))
             blocked = passives.status_protection(self, dst, status, blocked)
             if not blocked and self.party[dst.side].get('免异常次数'):
                 self.party[dst.side]['免异常次数'] -= 1
@@ -532,11 +535,14 @@ class Effects:
                 if event:
                     event['reason'] = '龙鳞吸收'
                 return 0
-            if kind in ('固定', '百分比') and dst.value('弹粉') and not reflected and not silent:
-                if event:
-                    event['reason'] = '弹粉'
-                self.damage(dst, src, amount, kind, reflected=True, reason='弹粉反伤')
-                return 0
+            if kind in ('固定', '百分比') and not reflected and not silent:
+                if (dst.value('弹粉') or (self.rules_version >= 5 and dst.trial_only
+                                       and src is self.enemy(dst)
+                                       and self.trigger('reflect_extra_damage', dst, kind))):
+                    if event:
+                        event['reason'] = '弹粉'
+                    self.damage(dst, src, amount, kind, reflected=True, reason='弹粉反伤')
+                    return 0
             # Client helper 179 groups damage immunity with damage blocking,
             # after ordinary reductions and caps, before conversion or shield.
             guard = kind == '攻击' and not self.legacy_replay and dst.value('免攻击')
@@ -663,9 +669,21 @@ class Effects:
             amount = min(amount, dst.hp - 1)
         else:
             registry.incoming_damage(self, dst, kind, amount, cast)
+        # Glossaries 363 and 366. Test lethality on actual incoming HP loss,
+        # after absorption and sharing. Retention also applies to true damage.
+        amount = max(0, int(amount))
+        if (self.rules_version >= 5 and dst.trial_only and not silent and amount >= dst.hp > 0
+                and dst is self.front(dst.side)):
+            retained = self.trigger('lethal_damage', dst, kind, amount, cast)
+            if retained is not None:
+                if type(retained) is not int or not 0 <= retained <= amount:
+                    raise ValueError('致死处理后的伤害应为不超过原值的非负整数')
+                if event and retained < amount:
+                    event['prevented'] = amount-retained
+                amount = retained
         if event:
-            event['pending'] = max(0, int(amount))
-        loss = min(dst.hp, max(0, int(amount)))
+            event['pending'] = amount
+        loss = min(dst.hp, amount)
         if loss:
             dst.hp -= loss
             if kind == '攻击':
