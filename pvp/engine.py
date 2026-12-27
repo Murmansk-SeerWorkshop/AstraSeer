@@ -579,11 +579,14 @@ class Battle(Effects):
     def after_use(self, c):
         u, v, m = c.user, c.target, c.move
         if m.attack:
-            v.temp['被攻击'] += 1
+            # Glossary 466. Using an attack and landing it are distinct events.
+            landed = self.rules_version < 5 or self._current_attack(c, u, v)
+            if landed:
+                v.temp['被攻击'] += 1
             move_rules.after_attack(self, c)
             if c.damage and '雷解' in u.status:
                 self.damage(u, v, c.damage*6//10, '真实')
-            self.on_attacked(u, v, c.damage)
+            self.on_attacked(u, v, c.damage, landed)
             registry.on_attack(self, c)
             if u.value('吸血'):
                 self.heal(u, c.damage*u.value('吸血'))

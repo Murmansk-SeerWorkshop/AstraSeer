@@ -6,6 +6,7 @@ from . import conditions, passives, registry
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
 _SACRIFICE_ARGS = {574: (), 753: (5,), 754: (2,)}
+_DIRECT_DEBITS = frozenset(('扣除体力', '直接扣除', '汲取'))
 
 
 class Effects:
@@ -341,6 +342,14 @@ class Effects:
         before = u.hp
         if value < before and passives.prevents_bench_loss(self, u, '减少'):
             return
+        # Soul 1724 also protects against a direct debit such as 1298.
+        # Costs, swaps, cap changes and explicit defeat have their own paths.
+        if (self.rules_version >= 5 and not self.legacy_replay and value < before
+                and kind in _DIRECT_DEBITS and self.bench_safe(u)):
+            if self.ledger is not None:
+                self.ledger.direct(self, src or u, u, kind, before,
+                                   reason='场下保护', raw=before-value)
+            return
         u.hp = value
         if self.ledger is not None:
             self.ledger.direct(self, src or u, u, kind, before, reason=reason, raw=abs(before-value))
@@ -459,8 +468,8 @@ class Effects:
             self.note(u, f'护罩消失 {value}')
         return value
 
-    def on_attacked(self, src, dst, n):
-        passives.on_attacked(self, src, dst, n)
+    def on_attacked(self, src, dst, n, landed=True):
+        passives.on_attacked(self, src, dst, n, landed)
 
     def blessing(self, u):
         passives.blessing(self, u)
