@@ -234,3 +234,42 @@ def stain(b, u, v):
         return False
     b.inflict(u, v, '诅咒')
     return True
+
+
+# 4853. Equipment is independent of the additional lines held by soul 2038
+# (glossary 309). The soul owns stacking and sharing for those extra copies.
+SONGS = {2372: 38171, 2373: 29215, 2374: 29216, 2375: 38172}
+SONG_HITS = {2376: {29216: ()}, 2378: {38173: ()}, 2384: {38171: ()}}
+
+
+def singer(u):
+    return u.trial_only and (u.uid, u.soul, u.soul_eid) == (4853, 2038, 2456)
+
+
+def learn_song(b, u):
+    # "未获得过" provisionally spans the entire battle, even after a song is
+    # spent. The skill does not limit the draw to equipped matching moves.
+    pool = [eid for eid in SONGS if not u.memory[f'唱词{eid}'] and not u.memory[f'唱词曾获{eid}']]
+    if not pool:
+        return False
+    eid = pool[0] if len(pool) == 1 else b.rng.choice(pool)
+    u.memory['唱词'] += 1
+    u.memory[f'唱词{eid}'] += 1
+    u.memory[f'唱词曾获{eid}'] = 1
+    u.temp['本回合获得唱词'] += 1
+    b.note(u, f'合奏 · 获得唱词 {eid}')
+    return True
+
+
+def song_hit(b, c, eid, args):
+    u, v = c.user, c.target
+    if (b.rules_version < 5 or not singer(u) or not u.hp or c.id not in u.skills
+            or SONG_HITS[eid].get(c.id) != args):
+        return False
+    if eid == 2376:
+        return b.change(u, 1 if u.memory['唱词'] else 2)
+    if eid == 2378:
+        return learn_song(b, u)
+    if eid == 2384 and v.hp and v.memory['曝'] and '烧伤' in v.status:
+        return b.convert_status(v, '焚烬', ('烧伤',))
+    return False

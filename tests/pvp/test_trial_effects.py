@@ -3732,3 +3732,157 @@ class TrialPoemsV5(unittest.TestCase):
                 trial._plan.cache_clear()
                 self.assertEqual(tuple(trial.covered(sid, rules_version=5)), (False,))
             trial._plan.cache_clear()
+
+
+class TrialSongsV5(unittest.TestCase):
+    verses = {2372: 38171, 2373: 29215, 2374: 29216, 2375: 38172}
+    direct = {2376: 29216, 2378: 38173, 2384: 38171}
+
+    @staticmethod
+    def cast(sid=38173, *, without=0, version=5):
+        moves = [38171, 29215, 29216, 38172, 38173]
+        if without:
+            moves[moves.index(without)] = 38206
+        owner = dict(uid=4853, moves=moves, panel={'hp': 1200})
+        return TrialPhaseCandidates.cast(owner, sid, [dict(uid=2724, panel={'hp': 1200})], version)
+
+    def test_owner_sources_distinguish_inherent_and_hit_and_reject_wrong_arguments(self):
+        from pvp.terms import trigger_tag
+        self.addCleanup(trial._plan.cache_clear)
+        for eid, sid in {**self.verses, **self.direct}.items():
+            rows = references()['skills'][str(sid)]
+            index = rows.index([eid, []])
+            with self.subTest(eid=eid):
+                inherent = eid in self.verses
+                self.assertEqual(trigger_tag(eid), 'iconInherent' if inherent else 'iconHit')
+                for version in (5, 4, 3, 2, 1, 5):
+                    self.assertEqual(trial.covered(sid, rules_version=version)[index], version == 5)
+                    self.assertEqual(trial.has(sid, eid, rules_version=version), version == 5 and inherent)
+                with patch.dict(references()['skills'], {str(sid): [[eid, [1]]], '38206': [[eid, []]]}):
+                    trial._plan.cache_clear()
+                    for source in (sid, 38206):
+                        self.assertFalse(trial.covered(source, rules_version=5)[0])
+                with patch.object(trial, 'trigger_tag', return_value='iconHit' if inherent else 'iconInherent'):
+                    trial._plan.cache_clear()
+                    self.assertFalse(trial.covered(sid, rules_version=5)[index])
+                trial._plan.cache_clear()
+
+    def test_2372_equipped_verse_triggers_once_after_any_use_even_when_invalid(self):
+        for case in ('正常', '无效', '未中', '命中失效', '额外', '未携带', '无异常', '旧出场', '旧规则'):
+            with self.subTest(case=case):
+                b, c = self.cast(without=38171 if case == '未携带' else 0, version=4 if case == '旧规则' else 5)
+                u, v = c.user, c.target
+                if case != '无异常':
+                    v.status['烧伤'] = v.turn+2
+                c.invalid, c.missed = case == '无效', case == '未中'
+                c.hit_muted, c.bonus = case == '命中失效', case == '额外'
+                u.entries += int(case == '旧出场')
+                # Copies already earned are dispatched by soul 2038, never here.
+                u.memory.update(唱词=3, 唱词2372=2, 唱词2373=1)
+                u.pp[c.id] = 0
+                trial.used(b, c)
+                self.assertEqual(set(u.stages.values()), {int(case in ('正常', '无效', '未中', '命中失效'))})
+                self.assertEqual(u.pp[c.id], 0)
+                self.assertEqual(u.memory['唱词'], 3)
+
+    def test_2373_frozen_pre_heal_comparison_and_all_pp_including_fifth(self):
+        for hp, prior, earned in ((1199, None, True), (1200, None, False), (1200, 1, True), (900, 0, False)):
+            b, c = self.cast()
+            u, v = c.user, c.target
+            b.pp(u, -2)
+            before = u.pp.copy()
+            u.hp = hp
+            if prior is not None:
+                u.temp['欢歌原判'] = prior
+            trial.finish(b, u, v)
+            self.assertEqual(u.pp, {s: n+int(earned) for s, n in before.items()})
+        b, c = self.cast(without=29215)
+        c.user.hp = c.user.pp[c.id] = 1
+        trial.finish(b, c.user, c.target)
+        self.assertEqual(c.user.pp[c.id], 1)
+
+    def test_2374_requires_positive_attack_damage_and_keeps_other_sources_separate(self):
+        for case in ('正伤', '零伤', '无强化', '无效', '额外', '重上', '未携带', '旧规则'):
+            with self.subTest(case=case):
+                b, c = self.cast(without=29216 if case == '未携带' else 0, version=4 if case == '旧规则' else 5)
+                u, v = c.user, c.target
+                v.stages['atk'] = int(case != '无强化')
+                v.give('降先制', 2, 2)
+                v.give('唱词降先制', 1, 3, later=True)
+                attack = Cast(v, u, v.skills[17226], True, damage=int(case != '零伤'), hits=3,
+                              invalid=case == '无效', bonus=case == '额外')
+                v.entries += int(case == '重上')
+                trial.on_attack(b, attack)
+                self.assertFalse(v.value('装备降先制'))
+                v.turn += 1
+                self.assertEqual((v.value('降先制'), v.value('唱词降先制'), v.value('装备降先制')),
+                                 (2, 3, int(case == '正伤')))
+                v.turn += 1
+                self.assertFalse(v.value('装备降先制'))
+
+    def test_2375_reacts_once_to_actual_purge_only_if_foe_has_active_timed_effect(self):
+        for case in ('生效', '无移除', '延时', '固有', '未携带', '对方阵亡', '旧规则'):
+            b, c = self.cast(without=38172 if case == '未携带' else 0, version=4 if case == '旧规则' else 5)
+            u, v = c.user, c.target
+            u.hp = 100
+            v.give('先制', 1, later=case == '延时', removable=case != '固有')
+            if case == '对方阵亡':
+                v.hp = 0
+            removed = {} if case == '无移除' else {'先制': 1, '增伤': .4}
+            trial.on_purge(b, u, v, removed)
+            self.assertEqual(u.hp, 300 if case == '生效' else 100)
+
+    def test_2376_counts_granted_lines_only_and_ignores_inherent_slots(self):
+        for count, muted in ((0, False), (1, False), (3, False), (0, True)):
+            b, c = self.cast(29216)
+            u = c.user
+            u.memory.update(唱词=count, 唱词2374=count, 唱词曾获2372=1)
+            c.hit_muted = muted
+            trial.hit(b, c)
+            self.assertEqual(set(u.stages.values()), {0 if muted else (1 if count else 2)})
+
+    def test_2378_uses_history_and_current_lines_and_preserves_rng_without_a_choice(self):
+        b, c = self.cast(without=38172)
+        u = c.user
+        # Two held lines and one already spent. A fourth may be earned even
+        # without its matching skill. Empty and singleton pools need no draw.
+        u.memory.update(唱词=2, 唱词2372=1, 唱词2373=1, 唱词曾获2374=1)
+        before = b.rng.getstate()
+        self.assertTrue(trial._cast_effect(b, c, 2378, ()))
+        self.assertEqual((u.memory['唱词2375'], u.memory['唱词'], u.memory['唱词曾获2375']), (1, 3, 1))
+        self.assertEqual(u.temp['本回合获得唱词'], 1)
+        self.assertFalse(trial._cast_effect(b, c, 2378, ()))
+        self.assertEqual((u.memory['唱词'], u.temp['本回合获得唱词']), (3, 1))
+        self.assertEqual(before, b.rng.getstate())
+
+    def test_2378_seeded_draw_uses_eligible_order_and_never_repeats_granted_copy(self):
+        b, c = self.cast()
+        u = c.user
+        u.memory.update(唱词=1, 唱词2373=1)
+        c.hit_muted = True
+        with patch.object(b.rng, 'choice', side_effect=lambda pool: pool[-1]) as draw:
+            trial.hit(b, c)
+            draw.assert_not_called()
+            c.hit_muted = False
+            self.assertTrue(trial._cast_effect(b, c, 2378, ()))
+            self.assertEqual(tuple(draw.call_args.args[0]), (2372, 2374, 2375))
+            self.assertTrue(trial._cast_effect(b, c, 2378, ()))
+            self.assertEqual(tuple(draw.call_args.args[0]), (2372, 2374))
+            self.assertEqual(u.memory['唱词'], 3)
+            self.assertEqual((u.memory['唱词2375'], u.memory['唱词2374']), (1, 1))
+
+    def test_2384_converts_only_burn_in_place_and_ignores_other_application_rules(self):
+        for exposed, burning in ((True, True), (True, False), (False, True)):
+            b, c = self.cast(38171)
+            u, v = c.user, c.target
+            v.memory['曝'] = int(exposed)
+            v.status['冻伤'] = v.turn+2
+            if burning:
+                v.status['烧伤'] = v.turn+2
+            v.give('弹控', 1)
+            v.give('免异常', 2)
+            self.assertEqual(trial._cast_effect(b, c, 2384, ()), exposed and burning)
+            self.assertIn('冻伤', v.status)
+            self.assertEqual('烧伤' in v.status, burning and not exposed)
+            self.assertEqual('焚烬' in v.status, exposed and burning)
+            self.assertFalse(u.attempts or u.status)

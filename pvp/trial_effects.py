@@ -106,6 +106,7 @@ _HIT_PENALTIES_5 = {
 _OWNER_HITS_5 = {
     **owners.SIGIL_HITS,
     **owners.PAGE_HITS,
+    **owners.SONG_HITS,
     2355: {29211: (4, 10, 3), 38228: (3, 23, 2)},
     2059: {28441: (2, 200), 28659: (2, 200), 29269: (2, 99)},
     2391: {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)},
@@ -803,7 +804,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             continue
         expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID or eid in _PRIORITY
                     or eid in _INVALID_4 or eid in _PRIORITY_4 or eid in _ATTACK_4
-                    or eid in _ATTACK_5 or eid in _PRIORITY_5 or eid == 1395 else
+                    or eid in _ATTACK_5 or eid in _PRIORITY_5 or eid in owners.SONGS
+                    or eid == 1395 else
                     'unmarked' if eid in (31, 42) else 'iconHit')
         try:
             tag = trigger_tag(eid)
@@ -837,7 +839,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
         flush()
         try:
             if not a and (eid in _INHERENT or (rules_version >= 4 and sid in _ATTACK_4.get(eid, ()))
-                          or (rules5 and sid in _ATTACK_5.get(eid, ()))):
+                          or (rules5 and (sid in _ATTACK_5.get(eid, ()) or owners.SONGS.get(eid) == sid))):
                 inherent.add(eid)
             elif (_PRIORITY.get(eid) == a or
                   (rules_version >= 4 and _PRIORITY_4.get(eid) == a) or
@@ -1144,11 +1146,41 @@ def verdict(b, c, ko):
         _record(b, c, '试验·击败判定', eid, args, result)
 
 
+def _equipped_song(b, u, v, eid):
+    """Run only the copy granted by an equipped skill, never the soul's copies."""
+    sid = owners.SONGS[eid]
+    if (b.rules_version < 5 or not owners.singer(u) or not u.hp or not v.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v
+            or sid not in u.skills or not has(sid, eid, rules_version=b.rules_version)):
+        return
+    if eid == 2372 and v.status:
+        changed = b.change(u, 1)
+    elif eid == 2373 and u.temp.get('欢歌原判', u.hp < v.hp):
+        # The soul can already have restored HP via a linked 2375.
+        changed = b.pp(u, 1)
+    elif eid == 2374 and v.up:
+        v.give('装备降先制', 1, later=True)
+        changed = True
+    elif eid == 2375 and any(e.removable and e.start <= v.turn < e.stop for e in v.effects.values()):
+        changed = b.heal(u, u.maxhp//6)
+    else:
+        return
+    _source_record(b, u, '装备唱词', sid, eid, (), changed)
+
+
+def finish(b, u, v):
+    """Glossary 317. The engine omits this phase when the battle is interrupted."""
+    if u.uid == 4853:
+        _equipped_song(b, u, v, 2373)
+
+
 def on_purge(b, u, v, removed):
     """The engine supplies the pre-purge values of active, removed markers."""
     if (b.rules_version < 4 or not u.trial_only or not u.hp or not v.hp
             or b.front(u.side) is not u or b.enemy(u) is not v):
         return
+    if removed and u.uid == 4853:
+        _equipped_song(b, u, v, 2375)
     sid = removed.get('消回合反制')
     if type(sid) is not int or sid not in u.skills:
         return
@@ -1208,6 +1240,8 @@ def on_attack(b, c):
     u, v = c.target, c.user
     if not u.trial_only or not _landed(b, c):
         return
+    if u.uid == 4853 and c.damage > 0:
+        _equipped_song(b, u, v, 2374)
     for eid, key in _RECEIVE_KEYS.items():
         sid = u.value(key)
         if type(sid) is not int or sid not in u.skills:
@@ -1607,6 +1641,8 @@ def _cast_effect(b, c, eid, a):
         return owners.sigil_hit(b, c, eid, a)
     if eid in owners.PAGE_HITS or eid in owners.PAGE_DAMAGE:
         return owners.page_hit(b, c, eid, a)
+    if eid in owners.SONG_HITS:
+        return owners.song_hit(b, c, eid, a)
     if eid == 2355:
         # The same attack may already have scheduled 2068 for this turn.
         u.give('对手消回合附异常', a[0], c.id)
@@ -1960,6 +1996,9 @@ def used(b, c):
                 continue
             eid, args = entry
             _record(b, c, '试验·技能无效', eid, args, _on_invalid(b, c, eid, args))
+    if (u.uid == 4853 and c.id in u.skills and not c.bonus and u.entries == c.user_entry
+            and v.entries == getattr(c, 'target_entry', v.entries)):
+        _equipped_song(b, u, v, 2372)
     if b.rules_version >= 2:
         trial_souls.after_attack(b, c)
     if b.rules_version >= 4:
