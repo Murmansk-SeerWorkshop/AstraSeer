@@ -100,9 +100,14 @@ def _clear_hp_corner(bar, *, enemy):
         for y, row in enumerate(rim):
             if (row > .7*threshold).mean() > .74:
                 bar.paste(33, (0,y,w,y+1))
+    # A horizontal border across the whole lower edge can hide the gap.
+    # Exclude those rows only when checking separation from the first digit.
+    bottom = round(.8*h)
+    border = np.flatnonzero((pixels[bottom:] > .8*threshold).mean(axis=1) > .9)
+    end = bottom + border[0] if border.size else h
     # Require a gap, a clear upper margin and a tip touching both edges.
     # Never trim the number itself or salvage a partial OCR string.
-    body = pixels[round(.22*h):]
+    body = pixels[round(.22*h):end]
     for edge in (round((.91 if enemy else .93)*w), round(.88*w)):
         if (body[:,edge-round(.05*w):edge].max() < .8*threshold
                 and pixels[round(.22*h):round(.8*h),-1].max() > threshold
@@ -254,15 +259,18 @@ def _pack(tiles, readings=(), layout=_TILES, banners=None):
         # Avoid spreading 10-12px name glyphs across the whole box. Keep
         # narrow gaps in the strokes and the slash on small PP counters.
         tiny_name = tiny and i in (0,2)
+        tiny_health = tiny and i == 1
         if tiny_name:
             w, h = 550, 48
-        elif tiny and i == 1:
-            # Excessive enlargement can join the fraction slash to the 1.
-            w, h = 300, 54
+        elif tiny_health:
+            # Keep the slash and a leading 1 in the denominator separate.
+            w, h = 320, 45
         tiny_pp = i >= 6 and not i % 2 and tile.height < 17
         # A blurred turn number discards otherwise readable banner frames.
         tiny_turn = i == 4 and tile.height < 27
         method = Image.Resampling.BICUBIC if tiny_name or tiny_pp or tiny_turn else Image.Resampling.BILINEAR
+        if tiny_health:
+            method = Image.Resampling.LANCZOS
         canvas.paste(tile.resize((w, h), method), (x, y))
     # Read the enemy counter at another aspect ratio in the same worker call.
     # The original turn crop ends at 235, damage starts at 683.

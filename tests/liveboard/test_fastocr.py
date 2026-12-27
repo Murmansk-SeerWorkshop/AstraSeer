@@ -164,6 +164,21 @@ class NativeHUD(unittest.TestCase):
             draw.rectangle((w//16,h//4,w//8,3*h//4),fill='white')
             self.assertGreater(fastocr._contrast(bar,3).getpixel((w//16,h//2)),180)
 
+    def test_bottom_rim_must_not_connect_a_frame_tip_to_the_percent_label(self):
+        from PIL import ImageDraw
+        bar = Image.new('RGB', (124, 28), '#ca491c')
+        draw = ImageDraw.Draw(bar)
+        for top in (0, 25):
+            draw.rectangle((0, top, 123, top+2), fill='white')
+        draw.polygon([(0, 10), (7, 25), (0, 25)], fill='white')
+        draw.rectangle((25, 8, 29, 20), fill='white')
+        clean = fastocr._contrast(bar, 3)
+        self.assertEqual(clean.getpixel((1, 19)), 33)
+        self.assertEqual(clean.getpixel((27, 19)), 255)
+        # A connected leading digit must still be preserved.
+        draw.rectangle((3, 8, 18, 19), fill='white')
+        self.assertEqual(fastocr._contrast(bar, 3).getpixel((4, 19)), 255)
+
     def decorated(self, width=1680, phase=None, *, swapped=False, covered=False, turn=19, pp=5):
         from PIL import ImageDraw, ImageFont
         if not self.ocr.helper.is_file():
