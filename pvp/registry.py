@@ -4,6 +4,7 @@ Standard owners keep their reviewed rules inside a trial match. Trial-only
 owners never inherit standard callbacks, even when IDs overlap.
 """
 from .peak_terms import SOULS
+from .terms import references
 from . import (ancient, armor, basic, blade, captain, chaos, constellation, dragon,
                forest, guardian, ice, machines, monica, mystic, radiance, rong, sand,
                serpent, star, thunder, tide, trial_effects, warriors, wuwei)
@@ -44,6 +45,23 @@ def turn_end(b, u):
     handler = _trial_handler(b, u, 'turn_end')
     if handler:
         handler(b, u, b.enemy(u))
+
+
+def trial_attack_has(c, eid, *, rules_version):
+    """Rule 4 stat and cap queries are inherent, argument-free attack clauses."""
+    if rules_version < 4 or c is None or not c.user.trial_only or not c.move.attack:
+        return False
+    # Do not accept 36391's parameterized 1767 as a zero-argument clause.
+    return (trial_effects.has(c.id, eid, rules_version=rules_version)
+            and [eid, []] in references()['skills'].get(str(c.id), ()))
+
+
+def on_purge(b, u, removed):
+    """Dispatch once per successful purge, after removing the source marker."""
+    if b.rules_version >= 4 and '消回合反制' in removed:
+        handler = _trial_handler(b, u, 'on_purge')
+        if handler:
+            handler(b, u, b.enemy(u), removed)
 
 
 def prepare(b, c):

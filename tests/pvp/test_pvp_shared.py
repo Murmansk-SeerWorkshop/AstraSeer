@@ -1,6 +1,7 @@
 """Shared rule checks, including every selectable move (even non-default alternatives)."""
 import unittest
-from pvp import Battle
+from unittest.mock import patch
+from pvp import Battle, trial_effects
 from pvp.catalog import data, DEFAULT, skill
 from pvp.state import Cast
 
@@ -15,6 +16,40 @@ def equipped(uid, sid):
 def fight(uid, sid):
     b = Battle([equipped(uid, sid)], [{'uid': 3432, 'soul': 748, 'panel': {'hp': 9000}}], seed=9)
     return b, b.front(0), b.front(1)
+
+
+class TemporaryStages(unittest.TestCase):
+    @staticmethod
+    def strike(b, *, crit=False):
+        u, v = b.front(0), b.front(1)
+        c = Cast(u, v, u.skills[38451], True, crit=crit, checked_crit=True, power=150)
+        with patch.object(trial_effects, 'has', side_effect=lambda sid, eid, **kw: eid in (1874, 1767)):
+            b.strike(c)
+        return b.ledger.report(b)['events'][0]['formula']
+
+    def test_stage_projection_preserves_the_defenders_stat_substitution(self):
+        # 卫岳 uses the lower of its attacks. 300 at +2 becomes 150 for
+        # this calculation, independent of the unequipped defense panel.
+        b = Battle([4921], [dict(uid=4510, panel={'atk': 300, 'spa': 400, 'def': 999})],
+                   experimental=True, audit=True)
+        v = b.front(1)
+        v.stages['atk'] = 2
+        self.assertEqual(v.stat('def'), 400)
+        self.assertEqual(self.strike(b)['defense'], 150)
+        self.assertEqual((v.stat('def'), v.stages['atk']), (400, 2))
+
+    def test_conversion_precedes_ignore_boost_and_does_not_add_a_stage_clear(self):
+        # As with standard 38393, only the ordinary crit path actually
+        # clears a defense boost. 1767 itself is confined to the formula.
+        for crit in (False, True):
+            b = Battle([4921], [dict(uid=2724, panel={'def': 401, 'hp': 5000})],
+                       experimental=True, audit=True)
+            u, v = b.front(0), b.front(1)
+            v.stages['def'] = 2
+            if not crit:
+                u.give('无视强化', 1)
+            self.assertEqual(self.strike(b, crit=crit)['defense'], 200)
+            self.assertEqual(v.stages['def'], 0 if crit else 2)
 
 
 class AlternativeMoves(unittest.TestCase):

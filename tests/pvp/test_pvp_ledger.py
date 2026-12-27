@@ -2,17 +2,132 @@
 import json
 import random
 import unittest
+from unittest.mock import patch
 
 from pvp import Battle
-from pvp import rong
+from pvp import rong, trial_effects
 from pvp.advice import fork
 from pvp.catalog import base_damage
 from pvp.ledger import Ledger
+from pvp.state import Cast
 
 
 def battle(target=3432, audit=True):
     # A large target is used only to keep every segment of the same combo alive.
     return Battle([4422], [dict(uid=target, panel={'hp': 30000})], seed=7, audit=audit)
+
+
+class TrialDamageModifiers(unittest.TestCase):
+    def setUp(self):
+        # Deliberately report 36391 / 1767 as present. The engine must still
+        # reject its unexpected [3, 37] even if the compiler accepted the ID.
+        original = trial_effects.has
+
+        def has(sid, eid, *, rules_version):
+            if eid not in (697, 1874, 1767):
+                return original(sid, eid, rules_version=rules_version)
+            self.assertEqual(rules_version, 4)
+            return (sid, eid) in {(19103, 697), (29371, 697), (38451, 1874), (38451, 1767),
+                                  (36391, 1874), (36391, 1767)}
+
+        self.enterContext(patch.object(trial_effects, 'has', has))
+
+    @staticmethod
+    def pair(uid, version=4, defense=300):
+        b = Battle([dict(uid=uid, panel={'atk': 300, 'spa': 300})],
+                   [dict(uid=2724, panel={'hp': 5000, 'def': defense, 'spd': defense})],
+                   seed=1, experimental=True, audit=True, rules_version=version)
+        return b, b.front(0), b.front(1)
+
+    def test_697_skips_one_ordinary_cap_but_keeps_reduction_and_shield(self):
+        for version in (1, 2, 3, 4):
+            with self.subTest(version=version):
+                b, u, v = self.pair(2987, version)
+                v.give('承伤上限', 2, 10)
+                v.give('减伤', 2, .5)
+                v.shield = 20
+                b.execute(u, 19103, True)
+                hit = b.ledger.report(b)['events'][0]
+                self.assertEqual(hit['raw'], 376)
+                self.assertEqual((hit['adjusted'], hit['shield'], hit['loss']),
+                                 (188, 20, 168) if version == 4 else (10, 10, 0))
+                if version == 4:
+                    self.assertEqual(b.execute(u, 19102, True).damage, 10)
+
+    def test_697_preserves_immunity_and_separate_tianduan_counter(self):
+        for key in ('免攻', '免攻击', '天锻'):
+            with self.subTest(key=key):
+                b, u, v = self.pair(2987)
+                if key == '天锻':
+                    v.charges[key] = 1
+                    v.give('承伤上限', 1, 10)
+                else:
+                    v.give(key, 1)
+                c = b.execute(u, 19103, True)
+                self.assertEqual(c.invalid, key == '免攻')
+                self.assertEqual(c.damage, 300 if key == '天锻' else 0)
+                self.assertEqual(u.maxhp-u.hp, 53 if key == '天锻' else 0)
+
+    def test_attribute_move_29371_does_not_grant_cap_bypass(self):
+        b, u, v = self.pair(4000)
+        v.give('承伤上限', 2, 1)
+        self.assertFalse(b.execute(u, 29371, True).move.attack)
+        self.assertFalse(any(e['kind'] == '攻击' for e in b.ledger.report(b)['events']))
+        self.assertEqual(b.execute(u, 38422, True).damage, 1)
+
+    def test_inherent_stage_views_change_only_the_attack_formula(self):
+        for uid, mid, version, stage, expected in [(4921, 38451, 3, -2, (150, 600)),
+                                                   (4921, 38451, 4, -2, (600, 150)),
+                                                   (4921, 38451, 4, 1, (450, 200)),
+                                                   (4468, 36391, 4, -2, (600, 600))]:
+            with self.subTest(mid=mid, version=version, stage=stage):
+                b, u, v = self.pair(uid, version)
+                b.change(u, stage, ('atk', 'spa'))
+                b.change(v, -stage, ('def', 'spd'))
+                before = u.stages.copy(), v.stages.copy()
+                u.charges['命中失效'] = 1
+                self.assertTrue(b.execute(u, mid, True).hit_muted)
+                f = b.ledger.report(b)['events'][0]['formula']
+                self.assertEqual((f['attack'], f['defense']), expected)
+                self.assertEqual((u.stages, v.stages), before)
+
+    def test_1304_applies_to_effective_defense_for_next_two_turns(self):
+        # 38173 grants 25%, 29048 grants 24%. A +1 stage takes 301 to 451.
+        cases = [(4853, 38172, 3, 25, 301, 451, 451),
+                 (4853, 38172, 4, 25, 301, 451, 338),
+                 (4762, 37912, 4, 24, 301, 451, 342),
+                 (4762, 37912, 4, 24, 1, 1, 1)]
+        for uid, mid, version, pct, base, full, reduced in cases:
+            with self.subTest(mid=mid, version=version, base=base):
+                b, u, v = self.pair(uid, version, defense=base)
+                b.change(v, 1, ('def', 'spd'))
+                u.give('忽略双防', 2, pct, later=True)
+                for turn in range(1, 5):
+                    if turn > 1:
+                        b.turn = turn
+                        b.start()
+                    m = u.skills[mid]
+                    b.strike(Cast(u, v, m, True, checked_crit=True, power=m.power))
+                hits = [e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
+                self.assertEqual([h['formula']['defense'] for h in hits], [full, reduced, reduced, full])
+
+    def test_1304_is_removable_and_stays_with_the_trial_attacker(self):
+        b = Battle([4853, 4422], [dict(uid=2724, panel={'hp': 20000, 'def': 400, 'spd': 400})],
+                   experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.give('忽略双防', 2, 25)
+        v.give('忽略双防', 2, 24)
+        for _ in range(2):
+            b.strike(Cast(u, v, u.skills[38172], True, checked_crit=True, power=100))
+        self.assertTrue(b.purge(u))
+        b.strike(Cast(u, v, u.skills[38172], True, checked_crit=True, power=100))
+        b.switch(0, 1)
+        standard = b.front(0)
+        standard.give('忽略双防', 2, 25)
+        move = next(m for m in standard.skills.values() if m.attack)
+        b.strike(Cast(standard, v, move, True, checked_crit=True, power=100))
+        hits = [e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
+        self.assertEqual([h['formula']['defense'] for h in hits], [300, 300, 400, 400])
 
 
 class MultiHit(unittest.TestCase):
