@@ -8,6 +8,7 @@ CORE_TESTS = (
     "tests.legacy.test_rule_text",
     "tests.legacy.test_effect_battles",
     "tests.pvp.test_pvp",
+    "tests.pvp.test_draft",
     "tests.pvp.test_items",
     "tests.pvp.test_pvp_kits",
     "tests.pvp.test_pvp_shared",
@@ -42,12 +43,14 @@ CORE_TESTS = (
     "tests.liveboard.test_health",
 )
 DESKTOP_TESTS = (
+    "tests.pvp.test_draft_panel",
     "tests.liveboard.test_fastocr",
     "tests.liveboard.test_desktop",
 )
 
 # Discovered in a checkout only. Never import training datasets into the app.
 SOURCE_ONLY_TESTS = (
+    "tests.pvp.test_draft_cli",
     "tests.pvp.test_field_audit",
     "tests.pvp.test_field_timing",
     "tests.pvp.test_rl_env",

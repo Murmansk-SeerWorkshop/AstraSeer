@@ -9,6 +9,7 @@ from tests import CORE_TESTS, DESKTOP_TESTS
 resources = [('legacy/rules.json', 'legacy'), ('legacy/weights.json', 'legacy'), ('liveboard/web', 'liveboard/web'),
              ('data/roster/名单.csv', 'data/roster'), ('data/roster/seed.json', 'data/roster'),
              ('data/rules/练习模板.json', 'data/rules'), ('data/rules/自定义规则.txt', 'data/rules'),
+             ('data/rules/draft/peak_pool.json', 'data/rules/draft'),
              ('replays/preview/review_marks.json', 'replays/preview'),
              ('replays/preview/*.npz', 'replays/preview'),
              ('replays/逐回合核对.html', 'replays'), ('replays/viewer.html.in', 'replays')]
