@@ -690,7 +690,7 @@ class Board(QWidget):
         self.log.clear()
         self.log.setVisible(bool(last))
         self.empty.setVisible(not last)
-        turns, damage = {}, {}
+        turns, damage, banners = {}, {}, {}
         for row in self.session.rows:
             lines = turns.setdefault(row['turn'],{'me':[],'enemy':[]})
             for side,value in row['events'].items():
@@ -698,12 +698,16 @@ class Board(QWidget):
                     lines[side].append(value)
             if row.get('damage_events'):
                 damage.setdefault(row['turn'], []).extend(row['damage_events'])
+            if row.get('skill_events'):
+                banners.setdefault(row['turn'], []).extend(row['skill_events'])
         self.count.setText(f'{len(turns)} 回合')
         for turn in list(turns)[-100:][::-1]:
             both = ['  ·  '.join(turns[turn][s]) for s in ('me','enemy')]
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole,(turn,*both))
             item.setToolTip(f"第 {turn} 回合\n我方  {both[0] or '—'}\n对方  {both[1] or '—'}")
+            if turn in banners:
+                Events.add_skills(item, banners[turn])
             if turn in damage:
                 Events.add_damage(item, damage[turn])
             self.log.addItem(item)
@@ -850,8 +854,10 @@ class Board(QWidget):
             '接入后自动检测游戏画面尺寸，顶部显示当前分辨率。最小化游戏后，还原即可继续。'
             '在看板内按 F11 切换全屏，断开或退出时恢复原位置。\n\n'
             '按血条上方名字区分精灵，双方各六格。换回同一只会更新原位置，点击头像可校对姓名。'
-            '中间是双方已见数量。新对局请点「新一局」。技能和次数随「导出记录」保存。'
+            '中间是双方已见数量。新对局请点「新一局」。技能栏读数随「导出记录」保存。'
             '右侧三条指示名称、血条和技能次数的读取情况。用「标记状态」手动确认本回合双方受控或免控。\n\n'
+            '出手记录只看双方技能横幅，按观察顺序显示。近似匹配标为「待核」，悬停可查看精灵名和识别原文。'
+            '技能次数变化不会生成出手记录。\n\n'
             '回合记录按受伤方汇总红伤、粉伤和真实伤害（白字），悬停可查看每一段。'
             '飘字合计可能受护盾、回血等影响，请按实际净扣血核对。\n\n'
             '对方默认显示百分比。单次扣血飘字连续确认后，结合前后百分比估算体力，≈ 表示估值。'

@@ -54,16 +54,93 @@ class Desktop(unittest.TestCase):
         self.assertTrue(v.session.set_loss(v.session.last,250))
         v._render()
         self.assertEqual(v.teams[1].health(0),('≈750','/ 1000'))
-        self.assertIn('PP -1',v.session.last['summary'])
+        self.assertNotIn('PP',v.session.last['summary'])
         self.assertEqual(v.session.last['skills'][0]['pp'],4)
         for i in range(v.log.count()):
             item=v.log.item(i)
-            for token in ('PP','710','75.0%','750'):
+            for token in ('PP','技能甲','次数减少','710','75.0%','750'):
                 self.assertNotIn(token,item.text()+item.toolTip())
         v.session.push(frame(5,hp=0),(None,None),'image')
         v._render()
         self.assertEqual(v.teams[0].health(0)[0],'KO')
         self.assertEqual(v.teams[0].health(1),('',''))
+
+    def test_pp_changes_export_observations_without_creating_skill_hints(self):
+        import io
+        import json
+        from contextlib import nullcontext
+        from test_session import frame
+        v = self.view
+        for pp in (5, 4, 5):
+            v.session.push(frame(pp=pp), (None, None), 'image')
+        v._render()
+        self.assertEqual(v.log.count(), 1)
+        item = v.log.item(0)
+        for token in ('技能甲', '次数', 'PP', '出手'):
+            self.assertNotIn(token, item.toolTip())
+        self.assertIsNone(item.data(self.d.Events.SKILL_ROLE))
+        out = io.StringIO()
+        with patch.object(self.d.QFileDialog, 'getSaveFileName', return_value=('test.jsonl', '')), \
+                patch.object(self.d.Path, 'open', return_value=nullcontext(out)), \
+                patch.object(self.d.QMessageBox, 'information'):
+            v.export()
+        rows = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([row['skills'][0]['pp'] for row in rows], [5, 4, 5])
+        self.assertFalse(any(row.get('skill_events') for row in rows))
+
+    def test_banners_show_in_observed_order_with_repeats_and_uncertain_original(self):
+        from concurrent.futures import Future
+        from liveboard.reader import read_pet
+        from test_session import frame
+        v = self.view
+        ours = dict(side='me', owner='帝皇之戎', name='钺·破夜黎明', raw_name='钺·破夜黎明', source='ocr')
+        theirs = dict(side='enemy', owner='镇世神岳·玄武', name='帕诺·七星阵列', raw_name='帕诺·七星阵例',
+                      source='matched')
+        v.session.push(frame(2), (None, None), 'image')
+
+        def pair(hp, banners, hits=()):
+            data = dict(frame(3, hp=hp), banners=banners, popups=hits)
+            data['me'].update(read_pet(ours['owner']))
+            data['enemy'].update(read_pet(theirs['owner']))
+            result = Future()
+            result.set_result((data, (None, None), 8, 2, False))
+            for _ in range(2):
+                v._finish(result, v.generation, 'live')
+
+        pair(375, [theirs])
+        pair(375, [theirs, ours])
+        self.assertEqual(v.log.item(0).data(self.d.Events.SKILL_ROLE), [theirs, ours])
+        pair(375, [])
+        v.session.mark_state('enemy', 'immune')
+        pair(330, [ours], [dict(side='me', kind='true', amount=45)])
+        recent = v.log.item(0)
+        tip = recent.toolTip()
+        self.assertIn('免控', tip)
+        self.assertIn('真实伤害 45', tip)
+        self.assertIn('对方  镇世神岳·玄武  帕诺·七星阵列', tip)
+        self.assertIn('待核', tip)
+        self.assertIn('原文「帕诺·七星阵例」', tip)
+        self.assertEqual(tip.count('我方  帝皇之戎  钺·破夜黎明'), 2)
+        self.assertLess(tip.index(theirs['name']), tip.index(ours['name']))
+        self.assertEqual(recent.data(self.d.Events.SKILL_ROLE), [theirs, ours, ours])
+        self.assertIsNone(v.log.item(1).data(self.d.Events.SKILL_ROLE))
+        self.assertGreater(v.log.sizeHintForRow(0), v.log.sizeHintForRow(1) + 3 * 20)
+
+    def test_narrow_rail_keeps_skill_side_full_name_and_review_marker_visible(self):
+        from PySide6.QtGui import QImage, QPainter
+        width = 243
+        image = QImage(width, 26, QImage.Format.Format_RGB32)
+        painter = QPainter(image)
+        event = dict(side='enemy', name='帕诺·七星阵列', source='matched')
+        try:
+            with patch.object(painter, 'drawText') as draw:
+                self.view.log.itemDelegate()._skill_line(painter, width, 0, event)
+                self.assertEqual([call.args[-1] for call in draw.call_args_list],
+                                 ['对方出手', '帕诺·七星阵列', '待核'])
+                for call in draw.call_args_list:
+                    self.assertLessEqual(call.args[0].right(), width)
+        finally:
+            painter.end()
 
     def test_turn_damage_by_recipient_keeps_repeated_hits_and_manual_events(self):
         from concurrent.futures import Future

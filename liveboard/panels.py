@@ -371,15 +371,34 @@ class Score(QWidget):
 
 class Events(QStyledItemDelegate):
     DAMAGE_ROLE = Qt.ItemDataRole.UserRole + 1
+    SKILL_ROLE = Qt.ItemDataRole.UserRole + 2
     DAMAGE = {'red': ('红伤', '#ff6b70'), 'pink': ('粉伤', '#ff9cde'), 'true': ('真实伤害', WHITE)}
-    SIDES = (('me', '我方', GOLD), ('enemy', '对方', ROSE))
+    SIDES = {'me': ('我方', GOLD), 'enemy': ('对方', ROSE)}
     DAMAGE_HEIGHT = 22
+    LINE_HEIGHT = 26
+
+    @classmethod
+    def add_skills(cls, item, banners):
+        """Keep the observed sequence, including separate uses of the same skill."""
+        item.setData(cls.SKILL_ROLE, banners)
+        lines = [item.toolTip(), '出手横幅（同帧出现时不判断先后）']
+        for i, event in enumerate(banners, 1):
+            title, _ = cls.SIDES[event['side']]
+            line = f"{i}. {title}  {event['owner']}  {event['name']}"
+            if event.get('owner_pending'):
+                line += '  精灵待核'
+            elif event['source'] == 'matched':
+                line += '  待核'
+            if event['raw_name'] != event['name']:
+                line += f" · 原文「{event['raw_name']}」"
+            lines.append(line)
+        item.setToolTip('\n'.join(lines))
 
     @classmethod
     def add_damage(cls, item, hits):
         """Group the observed numbers by recipient, keeping every confirmed hit."""
         totals, details = {}, []
-        for side, title, _ in cls.SIDES:
+        for side, (title, _) in cls.SIDES.items():
             parts = []
             for kind, (name, _) in cls.DAMAGE.items():
                 values = [hit['amount'] for hit in hits if hit['side'] == side and hit['kind'] == kind]
@@ -397,7 +416,21 @@ class Events(QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         damage = index.data(self.DAMAGE_ROLE) or {}
-        return QSize(180, 62 + self.DAMAGE_HEIGHT * len(damage))
+        banners = index.data(self.SKILL_ROLE) or []
+        lines = 2
+        if banners:
+            _, me, enemy = index.data(Qt.ItemDataRole.UserRole)
+            lines = len(banners) + bool(me) + bool(enemy)
+        return QSize(180, 10 + self.LINE_HEIGHT * lines + self.DAMAGE_HEIGHT * len(damage))
+
+    def _skill_line(self, painter, w, y, event):
+        title, tone = self.SIDES[event['side']]
+        matched = event['source'] == 'matched' or event.get('owner_pending')
+        painter.fillRect(QRectF(39, y+4, 3, 16), QColor(tone))
+        text(painter, 52, y, 50, 23, title + '出手', 11, tone, True)
+        text(painter, 106, y, w-110-(32 if matched else 0), 23, event['name'], 13, WHITE, True)
+        if matched:
+            text(painter, w-30, y, 30, 23, '待核', 11, GOLD, True, CENTER)
 
     def _damage_line(self, painter, w, y, title, tone, amounts):
         text(painter, 0, y, 49, self.DAMAGE_HEIGHT, title + '受伤', 11, tone, True)
@@ -425,10 +458,16 @@ class Events(QStyledItemDelegate):
         damage = index.data(self.DAMAGE_ROLE) or {}
         text(painter,0,3,35,26,str(turn).zfill(2),16,DIM,True,LEFT,True)
         y = 4
-        for item, (side, title, tone) in zip((me, enemy), self.SIDES):
-            painter.fillRect(QRectF(39,y+4,3,16),QColor(tone if item else EDGE))
-            text(painter,52,y,w-55,23,item or '—',13,WHITE if item else DIM,True)
-            y += 26
+        banners = index.data(self.SKILL_ROLE) or []
+        for event in banners:
+            self._skill_line(painter, w, y, event)
+            y += self.LINE_HEIGHT
+        for side, item in (('me', me), ('enemy', enemy)):
+            title, tone = self.SIDES[side]
+            if item or not banners:
+                painter.fillRect(QRectF(39,y+4,3,16),QColor(tone if item else EDGE))
+                text(painter,52,y,w-55,23,item or '—',13,WHITE if item else DIM,True)
+                y += self.LINE_HEIGHT
             if side in damage:
                 self._damage_line(painter, w, y, title, tone, damage[side])
                 y += self.DAMAGE_HEIGHT

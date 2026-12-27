@@ -14,6 +14,23 @@ except ImportError:
 from liveboard import fastocr
 
 
+def banner(frame, side, name, *, strip=True):
+    """Synthetic icon, white title and cyan underline at the replay coordinates."""
+    from PIL import ImageDraw, ImageFont
+    draw = ImageDraw.Draw(frame)
+    font = ImageFont.truetype('C:/Windows/Fonts/msyhbd.ttc', 28)
+    left = side == 'me'
+    def box(a, b, y, h, color):
+        x = a if left else 1680-b
+        draw.rectangle((x,y,x+b-a-1,y+h-1),fill=color)
+    box(29,365,279,54,'#111c38')
+    box(45,102,284,46,'#cdf8ff')
+    if strip:
+        box(113,363,309,22,'#53bce5')
+    x = 120 if left else 1560 - round(draw.textlength(name,font=font))
+    draw.text((x,289),name,font=font,anchor='lt',fill='white',stroke_width=1,stroke_fill='#172440')
+
+
 def popup(frame, text='-250', color='#f34432', x=1220, y=441):
     from PIL import ImageDraw, ImageFont
     from pathlib import Path
@@ -84,7 +101,7 @@ class NativeHUD(unittest.TestCase):
                     for y,shade in ((12,'#a480b6'),(21,'#f8ce91'),(26,'#bac4d6')):
                         draw.line((x,y,x+395,y),fill=shade)
                         draw.line((x+80,y,x+83,y),fill='#f3f7f8')
-                    tiles,_,layout,_,_ = fastocr._regions(self.frame,True)
+                    tiles,_,layout = fastocr._regions(self.frame,True)[:3]
                     for y in (12,21,26):
                         row = y-layout[side][1]
                         self.assertLess(tiles[side].getpixel((10,row)),50)
@@ -205,7 +222,9 @@ class NativeHUD(unittest.TestCase):
         self.assertEqual(observe(1280, 2, covered=True), 'invalid')
         self.assertEqual(observe(1280, 3, pp=4), 'pending')
         self.assertEqual(observe(1280, 4, pp=4), 'added')
-        self.assertIn('神灵涤荡 PP -1', session.last['summary'])
+        self.assertEqual(session.last['skills'][1]['pp'],4)
+        self.assertNotIn('PP',session.last['summary'])
+        self.assertNotIn('skill_events',session.last)
         self.assertEqual(observe(960, 5, turn=20, swapped=True), 'pending')
         self.assertEqual(observe(960, 6, turn=20, swapped=True), 'added')
         self.assertEqual(session.last['events'], {'me':'换上 无极圣武','enemy':'换上 圣光莫妮卡'})
@@ -215,6 +234,94 @@ class NativeHUD(unittest.TestCase):
             self.assertEqual([r[side]['slot'] for r in session.rows], [1, 1, 2, 1])
             self.assertEqual(len(session.teams[side]), 2)
         self.assertFalse(any('enemy_drop' in r for r in session.rows))
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_banners_alone_confirm_enemy_first_then_me_in_one_ocr_pass_per_change(self):
+        from liveboard.session import Session
+        session = Session()
+        def hold(frame):
+            for _ in range(3):
+                data, pics = self.ocr.read(frame)
+                session.push(data,pics)
+            return data
+
+        with patch.object(self.ocr,'_recognize',wraps=self.ocr._recognize) as worker:
+            baseline = hold(self.decorated(pp=5))
+            drained = hold(self.decorated(pp=0))
+            self.assertFalse(any(row.get('skill_events') for row in session.rows))
+            right = self.decorated(pp=0)
+            banner(right,'enemy','亡灵律动')
+            first = hold(right)
+            self.assertEqual(first['skills'],drained['skills'])
+            self.assertEqual([e['name'] for e in first.get('banners',[])],['亡灵律动'],first['raw'])
+            both = right.copy()
+            banner(both,'me','王·再见桃花源')
+            second = hold(both)
+            self.assertEqual(second['skills'],drained['skills'])
+            self.assertEqual(len(second.get('banners',[])),2,second['raw'])
+            self.assertFalse(hold(self.decorated(pp=5)).get('banners'))
+            self.assertEqual(worker.call_count,5)
+        self.assertNotEqual(baseline['skills'][1]['pp'],drained['skills'][1]['pp'])
+        self.assertEqual([(e['side'],e['owner'],e['name']) for r in session.rows
+                          for e in r.get('skill_events',[])],
+                         [('enemy','混沌地王莱茵哈特','亡灵律动'),('me','圣光莫妮卡','王·再见桃花源')])
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_banner_needs_its_own_strip_and_actor_but_no_skill_bar(self):
+        frame = self.decorated()
+        frame.paste('#121827',(0,700,1680,945))
+        banner(frame,'me','神灵涤荡',strip=False)
+        banner(frame,'enemy','神灵涤荡')
+        data,_ = self.ocr.read(frame)
+        self.assertNotIn('me',data['raw']['banners'])
+        self.assertTrue(any(data['raw']['banners']['enemy']))
+        self.assertNotIn('banners',data)
+        banner(frame,'me','神灵涤荡')
+        for dx,dy in [(102,0),(0,52)]:
+            padded = Image.new('RGB',(1680+2*dx,945+2*dy))
+            padded.paste(frame,(dx,dy))
+            data,_ = self.ocr.read(padded)
+            self.assertTrue(all(s['pp'] is None and s['name'] is None for s in data['skills']))
+            self.assertEqual([(v['side'],v['name']) for v in data.get('banners',[])],
+                             [('me','神灵涤荡')],data['raw'])
+
+    def test_cyan_scene_does_not_become_a_banner_or_invalidate_a_cached_read(self):
+        with patch.object(self.ocr,'_recognize',return_value=[]) as worker:
+            self.ocr.read(self.frame)
+            self.frame.paste('#53bce5',(0,252,1680,378))
+            result,_ = self.ocr.read(self.frame)
+            self.assertNotIn('banners',result['raw'])
+            worker.assert_called_once()
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_hiding_bottom_panel_does_not_change_actor_or_lose_enemy_banner(self):
+        from liveboard.session import Session
+        s = Session()
+        for phase in (0,1):
+            s.push(*self.ocr.read(self.decorated(phase=phase)))
+        for phase in (2,3):
+            frame = self.decorated(phase=phase)
+            frame.paste('#121827',(0,700,1680,945))
+            banner(frame,'enemy','亡灵律动')
+            data,pics = self.ocr.read(frame)
+            self.assertEqual(data['enemy']['id'],3516,data['raw'])
+            self.assertEqual(data['enemy']['source'],'ocr')
+            s.push(data,pics)
+        self.assertEqual(s.last['enemy']['slot'],1)
+        self.assertEqual([e['name'] for e in s.last['skill_events']],['亡灵律动'])
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_small_turn_label_during_opposing_banner(self):
+        from liveboard.session import Session
+        s = Session()
+        for phase in (0,1):
+            frame = self.decorated(phase=phase,turn=7,swapped=True)
+            banner(frame,'enemy','神灵涤荡')
+            data,pics = self.ocr.read(frame.resize((800,450)))
+            self.assertEqual(data['turn'],7,data['raw'])
+            s.push(data,pics)
+        self.assertEqual([(v['side'],v['name']) for v in s.last['skill_events']],
+                         [('enemy','神灵涤荡')])
 
     @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
     def test_small_window_wide_tip_does_not_leave_a_trailing_mark(self):
@@ -321,6 +428,8 @@ class NativeHUD(unittest.TestCase):
         from liveboard.session import Session
         session = Session()
         frame = self.decorated()
+        banner(frame,'me','神灵涤荡')
+        banner(frame,'enemy','亡灵律动')
         lines = [(380,250,'red','#f34432'), (435,192,'pink','#fa63ca'), (488,185,'true','#ffffff')]
         expected = []
         for x,side in [(340,'me'), (1220,'enemy')]:
@@ -338,6 +447,8 @@ class NativeHUD(unittest.TestCase):
                 session.push(data,pics)
         events = [e for row in session.rows for e in row.get('damage_events',[])]
         self.assertCountEqual(events,expected)
+        self.assertCountEqual([(e['side'],e['name']) for row in session.rows for e in row.get('skill_events',[])],
+                              [('me','神灵涤荡'),('enemy','亡灵律动')])
         self.assertFalse(any('enemy_drop' in row for row in session.rows))
 
     def test_mixed_loss_or_heal_block_inference(self):

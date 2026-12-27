@@ -27,6 +27,26 @@ def fixture():
 
 
 class ScreenRead(unittest.TestCase):
+    def test_banner_uses_only_actor_and_text_including_short_fifth_and_follow_up(self):
+        for owner,title in [('天奔流·东辉','静默'),('天奔流·东辉','狂浪之心'),
+                            ('帝皇之戎','钺·破夜黎明'),('圣光莫妮卡','王·再见桃花源'),
+                            ('圣光莫妮卡','王·圣语空心')]:
+            raw = title.replace('·',' ')
+            self.assertEqual(reader.read_banner('enemy',[raw,''],owner),
+                             dict(side='enemy',name=title,raw_name=raw,source='ocr',owner=owner))
+        self.assertEqual(reader.read_banner('me',['神昊涤荡',''],'圣光莫妮卡')['source'],'matched')
+        self.assertEqual(reader.read_banner('me',['神昊涤荡','神灵涤荡'],'圣光莫妮卡')['source'],'ocr')
+        self.assertEqual(reader.read_banner('me',['悼','悼'],'迹')['name'],'悼')
+
+    def test_banner_drops_wrong_owner_ambiguous_partial_and_conflicting_reads(self):
+        for owner,texts in [('帝皇之戎',['静默']), (None,['静默']),
+                            ('天奔流·东辉',['静黔']), ('迹',['悼','']),
+                            ('天奔流·东辉',['狂浪之心','大雨滂沱']),
+                            ('天奔流·东辉',['天奔八式']),
+                            ('圣光莫妮卡',['王·再见桃花']), ('涂蝶',['混色']),
+                            ('极度冰凌·阿克希亚',['极度冰点'])]:
+            self.assertIsNone(reader.read_banner('enemy',texts,owner),(owner,texts))
+
     def test_chinese_level_separator_keeps_exact_names_verified(self):
         pet=reader.read_pet('Lv、100混沌地王莱茵哈特')
         self.assertEqual((pet['name'],pet['source']),('混沌地王莱茵哈特','ocr'))
