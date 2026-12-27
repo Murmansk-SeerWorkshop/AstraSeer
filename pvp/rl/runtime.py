@@ -28,14 +28,17 @@ def configure(device, threads, seed):
     torch.manual_seed(seed)
 
 
-def config(hyperparameters, provenance):
+def config(hyperparameters, provenance, *, training_fingerprint=None):
     import numpy as np
     import torch
 
     modules = ('train', 'runtime', 'optimize', 'artifacts', 'vector', 'rollout',
                'baselines', 'demonstrations')
-    return dict(hyperparameters=hyperparameters, provenance=provenance,
-                fingerprint=fingerprint(), trainer=source_hash([PACKAGE/(k+'.py') for k in modules]),
+    # A train-only preview must never pass as an exportable full-version checkpoint.
+    version = (dict(fingerprint=fingerprint()) if training_fingerprint is None
+               else dict(fingerprint=None, training_fingerprint=training_fingerprint))
+    return dict(hyperparameters=hyperparameters, provenance=provenance, **version,
+                trainer=source_hash([PACKAGE/(k+'.py') for k in modules]),
                 torch=str(torch.__version__), numpy=str(np.__version__),
                 python=platform.python_version(), platform=platform.system()+'-'+platform.machine())
 
@@ -48,15 +51,25 @@ def console_config(settings):
     return dict(settings, provenance=origin)
 
 
-@contextmanager
-def run_lock(folder, resume):
-    """Release the advisory lock on process exit, including an interrupted run."""
+def check_directory(folder, resume):
+    """Read-only structural check. Actual write access is verified under run_lock."""
     folder = Path(folder)
     guard = folder/'.writer.lock'
     if resume and not (folder/'state.pt').is_file():
         raise ValueError('当前目录没有可恢复的 state.pt')
     if not resume and folder.exists() and any(p != guard for p in folder.iterdir()):
         raise ValueError('请使用空目录或通过 --resume 接续检查点')
+    parent = next((p for p in (folder, *folder.parents) if p.exists()), None)
+    if not parent or not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+        raise ValueError('训练目录或其最近的上级目录不可写')
+
+
+@contextmanager
+def run_lock(folder, resume):
+    """Release the advisory lock on process exit, including an interrupted run."""
+    folder = Path(folder)
+    check_directory(folder, resume)
+    guard = folder/'.writer.lock'
     folder.mkdir(parents=True, exist_ok=True)
     with guard.open('a+b') as f:
         try:

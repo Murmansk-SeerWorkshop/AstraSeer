@@ -40,14 +40,17 @@ class Openings:
             expected = arena.reset()
             if not np.array_equal(rows[i:i+2], expected):
                 raise ValueError('换边后的策略开局与独立重算的两侧观测有差异')
-            for side, name in enumerate(('left', 'right')):
-                for member, gid in zip(arena.setup[name], arena.group_ids[side], strict=True):
-                    self.species[member['uid']] += 1
-                    self.groups[gid] += 1
-            self.pairs += 1
-            counts = [v for stock in arena.setup.get('inventory', []) for v in stock.values()]
-            mode = 'none' if not any(counts) else 'all_one' if all(v == 1 for v in counts) else 'other'
-            self.stock[mode] += 1
+            self.record(arena)
+
+    def record(self, arena):
+        for side, name in enumerate(('left', 'right')):
+            for member, gid in zip(arena.setup[name], arena.group_ids[side], strict=True):
+                self.species[member['uid']] += 1
+                self.groups[gid] += 1
+        self.pairs += 1
+        counts = [v for stock in arena.setup.get('inventory', []) for v in stock.values()]
+        mode = 'none' if not any(counts) else 'all_one' if all(v == 1 for v in counts) else 'other'
+        self.stock[mode] += 1
 
     def report(self):
         return dict(matched_openings=self.pairs, stock=dict(self.stock),
@@ -120,20 +123,16 @@ def _simulate(a, net, arena):
     return simulation, openings.report(), throughput
 
 
-def _warnings(report):
+def quality_warnings(data, pool, human, reports):
     messages = []
-    if not report['data']['season_active']:
+    if not data['season_active']:
         messages.append('赛季快照在本机当前时间未生效或已经过期，正式使用前需复核分组。')
-    pool = report['sampling']
-    if pool['unavailable_species']:
+    if pool and pool['unavailable_species']:
         messages.append('部分标准精灵没有本分组可选配置，不能将这批结果外推到全部标准精灵。')
-    if pool['single_build_species']:
+    if pool and pool['single_build_species']:
         messages.append('部分精灵仅有一个训练配置。模型可能凭精灵编号记住面板，需要用独立配置检验。')
-    if pool['sampled_groups'] < pool['eligible_groups']:
+    if pool and pool['sampled_groups'] < pool['eligible_groups']:
         messages.append('这批开局未覆盖所有可选的训练配置。')
-    if not report['simulation']['full']['voluntary']:
-        messages.append('模拟批次没有自主选择，不能形成 PPO 策略梯度。')
-    human = report['human']
     if human is None:
         messages.append('未提供已确认的人工示范，无法判断玩家选择分布。')
     else:
@@ -143,10 +142,17 @@ def _warnings(report):
             messages.append('人工示范仅覆盖一侧玩家，需复核角色偏差。')
         if human['sources'] == 1:
             messages.append('全部人工训练局来自同一来源。来源数不能替代独立玩家人数。')
-    if report['reports'] is None:
-        messages.append('未提供读屏战报，无法衡量实战输入缺失。')
-    elif report['reports']['missing']['mask']['count']:
+    if reports is None:
+        messages.append('没有可用的读屏战报，无法衡量实战输入缺失。')
+    elif reports['missing']['mask']['count']:
         messages.append('部分读屏战报没有可靠的完整动作表，这些输入只能用于结局推理。')
+    return messages
+
+
+def _warnings(report):
+    messages = quality_warnings(report['data'], report['sampling'], report['human'], report['reports'])
+    if not report['simulation']['full']['voluntary']:
+        messages.append('模拟批次没有自主选择，不能形成 PPO 策略梯度。')
     return messages
 
 

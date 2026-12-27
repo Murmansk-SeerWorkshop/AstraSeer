@@ -10,14 +10,17 @@ from tempfile import TemporaryDirectory
 
 from training import SPLITS, Sampler
 from .actions import ACTION_COUNT
-from .artifacts import canonical, fingerprint, manifest, write_json
+from .artifacts import canonical, digest, manifest, write_json
 from .season import Season
 
 
-def audit_data(seed):
+def audit_data(seed, *, training_only=False):
+    spec = manifest(training_only=training_only)
     season = Season.load()
+    if spec['season'] != season.fingerprint:
+        raise ValueError('自检期间赛季表发生变化')
     groups, shares, result = set(), set(), {}
-    for split in SPLITS:
+    for split in (('train',) if training_only else SPLITS):
         sampler = Sampler(standard_only=True, split=split)
         pool = []
         count = 0
@@ -34,12 +37,14 @@ def audit_data(seed):
                 count += 1
         season.draw(Random(seed), pool, size=6)
         result[split] = dict(species=len(pool), groups=count)
-    if len(groups) != sum(e['groups'] for e in Sampler(standard_only=True).coverage()):
+    if not training_only and len(groups) != sum(
+            e['groups'] for e in Sampler(standard_only=True).coverage()):
         raise ValueError('有首选配置未进入任何分组')
+    key = 'training_fingerprint' if training_only else 'fingerprint'
     return dict(ready=True, groups=result, season_start=season.start.isoformat(),
                 season_end=season.end.isoformat(),
                 season_active=season.start <= datetime.now(season.start.tzinfo) < season.end,
-                fingerprint=fingerprint(), manifest=manifest(),
+                manifest=spec, **{key: digest(spec)},
                 dependencies={m: find_spec(m) is not None for m in ('numpy', 'torch')})
 
 

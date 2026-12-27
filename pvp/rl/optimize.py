@@ -1,4 +1,6 @@
 """Recurrent PPO, supervised human decisions and prioritized fictitious self-play."""
+from typing import NamedTuple
+
 import numpy as np
 import torch
 from torch.nn import functional as F
@@ -113,16 +115,32 @@ def _check_batch(rows, actions, valid, outcomes):
         raise ValueError('轨迹包含掩码外动作')
 
 
-def ppo(net, optim, data, *, epochs, batch, device, clip=.2, entropy=.012,
-        outcome_weight=.25, sparse_weight=.5, target_kl=.03):
-    """Shuffle whole matches. Replay from the initial recurrent state each epoch."""
+class PPOBatch(NamedTuple):
+    rows: torch.Tensor
+    actions: torch.Tensor
+    old_logp: torch.Tensor
+    valid: torch.Tensor
+    outcomes: torch.Tensor
+    active: torch.Tensor
+    advantages: torch.Tensor
+    returns: torch.Tensor
+
+
+class PPOObjective(NamedTuple):
+    loss: torch.Tensor
+    policy_loss: torch.Tensor
+    entropy: torch.Tensor
+    kl: torch.Tensor
+    clip_fraction: torch.Tensor
+    value_mse: torch.Tensor
+    outcome_nll: torch.Tensor
+    outcome_accuracy: torch.Tensor
+
+
+def ppo_batch(data, device):
+    """Validate, mask and normalize once, before any optimization."""
     if data.get('split') != 'train':
         raise ValueError('PPO 只接受训练分组的现场采样')
-    if (min(epochs, batch) < 1 or not 0 < clip < 1 or not 0 <= entropy <= 1
-            or not 0 < outcome_weight <= 1 or not 0 <= sparse_weight <= 1
-            or not 0 < target_kl <= 1):
-        raise ValueError('PPO 参数不合法')
-    net.train()
     x, actions, old, base, rewards, valid, outcomes = (
         torch.as_tensor(data[k], device=device)
         for k in ('rows', 'action', 'logp', 'value', 'reward', 'valid', 'outcome'))
@@ -137,42 +155,63 @@ def ppo(net, optim, data, *, epochs, batch, device, clip=.2, entropy=.012,
     scale = chosen.std(unbiased=False)
     if scale > 1e-6:
         adv = (adv - chosen.mean()) / scale
+    return PPOBatch(x, actions, old, valid, outcomes, active, adv, returns)
+
+
+def ppo_objective(net, batch, idx, *, clip, entropy, outcome_weight, sparse_weight):
+    """One forward pass, shared with the read-only training preview."""
+    x, actions, old, valid, outcomes, active, adv, returns = batch
+    take = active[:, idx]
+    if not take.any():
+        return None
+    keep = valid[:, idx]
+    logits, value, auxiliary, nll, accuracy = _heads(
+        net, x[:, idx], outcomes[idx], keep, sparse_weight)
+    logp = logits[take].log_softmax(-1)
+    selected = actions[:, idx][take].unsqueeze(1)
+    delta = logp.gather(1, selected).squeeze(1) - old[:, idx][take]
+    ratio = delta.exp()
+    kl = (ratio-1-delta).mean()
+    if not torch.isfinite(kl):
+        raise FloatingPointError('策略概率变化非有限')
+    gain = adv[:, idx][take]
+    actor = -torch.minimum(ratio*gain, ratio.clamp(1-clip, 1+clip)*gain).mean()
+    ent = -(logp.exp()*logp).sum(-1).mean()
+    critic = ((value-returns[:, idx])[keep]**2).mean()
+    loss = actor + .5*critic + outcome_weight*auxiliary - entropy*ent
+    clipped = ((ratio-1).abs() > clip).float().mean()
+    return PPOObjective(loss, actor, ent, kl, clipped, critic, nll, accuracy)
+
+
+def ppo(net, optim, data, *, epochs, batch, device, clip=.2, entropy=.012,
+        outcome_weight=.25, sparse_weight=.5, target_kl=.03):
+    """Shuffle whole matches. Replay from the initial recurrent state each epoch."""
+    if (min(epochs, batch) < 1 or not 0 < clip < 1 or not 0 <= entropy <= 1
+            or not 0 < outcome_weight <= 1 or not 0 <= sparse_weight <= 1
+            or not 0 < target_kl <= 1):
+        raise ValueError('PPO 参数不合法')
+    net.train()
+    prepared = ppo_batch(data, device)
+    valid, active = prepared.valid, prepared.active
     stats = []
     stopped = False
     for _ in range(epochs):
-        for idx in torch.randperm(x.shape[1], device=device).split(batch):
-            take = active[:, idx]
-            if not take.any():
+        for idx in torch.randperm(valid.shape[1], device=device).split(batch):
+            terms = ppo_objective(net, prepared, idx, clip=clip, entropy=entropy,
+                                  outcome_weight=outcome_weight, sparse_weight=sparse_weight)
+            if terms is None:
                 continue
-            keep = valid[:, idx]
-            logits, value, auxiliary, nll, accuracy = _heads(
-                net, x[:, idx], outcomes[idx], keep, sparse_weight)
-            logp = logits[take].log_softmax(-1)
-            selected = actions[:, idx][take].unsqueeze(1)
-            delta = logp.gather(1, selected).squeeze(1) - old[:, idx][take]
-            ratio = delta.exp()
-            kl = (ratio-1-delta).mean()
-            if not torch.isfinite(kl):
-                raise FloatingPointError('策略概率变化非有限')
-            if kl > target_kl:
+            if terms.kl > target_kl:
                 if not stats:
                     raise ValueError('开始更新时概率已偏离现场策略，请重新采样完整对局')
                 stopped = True
                 break
-            gain = adv[:, idx][take]
-            actor = -torch.minimum(ratio*gain, ratio.clamp(1-clip, 1+clip)*gain).mean()
-            ent = -(logp.exp()*logp).sum(-1).mean()
-            critic = ((value-returns[:, idx])[keep]**2).mean()
-            loss = actor + .5*critic + outcome_weight*auxiliary - entropy*ent
-            norm = _update(net, optim, loss)
-            clipped = ((ratio-1).abs() > clip).float().mean()
-            stats.append(torch.stack((loss, actor, ent, kl, clipped, critic,
-                                      nll, accuracy, norm)).detach())
+            norm = _update(net, optim, terms.loss)
+            stats.append(torch.stack((*terms, norm)).detach())
         if stopped:
             break
     means = torch.stack(stats).mean(0).cpu().tolist()
-    names = ('loss', 'policy_loss', 'entropy', 'kl', 'clip_fraction', 'value_mse',
-             'outcome_nll', 'outcome_accuracy', 'grad_norm')
+    names = (*PPOObjective._fields, 'grad_norm')
     return dict(zip(names, means, strict=True), actor_steps=int(active.sum()),
                 forced_steps=int(valid.sum()-active.sum()), batches=len(stats), kl_stop=stopped)
 
@@ -202,6 +241,19 @@ def imitation_batch(episodes, device, *, with_returns=False):
     return tensors
 
 
+def imitation_objective(net, tensors, *, outcome_weight, sparse_weight):
+    x, actions, valid, scores, target = tensors
+    active = valid & (x[..., -ACTION_COUNT:].sum(-1) > 1)
+    if not active.any():
+        return None
+    logits, value, auxiliary, nll, accuracy = _heads(net, x, scores, valid, sparse_weight)
+    selected, labels = logits[active], actions[active]
+    actor = F.cross_entropy(selected, labels)
+    critic = ((value[valid] - target[valid])**2).mean()
+    loss = actor + .5*critic + outcome_weight*auxiliary
+    return loss, actor, critic, nll, accuracy, selected.detach(), labels
+
+
 def imitate_epoch(net, optim, games, *, batch, device, outcome_weight=.25, sparse_weight=.5):
     """Warm-start from explicit human choices. Keep all perspectives of one game together."""
     if not games or batch < 1 or any(g.split != 'train' for g in games):
@@ -210,15 +262,12 @@ def imitate_epoch(net, optim, games, *, batch, device, outcome_weight=.25, spars
     total, count, correct, stats = 0., 0, 0, []
     for block in torch.randperm(len(games)).split(batch):
         episodes = [e for index in block.tolist() for e in games[index].episodes]
-        x, actions, valid, scores, target = imitation_batch(episodes, device, with_returns=True)
-        active = valid & (x[..., -ACTION_COUNT:].sum(-1) > 1)
-        if not active.any():
+        tensors = imitation_batch(episodes, device, with_returns=True)
+        terms = imitation_objective(net, tensors, outcome_weight=outcome_weight,
+                                    sparse_weight=sparse_weight)
+        if terms is None:
             continue
-        logits, value, auxiliary, nll, accuracy = _heads(net, x, scores, valid, sparse_weight)
-        selected, labels = logits[active], actions[active]
-        actor = F.cross_entropy(selected, labels)
-        critic = ((value[valid] - target[valid])**2).mean()
-        loss = actor + .5*critic + outcome_weight*auxiliary
+        loss, actor, critic, nll, accuracy, selected, labels = terms
         norm = _update(net, optim, loss)
         total += float(actor.detach()) * len(labels)
         correct += int((selected.argmax(-1) == labels).sum())

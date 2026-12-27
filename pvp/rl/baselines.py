@@ -1,9 +1,16 @@
 """Fixed public-information opponents. No Battle, planner fork or private state."""
+from random import Random
+
 from .actions import ACTION_COUNT, ITEM_IDS, ITEM_START
 from .observation import ENTITY, GLOBAL, MOVE, unpack
 
 BASELINES = ('random', 'damage', 'balanced')
 _ITEM = {key: i for i, key in enumerate(ITEM_IDS, ITEM_START)}
+
+
+def reply_rng(seed):
+    """Separate from team, policy, inventory and referee draws."""
+    return Random(seed ^ 0x56DE)
 
 
 def _best(scores, mask):
