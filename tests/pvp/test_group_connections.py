@@ -303,3 +303,39 @@ class CrossGroupEffects(unittest.TestCase):
         self.assertEqual(u.charges['格劳恩斯·属性限制'], 0)
         self.assertNotIn('属性招禁异常', u.temp)
         self.assertTrue(b.inflict(u, v, '冰封'))
+
+
+class OriginalOwnerDispatch(unittest.TestCase):
+    def test_feathers_start_on_bench_and_support_either_side_after_healing_phase(self):
+        for side in (0, 1):
+            for version in (4, 5):
+                teams = [[2724], [2724]]
+                teams[side] = [dict(uid=4950, panel={'hp': 1400}), dict(uid=4732, panel={'hp': 1500})]
+                b = Battle(*teams, experimental=True, rules_version=version, audit=True)
+                u, p = b.teams[side]
+                self.assertEqual(p.memory.get('神羽'), 7 if version == 5 else None)
+                b.set_hp(u, 499, '准备')
+                u.give('禁疗', 2)
+                b.finish_conditions(with_hooks=True)
+                self.assertEqual((u.hp, p.memory.get('神羽')), (1400, 6) if version == 5 else (499, None))
+                self.assertFalse(any(row['residual'] for row in b.ledger.report(b)['net']))
+
+    def test_feather_reduction_and_turn_end_read_current_living_team(self):
+        b, u, v = pair(4732, 2724, allies=(4950, 3389))
+        self.assertEqual(b.damage(v, u, 500, '攻击'), 450)
+        b.finish_conditions(with_hooks=True)
+        self.assertEqual(u.hp, u.maxhp-100)
+        b.teams[0][1].memory['消逝'] = 1
+        self.assertEqual(b.damage(v, u, 500, '攻击'), 475)
+
+    def test_equipped_zero_pp_seal_blocks_attribute_but_not_charged_attack(self):
+        for soul in (740, 1030):
+            owner = dict(uid=3425, soul=soul, moves=(38525, 25636, 25635, 31056, 37198))
+            b = Battle([owner], [2724], experimental=True, audit=True)
+            u, v = b.front(0), b.front(1)
+            u.pp[37198] = 0
+            self.assertTrue(b.execute(v, 23977, True).invalid)
+            self.assertFalse(b.execute(v, 17226, True).invalid)
+            events = [s for r in b.ledger.report(b)['rules'] for s in r.get('seerapi', ())
+                      if s['effect_id'] == 2125]
+            self.assertEqual(len(events), 1)

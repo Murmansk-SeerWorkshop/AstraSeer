@@ -18,9 +18,9 @@ class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report()
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
-        for row in ('默认配招 | 898 / 1682 | 1515 / 1682 | +617',
-                    '默认第五技能 | 160 / 352 | 296 / 352 | +136',
-                    '全部可选招式 | 2022 / 3380 | 3102 / 3380 | +1080',
+        for row in ('默认配招 | 898 / 1682 | 1519 / 1682 | +621',
+                    '默认第五技能 | 160 / 352 | 299 / 352 | +139',
+                    '全部可选招式 | 2022 / 3380 | 3106 / 3380 | +1084',
                     '部分接入魂印 | 11 | 126 | +115',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
@@ -47,7 +47,7 @@ class TrialReport(unittest.TestCase):
                         self.assertTrue(new)
                         changed.append((sid, eid))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (1080, 715, 715))
+                         (1084, 716, 719))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report()
@@ -1401,3 +1401,308 @@ class TrialEmperorV5(unittest.TestCase):
                 u.hp = 0
             self.assertIsNone(trial_souls.original_lethal_damage(b, u, v, '攻击', 900, None))
             self.assertEqual(v.hp, 3000)
+
+
+class TrialSoulReactionsV5(unittest.TestCase):
+    def test_jetro_uses_bearer_vs_attacker_types_and_only_reduces_attack_damage(self):
+        for soul in (1583, 1905):
+            for kind in ('攻击', '固定', '百分比', '真实', '属性'):
+                for factor in (.5, 1., 1.5, 2., 4.):
+                    with self.subTest(soul=soul, kind=kind, factor=factor):
+                        b, u, v = TrialV5Souls.battle(4358, soul)
+                        c = Cast(v, u, v.skills[17226], True)
+                        with patch.object(trial_souls, 'effectiveness', return_value=factor) as matchup:
+                            amount = trial_souls.original_incoming_damage(b, u, v, kind, 307, c)
+                            expected = int(307/min(factor, 2)) if kind == '攻击' and factor > 1 else 307
+                            self.assertEqual(amount, expected)
+                            if kind == '攻击':
+                                matchup.assert_called_once_with(u.element, v.element)
+                        b.rules_version = 4
+                        self.assertEqual(trial_souls.original_incoming_damage(b, u, v, kind, 307, c), 307)
+
+    def test_jetro_leaves_other_stays_bonus_and_wrong_bindings_untouched(self):
+        for case in ('退场', '额外', '错映射'):
+            b, u, v = TrialV5Souls.battle(4358, 1905)
+            c = Cast(v, u, v.skills[17226], True, bonus=case == '额外')
+            if case == '退场':
+                b.switch(0, 1)
+            if case == '错映射':
+                u.soul_eid = 0
+            with patch.object(trial_souls, 'effectiveness', return_value=2):
+                self.assertEqual(trial_souls.original_incoming_damage(b, u, v, '攻击', 300, c), 300)
+
+    def test_1810_samples_hp_and_weakness_at_start_only_for_fixed_or_percentage(self):
+        for hp, stage, version, less, more in ((699, 0, 5, 60, 0), (701, 1, 5, 0, 30),
+                                               (700, 0, 5, 0, 0), (699, -1, 5, 0, 0),
+                                               (701, -1, 5, 0, 0), (701, 0, 4, 0, 0)):
+            b, u, v = TrialV5Souls.battle(4605, 1810, version)
+            u.hp, v.hp = hp, 700
+            u.stages['spe'] = stage
+            trial_souls.original_start(b, u, v)
+            u.hp, v.hp = v.hp, u.hp
+            u.stages['spe'] = -stage
+            self.assertEqual(u.value('固定百分比承伤降低'), less)
+            before = b.snapshot(), list(b.log), b.rng.getstate()
+            for kind in ('固定', '百分比', '攻击', '真实', '属性'):
+                eligible = kind in ('固定', '百分比')
+                for _ in range(2):
+                    # The engine adds the ordinary rate to other reductions.
+                    # A second cap-stage reduction here would double-count.
+                    self.assertEqual(trial_souls.original_before_extra_damage(b, u, v, kind, 107), 107)
+                    self.assertEqual(trial_souls.original_extra_damage_bonus(b, u, v, kind),
+                                     more/100 if eligible else 0)
+            self.assertEqual((b.snapshot(), b.log, b.rng.getstate()), before)
+            u.turn += 1
+            self.assertFalse(u.value('固定百分比承伤降低'))
+            self.assertEqual(trial_souls.original_extra_damage_bonus(b, u, v, '百分比'), 0)
+
+    def test_1690_one_attempt_per_clear_and_failed_petrification_grants_shield_after_purge(self):
+        for case in ('生效', '免疫', '反弹', '转换', '锁回合', '无消除', '旧版'):
+            with self.subTest(case=case):
+                b, u, v = TrialV5Souls.battle(4163, 1690, 4 if case == '旧版' else 5)
+                v.give('先制', 1)
+                u.shield = 20
+                if case in ('免疫', '锁回合'):
+                    v.give('免异常', 1)
+                if case == '锁回合':
+                    v.give('锁回合', 1)
+                if case == '反弹':
+                    v.give('弹控', 1)
+                removed = {} if case == '无消除' else {'atk': 2, 'spa': 3}
+                # A status conversion can return success without petrifying.
+                inflict = b.inflict
+
+                def convert(src, dst, name, *args, **kwargs):
+                    if case == '转换':
+                        dst.status['星赐'] = dst.turn+2
+                        return True
+                    return inflict(src, dst, name, *args, **kwargs)
+
+                with patch.object(b, 'inflict', side_effect=convert) as apply:
+                    trial_souls.original_boosts_cleared(b, u, v, removed)
+                    self.assertEqual(apply.call_count, 2 if case == '反弹' else int(case not in ('无消除', '旧版')))
+                failed = case in ('免疫', '锁回合', '反弹', '转换')
+                self.assertEqual(u.shield, 20+500*failed)
+                self.assertEqual(bool(v.value('先制')), not failed or case == '锁回合')
+                self.assertEqual('石化' in v.status, case == '生效')
+                self.assertEqual('石化' in u.status, case == '反弹')
+
+class TrialFeathersV5(unittest.TestCase):
+    @staticmethod
+    def battle(side=0, version=5, ally=4950):
+        allies = [dict(uid=ally, panel={'hp': 1400}), dict(uid=4732, panel={'hp': 1500})]
+        other = [dict(uid=2724, panel={'hp': 3000})]
+        b = Battle(*((allies, other) if not side else (other, allies)), seed=1, audit=True,
+                   experimental=True, rules_version=4)
+        b.rules_version = version
+        u, p = b.teams[side]
+        v = b.enemy(u)
+        b.phase = '开局'
+        trial_souls.original_initialize(b, p, v)
+        b.phase = '回合结束后'
+        return b, u, p, v
+
+    def test_opening_on_bench_does_not_refresh_an_exhausted_stack(self):
+        for side in (0, 1):
+            b, u, p, v = self.battle(side)
+            self.assertFalse(u.trial_only)
+            self.assertEqual(p.memory['神羽'], 7)
+            for count in (6, 0):
+                p.memory['神羽'] = count
+                b.phase = '开局'
+                trial_souls.original_initialize(b, p, v)
+                self.assertEqual(p.memory['神羽'], count)
+            p.memory.pop('神羽')
+            b.phase = '回合开始'
+            trial_souls.original_initialize(b, p, v)
+            self.assertNotIn('神羽', p.memory)
+            b, u, p, v = self.battle(side, 4)
+            self.assertNotIn('神羽', p.memory)
+
+    def test_team_adjustment_uses_two_strict_comparisons_and_direct_hp(self):
+        for ally in (4950, 4586):
+            for hp, source, expected in ((700, 1500, 700), (699, 1500, 1400), (699, 699, 699),
+                                         (699, 698, 699), (699, 700, 700), (0, 700, 0), (1, 0, 1)):
+                with self.subTest(ally=ally, hp=hp, source=source):
+                    b, u, p, v = self.battle(ally=ally)
+                    b.set_hp(u, hp, '准备')
+                    b.set_hp(p, source, '准备')
+                    u.give('禁疗', 1)
+                    v.give('抑疗', 1)
+                    trial_souls.original_team_after_turn(b, u, v)
+                    self.assertEqual((u.hp, p.hp, p.memory['神羽']), (expected, source, 7-(expected > hp)))
+                    report = b.ledger.report(b)
+                    self.assertFalse(any(item['residual'] for item in report['net']))
+                    rows = [e for e in report['events'] if e['reason'] == '神羽']
+                    self.assertEqual(len(rows), int(expected > hp))
+                    if rows:
+                        self.assertEqual((rows[0]['kind'], rows[0]['recovered']), ('增加体力', expected-hp))
+
+    def test_bench_support_requires_matching_living_owner_and_active_other_member(self):
+        for case in ('消逝', '错配', '旧版', '无羽', '切换', '己方阵亡'):
+            b, u, p, v = self.battle()
+            u.hp = 50
+            if case == '消逝':
+                p.memory['消逝'] = 1
+            if case == '错配':
+                p.soul_eid = 0
+            if case == '旧版':
+                b.rules_version = 4
+            if case == '无羽':
+                p.memory['神羽'] = 0
+            if case == '切换':
+                b.switch(u.side, p.slot)
+            if case == '己方阵亡':
+                u.hp = 0
+            before = u.hp, p.memory.copy()
+            trial_souls.original_team_after_turn(b, u, v)
+            self.assertEqual((u.hp, p.memory), before)
+
+    def test_switch_preserves_feathers_and_current_owner_heals_once_per_turn_end(self):
+        b, u, p, v = self.battle()
+        u.hp, p.hp = 100, 700
+        trial_souls.original_team_after_turn(b, u, v)
+        self.assertEqual((u.hp, p.memory['神羽']), (700, 6))
+        b.switch(u.side, p.slot)
+        trial_souls.original_team_after_turn(b, p, v)
+        self.assertEqual((p.hp, p.memory['神羽']), (700, 6))
+        trial_souls.original_turn_end(b, p, v)
+        self.assertEqual(p.hp, 1000)
+        v.give('抑疗', 1)
+        trial_souls.original_turn_end(b, p, v)
+        self.assertEqual(p.hp, 1150)
+        b.switch(u.side, u.slot)
+        trial_souls.original_turn_end(b, p, v)
+        self.assertEqual((p.hp, p.memory['神羽']), (1150, 6))
+
+    def test_only_used_attacks_after_last_feather_put_the_target_to_sleep(self):
+        b, u, p, v = self.battle()
+        for count in range(7):
+            u.hp = 100
+            trial_souls.original_team_after_turn(b, u, v)
+            self.assertEqual(p.memory['神羽'], 6-count)
+        u.hp = 100
+        trial_souls.original_team_after_turn(b, u, v)
+        self.assertEqual(u.hp, 100)
+        b.switch(u.side, p.slot)
+        for case in ('攻击', '未中', '无效', '额外', '属性', '尚有', '未初始化', '旧版'):
+            v.status.clear()
+            b.rules_version = 4 if case == '旧版' else 5
+            mid = 28976 if case == '属性' else 37813
+            c = Cast(p, v, p.skills[mid], True, missed=case == '未中', invalid=case == '无效', bonus=case == '额外')
+            if case == '未初始化':
+                p.memory.pop('神羽')
+            else:
+                p.memory['神羽'] = int(case == '尚有')
+            trial_souls.original_used(b, c)
+            self.assertEqual('睡眠' in v.status, case in ('攻击', '未中', '无效'))
+
+    def test_extra_reduction_is_a_pure_rate_over_other_living_slots(self):
+        b = Battle([4732, 4950, 4586, 4163, 4605, 4808], [2724], audit=True,
+                   experimental=True, rules_version=4)
+        u, pair, dead, absent, *_ = b.teams[0]
+        v = b.enemy(u)
+        c = Cast(v, u, v.skills[17226], True)
+        self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), 0)
+        b.rules_version = 5
+        self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), .25)
+        dead.hp, absent.memory['消逝'] = 0, 1
+        pair.hp = 0
+        self.assertGreater(pair.reserve.hp, 0)
+        before = b.snapshot(), list(b.log), b.rng.getstate()
+        for _ in range(3):
+            self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), .15)
+        self.assertEqual((b.snapshot(), b.log, b.rng.getstate()), before)
+        pair.reserve.hp = 0
+        self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), .1)
+        u.soul_eid = 0
+        self.assertEqual(trial_souls.original_extra_attack_reduction(b, u, v, c), 0)
+
+class TrialOscarV5(unittest.TestCase):
+    @staticmethod
+    def battle(soul, fifth=31057, version=5):
+        owner = dict(uid=3425, soul=soul, moves=(38525, 25636, 25635, 31056, fifth))
+        b = Battle([owner, 4586], [2724], experimental=True, rules_version=4, audit=True)
+        b.rules_version = version
+        return b, b.front(0), b.front(1)
+
+    @staticmethod
+    def react(b, u, v, mid=23977, **kwargs):
+        c = Cast(v, u, v.skills[mid], True, **kwargs)
+        trial_souls.original_opponent_use(b, u, v, c)
+        return c.invalid
+
+    def test_only_reviewed_37198_enables_2125_even_if_its_pp_is_zero(self):
+        self.assertEqual(trigger_tag(2125), 'iconInherent')
+        for version in (1, 2, 3, 4, 5):
+            self.assertEqual(trial_effects.has(37198, 2125, rules_version=version), version == 5)
+        for soul in (740, 1030):
+            b, u, v = self.battle(soul, 37198)
+            u.pp[37198] = 0
+            state = b.rng.getstate()
+            for _ in range(3):
+                self.assertTrue(self.react(b, u, v))
+            self.assertEqual(b.rng.getstate(), state)
+            self.assertFalse(self.react(b, u, v, 17226))
+            rows = [row for event in b.ledger.report(b)['rules'] for row in event.get('seerapi', ())
+                    if row['effect_id'] == 2125]
+            self.assertEqual([row['args'] for row in rows], [[], [], []])
+
+    def test_failure_arms_next_round_or_next_attribute_use_only(self):
+        for soul in (740, 1030):
+            for gap in (0, 1, 2):
+                with self.subTest(soul=soul, gap=gap):
+                    b, u, v = self.battle(soul)
+                    with patch.object(b, 'chance', return_value=False) as chance:
+                        self.assertFalse(self.react(b, u, v))
+                        chance.assert_called_once_with(.5)
+                        b.purge(u)
+                        self.assertFalse(self.react(b, u, v, 17226))
+                        b.turn += gap
+                        u.turn = v.turn = b.turn
+                        guaranteed = soul == 1030 or gap == 1
+                        self.assertEqual(self.react(b, u, v), guaranteed)
+                        self.assertEqual(chance.call_count, 1 if guaranteed else 2)
+                        if guaranteed:
+                            self.assertEqual(self.react(b, u, v), soul == 740)
+
+    def test_no_retry_on_success_or_unrelated_actions_and_no_carry_after_switch(self):
+        for soul in (740, 1030):
+            b, u, v = self.battle(soul)
+            with patch.object(b, 'chance', side_effect=[True, False, False]) as chance:
+                self.assertTrue(self.react(b, u, v))
+                self.assertFalse(self.react(b, u, v, bonus=True))
+                self.assertFalse(self.react(b, u, v, 17226))
+                b.turn += 1
+                u.turn = v.turn = b.turn
+                c = Cast(v, u, v.skills[23977], True)
+                trial_souls.original_opponent_use(b, u, v, c)
+                trial_souls.original_opponent_use(b, u, v, c)
+                self.assertFalse(c.invalid)
+                self.assertEqual(chance.call_count, 2)
+                b.switch(0, 1)
+                b.switch(0, 0)
+                b.turn += 1
+                u.turn = v.turn = b.turn
+                self.assertFalse(self.react(b, u, v))
+                self.assertEqual(chance.call_count, 3)
+
+    def test_wrong_tag_args_sid_owner_and_legacy_do_not_assume_a_guarantee(self):
+        refs = references()['skills']
+        for sid, args, tag in ((37198, [1], 'iconInherent'), (37198, [], 'iconHit'),
+                               (31057, [], 'iconInherent')):
+            try:
+                trial_effects._plan.cache_clear()
+                with patch.dict(refs, {str(sid): [[2125, args]]}), \
+                        patch.object(trial_effects, 'trigger_tag', return_value=tag):
+                    self.assertFalse(trial_effects.has(sid, 2125, rules_version=5))
+                    b, u, v = self.battle(1030, sid)
+                    with patch.object(b, 'chance', return_value=False):
+                        self.assertFalse(self.react(b, u, v))
+            finally:
+                trial_effects._plan.cache_clear()
+        b, u, v = self.battle(1030, 37198, version=4)
+        self.assertFalse(self.react(b, u, v))
+        b.rules_version = 5
+        u.soul_eid = 1024
+        self.assertFalse(self.react(b, u, v))

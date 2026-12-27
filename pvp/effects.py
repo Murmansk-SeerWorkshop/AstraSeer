@@ -706,6 +706,8 @@ class Effects:
                 amount = int(amount*(1-reduction))
                 if extra:
                     amount = int(amount*(1-min(ceiling, extra)*(1-ignore)))
+                if self.experimental and (rate := trial.invoke(self, dst, 'extra_attack_reduction', cast)):
+                    amount = int(amount*(1-min(ceiling, rate)*(1-ignore)))
                 amount = passives.remaining_reductions(self, dst, amount, ignore, ceiling, extra_half)
                 if (not src.value('穿限') and not passives.ignores_caps(cast)
                         and not registry.trial_attack_has(cast, 697, rules_version=self.rules_version)):

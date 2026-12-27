@@ -50,6 +50,8 @@ def after_heal(b, target, gain):
 
 
 def team_after_turn(b, side):
+    u = b.front(side)
+    trial_souls.original_team_after_turn(b, u, b.enemy(u))
     for p in b.members(side):
         if p.soul == 1972:
             invoke(b, p, 'team_after_turn', allow_dead=True)

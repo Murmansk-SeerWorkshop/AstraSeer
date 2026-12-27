@@ -239,7 +239,10 @@ def stain(b, u, v):
 # 4853. Equipment is independent of the additional lines held by soul 2038
 # (glossary 309). The soul owns stacking and sharing for those extra copies.
 SONGS = {2372: 38171, 2373: 29215, 2374: 29216, 2375: 38172}
-SONG_HITS = {2376: {29216: ()}, 2378: {38173: ()}, 2384: {38171: ()}}
+SONG_HITS = {
+    2376: {29216: ()}, 2378: {38173: ()}, 2379: {38173: (15,)},
+    2383: {38173: (50, 25)}, 2384: {38171: ()},
+}
 
 
 def singer(u):
@@ -264,12 +267,24 @@ def learn_song(b, u):
 def song_hit(b, c, eid, args):
     u, v = c.user, c.target
     if (b.rules_version < 5 or not singer(u) or not u.hp or c.id not in u.skills
-            or SONG_HITS[eid].get(c.id) != args):
+            or SONG_HITS[eid].get(c.id) != args or c.bonus
+            or u is not b.front(u.side) or v is not b.enemy(u)
+            or u.entries != c.user_entry or v.entries != getattr(c, 'target_entry', v.entries)):
         return False
     if eid == 2376:
         return b.change(u, 1 if u.memory['唱词'] else 2)
     if eid == 2378:
         return learn_song(b, u)
+    if eid == 2379:
+        # Renew one grant for the next defeat. Only the successor receives it.
+        u.charges['阵亡后继增伤抗'] = args[0]
+        return True
+    if eid == 2383 and c.ignore_shield:
+        # Only the damage which the shield could actually have absorbed counts.
+        amount = getattr(c, 'ignored_shield', 0)
+        if amount >= args[0]:
+            u.charges['下次攻击增伤'] = amount//args[0]*args[1]
+            return True
     if eid == 2384 and v.hp and v.memory['曝'] and '烧伤' in v.status:
         return b.convert_status(v, '焚烬', ('烧伤',))
     return False
