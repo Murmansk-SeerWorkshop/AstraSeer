@@ -3656,6 +3656,20 @@ class TrialPoemsV5(unittest.TestCase):
         self.assertEqual((u.memory['空妄诗章'], u.charges['空元之烙'], v.hp), (1, 0, 1200))
         self.assertTrue(any('属性伤害' in line and '跳过' in line for line in b.log))
 
+    def test_2089_a_fall_from_the_fourth_slot_rune_cancels_the_pending_verse(self):
+        b, c = self.cast(37004)
+        u, v = c.user, c.target
+        v.hp = 120
+        trial.hit(b, c)
+        b.drain(u, v, v.maxhp*40//100, skill=False)
+        with patch.object(b, 'element_damage', create=True, return_value=100) as damage:
+            trial.action_end(b, u, v)
+            # The same callback cannot resume this action after a revival.
+            v.hp = 120
+            trial.action_end(b, u, v)
+            damage.assert_not_called()
+        self.assertEqual((u.memory['空妄诗章'], u.charges['空元之烙']), (1, 0))
+
     def test_2089_only_first_and_current_pp_reward_survives_until_one_ko(self):
         for first in (False, True):
             b, c = self.cast(37004)

@@ -1578,13 +1578,14 @@ def after_ko(b, c):
 
 def action_end(b, u, v):
     """Resolve pending verses and summoned allies after the owner's action."""
-    if (b.rules_version < 5 or not u.trial_only or not u.hp or not v.hp
+    if (b.rules_version < 5 or not u.trial_only or not u.hp
             or b.front(u.side) is not u or b.enemy(u) is not v):
         return
     if u.uid == 4586:
         eid = u.temp.pop('待诵诗', 0)
         sid = owners.POEMS.get(eid)
-        if sid not in u.skills:
+        # An earlier slot effect can already have defeated the target.
+        if not v.hp or sid not in u.skills:
             return
         plan = _plan(sid, b.rules_version)
         if (eid, ()) in (plan.invalid if eid == 2086 else plan.hits):
@@ -1592,7 +1593,7 @@ def action_end(b, u, v):
             _source_record(b, u, '空元之诗·行动结束', sid, eid, (), changed)
         return
     # Glossary 426. One packet per summoned ally.
-    if (u.uid != 4861 or 29242 not in u.skills
+    if (u.uid != 4861 or not v.hp or 29242 not in u.skills
             or (2392, ()) not in _plan(29242, b.rules_version).hits):
         return
     count = u.memory['虚之彩']
