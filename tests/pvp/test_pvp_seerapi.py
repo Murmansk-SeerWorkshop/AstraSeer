@@ -1,11 +1,149 @@
 """Checks that mechanics actually consume the pinned SeerAPI numbers."""
+import json
 import unittest
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from pvp import Battle
 from pvp.catalog import DEFAULT, effectiveness, profile, skill
 from pvp.terms import combat, explain, references, skill_args, soul_args
+
+
+class FullSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        from tools import seerapi_snapshot
+        self.api = seerapi_snapshot
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.index = dict(format='sharded-v1', resource_hash='v', shard_count=1,
+                          by_id={'0': '0000', '8': '0000'},
+                          shards={'0000': dict(path='id/shards/0000.json', count=2)})
+        self.rows = {'0': {'id': 0}, '8': {'id': 8}}
+
+    def write_table(self):
+        base = self.root / 'battle_effect'
+        (base / 'id/shards').mkdir(parents=True, exist_ok=True)
+        (base / 'resource.hash').write_text('v', encoding='utf8')
+        (base / 'id-index.json').write_text(json.dumps(self.index), encoding='utf8')
+        (base / 'id/shards/0000.json').write_text(json.dumps(self.rows), encoding='utf8')
+
+    def test_snapshot_checks_all_rows_including_zero_and_rejects_mixed_resources(self):
+        self.write_table()
+        self.assertEqual(self.api.read_resource(self.root, 'battle_effect'), self.rows)
+        self.index['resource_hash'] = 'stale'
+        self.write_table()
+        with self.assertRaises(ValueError):
+            self.api.read_resource(self.root, 'battle_effect')
+
+    def test_bad_ids_incomplete_shards_and_paths_cannot_pass(self):
+        for rows in ({'0': {'id': 0}}, {'0': {'id': False}, '8': {'id': 8}},
+                     {'0': {'id': 0}, '8': {'id': 9}}, {**self.rows, '9': {'id': 9}}):
+            with self.subTest(rows=rows):
+                self.rows = rows
+                self.write_table()
+                with self.assertRaises(ValueError):
+                    self.api.read_resource(self.root, 'battle_effect')
+        self.index['shards']['0000']['path'] = '../untrusted.json'
+        self.write_table()
+        with self.assertRaises(ValueError):
+            self.api.read_resource(self.root, 'battle_effect')
+
+    def test_download_rejects_non_commit_arguments_before_network_or_writes(self):
+        with patch.object(self.api.subprocess, 'run') as run:
+            for ref in ('main', '--help', '../foo', '1'*39):
+                with self.assertRaises(ValueError):
+                    self.api.fetch(self.root / 'download', ref)
+            with self.assertRaises(FileExistsError):
+                self.api.fetch(self.root, 'a'*40)
+            run.assert_not_called()
+
+    def test_cached_snapshot_rechecks_contents_even_when_ids_are_unchanged(self):
+        import hashlib
+        self.write_table()
+        blobs = {}
+        for path in self.root.rglob('*'):
+            if path.is_file():
+                data = path.read_bytes()
+                oid = hashlib.sha1(f'blob {len(data)}\0'.encode() + data).hexdigest()
+                blobs[path.relative_to(self.root).as_posix()] = oid
+        manifest = self.root / 'source-manifest.json'
+        manifest.write_text(json.dumps(dict(commit='a'*40, blobs=blobs)), encoding='utf8')
+        self.assertEqual(self.api.verify_manifest(self.root), 'a'*40)
+        self.rows['8']['name'] = 'changed'
+        self.write_table()
+        with self.assertRaisesRegex(ValueError, '0000.json'):
+            self.api.verify_manifest(self.root)
+
+    def test_reverse_skill_index_keeps_duplicate_effects_and_unused_types(self):
+        terms = {'5': dict(info='提升', args_num=3, skill=[{'id': 93}, {'id': 93}]),
+                 '6': dict(info=None, args_num=0, skill=[])}
+        skills = {'93': dict(skill_effect=[{'effect': {'id': 5}}]*2)}
+        result = self.api.effect_index(skills, terms)
+        self.assertEqual((result['5']['clauses'], result['5']['skills']), (2, 1))
+        self.assertEqual(result['6']['clauses'], 0)
+        terms['5']['skill'].pop()
+        with self.assertRaisesRegex(ValueError, '5.*93'):
+            self.api.effect_index(skills, terms)
+
+    def test_soul_audit_separates_missing_effects_and_mismatched_arguments(self):
+        def mark(args):
+            return dict(effect=dict(effect={'id': 15}, effect_args=args))
+        marks = {'1': {'effect': None}, '2': mark(None), '3': mark([3, 8]), '4': mark([0])}
+        missing, mismatched = self.api.soul_issues(marks, {'15': {'args_num': 1}})
+        self.assertEqual(missing, [1])
+        self.assertEqual(mismatched, [(2, 15, 1, None), (3, 15, 1, [3, 8])])
+
+    def test_changed_order_and_soul_args_stop_before_table_rebuild(self):
+        refs = dict(skills={'9': [[2, [0]], [4, [10]]]}, hidden={'9': 3}, souls={'20': [7, [1]]})
+        effects = [dict(effect={'id': 4}, args=[10]), dict(effect={'id': 2}, args=[0])]
+        tables = dict(skill={'9': dict(skill_effect=effects, hide_effect={'id': 3})},
+                      soulmark={'20': dict(effect=dict(effect={'id': 7}, effect_args=[True]))})
+        with patch('pvp.terms.references', return_value=refs), patch.object(
+                self.api.import_seerapi_combat, 'build') as build:
+            with self.assertRaisesRegex(ValueError, '技能 9'):
+                self.api.verify_bindings(self.root, tables)
+            effects.reverse()
+            with self.assertRaisesRegex(ValueError, '魂印 20'):
+                self.api.verify_bindings(self.root, tables)
+            build.assert_not_called()
+
+    def test_effect_numbers_do_not_replace_parameter_validation_or_order(self):
+        skills = {'15': {'skill_effect': [
+            {'effect': {'id': 5}, 'args': [3, 100, -1]},
+            {'effect': {'id': 5}, 'args': [2, 100, -1, 5, 100, -1]},
+            {'effect': {'id': 7}, 'args': []}]}}
+        types = {'5': {'args_num': 3}}
+        self.assertEqual(self.api.argument_issues(skills, types),
+                         [(15, 2, 5, 3, [2, 100, -1, 5, 100, -1]), (15, 3, 7, None, [])])
+
+    def test_trial_probe_uses_legal_commands_and_preserves_unsupported_effects(self):
+        cases = [(4500, 28328, 3), (4661, 37460, 1), (3541, 38372, 1), (2724, 17226, 1)]
+        for uid, mid, steps in cases:
+            with self.subTest(uid=uid, mid=mid):
+                result = self.api.probe(uid, mid, self.root)
+                self.assertEqual(result['steps'], steps)
+                self.assertTrue(result['used'])
+                self.assertEqual(references()['skills'][str(result['opponent_move'])], [])
+                if uid == 3541:
+                    from pvp.trial import missing
+                    self.assertEqual(result['skipped'], list(missing(uid, mid)))
+                    self.assertNotIn('1821', result['skipped'])
+                    self.assertIn(1821, result['triggered'])
+                    other = self.api.probe(uid, mid, self.root, foe=10008)
+                    self.assertNotEqual(other['initiative'], result['initiative'])
+                    self.assertIn(1821, other['triggered'])
+
+    def test_triggered_requires_the_target_skill_and_side_not_just_a_log_line(self):
+        base = dict(source=dict(side=0, uid=3541), skill=38372, triggered=True)
+        def event(eid, **changes):
+            return dict(base, seerapi=[dict(effect_id=eid)], **changes)
+        rules = [event(1821), event(1821), event(1156, triggered=False),
+                 event(1163, source=dict(side=1, uid=3541)), event(2458, skill=31661),
+                 event(2459, source=dict(side=0, uid=2724)), base]
+        self.assertEqual(self.api.triggered_effects(rules, 3541, 38372), [1821])
 
 
 class CombatTables(unittest.TestCase):

@@ -71,6 +71,38 @@ python -B -m tools.import_seerapi_trial ..\api-data\data\v1\sharded_data --outpu
 
 ### 离线更新与复核
 
+#### 下载全部分片并逐招复算
+
+在源码根目录运行[分片核对工具](../tools/seerapi_snapshot.py)。首次下载固定的 [SeerAPI 数据提交](https://github.com/SeerAPI/api-data/tree/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data) 需要支持 `clone --revision` 的 Git，本次在 Git for Windows 2.51 上验证。已有缓存时保留路径变量，跳过带 `--fetch` 的命令。下载目录和输出文件都不会覆盖已有路径。
+
+```powershell
+$src = '.cache/seerapi/4c7b35c4/data/v1/sharded_data'
+python -X utf8 -B -m tools.seerapi_snapshot $src --fetch 4c7b35c49228fe433658b2287ccb80e8ae56ad65
+python -X utf8 -B -m tools.seerapi_snapshot $src --simulate --output .cache/seerapi/check.json
+```
+
+省略 `--fetch` 时完全离线。工具下载的缓存会按 `source-manifest.json` 逐文件重验。独立检出的上游目录没有该清单，报告中 `commit` 留空。只看新数据时可省略 `--simulate`，保留 `--output`。模拟前会重建并比较已发布的战斗表和试验表，检查技能效果顺序、参数、隐藏效果与魂印映射。数据不一致时停止，不替换项目内的表。
+
+| JSON 字段 | 如何解读 |
+| --- | --- |
+| `effect_types` | 按效果编号查模板、声明的参数个数、引用次数和不同技能数。技能和效果的双向引用按重复次数核对。 |
+| `argument_issues` | 每项依次为技能编号、从 1 开始的词条位置、效果编号、声明的参数个数、原始参数。可能包括重复参数组。 |
+| `soul_without_effect`、`soul_argument_issues` | 前者列出缺少映射的魂印编号，后者依次为魂印编号、EID、声明的参数个数、原始参数。 |
+| `trial.by_effect` | 仅统计扩展池。按效果编号查每次出现的技能编号、位置、参数和当前规则是否接入。相同编号在不同技能上的支持情况可能不同。 |
+| `simulation.results` | 每只精灵的每个可选技能分别对战使用「影球」和「电光火石」的幻影蝶。记录实际出招、顺序、结算后体力、明确触发的效果编号及已知缺项。 |
+
+每场使用固定种子与测试面板，以合法动作出招，保存临时回放并复算，检查随机状态及体力流水。武心婵先消耗鳞片再用第五。幻影蝶的魂印尚未实现，测试面板不代表正式服配置。`skipped` 仅列本次我方试验技能的已知缺项，标准池该字段为 `null`。`triggered` 只统计当次有明确触发记录且归属于该精灵和技能的效果编号，重复编号去重。未记录、未触发和未实现须分别核查。结果仅供离线回归，不计入正式评测或训练。
+
+例如，在 PowerShell 7 查看效果 1304 的定义和每个扩展池技能实际传入的参数。
+
+```powershell
+$report = Get-Content -LiteralPath .cache/seerapi/check.json -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+$report.effect_types['1304']
+$report.trial.by_effect['1304'] | ConvertTo-Json -Depth 5
+```
+
+#### 审核和更新已接入的数据
+
 在独立目录检出 `SeerAPI/api-data` 后，使用[导入脚本](../tools/import_seerapi_combat.py)生成新文件。脚本只读取本地分片，按数值 ID 排序，检查技能资源版本、名称、词条序列、实参、隐藏效果、标签冲突和克制矩阵。技能分片的版本变化时，须先复核 `effect_refs.json`，避免混用版本。
 
 ```powershell
