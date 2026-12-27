@@ -3171,6 +3171,112 @@ class TrialSigilsV5(unittest.TestCase):
             self.assertEqual((b.snapshot(), b.rng.getstate()), before)
 
 
+class TrialHitPenaltiesV5(unittest.TestCase):
+    rows = {1776: ((4364, 35842, 2), (4840, 38161, 2), (4947, 38541, 2)),
+            2145: ((4125, 29253, 2), (4677, 37556, 2), (4933, 38492, 2), (4947, 38539, 1)),
+            2228: ((3994, 29539, 3, 60), (4000, 38420, 2, 80)),
+            2348: ((4800, 29149),)}
+
+    def test_all_ten_penalties_require_their_original_hit_rows(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for eid, sources in self.rows.items():
+            for uid, sid, *args in sources:
+                i = references()['skills'][str(sid)].index([eid, args])
+                with self.subTest(sid=sid, eid=eid):
+                    for version in (5, 4, 3, 2, 1, 5):
+                        self.assertEqual(trial.covered(sid, rules_version=version)[i], version == 5)
+                    b, c = TrialEngineClausesV5.cast(uid, sid)
+                    u, v = c.user, c.target
+                    u.status['烧伤'], v.hp, v.stages['atk'] = 3, 100, 3
+                    before = b.snapshot(), b.rng.getstate()
+                    for flags in (dict(missed=True), dict(invalid=True), dict(hit_muted=True)):
+                        trial.hit(b, replace(c, **flags))
+                    self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+                    with patch.dict(references()['skills'], {str(sid): [[eid, args+[1]]], '10008': [[eid, args]]}):
+                        trial._plan.cache_clear()
+                        self.assertEqual(trial.covered(sid, rules_version=5), (False,))
+                        self.assertEqual(trial.covered(10008, rules_version=5), (False,))
+                    trial._plan.cache_clear()
+
+    def test_1776_requires_a_successful_steal_and_preserves_the_status_move(self):
+        for uid, sid, turns in self.rows[1776]:
+            for blocked, late in (('none', False), ('locked', False), ('banned', False),
+                                  ('success', False), ('success', True)):
+                b, c = TrialEngineClausesV5.cast(uid, sid)
+                u, v = c.user, c.target
+                v.acted = late
+                v.stages['atk'] = 0 if blocked == 'none' else 2
+                if blocked == 'locked':
+                    v.give('锁强化', 1)
+                if blocked == 'banned':
+                    u.give('禁止强化', 1)
+                changed = trial._cast_effect(b, c, 1776, (turns,))
+                success = blocked == 'success'
+                self.assertEqual(bool(changed), success)
+                self.assertEqual(u.stages['atk'], 2 if success else 0)
+                self.assertFalse(v.value('封攻'))
+                for turn in range(4):
+                    self.assertEqual(bool(v.value('攻击失效')), success and int(late) <= turn < turns+int(late))
+                    v.turn += 1
+
+    def test_2145_depends_on_cleanse_even_against_immunity_and_reflection(self):
+        for uid, sid, turns in self.rows[2145]:
+            for mode in ('none', 'normal', 'immune', 'reflect', 'later'):
+                b, c = TrialEngineClausesV5.cast(uid, sid)
+                u, v = c.user, c.target
+                if mode != 'none':
+                    u.status.update(烧伤=u.turn+2, 冻伤=u.turn+3)
+                if mode == 'immune':
+                    v.give('免异常', 1)
+                elif mode == 'reflect':
+                    v.give('弹控', 1)
+                v.acted = mode == 'later'
+                changed = trial._cast_effect(b, c, 2145, (turns,))
+                self.assertEqual(bool(changed), mode != 'none')
+                self.assertEqual(bool(u.status), mode == 'reflect')
+                if mode in ('normal', 'later'):
+                    self.assertEqual(v.status, {'烧伤': v.turn+2, '冻伤': v.turn+3})
+                else:
+                    self.assertFalse(v.status)
+                self.assertEqual(bool(v.value('技能命中失效')), mode not in ('none', 'later'))
+                v.turn += int(v.acted)+turns-1
+                self.assertEqual(bool(v.value('技能命中失效')), mode != 'none')
+                v.turn += 1
+                self.assertFalse(v.value('技能命中失效'))
+
+    def test_2228_reduces_only_the_foes_extra_output_and_can_be_purged(self):
+        for uid, sid, turns, percent in self.rows[2228]:
+            for acted in (False, True):
+                b, c = TrialEngineClausesV5.cast(uid, sid)
+                u, v = c.user, c.target
+                v.acted = acted
+                trial.hit(b, c)
+                self.assertEqual(v.value('固定百分比输出降低'), 0 if acted else percent/100)
+                self.assertFalse(u.value('固定百分比输出降低'))
+                v.turn += int(acted) + turns - 1
+                self.assertEqual(v.value('固定百分比输出降低'), percent/100)
+                self.assertTrue(b.purge(v))
+                self.assertFalse(v.value('固定百分比输出降低'))
+
+    def test_2348_uses_current_hp_after_945_while_972_uses_pre_hit_hp(self):
+        for own, target, purge, guard, fear in ((500, 500, False, False, False), (501, 500, False, False, True),
+                                                (499, 500, False, True, False), (499, 500, True, True, True)):
+            b, c = TrialEngineClausesV5.cast(4800, 29149)
+            u, v = c.user, c.target
+            u.hp, v.hp = own, target
+            if purge:
+                v.give('必中', 1)
+            with patch.object(b, 'grant_attack_immunity', create=True) as grant:
+                trial.hit(b, c)
+                self.assertEqual(grant.called, guard)
+            self.assertEqual(bool(v.value('威怯')), fear)
+            b.purge(v)
+            v.turn += 2
+            self.assertEqual(bool(v.value('威怯')), fear)
+            v.turn += 1
+            self.assertFalse(v.value('威怯'))
+
+
 class TrialCurtainV5(unittest.TestCase):
     colors = {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)}
     primary = (1 << 2) | (1 << 3) | (1 << 4)

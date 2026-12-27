@@ -97,6 +97,12 @@ _GRANTS_5 = {
     972: {29149: (1,), 31405: (1,)},
     2255: {28937: (15,)},
 }
+_HIT_PENALTIES_5 = {
+    1776: {35842: (2,), 38161: (2,), 38541: (2,)},
+    2145: {29253: (2,), 37556: (2,), 38492: (2,), 38539: (1,)},
+    2228: {29539: (3, 60), 38420: (2, 80)},
+    2348: {29149: ()},
+}
 _OWNER_HITS_5 = {
     **owners.SIGIL_HITS,
     2059: {28441: (2, 200), 28659: (2, 200), 29269: (2, 99)},
@@ -876,7 +882,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                 marker = fx.give('攻击转化', a[0], start=fx.ON_ACTION)
                 hits.append(replace(marker, terms=((eid, a),)))
             elif rules5 and (a == _RETIRE_5.get(eid, {}).get(sid)
-                             or a == _OWNER_HITS_5.get(eid, {}).get(sid)):
+                             or a == _OWNER_HITS_5.get(eid, {}).get(sid)
+                             or a == _HIT_PENALTIES_5.get(eid, {}).get(sid)):
                 hits.append((eid, a))
             elif rules5 and a == _AFTER_TURN_5.get(eid, {}).get(sid):
                 if eid == 2068:
@@ -1483,8 +1490,34 @@ def leave(b, u, v, *, reason):
         b.note(u, '虚之彩消失')
 
 
+def _hit_penalty(b, u, v, eid, a):
+    if eid == 1776:
+        if not b.steal(u, v):
+            return False
+        v.give('攻击失效', a[0], later=v.acted)
+    elif eid == 2145:
+        statuses = tuple((name, stop-u.turn) for name, stop in u.status.items() if stop > u.turn)
+        if not statuses or not b.cleanse(u):
+            return False
+        # Immunity and reflection still apply. The seal depends on removal,
+        # not on the success of the subsequent application to the opponent.
+        for name, turns in statuses:
+            b.inflict(u, v, name, turns=turns)
+        v.give('技能命中失效', a[0], later=v.acted)
+    elif eid == 2228:
+        v.give('固定百分比输出降低', a[0], a[1]/100, later=v.acted)
+    elif eid == 2348:
+        # Unlike 972's "when moving", compare current HP after 945's heal.
+        if u.hp <= v.hp:
+            return False
+        v.give('威怯', 3, later=v.acted, removable=False)
+    return True
+
+
 def _cast_effect(b, c, eid, a):
     u, v = c.user, c.target
+    if eid in _HIT_PENALTIES_5:
+        return _hit_penalty(b, u, v, eid, a)
     if eid in owners.SIGIL_HITS:
         return owners.sigil_hit(b, c, eid, a)
     if eid == 2059:
