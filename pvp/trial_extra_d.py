@@ -1,11 +1,14 @@
 """Rule-5 trial group D. Exact SeerAPI 4c7b35c4 signatures, no registration side effects.
 
 The trial compiler owns source order, the learnset and tag checks, and the
-ledger. Each accepted tuple describes one complete effect in one phase.
+ledger. Active listeners check the equipped source and its activation.
 """
+from . import trial_extra_d_early as early, trial_extra_d_late as late
 from .catalog import STAGES
 from .peak_terms import stage_change
 from .terms import status_name
+from .trial_extra_a_common import inflict
+from .trial_hooks import eligible
 
 
 CLAUSES = {
@@ -52,21 +55,24 @@ CLAUSES = {
     (28210, 1009, (1,)): 'hit',
     (37301, 1046, (3,)): 'hit',
     (34592, 1132, (100, 300, 200, 400)): 'hit',
-    (35283, 1152, (50,)): 'prepare',
+    (35283, 1152, (50,)): ('prepare', 'damage_bonus'),
     (33953, 1224, (2,)): 'hit',
     (35814, 1243, ()): 'priority',
     (31579, 1315, (50,)): 'prepare',
     (35646, 1362, (200,)): 'hit',
-    (37084, 1581, (2, 200)): 'prepare',
+    (37084, 1581, (2, 200)): ('prepare', 'damage_bonus'),
     (37303, 1633, (100, 30)): 'hit',
     (38100, 1685, (10, 15, 20)): 'prepare',
-    (35288, 1718, (100, 50)): 'prepare',
+    (35288, 1718, (100, 50)): ('prepare', 'damage_bonus'),
     (37302, 1807, ()): 'priority',
     (36669, 2026, (100, 8)): 'hit',
     (38147, 2361, (14,)): 'hit',
+    **early.CLAUSES,
+    **late.CLAUSES,
 }
 TAGS = {eid: 'iconInherent' if eid in (1243, 1315, 1807) else 'iconHit'
         for _, eid, _ in CLAUSES}
+_GROUP = {eid: group for group in (early, late) for _, eid, _ in group.CLAUSES}
 
 
 def compile_clause(sid, eid, args):
@@ -77,16 +83,22 @@ def compile_clause(sid, eid, args):
     return CLAUSES.get((sid, eid, args))
 
 
+def _active(b, u, sid, eid, args, phase):
+    plan = compile_clause(sid, eid, args)
+    return (eligible(b, u, phase) and sid in u.skills
+            and (phase == plan or isinstance(plan, tuple) and phase in plan))
+
+
 def _eligible(b, c, eid, args, phase):
-    return (b.rules_version >= 5 and c.user.trial_only and c.id in c.user.skills
-            and compile_clause(c.id, eid, args) == phase
+    return (_active(b, c.user, c.id, eid, args, phase) and not c.bonus
+            and b.enemy(c.user) is c.target and c.user.entries == c.user_entry
+            and c.target.entries == c.target_entry
             and (c.bypass or not (c.invalid or c.missed))
-            and (not c.hit_muted or c.bypass or TAGS[eid] == 'iconInherent'))
+            and c.allows(eid))
 
 
 def priority(b, u, mid, eid, args):
-    if (b.rules_version < 5 or not u.trial_only or not u.hp or b.front(u.side) is not u
-            or mid not in u.skills or compile_clause(mid, eid, args) != 'priority'):
+    if not _active(b, u, mid, eid, args, 'priority'):
         return 0
     if eid == 1243 and b.enemy(u).down:
         return 1
@@ -94,7 +106,7 @@ def priority(b, u, mid, eid, args):
 
 
 def prepare(b, c, eid, args):
-    if not c.move.attack or not _eligible(b, c, eid, args, 'prepare'):
+    if not b._current_attack(c, c.user, c.target) or not _eligible(b, c, eid, args, 'prepare'):
         return False
     u, v = c.user, c.target
     # Glossary 324. As on 10637, streak already includes this use.
@@ -121,24 +133,30 @@ def prepare(b, c, eid, args):
     elif eid == 1685:
         low, high, afflicted = args
         c.hits = b.rng.randint(low, afflicted if v.status else high)
-    # One skill action per trial user per turn. Ordinary increases add as on
-    # 32519/1152. Only the extra increase multiplies independently (glossary 325).
-    elif eid == 1152 and not u.up:
-        u.temp['增伤'] += args[0] / 100
-    elif eid == 1581 and v.hp * args[0] < v.maxhp:
-        u.temp['增伤'] += args[1] / 100
-    elif eid == 1718 and not c.first:
-        u.temp['增伤'] += args[0] / 100
-        if v.hp > u.hp:
+    elif ((eid == 1152 and not u.up) or (eid == 1581 and v.hp * args[0] < v.maxhp)
+          or (eid == 1718 and not c.first)):
+        # Snapshot the condition once. The formula can be previewed repeatedly.
+        c._trial_d_bonus = (eid, u.turn)
+        if eid == 1718 and v.hp > u.hp:  # 325. Independent of the ordinary rate.
             c.multiplier *= 1 + args[1] / 100
     else:
         return False
     return True
 
 
+def damage_bonus(b, u, v, sid, eid, args, c):
+    if (not b._current_attack(c, u, v) or c.id != sid or not c.allows(eid)
+            or not _active(b, u, sid, eid, args, 'damage_bonus')
+            or getattr(c, '_trial_d_bonus', None) != (eid, u.turn)):
+        return 0
+    return args[1 if eid == 1581 else 0] / 100
+
+
 def hit(b, c, eid, args):
     if not _eligible(b, c, eid, args, 'hit'):
         return False
+    if eid in _GROUP:
+        return _GROUP[eid].hit(b, c, eid, args)
     u, v = c.user, c.target
     if eid == 32:
         u.give('暴击率', args[0], 1 / 16, later=True)
@@ -182,10 +200,8 @@ def hit(b, c, eid, args):
         return bool(down)
     elif eid in (917, 968):
         chance = args[0] * (2 if eid == 968 and c.first else 1) / 100
-        status = status_name(args[1])
-        before = v.status.get(status)
         # Glossary 319. Conversion to 星赐 is a failed application.
-        if b.inflict(u, v, status, chance=chance) and v.status.get(status) != before:
+        if inflict(b, u, v, status_name(args[1]), chance=chance):
             return True
         return eid == 917 and bool(b.damage(u, v, u.maxhp // args[2], '百分比'))
     elif eid == 1009 and b.clear_stages(v):
@@ -222,6 +238,37 @@ def verdict(b, c, eid, args, ko):
     # Glossary 327. Follow 66 and 31570/672 after defeat and revival checks.
     if not ko or not _eligible(b, c, eid, args, 'verdict'):
         return False
+    if eid == 1663:
+        return late.verdict(b, c, eid, args, ko)
     if eid == 650:
         return b.change(c.user, *stage_change(args))
     return bool(b.heal(c.user, c.user.maxhp))
+
+
+def _event(phase):
+    """Same source and phase checks for each secondary boolean callback."""
+    def respond(b, u, v, sid, eid, args, *payload):
+        if b.enemy(u) is not v or not _active(b, u, sid, eid, args, phase):
+            return False
+        return getattr(_GROUP[eid], phase)(b, u, v, sid, eid, args, *payload)
+
+    return respond
+
+
+opponent_use = _event('opponent_use')
+opponent_used = _event('opponent_used')
+used = _event('used')
+missed = _event('missed')
+on_attack = _event('on_attack')
+defeated = _event('defeated')
+turn_end = _event('turn_end')
+boosts_cleared = _event('boosts_cleared')
+enemy_entry = _event('enemy_entry')
+leave = _event('leave')
+
+
+def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
+    if (not _active(b, u, sid, eid, args, 'incoming_damage') or b.enemy(u) is not v
+            or (c is not None and not b._current_attack(c, v, u))):
+        return amount
+    return late.incoming_damage(b, u, v, sid, eid, args, kind, amount, c)

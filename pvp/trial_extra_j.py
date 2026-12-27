@@ -9,6 +9,7 @@ from sys import float_info
 from .catalog import STAGES, effectiveness
 from .state import Cast
 from .terms import status_name
+from .trial_hooks import eligible
 
 
 CLAUSES = {
@@ -48,6 +49,7 @@ CLAUSES = {
     (38372, 2458, ()): ('prepare', 'invalid'),
     (38372, 2459, (1, 150)): 'hit',
     (38420, 2492, (2,)): 'hit',
+    (29371, 2495, (26,)): ('hit', 'after_turn'),
     (38423, 2500, ()): ('prepare', 'used'),
     (38421, 2501, ()): 'invalid',
     (38419, 2505, (15, 170, 4, 1)): 'hit',
@@ -59,6 +61,7 @@ TAGS = {eid: 'iconInherent' if eid in (2458, 2500, 2501, 2638) else 'iconHit'
 _REDUCTION = '攻击额外减伤来源'
 _ELEMENTS = ('自然', '光', '冰', '超能', '神灵')
 _FREEZE = '偕行世界的尽头·冰封次数'
+_UNHURT = '白皑之纷争·未受攻击伤害回合'
 
 
 def compile_clause(sid, eid, args):
@@ -70,8 +73,7 @@ def compile_clause(sid, eid, args):
 
 def _active(b, u, sid, eid, args, phase):
     plan = compile_clause(sid, eid, args)
-    return (b.rules_version >= 5 and u.trial_only and u.hp > 0 and b.front(u.side) is u
-            and sid in u.skills
+    return (eligible(b, u, phase) and sid in u.skills
             and (plan == phase or isinstance(plan, tuple) and phase in plan))
 
 
@@ -171,18 +173,7 @@ def _clear_protection(b, u, v, turns):
     # Glossaries 111/112. Count the two kinds separately across both fronts.
     # A cover disappearing also runs effects such as 37193's PP restoration.
     shields = b.clear_shield(u) + b.clear_shield(v)
-    covers = 0
-    for unit in (u, v):
-        if not unit.cover:
-            continue
-        covers += unit.cover
-        if hasattr(b, 'clear_cover'):
-            b.clear_cover(unit)
-        else:  # Older engine snapshots before clear_cover.
-            from . import passives
-
-            unit.cover = 0
-            passives.cover_broken(b, unit)
+    covers = b.clear_cover(u) + b.clear_cover(v)
     if shields and shields == covers:
         v.give('禁换', turns, later=True)
         v.give('封属', turns, later=v.acted)
@@ -263,6 +254,13 @@ def hit(b, c, eid, args):
         return _exchange(b, u, v, *args)
     elif eid == 2492:
         return _clear_protection(b, u, v, args[0])
+    elif eid == 2495:
+        if u.turn <= 1 or u.charges[_UNHURT] != u.turn - 1:
+            return False
+        amount = u.maxhp * args[0] // 100
+        u.shield += amount
+        u.cover += amount
+        return bool(amount)
     elif eid == 2505:
         code, step, stat, count = args
         # Count attempts including immunity. reset_field clears this counter.
@@ -320,12 +318,24 @@ def _listener(b, u, v, sid, eid, args, phase):
     return b.enemy(u) is v and _active(b, u, sid, eid, args, phase)
 
 
+def after_turn(b, u, v, sid, eid, args):
+    # As for 1801/1802, only observe actual attack loss after conversion and
+    # shields. Leaving clears this history. A landed 29371 is still required.
+    if _listener(b, u, v, sid, eid, args, 'after_turn'):
+        if u.temp['技能承伤']:
+            u.charges.pop(_UNHURT, None)
+        else:
+            u.charges[_UNHURT] = u.turn
+    return False
+
+
 def start(b, u, v, sid, eid, args):
     # Roll once per active turn, caching failure too. A refresh or another
     # damage segment must neither reroll nor add a second purgeable effect.
     if (not _listener(b, u, v, sid, eid, args, 'start')
-            or u.value('源生战力') != sid or '源生免伤' in u.temp):
+            or u.value('源生战力') != sid or u.temp['源生免伤入场'] == u.entries):
         return False
+    u.temp['源生免伤入场'] = u.entries
     u.temp['源生免伤'] = b.chance(args[1] / 100)
     return u.temp['源生免伤']
 
@@ -333,13 +343,13 @@ def start(b, u, v, sid, eid, args):
 def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
     if not _listener(b, u, v, sid, eid, args, 'incoming_damage'):
         return amount
-    if c is not None and (c.user is not v or c.target is not u
-                          or c.user_entry != v.entries or c.target_entry != u.entries):
+    if c is not None and not b._current_attack(c, v, u):
         return amount
     # Glossary 322: true damage is not reducible.
     if eid == 127 and u.value('受伤减半') == sid and kind in ('攻击', '固定', '百分比'):
         return amount // 2
-    if eid == 850 and kind == '攻击' and u.value('源生战力') == sid and u.temp['源生免伤']:
+    if (eid == 850 and kind == '攻击' and u.value('源生战力') == sid
+            and u.temp['源生免伤入场'] == u.entries and u.temp['源生免伤']):
         return 0
     if eid != 1984 or kind != '攻击' or u.value(_REDUCTION) != sid:
         return amount
