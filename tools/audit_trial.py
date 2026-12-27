@@ -4,10 +4,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from pvp.catalog import DEFAULT, data, loadout
+from pvp.state import CURRENT_RULES
 from pvp.terms import references
 from pvp.trial import missing
-from pvp.trial_effects import covered
-from pvp.trial_souls import PARTIAL
+from pvp.trial_effects import PHASE_EFFECTS, covered
+from pvp.trial_souls import PARTIAL, partial_for
 
 MIN_MISSING = 4
 
@@ -27,13 +28,39 @@ def frequent_missing(owners, fifths):
     return [(eid, counts[eid], fifth_counts[eid], len(pets[eid])) for eid in ranked if counts[eid] >= MIN_MISSING]
 
 
+def phase_review(owners, fifths, moves):
+    """Compare only newly handled rows. Pending dispatch never changes live totals."""
+    changes = defaultdict(list)
+    skills = references()['skills']
+    for sid in moves:
+        old, new = (covered(sid, rules_version=v) for v in (2, 3))
+        for (eid, _), was, now in zip(skills[str(sid)], old, new, strict=True):
+            if now and not was:
+                changes[eid].append(sid)
+    lines = ['', '## 分阶段效果核对', '']
+    if CURRENT_RULES < 3:
+        lines.append('当前引擎仍使用规则 2。下列规则 3 候选待联调，未计入上表，逐只缺项也按当前引擎列出。'
+                     '魂印 881 的形态先制、1810 的威力和先制、1930 的增伤和回血同样待联调。')
+    else:
+        lines.append('下表列出规则 3 相对规则 2 新增的普通效果条数，已计入上表。旧回放仍按原版本结算。')
+    lines += ['', '| 结算时点 | 效果编号 | 默认配招 | 其中第五 | 全部招式 |', '|---|---|---:|---:|---:|']
+    for phase, eids in PHASE_EFFECTS.items():
+        ids = [sid for eid in eids for sid in changes[eid]]
+        codes = '、'.join(str(eid) for eid in eids if changes[eid])
+        lines.append(f'| {phase} | {codes} | {sum(s in owners for s in ids)} | '
+                     f'{sum(s in fifths for s in ids)} | {len(ids)} |')
+    lines += ['', '697 的伤害限制、1304 的双防忽略、1874 与 1767 的等级换算、1400 的消回合反制尚缺结算入口。'
+              '38009 的 2105 [1]、36391 的 1767 [3, 37]、38541 的 1156 [3] 实参与类型定义不符，保留待核。']
+    return lines
+
+
 def report():
     pool = data(experimental=True)
     trial = {uid: p for uid, p in pool.items() if uid not in DEFAULT}
     moves = {m['id'] for p in trial.values() for m in p['skills']}
     defaults = {uid: loadout(uid, experimental=True) for uid in trial}
     souls = {s['id']: uid for uid, p in trial.items() for s in p['souls']}
-    if any(souls.get(soul) != mark.owner for soul, mark in PARTIAL.items()):
+    if any(souls.get(soul) != mark.owner for soul, mark in (partial_for(3) | PARTIAL).items()):
         raise ValueError('已接入的试验魂印与当前图鉴归属不一致')
     owners = defaultdict(set)
     fifths = set()
@@ -59,9 +86,10 @@ def report():
               '| 效果编号 | 缺失次数 | 其中第五技能 | 涉及精灵数 |', '|---|---:|---:|---:|']
     for eid, count, fifth, pets in frequent_missing(owners, fifths):
         lines.append(f'| [{eid}](https://api.seerapi.com/v1/skill_effect_type/{eid}) | {count} | {fifth} | {pets} |')
+    lines += phase_review(owners, fifths, moves)
     lines += ['', '## 试验魂印', '',
               f'新增 {len(souls)} 个魂印中，{len(PARTIAL)} 个仅部分接入，{len(souls)-len(PARTIAL)} 个未实现。'
-              '魂印单列，不计入普通技能效果。下表仅在造成正数攻击伤害时判定。零伤、溢出治疗、'
+              '魂印单列，不计入普通技能效果。攻击后分支仅在造成正数攻击伤害时判定。零伤、溢出治疗、'
               '效果能否被消除及与随招效果的顺序待实战核实。', '',
               '| 精灵 | 魂印 | EID | 部分接入 | 未实现 |', '|---|---|---|---|---|']
     for soul, mark in PARTIAL.items():

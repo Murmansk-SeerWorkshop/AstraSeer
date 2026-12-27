@@ -714,3 +714,329 @@ class TrialInvalidEffects(unittest.TestCase):
         self.assertNotIn('switch:1', b.actions(1))
         v.turn += 1
         self.assertIn('switch:1', b.actions(1))
+
+
+class TrialPhaseCandidates(unittest.TestCase):
+    """Exercise the candidate hooks directly, without opening rule 3 to replay files."""
+
+    @staticmethod
+    def cast(owner, sid, opponents=(2724,), version=3, **flags):
+        b = Battle([owner], opponents, experimental=True, audit=True, rules_version=2)
+        b.rules_version = version
+        u = b.front(0)
+        return b, Cast(u, b.front(1), u.skills[sid], True, **flags)
+
+    def test_phase_rows_match_trial_learnsets_tags_args_and_versions(self):
+        from pvp.catalog import DEFAULT, loadout
+        from pvp.terms import trial_table, trigger_tag
+        rows = {1821: set(), 433: set(), 2302: set()}
+        shared = set()
+        for key, pet in trial_table()['pets'].items():
+            uid = int(key)
+            if uid in DEFAULT:
+                continue
+            for sid, fifth, *_ in pet['moves']:
+                for i, (eid, args) in enumerate(references()['skills'][str(sid)]):
+                    if eid not in rows:
+                        continue
+                    rows[eid].add((sid, i))
+                    if sid == 24622:
+                        shared.add(uid)
+                    with self.subTest(uid=uid, sid=sid, eid=eid):
+                        self.assertEqual(trigger_tag(eid), 'iconInherent' if eid == 2302 else 'iconHit')
+                        self.assertEqual([trial.covered(sid, rules_version=v)[i] for v in (1, 2, 3)],
+                                         [False, False, True])
+                        moves = [m.id for m in loadout(uid, experimental=True)]
+                        if sid not in moves:
+                            moves[4 if fifth else 0] = sid
+                        b, c = self.cast(dict(uid=uid, moves=moves), sid)
+                        self.assertEqual(c.move.fifth, fifth)
+                        self.check_phase_args(b, c, eid, args)
+        self.assertEqual({eid: len(items) for eid, items in rows.items()}, {1821: 7, 433: 10, 2302: 5})
+        self.assertEqual(shared, {4258, 4644})
+
+    def test_real_dispatch_and_skipped_notes_follow_the_saved_rule(self):
+        from pvp.session import Match
+        from pvp.state import CURRENT_RULES
+        from tests.pvp.test_trial_session import record
+        for version in range(1, min(3, CURRENT_RULES)+1):
+            for uid, mid, eid in ((3541, 38372, 1821), (3577, 26032, 433), (4933, 38492, 2302)):
+                with self.subTest(version=version, eid=eid):
+                    m = Match([uid], [dict(uid=2724, panel={'hp': 2000})], seed=1,
+                              experimental=True, rules_version=version)
+                    b = m.battle
+                    u = b.front(0)
+                    delta = int(version == 3)
+                    if eid in (433, 2302):  # 3577's soul and 4933's move each gain one.
+                        self.assertEqual(b.priority(0, mid), u.skills[mid].priority+delta)
+                    m.play(mid, 17226)
+                    self.assertEqual(str(eid) in m.steps[0]['actions'][0], version < 3)
+                    rules = [r for r in b.ledger.report(b)['rules'] if r['triggered']]
+                    if eid == 1821:
+                        self.assertEqual(u.pp[mid], 4+delta)
+                        self.assertEqual(b.front(1).hp, 1608 if version == 1 else 1458)
+                        self.assertEqual([r['phase'] for r in rules if r['name'] == '试验·击败判定'],
+                                         ['击败判定']*delta)
+                    elif eid == 433:
+                        self.assertEqual(u.stages['atk'], 1+delta)
+                        self.assertEqual([r['phase'] for r in rules if r['name'] == '试验·回合结束'],
+                                         ['回合结束']*delta)
+                    saved = record(m)
+                    if version == 1:
+                        del saved['setup']['rules_version']
+                    replay = Match.replay(saved, experimental=True)
+                    self.assertEqual(replay.battle.snapshot(), b.snapshot())
+
+    def check_phase_args(self, b, c, eid, args):
+        u, v = c.user, c.target
+        if eid == 1821:
+            u.pp[c.id] = 0
+            trial.verdict(b, replace(c, hit_muted=True, bypass=True), False)
+            self.assertEqual(u.pp[c.id], args[0])
+        elif eid == 2302:
+            self.assertEqual(args, [])
+            self.assertEqual(trial.priority_bonus(b, u, c.id), 1)  # 幻影蝶的四招仅一格低于 3 PP。
+        else:
+            trial.hit(b, c)
+            base = tuple(u.stages.values())
+            for t in range(1, args[0]+2):
+                trial.turn_end(b, u, v)
+                expected = tuple(n+min(t, args[0])*step for n, step in zip(base, args[1:], strict=True))
+                self.assertEqual(tuple(u.stages.values()), expected)
+                u.turn += 1
+
+    def test_433_refreshes_once_and_fallen_users_skip_both_late_phases(self):
+        b, c = self.cast(4717, 37752)
+        for t, level in enumerate((1, 2, 3, 3)):
+            if t < 2:
+                trial.hit(b, c)
+            trial.turn_end(b, c.user, c.target)
+            self.assertEqual(set(c.user.stages.values()), {level})
+            c.user.turn += 1
+        trial.hit(b, c)
+        c.user.hp = 0
+        trial.turn_end(b, c.user, c.target)
+        self.assertEqual(set(c.user.stages.values()), {3})
+        b, c = self.cast(3541, 38372)
+        c.user.hp = c.user.pp[c.id] = 0
+        trial.verdict(b, c, False)
+        self.assertEqual(c.user.pp[c.id], 0)
+
+    def test_1821_refills_each_slot_only_on_a_landed_non_ko(self):
+        for uid, sid, amount in ((3541, 38372, 2), (4933, 38493, 5)):
+            b, c = self.cast(uid, sid)
+            u = c.user
+            u.pp.update(dict.fromkeys(u.pp, 0))
+            u.pp[sid] = u.skills[sid].pp-1
+            before = u.pp.copy()
+            for blocked in (replace(c, hit_muted=True), replace(c, missed=True), replace(c, invalid=True)):
+                trial.verdict(b, blocked, False)
+                self.assertEqual(u.pp, before)
+            trial.verdict(b, c, False)
+            self.assertEqual(u.pp, {s: min(n+amount, u.skills[s].pp) for s, n in before.items()})
+        # 修罗百破击 has no other PP reward for a KO.
+        u.pp[sid] = 0
+        trial.verdict(b, c, True)
+        self.assertEqual(u.pp[sid], 0)
+
+    def test_984_non_ko_priority_starts_next_turn_and_expires(self):
+        for uid, sid, gain in ((3425, 37198, 2), (4515, 36656, 3)):
+            b, c = self.cast(uid, sid)
+            trial.verdict(b, c, True)
+            self.assertNotIn('先制', c.user.effects)
+            trial.verdict(b, c, False)
+            for expected in (0, gain, 0):
+                self.assertEqual(c.user.value('先制'), expected)
+                c.user.turn += 1
+
+    def test_820_and_1218_use_turns_then_priority_with_normal_purge_and_refresh(self):
+        for uid, sid, turns, gain in ((4732, 37813, 1, 2), (4444, 38384, 2, 1),
+                                      (4586, 37004, 2, 2), (3740, 37807, 2, 1)):
+            b, c = self.cast(uid, sid)
+            u = c.user
+            trial.verdict(b, c, True)
+            trial.verdict(b, replace(c, hit_muted=True), False)
+            self.assertNotIn('先制', u.effects)
+            trial.verdict(b, c, False)
+            self.assertFalse(u.value('先制'))
+            u.turn += 1
+            trial.verdict(b, c, False)
+            for _ in range(turns+1):
+                self.assertEqual(u.value('先制'), gain)
+                u.turn += 1
+            self.assertFalse(u.value('先制'))
+            trial.verdict(b, c, False)
+            b.purge(u)
+            u.turn += 1
+            self.assertFalse(u.value('先制'))
+
+    def test_1128_follows_the_opposing_team_and_consumes_only_the_next_attack(self):
+        b, c = self.cast(3577, 31847, (2724, 4605))
+        trial.verdict(b, c, False)
+        trial.verdict(b, replace(c, hit_muted=True), True)
+        self.assertNotIn('下一攻击无效', b.party[1])
+        trial.verdict(b, c, True)
+        b.switch(1, 1)
+        v = b.front(1)
+        self.assertFalse(b.execute(v, 28610, True).invalid)
+        self.assertTrue(b.execute(v, 37132, True).invalid)
+        self.assertFalse(b.execute(v, 37132, True).invalid)
+
+    def test_779_gives_two_for_any_positive_stage_without_counting_own_boosts(self):
+        b, c = self.cast(4947, 38541)
+        u, v = c.user, c.target
+        u.stages['atk'] = 2
+        v.stages['spe'] = -1
+        self.assertEqual(trial.priority_bonus(b, u, c.id), 0)
+        v.stages.update(acc=1, atk=6)
+        self.assertEqual(trial.priority_bonus(b, u, c.id), 2)
+        b.rules_version = 2
+        self.assertEqual(trial.priority_bonus(b, u, c.id), 0)
+
+    def test_1156_restore_is_exclusive_with_1821_and_has_separate_healing_checks(self):
+        for ko, blocked in ((False, False), (True, False), (True, True)):
+            b, c = self.cast(3541, 38372)
+            u = c.user
+            u.hp = 100
+            u.pp.update(dict.fromkeys(u.pp, 0))
+            if blocked:
+                u.give('禁疗', 1)
+            trial.verdict(b, c, ko)
+            self.assertEqual(u.hp, u.maxhp if ko and not blocked else 100)
+            self.assertEqual(u.pp, {s: move.pp if ko else 2 for s, move in u.skills.items()})
+            rules = [r for r in b.ledger.report(b)['rules'] if r['name'] == '试验·击败判定']
+            self.assertEqual([r['seerapi'][0]['effect_id'] for r in rules if r['triggered']],
+                             [1156 if ko else 1821])
+        b, c = self.cast(4947, 38541)  # Unexplained [3] in place of [].
+        c.user.hp = 100
+        trial.verdict(b, c, True)
+        self.assertEqual(c.user.hp, 100)
+
+    def test_38372_waits_for_revival_before_selecting_one_pp_reward(self):
+        from pvp.state import CURRENT_RULES
+        for version in range(2, min(3, CURRENT_RULES)+1):
+            for revive in (False, True):
+                b = Battle([3541], [dict(uid=2724, panel={'hp': 2600})],
+                           seed=42, experimental=True, audit=True, rules_version=version)
+                u, v = b.front(0), b.front(1)
+                u.pp[31661], v.hp = 1, 1
+                if revive:
+                    v.give('堕世', 1)
+                b.step(38372, 17226)
+                self.assertEqual(bool(v.hp), revive)
+                reward = 3 if revive else u.skills[31661].pp
+                self.assertEqual(u.pp[31661], reward if version == 3 else 1)
+                fired = [r['seerapi'][0]['effect_id'] for r in b.ledger.report(b)['rules']
+                         if r['phase'] == '击败判定' and r['name'] == '试验·击败判定' and r['triggered']]
+                self.assertEqual(fired, [1821 if revive else 1156] if version == 3 else [])
+
+    def test_1960_only_a_ko_locks_boosts_for_the_listed_following_turns(self):
+        for uid, sid, turns in ((4622, 37222, 3), (4717, 37752, 2)):
+            b, c = self.cast(uid, sid)
+            u = c.user
+            trial.verdict(b, c, False)
+            self.assertNotIn('锁强化', u.effects)
+            trial.verdict(b, c, True)
+            self.assertFalse(u.value('锁强化'))
+            u.stages['atk'] = 2
+            for _ in range(turns):
+                u.turn += 1
+                self.assertFalse(b.clear_stages(u))
+                self.assertFalse(b.steal(c.target, u))
+            u.turn += 1
+            self.assertEqual(b.clear_stages(u), {'atk': 2})
+
+    def test_2105_expires_only_the_first_eligible_defeated_reserve(self):
+        b, c = self.cast(4995, 38550, (2724, 4950, 4761, 4808, 4633, 4600))
+        _, _, gone, pending, first, last = b.teams[1]
+        for p in b.teams[1]:
+            p.out, p.hp = True, 0
+        gone.memory['消逝'] = 1
+        pending.out = False
+        trial.verdict(b, c, True)
+        trial.verdict(b, replace(c, hit_muted=True), False)
+        self.assertFalse(first.memory['消逝'])
+        trial.verdict(b, c, False)
+        self.assertEqual([p for p in b.teams[1] if p.memory['消逝']], [gone, first])
+        self.assertEqual(first.maxhp, 0)
+        last.hp = 1
+        trial.verdict(b, c, False)
+        self.assertFalse(last.memory['消逝'])
+        b, c = self.cast(3516, 38009, (2724, 4586))  # Unconfirmed [1] argument.
+        other = b.teams[1][1]
+        other.out, other.hp = True, 0
+        trial.verdict(b, c, False)
+        self.assertFalse(other.memory['消逝'])
+
+    def test_2302_and_1002_check_opponent_slots_and_status_independently(self):
+        b, c = self.cast(4761, 37929, (4586,))
+        u, v = c.user, c.target
+        v.pp.update(dict.fromkeys(v.pp, 3))
+        u.pp[c.id] = 0
+        u.status['烧伤'] = 3
+        self.assertEqual(trial.priority_bonus(b, u, c.id), 0)
+        self.assertEqual(trial.priority_bonus(b, u, 29055), 0)
+        v.pp.update(zip(v.pp, (3, 2, 3, 4, 0)))
+        v.status.update(烧伤=3, 冻伤=3)
+        before = b.snapshot()
+        for _ in range(2):
+            self.assertEqual(trial.priority_bonus(b, u, c.id), 2)
+            self.assertEqual(trial.priority_bonus(b, u, 29055), 1)
+        self.assertEqual(b.snapshot(), before)
+
+    def test_433_boosts_at_turn_end_including_the_setup_turn(self):
+        b, c = self.cast(3577, 26032)
+        u, v = c.user, c.target
+        trial.hit(b, c)  # 585 applies immediately, then 433 raises only attack and speed.
+        self.assertEqual(set(u.stages.values()), {1})
+        for n in (2, 3, 3):
+            trial.turn_end(b, u, v)
+            self.assertEqual(tuple(u.stages.values()), (n, 1, 1, 1, n, 1))
+            u.turn += 1
+
+    def test_433_mixed_stages_obey_immunity_suppression_and_purge(self):
+        b, c = self.cast(4633, 28701)
+        u, v = c.user, c.target
+        trial.hit(b, replace(c, hit_muted=True))
+        trial.turn_end(b, u, v)
+        self.assertFalse(u.up or u.down)
+        trial.hit(b, c)
+        trial.turn_end(b, u, v)
+        self.assertEqual(tuple(u.stages.values()), (0, 1, 1, 1, -1, 1))
+        u.turn += 1
+        u.give('免弱化', 1)
+        trial.turn_end(b, u, v)
+        self.assertEqual(tuple(u.stages.values()), (0, 2, 2, 2, -1, 2))
+        b.purge(u)
+        u.turn += 1
+        trial.turn_end(b, u, v)
+        self.assertEqual(tuple(u.stages.values()), (0, 2, 2, 2, -1, 2))
+
+    def test_old_versions_and_standard_owners_skip_candidate_hooks(self):
+        for version in (1, 2):
+            b, c = self.cast(4761, 37929, version=version)
+            c.target.status['烧伤'] = 3
+            self.assertEqual(trial.priority_bonus(b, c.user, c.id), 0)
+            self.assertEqual(trial.priority_bonus(b, c.user, 29055), 0)
+            b, c = self.cast(4717, 37752, version=version)
+            before = b.snapshot()
+            trial.hit(b, c)
+            trial.turn_end(b, c.user, c.target)
+            trial.verdict(b, c, True)
+            self.assertEqual(b.snapshot(), before)
+        b, c = self.cast(dict(uid=4422, moves=[36135, 28090, 28091, 36146]), 36135)
+        trial.verdict(b, c, False)
+        self.assertNotIn('先制', c.user.effects)
+
+    def test_late_clauses_validate_tags_arguments_and_conflicts_before_activation(self):
+        rows = [[1821, [True]], [984, [0]], [1960, []], [2105, [1]], [1156, [3]],
+                [433, [2, 1, 1, 1, 1, -7, 1]], [2302, [1]], [1002, []], [1821, [2]]]
+        refs = dict(skills={'91': rows, '92': [[2302, []]], '93': [[1821, [2]]]},
+                    conflicts={'93': {}})
+        trial._plan.cache_clear()
+        self.addCleanup(trial._plan.cache_clear)
+        with patch.object(trial, 'references', return_value=refs):
+            self.assertEqual(trial.covered(91, rules_version=3), (False,)*8+(True,))
+            self.assertEqual(trial.covered(93, rules_version=3), (False,))
+            with patch.object(trial, 'trigger_tag', return_value='iconHit'):
+                self.assertEqual(trial.covered(92, rules_version=3), (False,))
