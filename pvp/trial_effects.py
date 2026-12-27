@@ -107,6 +107,7 @@ _OWNER_HITS_5 = {
     **owners.SIGIL_HITS,
     **owners.PAGE_HITS,
     **owners.SONG_HITS,
+    **owners.WATER_HITS,
     2355: {29211: (4, 10, 3), 38228: (3, 23, 2)},
     2059: {28441: (2, 200), 28659: (2, 200), 29269: (2, 99)},
     2391: {38225: (1, 5), 38226: (0, 4), 38227: (0, 3), 38228: (0, 2)},
@@ -312,7 +313,7 @@ def _boost(b, u, v, eid, step, condition):
     elif eid == 1001:
         double = bool(v.status)
     elif eid == 1326:
-        double = bool(u.shield)
+        double = bool(owners.effective_shield(b, u))
     elif eid == 1338:
         double = v.down
     else:  # 1014
@@ -1530,7 +1531,7 @@ def prepare(b, c):
         elif eid == 1686 and _landed(b, c) and v.hp > u.hp:
             # Glossary 325. Apply the independent factor once for this cast.
             c.multiplier *= 1 + a[1]/100
-        elif eid == 2100 and u.shield:
+        elif eid == 2100 and owners.effective_shield(b, u):
             c.multiplier *= 2
         elif eid == 921:
             c._trial_921_failed = not b.chance(a[0]/100)
@@ -1651,6 +1652,8 @@ def _cast_effect(b, c, eid, a):
         return owners.page_hit(b, c, eid, a)
     if eid in owners.SONG_HITS:
         return owners.song_hit(b, c, eid, a)
+    if eid in owners.WATER_HITS:
+        return owners.water_hit(b, c, eid, a)
     if eid == 2355:
         # The same attack may already have scheduled 2068 for this turn.
         u.give('对手消回合附异常', a[0], c.id)

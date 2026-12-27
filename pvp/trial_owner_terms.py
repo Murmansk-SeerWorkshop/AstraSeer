@@ -273,3 +273,81 @@ def song_hit(b, c, eid, args):
     if eid == 2384 and v.hp and v.memory['曝'] and '烧伤' in v.status:
         return b.convert_status(v, '焚烬', ('烧伤',))
     return False
+
+
+# 3740. Skills can also be selected manually on the original 1014 form.
+# Glossaries 284, 353, 371–373. An ineffective shield does not lose its value.
+WATER_HITS = {2262: {28972: ()}, 2263: {37807: (250,)}, 2264: {37808: (25,)}}
+
+
+def effective_shield(b, u):
+    if b.rules_version < 5:
+        return u.shield
+    reader = getattr(b, 'effective_shield', None)
+    if reader:
+        return reader(u)
+    return 0 if u.memory['蚀砚之泪'] >= 3 else u.shield
+
+
+def add_water(b, u, amount):
+    value = min(8, u.memory['永恒之水']+amount)
+    if not u.hp or value <= u.memory['永恒之水']:
+        return False
+    u.memory['永恒之水'] = value
+    b.note(u, f'永恒之水增至{value}道')
+    return True
+
+
+def add_tear(b, v):
+    if not v.hp or v.memory['蚀砚之泪'] >= 4:
+        return False
+    v.memory['蚀砚之泪'] += 1
+    b.note(v, f"蚀砚之泪增至{v.memory['蚀砚之泪']}滴")
+    return True
+
+
+def _water_damage(b, u, v, percent):
+    # 2264. Partition a single integer budget along both axes. Keep the
+    # total, the true component and the drain component exact after flooring.
+    base = u.maxhp*percent//100
+    water, tears = min(8, u.memory['永恒之水']), min(4, v.memory['蚀砚之泪'])
+    true = base*water//8
+    drain = base*tears//4
+    both = base*water*tears//32
+    loss = 0
+    for kind, direct, absorbed in (('百分比', base-true-drain+both, drain-both),
+                                   ('真实', true-both, both)):
+        if direct and u.hp and v.hp:
+            loss += b.damage(u, v, direct, kind)
+        if absorbed and u.hp and v.hp:
+            loss += b.drain(u, v, absorbed, kind)
+    return bool(loss)
+
+
+def water_hit(b, c, eid, args):
+    u, v = c.user, c.target
+    if (b.rules_version < 5 or not u.trial_only or not u.hp or u.uid != 3740
+            or c.id not in u.skills or WATER_HITS[eid].get(c.id) != args):
+        return False
+    if eid == 2262:
+        tears = v.memory['蚀砚之泪']
+        return tears > u.memory['永恒之水'] and add_water(b, u, tears)
+    if eid == 2263:
+        consume = getattr(b, 'consume_shield', None)
+        if not consume:
+            b.note(u, '试验 · 护盾消耗接口未接入，已跳过 2263')
+            return False
+        # Consumption is distinct from breaking the barrier. A partial final
+        # block is spent, but grants neither frost nor a tear.
+        spent = consume(u)
+        if spent:
+            u.charges.pop('沧岚登场盾', None)
+        for _ in range(spent//args[0]):
+            if not u.hp or not v.hp:
+                break
+            b.inflict(u, v, '冻伤', turns=2)
+            add_tear(b, v)
+        return bool(spent)
+    if eid == 2264:
+        return _water_damage(b, u, v, args[0])
+    return False
