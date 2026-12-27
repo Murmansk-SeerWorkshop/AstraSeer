@@ -1,4 +1,4 @@
-"""K provider contract and replacement clauses, independent of registration."""
+"""K provider contract and replacement clauses, including engine dispatch."""
 from dataclasses import replace
 from unittest import TestCase
 
@@ -8,13 +8,17 @@ from pvp.state import Cast
 from pvp.terms import references, trial_table, trigger_tag
 
 
-def cast(uid, sid, *, rules=5, hp=1200, target=4422, target_hp=1800, allies=(), foes=(), **flags):
-    # Initialize without rule-5 entry and start passives for isolated callbacks.
-    # Joint tests below use a real rule-5 opening.
+def equipped(uid, sid, **panel):
     moves = [m.id for m in loadout(uid, experimental=True)]
     if sid not in moves:
         moves[4 if skill(uid, sid, experimental=True).fifth else 0] = sid
-    owner = dict(uid=uid, moves=moves, panel={'hp': hp})
+    return dict(uid=uid, moves=moves, panel=panel)
+
+
+def cast(uid, sid, *, rules=5, hp=1200, target=4422, target_hp=1800, allies=(), foes=(), **flags):
+    # Initialize without rule-5 entry and start passives for isolated callbacks.
+    # Joint tests below use a real rule-5 opening.
+    owner = equipped(uid, sid, hp=hp)
     foe = dict(uid=target, panel={'hp': target_hp})
     b = Battle([owner, *allies], [foe, *foes], experimental=True, rules_version=min(4, rules), audit=True)
     b.rules_version = rules
@@ -97,12 +101,14 @@ class TrialKContract(TestCase):
         self.assertFalse(extra.after_turn(b, u, u, 35846, 1802, (1,)))
         self.assertNotIn('星谱承伤回合', u.charges)
         self.assertEqual(extra.incoming_damage(b, u, v, 35846, 1801, (3,), '固定', 37, None), 37)
-        b, c = cast(4364, 27949, allies=(4762,), foes=(2724,))
-        self.assertFalse(extra.hit(b, replace(c, move=replace(c.move, attack=True)), 1800, (10, 10, 50, 50)))
+        b, c = cast(4377, 35916, foes=(2724,))
+        args = (130, 130, 130, 5, 130, 5)
+        wrong = replace(c.move, attack=not c.move.attack)
+        self.assertFalse(extra.hit(b, replace(c, move=wrong), 1813, args))
         b.switch(1, 1)
-        self.assertFalse(extra.hit(b, c, 1800, (10, 10, 50, 50)))
+        self.assertFalse(extra.hit(b, c, 1813, args))
         b.switch(1, 0)
-        self.assertFalse(extra.hit(b, c, 1800, (10, 10, 50, 50)))
+        self.assertFalse(extra.hit(b, c, 1813, args))
         b, c = cast(3407, 38408)
         c.target.status['中毒'] = 4
         before = b.snapshot()
@@ -233,21 +239,65 @@ class TrialKEntry(TestCase):
 
 
 class TrialKJoint(TestCase):
-    """Keep all real opening hooks. Call the callback directly before central registration."""
+    """Run the registered dispatcher with real openings, turns and replacements."""
 
-    def test_934_actual_attack_and_automatic_replacement(self):
-        b = Battle([4421], [4422, 2724], experimental=True, rules_version=5, seed=2)
-        u, v = b.front(0), b.front(1)
-        v.hp = 1
-        c = b.execute(u, 36131, True)
-        self.assertEqual((c.damage, v.hp), (1, 0))
-        self.assertTrue(extra.verdict(b, c, 934, (2, 2), True))
-        b.resolve_ko()
-        w = b.front(1)
-        self.assertEqual(w.uid, 2724)
-        extra.enemy_entry(b, u, w, c.id, 934, (2, 2))
-        self.assertEqual((w.turn, w.value('降先制'), b.priority(1, 12011)), (2, 2, -2))
-        self.assertFalse(extra.enemy_entry(b, u, w, c.id, 934, (2, 2)))
+    def assert_entry(self, b, sid, eid):
+        self.assertEqual([(row['source_skill'], ref['effect_id'])
+                          for row in b.ledger.report(b)['rules'] if row['name'] == '试验·对手登场'
+                          for ref in row['seerapi']], [(sid, eid)])
+
+    def test_actual_attack_with_automatic_or_chosen_replacement(self):
+        for uid, sid, eid in ((4421, 36131, 934), (4364, 35846, 1090),
+                              (4364, 37340, 1090), (3954, 36670, 2027)):
+            for bench in ((4422,), (4422, 3406)):
+                with self.subTest(sid=sid, bench=bench):
+                    owner = equipped(uid, sid, hp=5000, spe=550)
+                    foe = dict(uid=3724, panel={'hp': 1, 'spe': 100})
+                    b = Battle([owner], [foe, *bench], seed=3, experimental=True, rules_version=5, audit=True)
+                    b.step(sid, 28381)
+                    self.assertEqual(bool(b.pending), len(bench) == 2)
+                    if b.pending:
+                        b.step('wait', 'switch:1')
+                    self.assert_entry(b, sid, eid)
+                    w = b.front(1)
+                    self.assertEqual((w.uid, w.turn), (4422, 2))
+                    if eid == 934:
+                        # 1860 adds one on 36141 without boosts. 36147 has no such bonus.
+                        self.assertEqual((b.priority(1, 36141), b.priority(1, 36147)), (2, -2))
+                    elif eid == 1090:
+                        self.assertEqual(w.effects['星火抑制'].stop, w.turn + (1 if sid == 35846 else 2))
+                    else:
+                        self.assertEqual(w.pp, {mid: move.pp-2 for mid, move in w.skills.items()})
+
+    def test_2162_previous_turn_and_698_current_cast_bind_the_right_source(self):
+        for uid, sid, hp, sequence, eid, status in (
+                (4853, 38173, 500, (38173, 38172), 2162, '焚烬'),
+                (4649, 37392, 1900, (37392, 37391), 2162, '焚烬'),
+                (4762, 37914, 1500, (29048, 29048, 37914), 698, '诅咒')):
+            with self.subTest(sid=sid):
+                owner = equipped(uid, sid, hp=5000, spe=550)
+                foe = dict(uid=2724, panel={'hp': hp, 'spe': 100})
+                b = Battle([owner], [foe, 4422], seed=3, experimental=True, rules_version=5, audit=True)
+                for mid in sequence:
+                    self.assertEqual(b.front(1).uid, 2724)
+                    b.step(mid, 12011)
+                self.assert_entry(b, sid, eid)
+                w = b.front(1)
+                self.assertEqual((w.uid, w.status[status]), (4422, w.turn+1))
+
+    def test_1780_standard_successor_charges_are_for_uses_not_priority_queries(self):
+        b = Battle([4344, 2724], [dict(uid=4422, panel={'hp': 6000, 'spe': 150})],
+                   seed=2, experimental=True, rules_version=5)
+        b.step(35743, 28090)
+        u = b.front(0)
+        self.assertEqual((u.uid, u.shield, u.marks['后继攻击倍率']), (2724, 1000, 1))
+        self.assertEqual([b.priority(0, 12011) for _ in range(3)], [2]*3)
+        self.assertEqual(u.charges['后继技能强化'], 2)
+        b.execute(u, 23977, True)
+        self.assertEqual(u.charges['后继技能强化'], 1)
+        u.give('封攻', 1)
+        self.assertTrue(b.execute(u, 12011, True).invalid)
+        self.assertEqual((u.charges['后继技能强化'], b.priority(0, 12011)), (0, 0))
 
     def test_1101_zero_accuracy_miss_and_sure_hit_take_opposite_paths(self):
         for sure in (False, True):
@@ -257,9 +307,5 @@ class TrialKJoint(TestCase):
                 u.give('必中', 1)
             c = b.execute(u, 38523, True)
             self.assertEqual(c.missed, not sure)
-            if c.missed:
-                extra.missed(b, u, v, c.id, 1101, (100, 3, 1), c)
-            else:
-                extra.hit(b, c, 1101, (100, 3, 1))
             self.assertEqual((bool(u.hp), bool(v.hp)), (sure, not sure))
             self.assertEqual(sum(pp == 0 for pp in v.pp.values()), 0 if sure else 3)

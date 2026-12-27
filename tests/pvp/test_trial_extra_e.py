@@ -1,9 +1,10 @@
 """Rules-5 group E. Exercise the same interface as the trial dispatcher."""
 from dataclasses import replace
 from unittest import TestCase
+from unittest.mock import patch
 
 from tests.pvp.clause_fixture import clause_battle
-from pvp import trial_extra_e as extra
+from pvp import Battle, registry, trial_effects, trial_extra_e as extra
 from pvp.catalog import DEFAULT, loadout, skill
 from pvp.state import Cast
 from pvp.terms import references, trial_table, trigger_tag
@@ -41,7 +42,10 @@ class ExtraEBindings(TestCase):
                 with self.subTest(sid=sid, eid=eid):
                     self.assertIn(sid, trial)
                     self.assertEqual(extra.TAGS[eid], trigger_tag(eid))
-                    self.assertEqual(phase, 'prepare' if eid in (132, 606, 1086, 1252) else 'hit')
+                    expected = 'prepare' if eid in (132, 606, 1086, 1252) else 'hit'
+                    if eid == 1850:
+                        expected = ('hit', 'damage_bonus', 'used')
+                    self.assertEqual(phase, expected)
                     self.assertIsNone(extra.compile_clause(-1, eid, args))
                     self.assertIsNone(extra.compile_clause(sid, eid, args+(1,)))
                     self.assertIsNone(extra.compile_clause(sid, eid, values))
@@ -50,7 +54,7 @@ class ExtraEBindings(TestCase):
                 count += 1
                 seen.add(eid)
         self.assertEqual(set(extra.TAGS), seen)
-        self.assertEqual((len(seen), count), (57, 81))
+        self.assertEqual((len(seen), count), (59, 85))
 
     def test_crossed_parameters_unverified_clauses_and_wrong_types_are_rejected(self):
         for sid, eid, args in (
@@ -58,8 +62,8 @@ class ExtraEBindings(TestCase):
                 (33950, 1252, (2, 2, 4, 4)), (37918, 1252, (2, 2, 3, 3)),
                 (37194, 1867, (4,)), (38550, 2592, (1, 0)), (38550, 2592, None),
                 (35742., 132, ()), (35742, 132., ()), (35742, 99999, ()),
-                (31273, 777, (2,)), (35377, 1492, (1,)), (33894, 1533, (350,)),
-                (28886, 1850, (1, 100)), (36390, 1850, (1, 100)), (37092, 1850, (1, 50)),
+                (31273, 777, (2,)), (35377, 1492, (2,)), (33894, 1533, (350,)),
+                (28886, 1850, (2, 100)), (36390, 1850, (1, 50)), (37092, 1850, (1, 100)),
                 (29187, 2365, ())):
             with self.subTest(sid=sid, eid=eid, args=args):
                 self.assertIsNone(extra.compile_clause(sid, eid, args))
@@ -75,7 +79,7 @@ class ExtraEBindings(TestCase):
                 phase = extra.compile_clause(sid, eid, args)
                 if phase is None:
                     continue
-                run = getattr(extra, phase)
+                run = getattr(extra, phase if isinstance(phase, str) else phase[0])
                 for rules, flags in blocked:
                     with self.subTest(sid=sid, eid=eid, rules=rules, flags=flags):
                         b, c = cast(uid, sid, rules=rules, **flags)
@@ -97,6 +101,148 @@ class ExtraEBindings(TestCase):
         self.assertFalse(extra.hit(b, replace(c, user=c.target), 1867, (4,)))
         self.assertTrue(extra.hit(b, c, 1867, (4,)))
         self.assertEqual(c.target.hp, 1350)
+
+
+class ExtraEConditional(TestCase):
+    def test_1492_after_native_1056_only_reads_the_opponents_decline(self):
+        for side in (0, 1):
+            for stage in (0, -1):
+                teams = [4275, dict(uid=4422, panel={'hp': 5000})]
+                b = Battle([teams[side]], [teams[1-side]], seed=3, experimental=True,
+                           rules_version=5, audit=True)
+                u, v = b.front(side), b.front(1-side)
+                u.stages['spe'], v.stages['spe'] = -1, stage
+                b.execute(u, 35377, True)
+                rows = [(ref['effect_id'], row['triggered']) for row in b.ledger.report(b)['rules']
+                        for ref in row.get('seerapi', ()) if ref['effect_id'] in (1056, 1492)]
+                self.assertEqual(rows, [(1056, True), (1492, stage < 0)])
+                self.assertEqual((u.stages['spe'], len(u.attempts), len(v.status)), (1, -stage, -stage))
+
+    def test_1492_decline_is_required_and_immunity_does_not_reroll(self):
+        b, c = cast(4275, 35377)
+        u, v = c.user, c.target
+        with patch.object(b.rng, 'sample', wraps=b.rng.sample) as draw:
+            u.stages['spe'] = -1
+            self.assertFalse(hit(b, c, 1492))
+            draw.assert_not_called()
+            v.stages['acc'] = -1
+            v.charges['免异常'] = 1
+            self.assertFalse(hit(b, c, 1492))
+            self.assertFalse(v.status)
+            self.assertEqual(draw.call_count, 1)
+            self.assertTrue(hit(b, c, 1492))
+            self.assertEqual(draw.call_count, 2)
+            self.assertEqual(len(v.status), 1)
+            self.assertEqual(len(u.attempts), 2)
+
+    def test_1492_uses_the_existing_786_pool_and_conversion_gate(self):
+        from pvp.trial_extra_b_middle import _STATUS_POOL
+        b, c = cast(4275, 35377)
+        c.target.stages['spe'] = -1
+        b.party[1]['星执'] = '麻痹'
+        with patch.object(b.rng, 'sample', return_value=['麻痹']) as draw:
+            self.assertFalse(hit(b, c, 1492))
+            draw.assert_called_once_with(_STATUS_POOL, 1)
+        self.assertIn('星赐', c.target.status)
+
+    def test_1850_both_clears_and_each_exact_source_bonus(self):
+        for uid, sid, rate in ((4706, 28886, 1), (4468, 36390, 1), (4600, 37092, .5)):
+            for side in (0, 1, None):
+                with self.subTest(sid=sid, side=side):
+                    b, c = cast(uid, sid)
+                    u, v = c.user, c.target
+                    follow = Cast(u, v, next(m for m in u.skills.values() if m.attack), False)
+                    row = (b, u, v, sid, 1850, (1, int(rate*100)))
+                    self.assertFalse(hit(b, c, 1850))
+                    self.assertEqual(extra.damage_bonus(*row, follow), 0)
+                    for unit in (u, v):
+                        unit.give('消除测试', 1)
+                        if side is not None and unit.side != side:
+                            unit.give('锁回合', 1, removable=False)
+                    self.assertTrue(hit(b, c, 1850))
+                    for unit in (u, v):
+                        self.assertEqual(bool(unit.value('消除测试')), side is not None and unit.side != side)
+                    self.assertEqual(extra.damage_bonus(*row, c), 0)
+                    extra.used(*row, c)
+                    before = b.snapshot(), b.rng.getstate()
+                    for _ in range(3):
+                        self.assertEqual(extra.damage_bonus(*row, follow), rate)
+                    self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+                    self.assertTrue(extra.used(*row, follow))
+                    self.assertEqual(extra.damage_bonus(*row, follow), 0)
+
+    def test_1850_ignores_stale_misses_attribute_moves_and_non_source_listeners(self):
+        b, c = cast(4468, 36390, bench=(2724,))
+        u, v = c.user, c.target
+        row = (b, u, v, c.id, 1850, (1, 100))
+        v.give('必中', 1)
+        self.assertTrue(hit(b, c, 1850))
+        extra.used(*row, c)
+        follow = Cast(u, v, u.skills[36392], False)
+        for other in (replace(follow, missed=True), replace(follow, invalid=True),
+                      replace(follow, bonus=True), replace(follow, move=u.skills[28212])):
+            self.assertFalse(extra.used(*row, other))
+            self.assertEqual(extra.damage_bonus(*row, other), 0)
+        self.assertFalse(extra.used(b, u, v, 28886, 1850, (1, 100), follow))
+        self.assertEqual(extra.damage_bonus(*row, follow), 1)
+        b.switch(1, 1)
+        self.assertEqual(extra.damage_bonus(*row, follow), 0)
+        new = Cast(u, b.front(1), follow.move, True)
+        self.assertEqual(registry.damage_bonus(b, new), 1)
+        u.reset_field()
+        self.assertEqual(registry.damage_bonus(b, new), 0)
+
+    def test_1850_real_recast_with_1849_and_ordinary_addition(self):
+        for side in (0, 1):
+            owner = dict(uid=4468, moves=[36390, 28211, 28212, 36391, 36392], panel={'hp': 4000})
+            target = dict(uid=4422, panel={'hp': 6000})
+            left, right = (target, owner) if side else (owner, target)
+            b = Battle([left], [right], seed=4, experimental=True, rules_version=5, audit=True)
+            u, v = b.front(side), b.front(1-side)
+            u.give('必中', 4, removable=False)
+            u.give('增伤', 4, .25, removable=False)
+            baseline = 1.25 + u.temp['增伤']  # Soul 1678 adds 11% per seal.
+            self.assertEqual([h.eid for sid, h in trial_effects.listeners(u, 'used', 5) if sid == 36390],
+                             [1850, 1849])
+            for index in range(4):
+                if index < 2:
+                    v.give('必中', 1)
+                    v.stages['acc'] = -1
+                c = b.execute(u, 36390, True)
+                self.assertFalse(c.invalid or c.missed)
+                self.assertAlmostEqual(c.multiplier, baseline + int(index in (1, 2)))
+                self.assertFalse(v.down or v.value('必中'))
+
+    def test_1850_six_segments_share_one_charge_even_with_zero_hp_loss(self):
+        owner = dict(uid=4468, moves=[36390, 36387, 28212, 36391, 36392])
+        b = Battle([owner], [dict(uid=4422, panel={'hp': 6000})], seed=4,
+                   experimental=True, rules_version=5, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.give('必中', 4, removable=False)
+        u.give('增伤', 4, .25, removable=False)
+        v.give('必中', 1)
+        source = b.execute(u, 36390, True)
+        v.give('免攻击', 1)
+        follow = b.execute(u, 36387, True)
+        self.assertEqual((follow.hits, follow.damage), (6, 0))
+        rows = [r for r in b.ledger.report(b)['events'] if r['skill'] == 36387 and r['kind'] == '攻击']
+        self.assertEqual(len(rows), follow.hits)
+        for row in rows:
+            self.assertAlmostEqual(row['formula']['multiplier'], source.multiplier+1)
+        self.assertEqual(registry.damage_bonus(b, Cast(u, v, follow.move, True)), 0)
+
+    def test_1850_muting_only_the_source_cannot_purge_or_arm(self):
+        for rules, state in ((4, ''), (5, '技能无效'), (5, '属性命中失效')):
+            b, c = cast(4706, 28886, rules=rules)
+            u, v = c.user, c.target
+            v.give('必中', 2)
+            if state:
+                u.give(state, 1)
+            source = b.execute(u, c.id, True)
+            self.assertEqual(source.invalid, state == '技能无效')
+            self.assertEqual(source.hit_muted, state == '属性命中失效')
+            self.assertTrue(v.value('必中'))
+            self.assertEqual(registry.damage_bonus(b, Cast(u, v, u.skills[37647], True)), 0)
 
 
 class ExtraEAttack(TestCase):
