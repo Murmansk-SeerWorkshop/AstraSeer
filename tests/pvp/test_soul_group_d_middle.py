@@ -145,6 +145,7 @@ class MiddleSoulTests(unittest.TestCase):
                 self.assertTrue(b.execute(u, mid, first=True).invalid)
                 souls.after_turn(b, u, v)
                 self.assertEqual((u.memory['唱词'], u.memory[f'唱词{verse}']), (3, 3))
+                self.assertEqual((u.memory[f'唱词曾获{verse}'], u.temp['本回合获得唱词']), (1, 1))
                 self.assertEqual(u.value('减伤'), .30)
 
     def test_mehe_no_verse_when_other_gain_foe_use_or_unknown_move(self):
@@ -500,20 +501,20 @@ class MiddleSoulEvents(unittest.TestCase):
         u.memory.update(唱词=2, 唱词2374=2)
         c = cast(v, u, 38250, damage=2)
         group.on_attack(b, u, v, c)
-        self.assertNotIn('降先制', v.effects)
+        self.assertNotIn('唱词降先制', v.effects)
         b.change(v, 1, ('acc',))
         for flags in (dict(damage=0), dict(damage=2, missed=True),
                       dict(damage=2, invalid=True), dict(damage=2, bonus=True)):
             group.on_attack(b, u, v, cast(v, u, 38250, **flags))
-            self.assertNotIn('降先制', v.effects)
+            self.assertNotIn('唱词降先制', v.effects)
         group.on_attack(b, u, v, c)
-        self.assertFalse(v.value('降先制'))
+        self.assertFalse(v.value('唱词降先制'))
         v.turn += 1
         v.reset_turn()
-        self.assertEqual(v.value('降先制'), 2)
+        self.assertEqual(v.value('唱词降先制'), 2)
         v.turn += 1
         v.reset_turn()
-        self.assertFalse(v.value('降先制'))
+        self.assertFalse(v.value('唱词降先制'))
 
     def test_mehe_purge_verse_needs_active_removable_foe_effect(self):
         b, u, v = battle(2038)
@@ -539,6 +540,7 @@ class MiddleSoulEvents(unittest.TestCase):
         self.assertEqual((u.hp, ally.hp, fallen.hp), (1000, 200, 0))
         self.assertEqual(u.value('减伤'), .60)
         self.assertEqual((u.memory['唱词'], u.memory['唱词2372'], u.memory['唱词2373']), (0, 0, 0))
+        self.assertEqual([u.memory[f'唱词曾获{i}'] for i in range(2372, 2376)], [1, 1, 0, 0])
         self.assertEqual((v.memory['曝'], u.temp['使用技能']), (1, 0))
         group.action_end(b, u, v)
         self.assertEqual((ally.hp, u.memory['唱词']), (200, 0))

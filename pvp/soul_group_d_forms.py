@@ -222,6 +222,11 @@ def used(b, c):
         # 477 removes the attack-skill requirement of 2122. One extra roll per
         # landed use, independent of innate traits and the number of segments.
         if not (c.invalid or c.missed or c.bonus) and b.chance(.99):
+            # Glossary 354. This specific KO is a 秒杀. The common KO helper
+            # also serves unrelated HP assignments that need no such check.
+            if b.immune(v, '秒杀'):
+                _record(b, u, '百天浮世络·对手免疫瞬杀')
+                return
             b.ko(u, v)
             _record(b, u, '百天浮世络·瞬杀')
     elif u.soul == 2059 and u.charges['怀生菩怜态']:

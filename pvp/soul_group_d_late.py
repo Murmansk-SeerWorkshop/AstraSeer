@@ -11,8 +11,8 @@ MARKS = {
            '开局按双攻判正邪，登场改变信仰，体力每损失 10% 额外增伤 15%、每剩 15% 额外减伤 10%，单段无干扰增伤和减伤积意念供均疗或下次攻击附固定',
            '后排初始化与意念附伤依赖开局和用招前通知，双人副位、多倍率及受限增伤的意念计量、减伤与盾或转化的计量顺序'),
     2141: (4942, 2546, (1, 0),
-           '在场减攻击和固定伤害 50%，回合初对手有强化则三回合冰呪必暴穿减伤 20%，否则当回合增伤 50%，被击败消回合并尝试冰封',
-           '霜域血装、强化转弱化与忽略弱化、后继冰呪及冰封时长'),
+           '在场减攻击和固定伤害 50%，回合初对手有强化则三回合冰呪必暴穿减伤 20%，否则当回合增伤 50%，被击败消回合并尝试冰封，此前无回合效果则为死亡补位预留三回合冰呪',
+           '被击败时点和后继冰呪依赖中央接线，霜域血装、强化转弱化与忽略弱化、冰封时长'),
     2147: (4947, 2547, (1, 0),
            '攻击无视正双防，对手无强化则下回合攻击先制 +2，按异常判两回合减伤或回血，场上有武道时开启胜之道，双方攻击记录低于 200 则下回合增伤 100%，下回合攻击附记录的 50% 百分比伤害',
            '记录附伤依赖用招前通知，不武获取与清算、胜之道与其他抵挡的次序、跨换宠攻击记录'),
@@ -20,11 +20,11 @@ MARKS = {
            '首回合登场清强化、盾、罩、异常，成功得洞天机并封属。负先制或弱化减攻伤 50%，对手正先制或强化回 1/3。在场响应对手登场积天机，最低 PP 攻击触发洞天机',
            '后续登场依赖上回合攻击免疫记录、场下支援、循天机、复合系别及天机多条件顺序'),
     2144: (4995, 2553, (1, 0),
-           '回合初无强化己方免下次异常，先手扣对手最低 PP 首招，归零回满并得两回合八方真武帝；后手对手免百分比则尝试石化并触发同一保护及强制命中效果',
-           '己方先手依赖用招前通知，双防换算与回血附伤、驱逐与系别保护、免秒杀、气吞山河及属性伤害免疫'),
+           '回合初无强化己方免下次异常且自身免秒杀，先手扣对手最低 PP 首招，归零回满并得两回合八方真武帝，后手对手免百分比则尝试石化并触发同一保护。气吞山河每层攻伤增减 20%，五层常驻八方真武帝',
+           '己方先手、气吞山河、属性伤害和秒杀免疫依赖中央通知，双防换算与回血附伤、驱逐与系别保护、多重减伤顺序'),
     753: (5000, 1038, (1, 1, 4, 50, 1, 1, 50, 1),
           '免异常免弱化，登场消回合成功封下招，体力较高必先，阶段末按已损体力 50% 附伤后回 1/4 与随机两招各 1 PP，实受攻击伤害免下次攻伤，对手已出招后首次致死保留并回溯',
-          '轮回依赖选招和盾后扣血前通知，虚无原文与排版冲突、轮回出手前与跨换宠、非伤害归零'),
+          '轮回依赖选招和盾后扣血前通知，虚无原文与排版冲突、轮回出手前与己方换下、非伤害归零'),
 }
 
 _STATS = ('atk', 'def', 'spa', 'spd', 'spe')
@@ -198,6 +198,8 @@ def enter(b, u, v):
         _faith(b, u)
     elif u.soul == 2141:
         u.give('减伤', b.limit, .5, removable=False)
+    elif u.soul == 2144 and u.memory['气吞山河'] == 5:
+        _tortoise_guard(u, b.limit)
     elif u.soul == 2172:
         _divination(b, u, v)
     elif u.soul == 753:
@@ -233,7 +235,8 @@ def start(b, u, v):
     elif u.soul == 2144 and not u.up:
         party = b.party[u.side]
         party['免异常次数'] = max(1, party.get('免异常次数', 0))
-        _record(b, u, '己方免疫下次异常')
+        u.give('免秒杀', 1, removable=False)
+        _record(b, u, '己方免疫下次异常，自身当回合免秒杀')
     elif u.soul == 753 and 0 < v.hp < u.hp and not u.value('必先'):
         # The rule-5 ordering hook (engine c20be52) checks this flag
         # independently of numerical skill priority and speed.
@@ -254,10 +257,20 @@ def before_extra_damage(b, u, v, kind, amount):
         return amount // 2
 
 
-def defeated(b, u, v):
-    if (u.soul != 2141 or u.hp or not v.hp or u.reserve or u.memory['消逝']
-            or u.temp['不触发遗愿'] or u.temp['主动退场']):
+def _ice_fall(b, u, v):
+    return (u.soul == 2141 and not u.hp and not u.reserve and not u.memory['消逝']
+            and not u.temp['不触发遗愿'] and not u.temp['主动退场']
+            and u is b.front(u.side) and v is b.enemy(u) and v.hp and not v.memory['消逝'])
+
+
+def _ice_verdict(b, u, v):
+    # 313/326. Check active, unnamed effects before attempting the purge.
+    # A lock can stop a purge without making the original effects absent.
+    if u.temp.get('冰凌判定') == u.entries:
         return
+    u.temp['冰凌判定'] = u.entries
+    if not any(e.removable and e.start <= v.turn < e.stop for e in v.effects.values()):
+        u.temp['冰呪待继'] = u.entries
     removed = b.purge(v)
     # A KO can end the battle phase before the second actor's turn. Keep the
     # freeze through replacement, but count this turn for a start-phase fall.
@@ -265,8 +278,33 @@ def defeated(b, u, v):
     _record(b, u, '被击败消回合与冰封', removed=removed, frozen=frozen)
 
 
+def defeated_at(b, u, v):
+    if not u.out and u.temp['已判被击败'] and _ice_fall(b, u, v):
+        _ice_verdict(b, u, v)
+
+
+def defeated(b, u, v):
+    if not u.out or not _ice_fall(b, u, v):
+        return
+    _ice_verdict(b, u, v)  # Fallback for dispatchers without defeated_at.
+    if (u.temp.pop('冰呪待继', None) != u.entries or b.done or b.pending
+            or (b.turn == b.limit and (u.acted or v.acted))
+            or not any(p.hp and p is not u for p in party_members(b, u.side))):
+        return
+    # Do not pick a slot here. Automatic and manual replacements both enter
+    # after this point. The common arrival handler must consume the grant once.
+    b.party[u.side]['后继冰呪'] = 3
+    _record(b, u, '死亡补位预留三回合冰呪')
+
+
+def damage_bonus(b, u, v, c):
+    if (u.soul == 2144 and u.hp and v.hp and u.memory['气吞山河']
+            and b._current_attack(c, u, v)):
+        return u.memory['气吞山河'] / 5
+
+
 def incoming_damage(b, u, v, kind, amount, c):
-    if (u.soul not in (2128, 2172) or not u.hp or kind != '攻击' or amount <= 0
+    if (u.soul not in (2128, 2144, 2172) or not u.hp or kind != '攻击' or amount <= 0
             or (c is not None and not b._current_attack(c, v, u))):
         return
     if u.soul == 2172:
@@ -275,6 +313,8 @@ def incoming_damage(b, u, v, kind, amount, c):
         if not u.down and u.temp['精灵先制'] >= 0:
             return
         rate = 50
+    elif u.soul == 2144:
+        rate = 20 * u.memory['气吞山河']
     else:
         rate = 10 * _faith_steps(b, u, lost=False)
     # The hook receives damage after the engine's existing reductions and
@@ -330,9 +370,33 @@ def _oracle(b, u, v, c):
     _record(b, u, '洞天机响应' if forced else '天机响应', remaining=party['天机'])
 
 
-def _tortoise_guard(u):
-    for key in ('八方真武帝', '必中', '免攻击', '免固定', '免百分比'):
-        u.give(key, 2, removable=False)
+def _tortoise_guard(u, turns=2):
+    for key in ('八方真武帝', '必中', '免攻击', '免固定', '免百分比', '免属性'):
+        u.give(key, turns, removable=False)
+
+
+def immune(b, u, v, kind):
+    # 354/572. The instant-KO query is distinct from lethal damage or a cost.
+    if u.soul == 2144 and u.hp and u is b.front(u.side) and v is b.enemy(u):
+        if kind == '秒杀':
+            return bool(u.value('免秒杀'))
+        if kind in ('攻击', '属性', '固定', '百分比'):
+            return bool(u.value('八方真武帝'))
+
+
+def status_attempt(b, u, v, status, chance):
+    # 328/337/571. An eligible attempt counts before its probability roll,
+    # even when the status later fails. Re-entering does not refresh the cap.
+    if (u.soul != 2144 or not u.hp or not v.hp or u is not b.front(u.side)
+            or v is not b.enemy(u) or not status or type(chance) not in (int, float)
+            or not 0 <= chance < 1 or u.memory['气吞山河'] >= 5
+            or u.memory['气吞回合'] == u.turn):
+        return
+    u.memory['气吞回合'] = u.turn
+    u.memory['气吞山河'] += 1
+    if u.memory['气吞山河'] == 5:
+        _tortoise_guard(u, b.limit)
+    _record(b, u, '气吞山河', layers=u.memory['气吞山河'])
 
 
 def _tortoise_first(b, u, v, c):
@@ -382,6 +446,12 @@ def opponent_use(b, u, v, c):
         _victory_guard(b, u, v, c)
     elif u.soul == 2172 and c.move.attack:
         _oracle(b, u, v, c)
+    elif u.soul == 753:
+        # The opposing user may depart before another packet arrives. Keep
+        # proof that the originally selected opponent actually used a skill.
+        snapshot = u.temp.get('轮回快照')
+        if snapshot and snapshot[:3] == (u.entries, v.slot, v.entries):
+            u.temp['轮回对手出招'] = u.entries
 
 
 def prepare(b, c):
@@ -474,15 +544,17 @@ def selected(b, u, v, choice, enemy_choice):
 def before_hp_loss(b, u, v, kind, amount, c):
     # 363/366. This must run on post-shield damage, never on a projected raw
     # attack. A second lethal packet in the same turn retains the same floor.
-    if (u.soul != 753 or not u.hp or amount < u.hp or kind not in ('攻击', '固定', '百分比', '真实')
+    if (u.soul != 753 or not u.hp or amount < u.hp or kind not in ('攻击', '固定', '百分比', '属性', '真实')
+            or u is not b.front(u.side) or v is not b.enemy(u)
             or (c is not None and not b._current_attack(c, v, u))):
         return
     snapshot = u.temp.get('轮回快照')
     if not snapshot or snapshot[0] != u.entries:
         return
     if not u.temp['轮回保留']:
-        if (u.memory['轮回已用'] or snapshot[1:3] != (v.slot, v.entries)
-                or (not v.temp['使用技能'] and c is None)):
+        used = (u.temp.get('轮回对手出招') == u.entries
+                or (snapshot[1:3] == (v.slot, v.entries) and (v.temp['使用技能'] or c is not None)))
+        if u.memory['轮回已用'] or not used:
             return
         u.memory['轮回已用'] = u.temp['轮回保留'] = 1
         _record(b, u, '轮回·当回合保留 1 点体力')

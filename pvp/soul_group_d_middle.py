@@ -16,8 +16,8 @@ MARKS = {
            '低PP免异常和消回合吸强依赖免疫查询与用招前通知，两次取样之间的PP变动和同名减伤叠加待核'),
     2038: (4853, 2456, (1, 0),
            '对手有曝时登场回满体力与PP并弹控，回合初每句唱词减伤15%，'
-           '眷颂计句，同句按原触发叠加；行动末满四句消耗、重复句回后排体力、附曝或得第四招唱词',
-           '永沐、主动切换、异句交叉触发、破黯穿穹系别伤害、曝的抗性与阵亡限制、余晖及同名效果叠加'),
+           '眷颂计句，持有唱词的时点与条件成对成立时共享全部份数；行动末满四句消耗、按种类附远古光伤害、重复句回后排体力、附曝或得第四招唱词',
+           '永沐与余晖需队伍通知，主动切换、异句共享顺序、属性伤害分段、曝的抗性与阵亡限制及同名效果叠加'),
     2046: (4861, 2468, (1, 0),
            '开局建白幕并按首招颜色染幕，登场补对方白幕，任一方变色时在场涂蝶回合结束后回复1/3体力与各招1PP',
            '后排开幕依赖开局通知，各幕的全队登场效果未接'),
@@ -160,7 +160,7 @@ def immune(b, u, v, kind):
 
 def before_hp_loss(b, u, v, kind, amount, c):
     # 2516. Final damage after shields/conversion, never costs or HP setting.
-    if (u.soul != 2097 or not _active(b, u) or kind not in ('攻击', '固定', '百分比', '真实')
+    if (u.soul != 2097 or not _active(b, u) or kind not in ('攻击', '固定', '百分比', '属性', '真实')
             or amount < u.hp or u.base['spe'] <= 0 or u.memory['末位保命失效']
             or any(p is not u and p.hp for p in party_members(b, u.side))):
         return
@@ -234,15 +234,39 @@ def _xingli_percent(u, v):
     return 30 if any(pp <= 1 for p in (u, v) for pp in p.pp.values()) else 15
 
 
-def _verse_count(u, eid):
-    # sign/142 allows repetitions. An equipped move is never a granted verse.
-    count = u.memory[f'唱词{eid}']
-    return count if 0 < count <= u.memory['唱词'] else 0
+def _held_verses(u):
+    # sign/142 allows repetitions. Equipped clauses never add to this snapshot.
+    total = u.memory['唱词']
+    if type(total) is not int or total <= 0:
+        return {}
+    counts = {eid: u.memory[f'唱词{eid}'] for eid in _VERSES.values()}
+    if any(type(n) is not int or n < 0 for n in counts.values()) or sum(counts.values()) != total:
+        return {}
+    return counts
+
+
+def _play_verses(b, u, v, trigger):
+    # 309. Require the held trigger's own (phase, condition) pair. Resolve one
+    # frozen set in EID order, including duplicates, never once per copy of the
+    # trigger. Independent equipped clauses are handled by the skill module.
+    counts = _held_verses(u)
+    if not counts.get(trigger):
+        return
+    if n := counts[2372]:
+        b.change(u, n)
+    if n := counts[2373]:
+        b.pp(u, n)
+    if n := counts[2374]:
+        v.give('唱词降先制', 1, n, later=True)
+    if n := counts[2375]:
+        b.heal(u, (u.maxhp // 6) * n, skill=False)
+    _note(b, u, f'唱词 {trigger} 触发 · 结算 {sum(counts.values())} 句')
 
 
 def _grant_verse(b, u, verse, source):
     u.memory['唱词'] += 1
     u.memory[f'唱词{verse}'] += 1
+    u.memory[f'唱词曾获{verse}'] = 1
     u.temp['本回合获得唱词'] += 1
     _note(b, u, f'{source} · 获得唱词 {verse}')
 
@@ -252,11 +276,7 @@ def on_attack(b, u, v, c):
     if (u.soul != 2038 or not _active(b, u) or not _current(b, c, v, u)
             or not c.move.attack or c.invalid or c.missed or c.damage <= 0 or not v.up):
         return
-    count = _verse_count(u, 2374)
-    old = v.effects.get('降先制')
-    if count and (not old or (not old.removable and old.value == count)):
-        v.give('降先制', 1, count, later=True, removable=False)
-        _note(b, u, f'拉的叙事诗 · 下回合对手先制 -{count}')
+    _play_verses(b, u, v, 2374)
 
 
 def purged(b, u, v, removed):
@@ -265,33 +285,61 @@ def purged(b, u, v, removed):
             or not v.hp or not any(e.removable and e.start <= v.turn < e.stop
                                    for e in v.effects.values())):
         return
-    count = _verse_count(u, 2375)
-    if count:
-        b.heal(u, (u.maxhp // 6) * count, skill=False)
+    _play_verses(b, u, v, 2375)
 
 
 def action_end(b, u, v):
-    # 308/331. Resolve the non-skill clauses only. The engine has no typed
-    # extra-damage channel; do not substitute a fixed or true damage event.
+    # 308/331. This is a non-skill action. Consume the original set first,
+    # preserving any new verses that an interaction during the action grants.
     if (u.soul != 2038 or not _active(b, u) or v is not b.enemy(u)
             or not v.hp or u.memory['唱词'] < 4):
         return
-    counts = [_verse_count(u, eid) for eid in _VERSES.values()]
-    if sum(counts) != u.memory['唱词']:
+    counts = _held_verses(u)
+    if not counts:
         return
-    repeats = sum(n - 1 for n in counts if n)
+    repeats = sum(n - 1 for n in counts.values() if n)
+    # A pre-existing verse also belongs to the history used by 38173/2378.
+    for eid, n in counts.items():
+        if n:
+            u.memory[f'唱词曾获{eid}'] = 1
     u.temp['本回合消耗唱词'] += u.memory.pop('唱词')
     for eid in _VERSES.values():
         u.memory.pop(f'唱词{eid}', None)
+    _note(b, u, f'破黯穿穹 · 消耗 {sum(counts.values())} 句')
+    if damage := getattr(b, 'element_damage', None):
+        entries = u.entries, v.entries
+        for n in counts.values():
+            if n:
+                damage(u, v, 50, '远古光', reason='破黯穿穹')
+                if (not _active(b, u) or not v.hp or v is not b.enemy(u) or b.done
+                        or (u.entries, v.entries) != entries):
+                    return
+    else:
+        b.note(u, '试验 · 破黯穿穹缺属性伤害接口，跳过远古·光系伤害')
     if repeats:
         for ally in party_members(b, u.side):
             if ally is not u and ally.hp:
                 b.heal(ally, 50 * repeats, skill=False)
-    _note(b, u, f'破黯穿穹 · 消耗 {sum(counts)} 句，远古·光系伤害未接入')
     if not v.memory['曝']:
         v.memory['曝'] = 1
     elif verse := _VERSES.get(tuple(u.skills)[3]):
         _grant_verse(b, u, verse, '破黯穿穹')
+
+
+def status_attempt(b, u, v, status, chance):
+    # 永沐 checks execution, not success. A subsequent failed roll cannot undo 曝.
+    if u.soul == 2038 and status and chance <= .5 and not v.memory['曝']:
+        v.memory['曝'] = 1
+        _note(b, u, '永沐 · 对手执行低概率异常，附加曝')
+
+
+def leave(b, u, v, reason):
+    # 388. Queue the grant for the actual successor, not for every reserve.
+    if (u.soul == 2038 and reason in ('主动', '驱逐', '阵亡', '献祭')
+            and not u.memory['消逝'] and v.memory['曝'] and not v.memory['消逝']
+            and any(p is not u and p.hp for p in party_members(b, u.side))):
+        b.party[u.side]['后继余晖'] = 1
+        _note(b, u, '余晖 · 下只精灵登场预留一回合弹控')
 
 
 def enemy_entry(b, u, v):
@@ -382,9 +430,8 @@ def used(b, c):
     elif u.soul == 2033 and hasattr(c, '_xingli_prior'):
         u.temp['增伤'] = c._xingli_prior
         del c._xingli_prior
-    elif (u.soul == 2038 and _current(b, c, u, c.target) and c.target.status
-          and (count := _verse_count(u, 2372))):
-        b.change(u, count)
+    elif u.soul == 2038 and _current(b, c, u, c.target) and c.target.status:
+        _play_verses(b, u, c.target, 2372)
 
 
 def finish(b, u, v):
@@ -392,9 +439,11 @@ def finish(b, u, v):
         b.heal(u, u.maxhp*_xingli_percent(u, v)//100, skill=False)
         if u.value('星礼回气'):
             b.pp(u, 1)
-    elif (u.soul == 2038 and _active(b, u) and v is b.enemy(u) and u.hp < v.hp
-          and (count := _verse_count(u, 2373))):
-        b.pp(u, count)
+    elif u.soul == 2038 and _active(b, u) and v is b.enemy(u):
+        # The equipped 2373 runs after this hook. A shared 2375 can change HP.
+        u.temp['欢歌原判'] = int(u.hp < v.hp)
+        if u.temp['欢歌原判']:
+            _play_verses(b, u, v, 2373)
 
 
 def turn_end(b, u, v):

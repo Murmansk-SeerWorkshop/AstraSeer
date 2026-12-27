@@ -25,6 +25,19 @@ def next_turn(b):
 
 
 class FloatingWeb(unittest.TestCase):
+    def test_borrowed_instant_kill_respects_explicit_instant_kill_immunity(self):
+        b, u, v = duel(4872, enemy=(dict(uid=4995, traits=['瞬杀']),))
+        self.assertTrue(b.immune(v, '秒杀'))
+        with patch.object(b, 'chance', return_value=True):
+            group.used(b, Cast(u, v, u.skills[29270], True))
+            self.assertEqual(v.hp, v.maxhp)
+            # A new turn with positive boosts does not renew 2144's protection.
+            b.change(v, 1, ('def',))
+            next_turn(b)
+            self.assertFalse(b.immune(v, '秒杀'))
+            group.used(b, Cast(u, v, u.skills[29270], True))
+            self.assertEqual(v.hp, 0)
+
     def test_copied_instant_kill_on_real_attribute_cast_is_one_trial_roll(self):
         for version in range(1, 6):
             b, u, v = duel(4872, version=version, enemy=(dict(uid=2724, traits=['瞬杀']), 3432, 4950))
@@ -221,3 +234,153 @@ class SpiritVessel(unittest.TestCase):
         b.switch(1, 0)
         self.assertIsNone(group.before_hp_loss(b, u, v, '攻击', u.hp, c))
         self.assertEqual(b.party[0]['神魂之器'], 15)
+
+
+class ElementAndReplacement(unittest.TestCase):
+    def test_black_hole_loses_immunity_on_first_positive_element_loss_only(self):
+        b, u, v = duel(4717, ally=(dict(uid=3311, panel={'hp': 1200}), 3432))
+        self.assertTrue(u.value('免攻'))
+        for kind, loss in (('固定', 10), ('百分比', 10), ('真实', 10), ('属性', 0)):
+            group.survive_damage(b, u, v, kind, loss)
+            self.assertTrue(u.value('免攻'))
+        group.survive_damage(b, u, v, '属性', 1)
+        self.assertFalse(u.value('免攻'))
+        self.assertEqual(u.memory['黑洞消退'], 1)
+        after = b.snapshot(), len(b.log)
+        group.survive_damage(b, u, v, '攻击', 30)
+        self.assertEqual((b.snapshot(), len(b.log)), after)
+        previous = u.maxhp
+        next_turn(b)
+        self.assertEqual(u.maxhp, previous*90//100)
+
+    def test_awakened_element_recovery_does_not_repeat_normal_attack_recovery(self):
+        b, u, v = duel(4765)
+        b.set_hp(u, 500, '测试')
+        group.dealt_damage(b, u, v, '属性', 80, None)
+        self.assertEqual(u.hp, 500)
+        u.give('觉醒', 1, removable=False)
+        for kind in ('攻击', '真实', '固定', '百分比'):
+            group.dealt_damage(b, u, v, kind, 80, None)
+        self.assertEqual(u.hp, 500)
+        group.dealt_damage(b, u, v, '属性', 80, None)
+        self.assertEqual(u.hp, 580)
+        next_turn(b)
+        group.dealt_damage(b, u, v, '属性', 80, None)
+        self.assertEqual(u.hp, 580)
+
+    def test_distinct_songs_each_request_one_typed_hit_and_repeats_heal_only_reserves(self):
+        for held, packets, healed in (((4, 0, 0, 0), 1, 150), ((2, 0, 1, 1), 3, 50),
+                                      ((1, 1, 1, 1), 4, 0)):
+            with self.subTest(held=held):
+                b, u, v = duel(4853, ally=(3432, 3311, 4950))
+                _, ally, dead, vanished = b.teams[0]
+                ally.hp, dead.hp, vanished.hp = 30, 0, 30
+                vanished.memory['消逝'] = 1
+                u.memory['唱词'] = sum(held)
+                for eid, n in enumerate(held, 2372):
+                    u.memory[f'唱词{eid}'] = n
+                with patch.object(b, 'element_damage', return_value=0, create=True) as damage:
+                    group.action_end(b, u, v)
+                    group.action_end(b, u, v)
+                self.assertEqual(damage.call_count, packets)
+                for event in damage.call_args_list:
+                    self.assertEqual(event.args, (u, v, 50, '远古光'))
+                    self.assertEqual(event.kwargs, {'reason': '破黯穿穹'})
+                self.assertEqual((ally.hp, dead.hp, vanished.hp), (30+healed, 0, 30))
+                self.assertEqual((u.memory['唱词'], u.temp['本回合消耗唱词'], v.memory['曝']), (0, 4, 1))
+                self.assertEqual([u.memory[f'唱词曾获{i}'] for i in range(2372, 2376)],
+                                 [int(n > 0) for n in held])
+
+    def test_chorus_spends_before_followups_and_never_retargets_a_replacement(self):
+        for interruption in ('death', 'source', 'same_slot', 'enemy'):
+            with self.subTest(interruption=interruption):
+                b, u, v = duel(4853, ally=(3432,), enemy=(2724, 3311, 4950))
+                u.memory.update(唱词=4, 唱词2372=2, 唱词2373=1, 唱词2374=1)
+
+                def interrupt(src, dst, *args, **kw):
+                    self.assertEqual((src.memory['唱词'], src.memory['唱词曾获2372']), (0, 1))
+                    if interruption == 'death':
+                        b.ko(src, dst)
+                    elif interruption == 'source':
+                        b.ko(dst, src)
+                    else:
+                        b.switch(1, 1)
+                        if interruption == 'same_slot':
+                            b.switch(1, 0)
+                    return 0
+
+                with patch.object(b, 'element_damage', side_effect=interrupt, create=True) as damage:
+                    group.action_end(b, u, v)
+                self.assertEqual(damage.call_count, 1)
+                self.assertEqual(u.temp['本回合消耗唱词'], 4)
+                self.assertFalse(any(p.memory['曝'] for p in b.teams[1]))
+                if interruption == 'death':
+                    b.resolve_ko()
+                    self.assertEqual(b.pending, (1,))
+                    b.step('wait', 'switch:2')
+                    self.assertEqual(b.front(1).uid, 4950)
+                    self.assertFalse(b.front(1).memory['曝'])
+
+    def test_exposure_observes_probability_before_resolution_not_a_successful_status(self):
+        for ver in range(1, 6):
+            b, u, v = duel(4853, version=ver, ally=(3311,))
+            b.switch(0, 1)
+            state = b.rng.getstate()
+            for chance in (None, False, -.1, .50001, 1, float('nan')):
+                group.status_attempt(b, u, v, '烧伤', chance)
+            self.assertFalse(v.memory['曝'])
+            group.status_attempt(b, u, v, '烧伤', .5)
+            group.status_attempt(b, u, v, '麻痹', .25)
+            self.assertEqual(v.memory['曝'], int(ver == 5))
+            self.assertFalse(u.status)
+            self.assertEqual(state, b.rng.getstate())
+            u.memory['消逝'] = 1
+            v.memory.pop('曝', None)
+            group.status_attempt(b, u, v, '烧伤', .3)
+            self.assertFalse(v.memory['曝'])
+
+    def test_exposed_departure_only_queues_one_live_successor(self):
+        for reason in ('主动', '驱逐', '阵亡', '献祭'):
+            b, u, v = duel(4853, ally=(3311, 4950))
+            first, second = b.teams[0][1:]
+            if reason in ('阵亡', '献祭'):
+                u.hp, u.out = 0, True
+            group.leave(b, u, v, reason)
+            self.assertNotIn('后继余晖', b.party[0])
+            v.memory['曝'] = 1
+            group.leave(b, u, v, reason)
+            group.leave(b, u, v, reason)
+            self.assertEqual(b.party[0].pop('后继余晖'), 1)
+            self.assertFalse(first.value('弹控') or second.value('弹控'))
+            first.hp = 0
+            second.memory['消逝'] = 1
+            group.leave(b, u, v, reason)
+            self.assertNotIn('后继余晖', b.party[0])
+
+    def test_lethal_interface_only_on_final_loss_and_attributes_are_not_true(self):
+        for version in range(1, 6):
+            b, u, v = duel(13311, version=version)
+            self.assertIsNone(group.lethal_damage(b, u, v, '属性', 999, None))
+            self.assertIsNone(group.lethal_damage(b, u, v, '真实', 1000, None))
+            self.assertIsNone(group.lethal_damage(b, u, v, '消耗', 1000, None))
+            self.assertEqual(group.lethal_damage(b, u, v, '属性', 1000, None),
+                             0 if version == 5 else None)
+            self.assertEqual(bool(group.blocks_status(b, u, v, '麻痹')), version == 5)
+        b, u, v = duel(4911)
+        speed = u.base['spe']
+        self.assertEqual(group.lethal_damage(b, u, v, '属性', 1001, None), 999)
+        self.assertEqual(u.base['spe'], max(0, speed-170))
+        self.assertIsNone(group.lethal_damage(b, u, v, '属性', 999, None))
+
+    def test_low_pp_status_block_is_pure_live_and_does_not_spend_a_charge(self):
+        b, u, v = duel(4840, enemy=(3432,))
+        u.charges['免异常'] = 1
+        self.assertFalse(group.blocks_status(b, u, v, '麻痹'))
+        mid = next(iter(v.skills))
+        b.pp(v, 1-v.pp[mid], [mid])
+        before = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+        self.assertTrue(group.blocks_status(b, u, v, '麻痹'))
+        self.assertEqual(before, (b.snapshot(), b.rng.getstate(), b.ledger.report(b)))
+        self.assertEqual(u.charges['免异常'], 1)
+        b.pp(v, 1, [mid])
+        self.assertFalse(group.blocks_status(b, u, v, '麻痹'))

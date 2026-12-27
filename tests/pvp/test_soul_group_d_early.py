@@ -1,8 +1,9 @@
 """Rule 5 candidate hooks, exercised independently of central registration."""
 import unittest
 from itertools import permutations
+from unittest.mock import patch
 
-from pvp import Battle, soul_group_d_early as souls
+from pvp import Battle, soul_group_d as group, soul_group_d_early as souls
 from pvp.advice import fork
 from pvp.state import Cast
 from pvp.terms import references
@@ -275,6 +276,103 @@ class EarlyMarks(unittest.TestCase):
         souls.use(b, u, v, c)
         self.assertTrue(v.value('必中'))
 
+    def test_1914_landed_status_cast_attaches_one_typed_packet_after_purge(self):
+        b, u, v = duel(4712)
+        v.give('必中', 4)
+        b.change(v, 1)
+        for command, element in ((28933, '龙'), (28937, '邪灵'), (28934, '龙')):
+            with self.subTest(command=command):
+                c = Cast(u, v, u.skills[command], True, hits=3)
+                with patch.object(b, 'element_damage', create=True, return_value=117) as typed:
+                    group.selected(b, u, v, command, 12011)
+                    group.use(b, u, v, c)
+                    group.use(b, u, v, c)
+                    typed.assert_not_called()
+                    self.assertFalse(v.value('必中'))
+                    self.assertEqual(v.up, 6 if command == 28933 else 0)
+                    group.used(b, c)
+                    group.used(b, c)
+                    typed.assert_called_once_with(u, v, 250, element, reason='虐龙古咒')
+                    self.assertIn('117', b.log[-1])
+                    self.assertEqual((c.damage, c.raw), (0, 0))
+                advance(b)
+
+    def test_1914_invalid_missed_suppressed_and_extra_actions(self):
+        for flags in (dict(invalid=True), dict(missed=True), dict(hit_muted=True), dict(bonus=True)):
+            with self.subTest(flags=flags):
+                b, u, v = duel(4712)
+                v.give('必中', 2)
+                c = Cast(u, v, u.skills[28933], True, **flags)
+                with patch.object(b, 'element_damage', create=True, return_value=0) as typed:
+                    group.selected(b, u, v, c.id, 'wait')
+                    group.use(b, u, v, c)
+                    group.used(b, c)
+                    self.assertEqual(bool(v.value('必中')), c.bonus)
+                    typed.assert_not_called()
+                    advance(b)
+                    c = Cast(u, v, u.skills[28933], True, hit_muted=True, bypass=True)
+                    group.selected(b, u, v, c.id, 'wait')
+                    group.use(b, u, v, c)
+                    group.used(b, c)
+                    typed.assert_called_once_with(u, v, 250, '邪灵', reason='虐龙古咒')
+
+    def test_1914_no_damage_after_departure_mismatched_cast_or_loss(self):
+        for mode in ('user', 'target', 'return', 'dead_user', 'dead_target', 'turn', 'different'):
+            with self.subTest(mode=mode):
+                b, u, v = duel(4712, allies=(4765,), enemies=(4761,))
+                c = Cast(u, v, u.skills[28933], True)
+                group.selected(b, u, v, c.id, 'wait')
+                group.use(b, u, v, c)
+                if mode == 'user':
+                    b.switch(0, 1)
+                elif mode in ('target', 'return'):
+                    b.switch(1, 1)
+                    if mode == 'return':
+                        b.switch(1, 0)
+                elif mode == 'dead_user':
+                    u.hp = 0
+                elif mode == 'dead_target':
+                    v.hp = 0
+                elif mode == 'turn':
+                    advance(b)
+                else:
+                    c = Cast(u, v, c.move, True)
+                with patch.object(b, 'element_damage', create=True) as typed:
+                    group.used(b, c)
+                    typed.assert_not_called()
+
+    def test_1914_missing_interface_logs_skip_without_fallback_damage(self):
+        b, u, v = duel(4712)
+        before = v.hp
+        c = Cast(u, v, u.skills[28936], False)
+        group.selected(b, u, v, c.id, 'wait')
+        group.use(b, u, v, c)
+        with patch.object(b, 'element_damage', None, create=True), patch.object(b, 'damage') as damage:
+            group.used(b, c)
+            damage.assert_not_called()
+        self.assertEqual(v.hp, before)
+        self.assertIn('跳过', b.log[-1])
+        self.assertFalse(b.ledger.report(b)['rules'][-1]['triggered'])
+
+    def test_1914_rejects_attacks_unselected_actions_and_old_replays(self):
+        for version in range(1, 6):
+            b, u, v = duel(4712)
+            b.rules_version = version
+            c = Cast(u, v, u.skills[28933], True)
+            attack = Cast(u, v, u.skills[37743], True)
+            with patch.object(b, 'element_damage', create=True) as typed:
+                group.use(b, u, v, c)
+                group.used(b, c)
+                group.selected(b, u, v, attack.id, 'wait')
+                group.use(b, u, v, attack)
+                group.used(b, attack)
+                group.selected(b, u, v, c.id, 'wait')
+                if version < 5:
+                    group.use(b, u, v, c)
+                    group.used(b, c)
+                self.assertEqual(u.charges['虐龙古咒'], int(version == 5))
+                typed.assert_not_called()
+
     def test_1919_hit_ends_immunity_once_before_post_use(self):
         b, u, v = duel(4717, allies=(dict(uid=4761, panel={'hp': 1400}),))
         souls.enter(b, u, v)
@@ -362,6 +460,93 @@ class EarlyMarks(unittest.TestCase):
         souls.finish(b, u, v)
         self.assertEqual(u.hp, 500)
 
+    def test_1972_crisis_counts_equipped_literal_text_once_per_trait(self):
+        for mark in (1901, 1940):
+            with self.subTest(soul=mark):
+                b, _, v = duel(4712, dict(uid=4706, soul=mark, traits=['瞬杀']),
+                               allies=(4761,), enemies=(4761, 4995, 4762,
+                                   dict(uid=2724, traits={'瞬杀': 5, '顽强': 5}), 4765))
+                u = b.teams[0][1]
+                group.initialize(b, u, v)
+                group.initialize(b, u, v)
+                # Base 1, three equipped soul descriptions, two 瞬杀.
+                # Exclude the mirrored 1972 and unselected 4706 soul.
+                self.assertEqual(b.party[0]['危机感'], 6)
+                self.assertEqual(b.party[0]['希望之花'], 0)
+                self.assertNotIn('希望之花', b.party[1])
+                group.team_after_turn(b, u, v)
+                self.assertEqual(b.party[0]['希望之花'], 12)
+
+    def test_1972_flower_clock_survives_switch_and_bench_death_not_vanish(self):
+        b, u, v = duel(4761, allies=(4765,))
+        souls.enter(b, u, v)  # Opening fallback when initialize is unavailable.
+        self.assertEqual(b.party[0]['危机感'], 1)
+        group.after_turn(b, u, v)
+        group.team_after_turn(b, u, v)
+        self.assertEqual(b.party[0]['希望之花'], 2)
+        b.switch(0, 1)
+        advance(b)
+        group.team_after_turn(b, u, v)
+        group.team_after_turn(b, u, v)
+        self.assertEqual(b.party[0]['希望之花'], 4)
+        u.hp, u.out = 0, True
+        advance(b)
+        group.team_after_turn(b, u, v)
+        self.assertEqual(b.party[0]['希望之花'], 6)
+        u.memory['消逝'] = 1
+        advance(b)
+        group.team_after_turn(b, u, v)
+        self.assertEqual(b.party[0]['希望之花'], 6)
+
+    def test_1972_growth_reads_live_crisis_and_matures_at_or_above_100(self):
+        for initial in (90, 92):
+            with self.subTest(initial=initial):
+                b, u, v = duel(4761)
+                souls.enter(b, u, v)
+                side = b.party[0]
+                side['希望之花'] = initial
+                side['危机感'] = 2
+                group.team_after_turn(b, u, v)
+                self.assertEqual(side['希望之花'], initial+4)
+                self.assertFalse(souls.hope_reduction(b, u, '攻击'))
+                other = fork(b, 31)
+                advance(b)
+                side['危机感'] = 3
+                group.team_after_turn(b, u, v)
+                self.assertEqual(side['希望'], 1)
+                self.assertNotIn('希望之花', side)
+                self.assertNotIn('希望', other.party[0])
+                advance(b)
+                before = b.snapshot(), b.rng.getstate(), list(b.log), b.ledger.report(b)
+                group.after_turn(b, u, v)
+                group.team_after_turn(b, u, v)
+                for kind in ('攻击', '固定', '百分比', '真实', '属性', '消耗', '归零'):
+                    expected = .25 if kind in ('攻击', '固定', '百分比') else 0
+                    self.assertEqual(souls.hope_reduction(b, u, kind), expected)
+                self.assertEqual(before, (b.snapshot(), b.rng.getstate(), b.log, b.ledger.report(b)))
+
+    def test_1972_destroyed_flower_and_unsupported_roster_never_mature(self):
+        b, u, v = duel(4761)
+        souls.enter(b, u, v)
+        side = b.party[0]
+        side['希望之花'] = 99
+        side['希望之花已摧毁'] = 1
+        group.team_after_turn(b, u, v)
+        self.assertNotIn('希望', side)
+        self.assertEqual(souls.hope_reduction(b, u, '攻击'), 0)
+        other, _, _ = duel(4765)
+        other.party[0]['希望'] = 1
+        self.assertEqual(souls.hope_reduction(other, u, '攻击'), 0)
+        for version in range(1, 5):
+            b, _, v = duel(4712, allies=(4761,))
+            b.rules_version = version
+            u = b.teams[0][1]
+            group.initialize(b, u, v)
+            group.team_after_turn(b, u, v)
+            self.assertNotIn('希望之花', b.party[0])
+            b.party[0]['希望'] = 1
+            self.assertEqual(souls.hope_reduction(b, u, '百分比'), 0)
+
     def test_1973_bench_initialization_counts_traits_once_and_no_active_bonus(self):
         b, ally, v = duel(4712, dict(uid=2724, traits=['瞬杀']),
                           allies=(4762,), enemies=(dict(uid=4761, traits={'瞬杀': 5}),))
@@ -440,6 +625,43 @@ class EarlyMarks(unittest.TestCase):
                 souls.defeated(b, u, v)
                 self.assertEqual(v.hp, 650 if mode == 'defeat' else 1001)
                 self.assertEqual(v.maxhp, v.hp)
+
+    def test_1973_defeat_precedes_mirror_victory_and_retires_only_once(self):
+        b, u, v = duel(4762, dict(uid=4762, panel={'hp': 1000}))
+        c = Cast(v, u, v.skills[37912], False)
+        b.set_hp(u, 0, '测试')
+        group.defeated_at(b, u, v)
+        self.assertEqual(v.hp, 1000)
+        u.temp['已判被击败'] = 1
+        group.defeated_at(b, u, v)
+        group.defeated_at(b, u, v)
+        self.assertEqual((v.hp, v.maxhp), (650, 650))
+        group.verdict(b, c, True)
+        u.out = True
+        group.defeated(b, u, v)
+        group.defeated(b, u, v)
+        self.assertEqual((v.hp, v.maxhp, v.memory['魔王咒怨']), (650, 685, 2))
+        self.assertTrue(all(n['residual'] == 0 for n in b.ledger.report(b)['net']))
+
+    def test_1973_silent_loss_sacrifice_reserve_or_double_ko_skips_debuff(self):
+        for mode in ('不触发遗愿', '主动退场', '消逝', '副位', '双倒'):
+            with self.subTest(mode=mode):
+                b, u, v = duel(4762)
+                u.hp = 0
+                u.temp['已判被击败'] = 1
+                if mode == '消逝':
+                    u.memory[mode] = 1
+                elif mode == '副位':
+                    u.reserve = u.body
+                elif mode == '双倒':
+                    v.hp = 0
+                else:
+                    u.temp[mode] = 1
+                before = v.maxhp
+                group.defeated_at(b, u, v)
+                v.hp, u.out = before, True
+                group.defeated(b, u, v)
+                self.assertEqual(v.maxhp, before)
 
     def test_1966_light_only_new_eligible_slots_and_ignore_fifth(self):
         b, u, v = duel(4765)
