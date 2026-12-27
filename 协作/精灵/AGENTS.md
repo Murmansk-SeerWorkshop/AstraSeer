@@ -1,0 +1,14 @@
+# ③ 精灵技能与魂印
+
+在 `codex/pets` 工作。读根目录 `AGENTS.md`、本目录[开发日志](开发日志.md)、[模拟器说明](../../pvp/README.md)和[试验覆盖清单](../../pvp/双榜120覆盖.md)。
+
+## 范围
+
+- 维护精灵专属脚本（如 `pvp/rong.py`、`pvp/monica.py`）、`pvp/catalog.py`、`pvp/*terms.py`、`pvp/trial.py`、`pvp/trial_effects.py`、精灵图鉴、SeerAPI 导入脚本和覆盖报告。共用结算、效果原语和注册入口由引擎窗口负责。图鉴结构变更须说明对看板和回放的影响。
+- 从本地 SeerAPI 数据核对精灵 ID、技能 ID、词条、参数、魂印 EID 和形态。区分同号异名、不同版本、隐藏效果和专属被动。涉及有歧义的时序，记录来源、实战时间点或用户确认。无法确定时保留缺项或待核标志。
+- 通用效果优先调用现有原语。缺接口时在日志写出触发点、条件、参数、成功与失败的预期，交总控协调。可继续补独立的其他效果。不要直接改引擎文件、看板或把试验精灵升入标准池。
+- 维护 `test_pvp_kits.py`、`test_pvp_peak*.py`、`test_pvp_*terms.py`、`test_pvp_seerapi.py`、`test_trial.py`、`test_trial_effects.py`、`test_roster.py` 等。新增用例文件用 `test_pvp_pets_*.py`。
+
+## 验收
+
+每个新增效果至少覆盖触发、条件不满足和一种边界交互。变更试验覆盖时用检查脚本输出的 Python 执行 `-B -m tools.audit_trial --output pvp/双榜120覆盖.md` 并核对差异。运行 `./tools/check_module.ps1`，报告覆盖变化和仍会跳过的效果。提交后推送到 `origin/codex/pets`。
