@@ -7,9 +7,9 @@ side/slot/uid/role 区分双方、格子、精灵和团体成员，换位不合�
 kind 为伤害类型或恢复、消耗等，reason 解释免疫、反伤等特殊路径。
 
 raw 为请求量。adjusted 是减免和上限后的量，shield/cover 为盾/罩吸收量。
-按次免伤及免伤反真的 prevented 是该段被免疫的量，反击实扣记在嵌套的真实伤害条目。
+按次免伤、免伤反真及保留体力的 prevented 是该段被阻止的量，反击实扣单列嵌套条目。
 shared 为辛分担量，share_before/share_after 为辛实际血量。pending 是落血前数值。
-loss 是结算时直接扣除值（保命前），recovered 是实际增加值，max_before/max_after
+loss 是保留体力判定后的直接扣除值（扣血后复活前），recovered 是实际增加值，max_before/max_after
 记录上限调整。before/after 包含嵌套结算，total_loss 为两者之差，net_loss 为
 扣除同目标子事件后的本条净扣血，正扣负回。汇总用 net_loss，避免重复算复活等。
 攻击附带 crit 暴击结果、bonus 追加行动和 formula 计算要素。accuracy/crit 的

@@ -454,6 +454,9 @@ class Battle(Effects):
         team_grants = self.rules_version >= 5 and u is self.front(u.side)
         next_sure = team_grants and self.party[u.side].pop('下招必先必中', False)
         next_crit = bool(team_grants and m.attack and self.party[u.side].get('下次命中必暴'))
+        if not registry.soul_use(self, c):
+            c.invalid = True
+            return c
         move_rules.on_use(self, c)
         if c.invalid:
             return c

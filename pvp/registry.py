@@ -33,13 +33,19 @@ def soul_handler(u, phase):
 
 
 _TRIAL_SOUL_PHASES = {'enter': 'enter', 'start': 'start', 'battle_end': 'finish', 'after_turn': 'after_turn'}
-GROUP_SOUL_PHASES = frozenset(('defeated', 'opponent_action_end', 'reflect_status',
-                               'before_extra_damage', 'after_extra_damage'))
+GROUP_SOUL_PHASES = frozenset(('initialize', 'use', 'defeated', 'opponent_action_end',
+                               'reflect_status', 'blocks_status', 'reflect_extra_damage',
+                               'before_extra_damage', 'after_extra_damage', 'lethal_damage'))
 
 
 def trial_soul_handler(b, u, phase):
-    """Only death and opposing action end can find an owner at zero HP."""
-    if b.rules_version < 5 or not u.trial_only or u is not b.front(u.side):
+    """Bench slots participate only during initialization, before either entry."""
+    if b.rules_version < 5 or not b.experimental or not u.trial_only:
+        return
+    if phase == 'initialize':
+        if b.phase != '开局' or u.entries or u not in b.teams[u.side]:
+            return
+    elif u is not b.front(u.side):
         return
     if phase in GROUP_SOUL_PHASES:
         allow_dead = phase in ('defeated', 'opponent_action_end')
@@ -106,6 +112,16 @@ def _active_pair(b, c):
     u, v = c.user, c.target
     return (u.hp and v.hp and u is b.front(u.side) and v is b.enemy(u)
             and u.entries == c.user_entry and v.entries == c.target_entry)
+
+
+def soul_use(b, c):
+    """Glossary 476. An opening soul reaction can end the cast before move rules."""
+    if b.rules_version < 5 or not c.user.trial_only or c.bonus:
+        return True
+    if not _active_pair(b, c):
+        return False
+    b.trigger('use', c.user, c)
+    return _active_pair(b, c)
 
 
 def opponent_use(b, c):
