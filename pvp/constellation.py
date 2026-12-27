@@ -1,7 +1,22 @@
 """蓓丽安特 (4643). The record and its released energy belong to the team."""
+from . import primitives as fx
+from .peak_terms import params
 from .state import CONTROL, ATTACHED
+from .terms import status_name
 
 WEAKNESS = ('烧伤', '冻伤', '中毒', '流血', '混乱', '易燃', '失明', '失神', '沉默')
+_DAWN_THRESHOLD, _DAWN_COUNT, DAWN_PRIORITY = params(37349, 1203)
+_SKY_TURNS, _SKY_CHANCE, _SKY_COUNT = params(37353, 2102)
+HITS = {
+    22409: (fx.change(-1, ('spe',)), fx.change(-2, ('acc',))),
+    22410: (fx.inflict('害怕'),),
+    28721: (fx.change(1, ('def', 'spa', 'spd')), fx.give('闪避攻击', 2, start=fx.ON_ACTION),
+            fx.give('无垠天野', 2, start=fx.ON_ACTION)),
+    28722: (fx.give('弹控', *params(28722, 191), start=fx.ON_ACTION),
+            fx.give('免弱化', *params(28722, 47), start=fx.ON_ACTION),
+            fx.charges('攻击转化', *params(28722, 1314)), fx.give('星垂', *params(28722, 2168))),
+    37351: (fx.give('星霞', 2, start=fx.ON_ACTION),),
+}
 
 
 def initialize(b, u):
@@ -26,6 +41,11 @@ def defeated_at(b, u):
     party = b.party[u.side]
     party.pop('星执', None)
     party['星执者'] = u.memory['星执体力']
+    if not b.legacy_replay:
+        # Glossary 239 removes the entire maximum, independent of the energy snapshot.
+        u.memory['消逝'] = 1
+        u.maxhp = 0
+        b.note(u, '消逝并化为星执者')
 
 
 def spend(b, u, *, recovery=False):
@@ -46,66 +66,58 @@ def spend(b, u, *, recovery=False):
 
 
 def power(b, c):
-    if c.id == 37349:
-        if b.purge(c.target):
-            b.inflict(c.user, c.target, '束缚')
-        else:
+    if c.id == 37349 and c.allows(1959):
+        chance, status = params(37349, 1959)
+        if not (b.purge(c.target) and b.inflict(c.user, c.target, status_name(status), chance=chance/100)):
             c.multiplier *= 2
 
 
-def cut_pp(b, v):
+def spent(b, u, m):
+    u.spend('曙天')
+
+
+def cut_pp(b, v, count=2):
     choices = [m for m, pp in v.pp.items() if pp]
-    b.pp(v, -99, b.rng.sample(choices, min(2, len(choices))))
+    b.pp(v, -99, b.rng.sample(choices, min(count, len(choices))))
 
 
 def hit(b, c):
+    if fx.hit(b, c, HITS):
+        return
     u, v, sid = c.user, c.target, c.id
     record = b.party[u.side].get('星执')
-    if sid == 22409:
-        b.change(v, -1, ('spe',))
-        b.change(v, -2, ('acc',))
-    elif sid == 22410:
-        b.inflict(u, v, '害怕')
-    elif sid == 37349:
-        if c.damage > 300:
-            b.drain(u, v, v.maxhp//3)
-        elif c.damage < 300:
-            u.give('先制', 1, 1, later=True)
-    elif sid == 28721:
-        b.change(u, 1, ('def', 'spa', 'spd'))
-        u.give('闪避攻击', 2, 1, later=v.acted)
-        u.give('无垠天野', 2, later=v.acted)
+    if sid == 37349:
+        threshold, divisor = params(37349, 1088)
+        if c.damage > threshold:
+            b.drain(u, v, v.maxhp//divisor)
+        if c.damage < _DAWN_THRESHOLD:
+            u.charges['曙天'] = _DAWN_COUNT
     elif sid == 37350:
         b.damage(u, u, u.maxhp, '百分比')
-    elif sid == 28722:
-        u.give('弹控', 5, later=v.acted)
-        u.give('免弱化', 5, later=v.acted)
-        u.charges['攻击转化'] = 1
-        u.give('星垂', 3)
-    elif sid == 37351:
-        u.give('星霞', 2, later=v.acted)
     elif sid == 28723:
-        b.change(u, 2 if record in CONTROL else 1)
+        boost, lock = params(28723, 2169)
+        b.change(u, boost*(2 if record in CONTROL else 1))
         if record and record not in CONTROL:
-            u.give('锁强化', 3, later=v.acted)
-        u.give('星河', 4)
-        u.give('先制', 2, 2, later=True)
-        u.give('增伤', 2, 1, later=True)
+            u.give('锁强化', lock, later=v.acted)
+        u.give('星河', *params(28723, 532))
+        u.give('先制', *params(28723, 843), later=True)
+        turns, percent = params(28723, 693)
+        u.give('额外增伤', turns, percent/100, later=True)
     elif sid == 37352:
         if b.reverse_down(u):
-            cut_pp(b, v)
+            cut_pp(b, v, *params(37352, 907))
         if b.steal(u, v):
-            cut_pp(b, v)
-        u.marks['星祈'] = True
+            cut_pp(b, v, *params(37352, 931))
+        u.marks['星祈'], = params(37352, 1702)
     elif sid == 37353:
         if record:
-            if b.cleanse(v):
-                b.inflict(u, v, record)
+            divisor, block = params(37353, 2167)
+            b.convert_status(v, record)
             if record in CONTROL:
-                b.drain(u, v, v.maxhp//3)
+                b.drain(u, v, v.maxhp//divisor)
             else:
-                v.give('封属', 2, later=v.acted)
-        u.give('星幕', 2)
+                v.give('封属', block, later=v.acted)
+        u.give('星幕', _SKY_TURNS)
     else:
         return False
 
@@ -115,23 +127,25 @@ def used(b, c):
     if c.id == 22410 and c.missed:
         b.heal(u, u.maxhp//4)
     if u.value('星河'):
-        b.heal(u, u.maxhp//2)
-        b.damage(u, v, u.maxhp//2, '百分比')
-    if u.value('星幕'):
-        b.inflict(u, v, b.rng.choice(WEAKNESS))
+        amount = u.maxhp//u.value('星河')
+        b.heal(u, amount)
+        b.damage(u, v, amount, '百分比')
+    if u.value('星幕') and b.chance(_SKY_CHANCE/100):
+        for status in b.rng.sample(WEAKNESS, _SKY_COUNT):
+            b.inflict(u, v, status)
 
 
 def end(b, u, v):
     record = b.party[u.side].get('星执')
-    if u.value('星垂'):
-        b.damage(u, v, 240, '真实' if record and record not in CONTROL else '固定')
+    if amount := u.value('星垂'):
+        b.damage(u, v, amount, '真实' if record and record not in CONTROL else '固定')
         if record in CONTROL:
-            b.heal(u, 240)
+            b.heal(u, amount)
     if u.value('无垠天野') and u.effects['无垠天野'].stop == b.turn+1:
         b.pp(u, 2)
         b.heal(u, u.maxhp//3)
 
 
 def verdict(b, c, ko):
-    if c.id == 37353 and ko:
-        b.party[c.target.side]['后继首招无效'] = True
+    if c.id == 37353 and ko and c.allows(1654):
+        b.party[c.target.side]['后继首招无效'], = params(37353, 1654)

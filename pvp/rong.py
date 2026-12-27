@@ -1,5 +1,84 @@
 """帝皇之戎. Slot identity determines the initial leader only at battle creation."""
+from . import primitives as fx
+from .skill_terms import special_args
+from .peak_terms import params, stage_change
 from .state import CONTROL
+from .terms import status_name
+
+
+def _starfire():
+    reflect, = special_args(29466, 191)
+    on_attack, _, _ = special_args(29466, 663)
+    on_status, _ = special_args(29466, 738)
+    chance, status, pp = special_args(29466, 2533)
+    if on_attack != on_status:
+        raise ValueError('星火两段持续时间不一致，需拆分计时')
+    return (fx.give('弹控', reflect, start=fx.ON_ACTION), fx.give('星火', on_attack, start=fx.ON_ACTION),
+            fx.inflict(status_name(status), chance/100).otherwise(fx.pp(pp)))
+
+
+def starfire_trigger(b, owner, foe, attack):
+    if attack:
+        _, chance, code = special_args(29466, 663)
+        b.inflict(owner, foe, status_name(code), chance=chance/100, later=True)
+    else:
+        _, turns = special_args(29466, 738)
+        foe.give('封攻' if b.legacy_replay else '星火抑制', turns, later=True)
+
+
+def first_bonus(entries):
+    # Battle.enter counts the initial lead. Player confirmation: only
+    # subsequent entries reduce 2588, and repeated uses do not count.
+    start, interval, loss, floor = special_args(38567, 2588)
+    return max(floor, start - (max(0, entries-1) // interval)*loss)/100
+
+
+def paired(reward, second, bonus):
+    """Each gate is attempted once, even if the previous one failed."""
+    return fx.purge().then(reward), second.then(bonus)
+
+
+def _extra(turns, percent):
+    return fx.give('额外增伤', turns, percent/100, start=fx.NEXT)
+
+
+def _clear(code):
+    # skill_effect_param/10 distinguishes the target from the user.
+    if code != 0:
+        raise ValueError('该技能的清强化对象已改变')
+    return fx.clear()
+
+
+_THUNDER_TARGET, _THUNDER_CODE = params(38554, 636)
+_SEA_TARGET, _SEA_PRIORITY = params(38564, 629)
+_BURN_CHANCE, _BURN_CODE = params(38560, 973)
+HITS = {
+    29466: _starfire(),
+    38554: paired(fx.give('先制', *params(38554, 979), start=fx.NEXT),
+                  _clear(_THUNDER_TARGET), fx.inflict(status_name(_THUNDER_CODE))),
+    38555: paired(fx.give('免攻击', *params(38555, 1034), start=fx.NEXT),
+                  fx.steal(), fx.heal(*params(38555, 1025))),
+    38556: paired(fx.change(*params(38556, 959)), fx.steal(),
+                  fx.give('封攻', *params(38556, 1060), start=fx.NEXT, foe=True)),
+    38557: paired(fx.give('先制', *params(38557, 979), start=fx.NEXT),
+                  fx.clear(), fx.change(*stage_change(params(38557, 538)))),
+    38558: paired(_extra(*params(38558, 1124)), fx.clear(),
+                  fx.give('封属', *params(38558, 736), start=fx.ON_ACTION, foe=True)),
+    38559: paired(_extra(*params(38559, 1124)), fx.steal(), fx.inflict(status_name(*params(38559, 948)))),
+    38560: paired(fx.inflict(status_name(_BURN_CODE), _BURN_CHANCE/100), fx.clear(),
+                  fx.give('免攻击', *params(38560, 794), start=fx.ON_ACTION)),
+    38561: paired(fx.give('必暴', *params(38561, 1224), start=fx.NEXT), fx.steal(),
+                  fx.give('先制', *params(38561, 1123), start=fx.NEXT)),
+    38562: paired(fx.give('免攻击', *params(38562, 1034), start=fx.NEXT),
+                  fx.steal(), fx.shield(*params(38562, 1012))),
+    38563: paired(fx.give('先制', *params(38563, 979), start=fx.NEXT), fx.steal(),
+                  fx.give('必暴', *params(38563, 1180), start=fx.NEXT)),
+    38564: paired(fx.drain(*params(38564, 942)), _clear(_SEA_TARGET),
+                  fx.give('先制', 1, _SEA_PRIORITY, start=fx.NEXT)),
+    38565: paired(fx.give('降先制', 1, *params(38565, 867), start=fx.NEXT, foe=True), fx.steal(),
+                  fx.give('额外增伤', *params(38565, 1044), start=fx.NEXT)),
+    38569: paired(fx.heal(), fx.clear(), fx.give('禁疗', *params(38569, 905), start=fx.ON_ACTION, foe=True)),
+}
 
 
 def exchange(u):
@@ -10,107 +89,52 @@ def exchange(u):
 
 
 def hit(b, c):
+    if fx.hit(b, c, HITS):
+        return
     u, v, sid = c.user, c.target, c.id
     marked = v.marks.get('讨') or v.marks.get('连诛')
     if sid == 38566:  # 御·幻羽神涤
         if b.purge(v):
-            u.charges['转化'] = 1
+            u.charges['转化'] = special_args(sid, 1343)[0]
         if b.steal(u, v, 2):
-            v.give('降先制', 1, 3, later=True)
+            v.give('降先制', *special_args(sid, 1207), later=True)
         cleared = b.cleanse(v)
         if cleared:
-            v.give('停动', 2*cleared, later=v.acted)
+            group, turns = special_args(sid, 2587)
+            if cleared >= group:
+                v.give('停动', (cleared//group)*turns, later=v.acted)
         if u.lead == '钺':
             v.give('封属', 2 if marked else 1, later=v.acted)
         else:
             b.inflict(u, v, '瘫痪' if marked else '疲惫')
-    elif sid == 29466:  # 瀚·星火灼夜
-        u.give('弹控', 4, later=v.acted)
-        u.give('星火', 4, later=v.acted)
-        if not b.inflict(u, v, '臣服'):
-            b.pp(u, 2)
     elif sid == 29467:  # 宇·列卿如阳
-        b.change(u, 2 if '臣服' in v.status else 1)
+        boost, code = special_args(sid, 993)
+        b.change(u, boost * (2 if status_name(code) in v.status else 1))
         success = b.cleanse(u) if u.lead == '钺' else b.clear_stages(v)
         if success:
-            v.give('禁换', 3, later=True)
-        u.give('吸取', 4, 3)
-        u.charges['穿伤'] = 2
-        u.give('先制', 2, 2, later=True)
+            v.give('禁换', *special_args(sid, 2580), later=True)
+        turns, divisor, _, _ = special_args(sid, 1647)
+        u.give('吸取', turns, divisor)
+        u.charges['穿伤'] = special_args(sid, 2586)[0]
+        u.give('先制', *special_args(sid, 843), later=True)
     elif sid == 38567:  # 钺·破夜黎明
         if not c.first:
-            u.give('攻击先制', 1, 3, later=True)
+            u.give('攻击先制', 1, *special_args(sid, 1549), later=True)
         if b.reverse_down(u):
-            b.inflict(u, v, '臣服')
-        if u.lead == '钺':
-            b.heal(u, c.damage)
+            b.inflict(u, v, status_name(*special_args(sid, 1054)))
     elif sid == 38568:  # 群辰·万煌戎行
         if exchange(u):
             b.note(u, f'换为{u.lead}主位，体力 {u.hp}/{u.maxhp}')
-        u.charges['择系'] = 2
+        yue, yu = special_args(sid, 2581)
+        u.charges['择系'] = yue if u.lead == '钺' else yu
         u.marks['择系'] = '圣灵战斗' if u.lead == '钺' else '战斗自然'
+        turns, attack, status = special_args(sid, 2585)
         if v.marks.get('讨'):
-            u.give('免攻', 2, later=v.acted)
+            u.give('免攻', turns, later=v.acted)
         if v.marks.get('连诛'):
-            u.charges['免攻'] = u.charges['免异常'] = 2
+            u.charges['免攻'], u.charges['免异常'] = attack, status
     else:
-        alternative(b, c)
-
-
-def alternative(b, c):
-    """Each of the thirteen interchangeable attacks has two independent gates."""
-    u, v, sid = c.user, c.target, c.id
-    if b.purge(v):
-        if sid in (38554, 38563):
-            u.give('先制', 1, 3, later=True)
-        elif sid in (38555, 38562):
-            u.give('免攻击', 2, later=True)
-        elif sid == 38556:
-            b.change(u, 1)
-        elif sid == 38557:
-            u.give('先制', 2, 2, later=True)
-        elif sid in (38558, 38559):
-            u.give('额外增伤', 2, 1, later=True)
-        elif sid == 38560:
-            b.inflict(u, v, '焚烬')
-        elif sid == 38561:
-            u.give('必暴', 2, later=True)
-        elif sid == 38564:
-            b.drain(u, v, v.maxhp//3)
-        elif sid == 38565:
-            v.give('降先制', 1, 3, later=True)
-        elif sid == 38569:
-            b.heal(u, u.maxhp)
-    if sid in (38554, 38557, 38558, 38560, 38564, 38569):
-        success = b.clear_stages(v)
-    else:
-        success = b.steal(u, v)
-    if not success:
-        return
-    if sid == 38554:
-        b.inflict(u, v, '麻痹')
-    elif sid == 38555:
-        b.heal(u, u.maxhp)
-    elif sid == 38556:
-        v.give('封攻', 2, later=True)
-    elif sid == 38557:
-        b.change(u, 3, ('atk', 'spe'))
-    elif sid == 38558:
-        v.give('封属', 3, later=v.acted)
-    elif sid == 38559:
-        b.inflict(u, v, '害怕')
-    elif sid == 38560:
-        u.give('免攻击', 2, later=v.acted)
-    elif sid in (38561, 38564):
-        u.give('先制', 1, 3, later=True)
-    elif sid == 38562:
-        u.shield += 500
-    elif sid == 38563:
-        u.give('必暴', 2, later=True)
-    elif sid == 38565:
-        u.give('增伤', 2, 1, later=True)
-    elif sid == 38569:
-        v.give('禁疗', 3, later=v.acted)
+        return False
 
 
 def end(b, u, v):

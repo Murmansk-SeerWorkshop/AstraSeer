@@ -1,7 +1,32 @@
 """帝录天锋. Entry features accumulate up to the sixth visit."""
-from .state import CONTROL
+from . import primitives as fx
+from .peak_terms import params, stage_change
+from .terms import status_name
 
 RANDOM = ('烧伤', '冻伤', '中毒', '麻痹', '害怕', '睡眠')
+_PP_TURNS, _PP_LOSS, _PP_GAIN = params(38391, 1655)
+_BONUS_TURNS, _PERCENT = params(38391, 1469)
+_PP_STEP, *_CODES, _COUNT, _DURATION = params(29351, 2476)
+_STATUSES = tuple(map(status_name, _CODES))
+_BOOST, = params(29352, 962)
+_HEAL_TURNS, _HEAL_DIVISOR, _HEAL_THRESHOLD = params(29352, 1065)
+_COST_TURNS, _COST_DIVISOR = params(38392, 2231)
+_DROP_TURNS, *_DEBUFF, _BLOCK_TURNS = params(38392, 2320)
+_DROP = stage_change(_DEBUFF)
+HITS = {
+    17585: (fx.give('承伤上限', 2, 250, start=fx.ON_ACTION), fx.give('额外增伤', 2, start=fx.NEXT)),
+    24168: (fx.give('反暴', 2, start=fx.ON_ACTION), fx.give('吸血', 2, .5, start=fx.NEXT)),
+    26555: (fx.give('弹控', 4, start=fx.ON_ACTION), fx.give('古语', 3, start=fx.ON_ACTION),
+            fx.give('额外增伤', 2, start=fx.NEXT)),
+    32931: (fx.give('封属', 2, start=fx.ON_ACTION, foe=True), fx.change(-1), fx.give('破势', 2)),
+    38391: (fx.give('千铭', _PP_TURNS), fx.give('千铭粉伤', _BONUS_TURNS, _PERCENT/100)),
+    29352: (fx.unboosted().then(fx.change(2*_BOOST)).otherwise(fx.change(_BOOST)),
+            fx.give('喰锋', _HEAL_TURNS),
+            fx.give('无视强化', *params(29352, 486), start=fx.NEXT),
+            fx.give('先制', *params(29352, 843), start=fx.NEXT)),
+    38392: (fx.give('浸血', _COST_TURNS, start=fx.NEXT), fx.give('血雨', _DROP_TURNS),
+            fx.give('封属', *params(38392, 478), start=fx.ON_ACTION, foe=True)),
+}
 
 
 def enter(b, u):
@@ -25,7 +50,10 @@ def start(b, u):
 
 
 def pp_gap(u, v):
-    return max(0, u.pp[next(reversed(u.pp))]-v.pp[next(reversed(v.pp))])
+    theirs = next((v.pp[m.id] for m in v.skills.values() if m.fifth), None)
+    if theirs is None:
+        return 0
+    return max(0, u.pp[next(reversed(u.pp))]-theirs)//_PP_STEP
 
 
 def power(b, c):
@@ -34,20 +62,17 @@ def power(b, c):
         c.power *= 2
     if c.id == 10637:
         c.power = min(130, c.power+20*(u.streak-1))
-    if c.id == 38391:
-        if not (b.purge(v) and b.inflict(u, v, '臣服')):
+    if c.id == 38391 and c.allows(1959):
+        chance, status = params(38391, 1959)
+        if not (b.purge(v) and b.inflict(u, v, status_name(status), chance=chance/100)):
             c.multiplier *= 2
 
 
 def hit(b, c):
+    if fx.hit(b, c, HITS):
+        return True
     u, v, sid = c.user, c.target, c.id
-    if sid == 17585:
-        u.give('承伤上限', 2, 250, later=v.acted)
-        u.give('额外增伤', 2, 1, later=True)
-    elif sid == 24168:
-        u.give('反暴', 2, later=v.acted)
-        u.give('吸血', 2, .5, later=True)
-    elif sid == 24169:
+    if sid == 24169:
         b.change(v, -2, ('spe','acc'))
         b.inflict(u, v, b.rng.choice(RANDOM), chance=.5)
         u.give('六芒', 3, later=v.acted)
@@ -66,10 +91,6 @@ def hit(b, c):
             b.inflict(u, v, '流血')
         u.give('免暴伤', 2, later=v.acted)
         u.give('减疗', 2, later=v.acted)
-    elif sid == 26555:
-        u.give('弹控', 4, later=v.acted)
-        u.give('古语', 3, later=v.acted)
-        u.give('额外增伤', 2, 1, later=True)
     elif sid == 32930:
         if b.chance(.5):
             b.pp(u, 1)
@@ -77,34 +98,21 @@ def hit(b, c):
         b.change(u, 1 if v.up else 2)
         u.give('帝灵', 4)
         u.give('先制', 2, 2, later=True)
-    elif sid == 32931:
-        v.give('封属', 2, later=v.acted)
-        b.change(v, -1)
-        u.give('破势', 2)
-    elif sid == 38391:
-        u.give('千铭', 2)
-        u.give('千铭粉伤', 2, .3)
     elif sid == 29351:
-        u.give('弹控', 4, later=v.acted)
-        for _ in range(pp_gap(u,v)):
-            if not b.inflict(u, v, b.rng.choice(RANDOM)):
-                b.purge(v)
+        u.give('弹控', *params(29351, 191), later=v.acted)
+        for _ in range(pp_gap(u, v)):
+            for status in b.rng.sample(_STATUSES, _COUNT):
+                if not b.inflict(u, v, status, _DURATION):
+                    b.purge(v)
+        step, amount, threshold = params(29351, 2477)
         n = sum(stop-v.turn for stop in v.status.values())
-        b.drain(u, v, n*(120 if b.priority(u.side, sid)>3 else 60), '固定')
-    elif sid == 29352:
-        b.change(u, 1 if u.up else 2)
-        u.give('喰锋', 4)
-        u.give('无视强化', 2, later=True)
-        u.give('先制', 2, 2, later=True)
-    elif sid == 38392:
-        u.give('浸血', 1, later=True)
-        u.give('血雨', 2)
-        v.give('封属', 2, later=v.acted)
+        b.drain(u, v, n//step*amount*(2 if b.priority(u.side, sid) > threshold else 1), '固定')
     elif sid == 38393:
         n = sum(-x for x in u.stages.values() if x < 0)
-        b.drain(u, v, n*(120 if v.up else 60), '固定')
+        amount, = params(38393, 2171)
+        b.drain(u, v, n*amount*(2 if v.up else 1), '固定')
         if b.clear_stages(u, False):
-            u.give('免弱化', 3, later=v.acted)
+            u.give('免弱化', *params(38393, 710), later=v.acted)
         taken = b.reverse_up(v)
         if taken:
             for k, value in taken.items():
@@ -127,14 +135,15 @@ def used(b, c):
         b.purge(v)
         u.charges['免攻'] = 1
     if c.move.attack and not c.missed and not c.invalid and u.value('浸血'):
-        n = u.hp//2
-        u.hp -= n
+        n = u.hp//_COST_DIVISOR
+        b.set_hp(u, u.hp-n, '消耗', reason='浸血')
         b.damage(u, v, n, '百分比')
-    if u.value('血雨') and not b.change(v, -1, ('atk','spa','spe')):
-        v.give('封攻', 2, later=True)
-    for key, d in (('喰锋', 2), ('帝灵', 3)):
+    if u.value('血雨') and not b.change(v, *_DROP):
+        v.give('封攻', _BLOCK_TURNS, later=True)
+    for key, d in (('喰锋', _HEAL_DIVISOR), ('帝灵', 3)):
         if u.value(key):
-            n = u.maxhp if d == 2 and u.low else u.maxhp//d
+            double = key == '喰锋' and u.hp*_HEAL_THRESHOLD < u.maxhp
+            n = u.maxhp*(2 if double else 1)//d
             b.heal(u, n)
             b.damage(u, v, n, '百分比')
 
@@ -145,14 +154,16 @@ def battle_end(b, u, v):
 
 
 def end(b, u, v):
-    for k in ('千铭','帝录回气'):
+    for k, loss, gain in (('千铭', _PP_LOSS, _PP_GAIN), ('帝录回气', 1, 1)):
         if u.value(k):
-            b.pp(v, -1)
-            b.pp(u, 1)
+            b.pp(v, -loss)
+            b.pp(u, gain)
     if u.value('破势'):
         b.change(v, -1, ('def','spd'))
 
 
 def verdict(b, c, ko):
-    if c.id == 38392 and not ko and not b.change(c.target, -1):
-        c.target.give('禁换', 2, later=True)
+    if c.id == 38392 and not ko and c.allows(2351):
+        drop, turns = params(38392, 2351)
+        if not b.change(c.target, -drop):
+            c.target.give('禁换', turns, later=True)

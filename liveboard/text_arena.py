@@ -3,13 +3,16 @@ import json
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
-                               QHBoxLayout, QMessageBox, QPlainTextEdit, QSpinBox, QWidget)
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout,
+                               QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QSpinBox)
+from pvp import session
 from pvp.advice import rank
 from pvp.catalog import data, loadout, NAMES, profile, skill
 from pvp.session import Match, LABELS, describe, outcome, summary
 from pvp.state import Unit
+from pvp.trace import details
 from .panels import AQUA, DIM, GOLD, ROSE, STYLE, button, label, layout, panel
 
 EXTRA = """
@@ -17,11 +20,34 @@ QPlainTextEdit { background:#101823; color:#d3e3f0; border:1px solid #2a384a;
                  padding:10px; border-radius:9px; font-size:14px; }
 QComboBox { min-height:22px; }
 QLabel { background:transparent; }
+QLabel#trial { background:#302817; border:1px solid #634e24; border-radius:7px;
+               padding:6px 10px; color:#ffd36e; font-weight:700; }
+QComboBox#pool { font-size:14px; font-weight:700; color:#edf2fa; }
 """
 
 
 def member(value):
     return {'uid': value} if isinstance(value, int) else deepcopy(value)
+
+
+def trial_options(enabled):
+    # Keep the original setup shape (including saved JSON) in standard mode.
+    return {'experimental': True} if enabled else {}
+
+
+def warning_line(text):
+    notice = label(text, 13, GOLD, True)
+    notice.setObjectName('trial')
+    return notice
+
+
+def annotate(combo, index, note, detail=''):
+    if note:
+        combo.setItemData(index, QColor(GOLD), Qt.ItemDataRole.ForegroundRole)
+    text = combo.itemText(index)
+    if note and note not in text:
+        text += '\n' + (detail or note)
+    combo.setItemData(index, text, Qt.ItemDataRole.ToolTipRole)
 
 
 def spinner(lower, upper, value):
@@ -40,34 +66,53 @@ def controls(dialog, confirm):
 
 
 class Loadout(QDialog):
-    def __init__(self, item, parent):
+    def __init__(self, item, parent, *, experimental=False):
         super().__init__(parent)
         self.item = member(item)
         self.uid = self.item['uid']
-        row = profile(self.uid)
-        u = Unit(side=0, slot=0, **self.item)
-        self.setWindowTitle('调整配招与面板')
-        box = layout(self, margin=20, spacing=13)
+        self.options = trial_options(experimental)
+        self.row = row = profile(self.uid, **self.options)
+        u = Unit(side=0, slot=0, **self.options, **self.item)
+        self.active_soul = u.soul
+        self.soul_moves = {}
+        self.setWindowTitle('调整配招与面板' + (' · 试验' if experimental else ''))
+        box = layout(self, margin=16, spacing=9)
         box.addWidget(label(row['name']+'  ·  '+row['element'], 19, AQUA, True))
-        grid = QFormLayout()
-        grid.setSpacing(9)
+        if experimental:
+            from pvp.trial import skill_detail, skill_note, soul_note
+            self.resize(736, 488)
+            box.addWidget(warning_line('试验配招   ·   模拟时会跳过金色标记的效果。悬停在技能上可查看缺失项。'))
+        if len(u.pp) == 4:
+            box.addWidget(label('这只精灵没有第五技能。', 13, DIM))
+        grid = QGridLayout()
+        grid.setSpacing(7)
+        grid.setColumnStretch(1, 4)
+        if experimental:
+            grid.setColumnStretch(2, 3)
         box.addLayout(grid)
         self.soul = QComboBox()
         for entry in row['souls']:
             self.soul.addItem(f"{entry['name']}    {entry['id']}", entry['id'])
+            if experimental:
+                annotate(self.soul, self.soul.count()-1, soul_note(self.uid, entry['id']))
         self.soul.setCurrentIndex(self.soul.findData(u.soul))
-        grid.addRow('魂印', self.soul)
-        self.slots = []
+        self.soul_note = self.add_row(grid, 0, '魂印', self.soul)
+        self.slots, self.move_notes = [], []
+        skills = [skill(self.uid, raw['id'], **self.options) for raw in row['skills']]
+        notes = {m.id: (skill_note(self.uid, m.id), skill_detail(self.uid, m.id))
+                 for m in skills} if experimental else {}
         for i, mid in enumerate(u.pp):
             select = QComboBox()
-            for raw in row['skills']:
-                m = skill(self.uid, raw['id'])
+            for m in skills:
                 if m.fifth == (i == 4):
                     kind = ('特攻' if m.special else '物攻') if m.attack else '属性'
                     select.addItem(f'{m.name}   ·   {kind} {m.power}    先制 {m.priority:+d}    PP {m.pp}', m.id)
+                    if experimental:
+                        annotate(select, select.count()-1, *notes[m.id])
             select.setCurrentIndex(select.findData(mid))
             self.slots.append(select)
-            grid.addRow('第五技能' if i == 4 else f'技能 {i+1}', select)
+            title = '第五技能' if i == 4 else f'技能 {i+1}'
+            self.move_notes.append(self.add_row(grid, i+1, title, select))
         box.addWidget(label('实战面板   ·   留在 0 时按当前配置计算', 13, DIM))
         stats = QGridLayout()
         self.stats = {}
@@ -78,12 +123,44 @@ class Loadout(QDialog):
             stats.addWidget(control, i//3, i%3*2+1)
         box.addLayout(stats)
         self.soul.currentIndexChanged.connect(self.defaults)
+        if experimental:
+            self.refresh_notes()
+            for select in self.slots:
+                select.currentIndexChanged.connect(self.refresh_notes)
         box.addLayout(controls(self, '应用配招'))
 
+    def add_row(self, grid, n, title, select):
+        grid.addWidget(label(title), n, 0)
+        grid.addWidget(select, n, 1)
+        if self.options:
+            select.setMinimumContentsLength(15)
+            select.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            note = label('', 12, GOLD)
+            note.setWordWrap(True)
+            grid.addWidget(note, n, 2)
+            return note
+
+    def refresh_notes(self):
+        from pvp.trial import skill_note, soul_note
+        self.soul_note.setText(soul_note(self.uid, self.soul.currentData()))
+        self.soul.setToolTip(self.soul.currentData(Qt.ItemDataRole.ToolTipRole))
+        for select, note in zip(self.slots, self.move_notes):
+            note.setText(skill_note(self.uid, select.currentData()))
+            select.setToolTip(select.currentData(Qt.ItemDataRole.ToolTipRole))
+            note.setToolTip(select.toolTip())
+
     def defaults(self):
-        advanced = self.soul.currentData() == profile(self.uid)['souls'][-1]['id']
-        for select, m in zip(self.slots, loadout(self.uid, advanced=advanced)):
-            select.setCurrentIndex(select.findData(m.id))
+        self.soul_moves[self.active_soul] = [q.currentData() for q in self.slots]
+        self.active_soul = self.soul.currentData()
+        moves = self.soul_moves.get(self.active_soul)
+        if moves is None:
+            advanced = self.active_soul == self.row['souls'][-1]['id']
+            moves = [m.id for m in loadout(self.uid, advanced=advanced, **self.options)]
+        for select, mid in zip(self.slots, moves):
+            with QSignalBlocker(select):
+                select.setCurrentIndex(select.findData(mid))
+        if self.options:
+            self.refresh_notes()
 
     def settings(self):
         item = {**self.item, 'moves': [q.currentData() for q in self.slots], 'soul': self.soul.currentData()}
@@ -92,7 +169,7 @@ class Loadout(QDialog):
 
     def accept(self):
         try:
-            Unit(side=0, slot=0, **self.settings())
+            Unit(side=0, slot=0, **self.options, **self.settings())
         except ValueError as exc:
             QMessageBox.warning(self, '请检查配招', str(exc))
             return
@@ -103,33 +180,52 @@ class Formation(QDialog):
     def __init__(self, setup, parent):
         super().__init__(parent)
         self.setWindowTitle('新对战 · 阵容与配招')
-        self.rows = []
-        self.items = {}
-        box = layout(self, margin=20, spacing=14)
-        box.addWidget(label('各选 1 至 6 只精灵，第一只出战。帝皇之戎首发为钺，后备为御。', 14))
+        self.resize(768, 512)
+        self.rows, self.edits = [], {}
+        self.items, self.parked = {}, {}
+        box = layout(self, margin=14, spacing=9)
+        tools = layout(horizontal=True)
+        box.addLayout(tools)
+        tools.addWidget(label('对战模式', 14, bold=True))
+        self.mode = QComboBox()
+        self.mode.setObjectName('pool')
+        self.mode.addItem('标准版 · 24 只', False)
+        self.mode.addItem('试验版 · 120 只', True)
+        self.mode.setCurrentIndex(int(bool(setup.get('experimental'))))
+        tools.addWidget(self.mode)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('按名称或编号筛选双方候选，保留已选精灵')
+        self.search.setClearButtonEnabled(True)
+        tools.addWidget(self.search, 1)
+        self.count = label('', 13, DIM)
+        tools.addWidget(self.count)
+        self.hint = label('', 13)
+        self.hint.setWordWrap(True)
+        box.addWidget(self.hint)
         line = QHBoxLayout()
         box.addLayout(line)
         for side, key in enumerate(('left', 'right')):
             board = panel()
             grid = QGridLayout(board)
-            grid.setSpacing(8)
-            line.addWidget(board)
+            grid.setSpacing(6)
+            grid.setColumnStretch(1, 1)
+            line.addWidget(board, 1)
             grid.addWidget(label(LABELS[side], 16, (AQUA,ROSE)[side], True), 0, 0, 1, 3)
             slots = []
             self.rows.append(slots)
             for i in range(6):
                 q = QComboBox()
+                q.setMinimumContentsLength(10)
+                q.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                q.setAccessibleName(f'{LABELS[side]}第{i+1}只精灵')
                 slots.append(q)
-                q.addItem('空位', None)
-                for uid, row in data().items():
-                    q.addItem(row['name'], uid)
                 if i < len(setup[key]):
                     x = member(setup[key][i])
                     self.items[side, i, x['uid']] = x
-                    q.setCurrentIndex(q.findData(x['uid']))
+                    q.addItem('', x['uid'])
                 edit = button('配招', lambda checked=False, s=side, j=i: self.edit(s, j))
-                edit.setEnabled(bool(q.currentData()))
-                q.currentIndexChanged.connect(lambda index, btn=edit: btn.setEnabled(index > 0))
+                self.edits[side, i] = edit
+                q.currentIndexChanged.connect(lambda index, s=side, j=i: self.select(s, j))
                 grid.addWidget(label(str(i+1), color=DIM), i+1, 0)
                 grid.addWidget(q, i+1, 1)
                 grid.addWidget(edit, i+1, 2)
@@ -147,21 +243,75 @@ class Formation(QDialog):
         box.addLayout(order)
         self.tie_break, self.turn_end_order = QComboBox(), QComboBox()
         for title, control, key, choices in [
-                ('同先制同速', self.tie_break, 'tie_break', [('房主先手', 'host'), ('随机先手', 'random')]),
-                ('回合结束时', self.turn_end_order, 'turn_end_order', [('先手方优先', 'initiative'), ('房主优先', 'host')])]:
+                ('同先制同速', self.tie_break, 'tie_break', [('随机先手', 'random'), ('房主先手', 'host')]),
+                ('回合结束时', self.turn_end_order, 'turn_end_order', [('房主优先', 'host'), ('先手方优先', 'initiative')])]:
             for name, code in choices:
                 control.addItem(name, code)
             control.setCurrentIndex(control.findData(setup.get(key, choices[0][1])))
-            control.setToolTip('公开资料的顺序有分歧。默认按端游对战百科，可切换规则对照，所选规则随回放保存。')
+            control.setToolTip('默认按客户端帮助 82 和术语 330，将房主视为被挑战方。可切换对照，选择随回放保存。')
             order.addWidget(label(title, color=DIM))
             order.addWidget(control, 1)
         box.addLayout(controls(self, '开始新对战'))
+        self.mode.currentIndexChanged.connect(self.change_pool)
+        self.search.textChanged.connect(self.filter_choices)
+        self.change_pool()
+
+    def change_pool(self):
+        self.options = trial_options(self.mode.currentData())
+        self.pool = data(**self.options)
+        with QSignalBlocker(self.search):
+            self.search.clear()
+        self.filter_choices()
+
+    def filter_choices(self):
+        query = self.search.text().strip().casefold()
+        matches = [uid for uid, row in self.pool.items()
+                   if query in row['name'].casefold() or query in str(uid)]
+        if query:
+            # 艾欧丽娅 and 星光·艾欧丽娅 both match. Put the exact name first.
+            matches.sort(key=lambda uid: query not in (self.pool[uid]['name'].casefold(), str(uid)))
+        self.count.setText(f'{len(matches)} / {len(self.pool)} 只')
+        for side, team in enumerate(self.rows):
+            for index, q in enumerate(team):
+                slot = side, index
+                uid = q.currentData()
+                # Keep trial-only members while editing a standard team. A user
+                # explicitly choosing a replacement in that slot takes priority.
+                if uid and uid not in self.pool:
+                    self.parked[slot] = uid
+                    uid = None
+                if self.options and not uid:
+                    uid = self.parked.pop(slot, None)
+                with QSignalBlocker(q):
+                    q.clear()
+                    q.addItem('空位', None)
+                    choices = [*matches, uid] if uid and uid not in matches else matches
+                    for candidate in choices:
+                        q.addItem(f"{self.pool[candidate]['name']}   ·   {candidate}", candidate)
+                    q.setCurrentIndex(max(0, q.findData(uid)))
+                self.edits[slot].setEnabled(bool(q.currentData()))
+        self.update_hint()
+
+    def select(self, side, index):
+        self.parked.pop((side, index), None)
+        self.edits[side, index].setEnabled(bool(self.rows[side][index].currentData()))
+        self.update_hint()
+
+    def update_hint(self):
+        if self.options:
+            text = '试验版   ·   双方各选 1 至 6 只。配招页列出未实现效果，结果不可用于正式评测。'
+        elif self.parked:
+            text = f'已临时移除 {len(self.parked)} 只试验精灵。切回试验版可恢复未被替换的空位。'
+        else:
+            text = '双方各选 1 至 6 只，第一只出战。帝皇之戎首发为钺，后备为御。'
+        self.hint.setText(text)
+        self.hint.setStyleSheet(f'color:{GOLD if self.options or self.parked else DIM}; font-size:13px;')
 
     def edit(self, side, index):
         uid = self.rows[side][index].currentData()
         if uid:
             key = side, index, uid
-            dialog = Loadout(self.items.get(key, uid), self)
+            dialog = Loadout(self.items.get(key, uid), self, **self.options)
             if dialog.exec():
                 self.items[key] = dialog.settings()
 
@@ -170,7 +320,7 @@ class Formation(QDialog):
                   for i, q in enumerate(slots) if q.currentData()] for s, slots in enumerate(self.rows)]
         return dict(left=teams[0], right=teams[1], seed=self.seed.value(),
                     tie_break=self.tie_break.currentData(), turn_end_order=self.turn_end_order.currentData(),
-                    host=self.host.currentIndex(), limit=self.limit.value())
+                    host=self.host.currentIndex(), limit=self.limit.value(), **self.options)
 
     def accept(self):
         try:
@@ -181,6 +331,53 @@ class Formation(QDialog):
         super().accept()
 
 
+class TermView(QDialog):
+    """Look up numeric references without reading or changing a game window."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle('技能和魂印词条 · 离线查表')
+        self.resize(760, 384)
+        box = layout(self, margin=18, spacing=12)
+        row = layout(horizontal=True)
+        box.addLayout(row)
+        self.kind = QComboBox()
+        for title, key in [('技能编号','skill'), ('技能效果编号','effect'), ('魂印编号','soul'),
+                           ('魂印效果 EID','eid'), ('术语链接','glossary')]:
+            self.kind.addItem(title, key)
+        row.addWidget(self.kind)
+        self.code = spinner(1, 999999, 1)
+        self.code.setKeyboardTracking(False)
+        row.addWidget(self.code)
+        for side in (0,1):
+            row.addWidget(button(LABELS[side]+'当前招式', lambda checked=False, s=side: self.select(s)))
+        self.content = QPlainTextEdit()
+        self.content.setReadOnly(True)
+        box.addWidget(self.content, 1)
+        box.addWidget(label('技能和魂印分别编号。选择效果编号可反查引用者，链接可复制。', 12, DIM))
+        self.kind.currentIndexChanged.connect(self.refresh)
+        self.code.valueChanged.connect(self.refresh)
+
+    def select(self, side):
+        arena = self.parent()
+        uid = arena.move[side].currentData()
+        if not isinstance(uid, int):
+            self.kind.setCurrentIndex(self.kind.findData('soul'))
+            uid = arena.match.battle.front(side).soul
+        else:
+            self.kind.setCurrentIndex(self.kind.findData('skill'))
+        self.code.setValue(uid)
+        self.refresh()
+
+    def refresh(self):
+        from pvp.terms import explain
+        try:
+            text = explain(self.kind.currentData(), self.code.value())
+        except ValueError as exc:
+            text = str(exc)
+        self.content.setPlainText(text)
+
+
 class Arena(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -189,7 +386,7 @@ class Arena(QDialog):
         self.resize(984, 688)
         self.setMinimumSize(800, 525)
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
-        box = layout(self, margin=18, spacing=13)
+        box = layout(self, margin=16, spacing=9)
         bar = layout(horizontal=True)
         box.addLayout(bar)
         bar.addWidget(label('巅峰文字模拟器', 20, bold=True))
@@ -201,16 +398,24 @@ class Arena(QDialog):
         bar.addWidget(button('打开回放', self.load))
         self.save_btn = button('保存回放', self.save)
         bar.addWidget(self.save_btn)
+        self.trial_banner = warning_line('试验版 · 120 只    未实现的技能效果和魂印会跳过。建议与对战结果不可用于正式评测。')
+        box.addWidget(self.trial_banner)
         teams = layout(horizontal=True, spacing=12)
         box.addLayout(teams)
         self.names, self.state, self.bench, self.move = [], [], [], []
+        self.soul_notes, self.move_notes = [], []
         for side, color in enumerate((AQUA, ROSE)):
             card = panel()
             teams.addWidget(card, 1)
-            stack = layout(card, margin=14, spacing=7)
+            stack = layout(card, margin=12, spacing=5)
             name = label('', 16, color, True)
             self.names.append(name)
             stack.addWidget(name)
+            soul = label('', 12, GOLD)
+            soul.setWordWrap(True)
+            soul.setMinimumHeight(17)
+            self.soul_notes.append(soul)
+            stack.addWidget(soul)
             state = label()
             state.setWordWrap(True)
             state.setMinimumHeight(37)
@@ -226,22 +431,35 @@ class Arena(QDialog):
             picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             self.move.append(picker)
             stack.addWidget(picker)
+            note = label('', 12, GOLD)
+            note.setWordWrap(True)
+            note.setMinimumHeight(17)
+            self.move_notes.append(note)
+            stack.addWidget(note)
+            picker.currentIndexChanged.connect(lambda index, s=side: self.update_move_note(s))
         strip = layout(horizontal=True)
         box.addLayout(strip)
         strip.addWidget(label('回合记录', 15, bold=True))
-        strip.addWidget(label('★ 预选一回合推演首选。可手动更改双方出招。', 12, DIM))
+        self.details = QCheckBox('逐击明细')
+        self.details.setToolTip('查看每次扣血、护盾、回血、分担及效果判定。正值为扣血，负值为回血。')
+        self.details.toggled.connect(self.show_log)
+        strip.addWidget(self.details)
+        strip.addWidget(button('查词条', self.open_terms, 'flat'))
+        self.advice = label('', 12, DIM)
+        strip.addWidget(self.advice)
         strip.addStretch()
         self.seed = label('', 12, DIM)
         strip.addWidget(self.seed)
         self.events = QPlainTextEdit()
         self.events.setReadOnly(True)
+        self.events.setMinimumHeight(54)
         box.addWidget(self.events, 1)
         controls_row = layout(horizontal=True)
         box.addLayout(controls_row)
         controls_row.addWidget(label('按公开机制模拟  ·  不操作游戏  ·  默认未计装备', 12, DIM))
         controls_row.addStretch()
         controls_row.addWidget(button('重开', self.restart))
-        self.undo = button('退回一回合', self.back)
+        self.undo = button('退回上一步', self.back)
         self.advance = button('结算本回合', self.step, 'primary')
         controls_row.addWidget(self.undo)
         controls_row.addWidget(self.advance)
@@ -264,36 +482,82 @@ class Arena(QDialog):
         from .reference import offline, open_view
         open_view(self, offline(self.match.battle))
 
+    def open_terms(self):
+        if not hasattr(self, 'term_view'):
+            self.term_view = TermView(self)
+        self.term_view.select(0)
+        self.term_view.show()
+        self.term_view.raise_()
+
     def update_match(self):
         b = self.match.battle
+        experimental = b.experimental
+        self.setWindowTitle('巅峰文字模拟器 · ' + ('试验版 120 只' if experimental else '离线练习'))
+        self.trial_banner.setVisible(experimental)
+        self.advice.setText('★ 试验建议，悬停查看缺失项。' if experimental else '★ 推演首选，可手动改选。')
+        if experimental:
+            from pvp.trial import skill_detail, skill_note, soul_note
         if getattr(self, 'ref_view', None) and self.ref_view.isVisible():
             from .reference import offline
             self.ref_view.refresh(offline(b))
-        self.turn.setText(outcome(b) if b.done else f'第 {b.turn} 回合')
+        self.turn.setText(outcome(b) if b.done else
+                          f'第 {b.turn} 回合' + (' · 补位' if b.pending else ''))
+        self.advance.setText('确认补位' if b.pending else '结算本回合')
+        self.advance.setToolTip('补位不消耗出招机会。' if b.pending else '')
         self.seed.setText(f'{LABELS[b.order[0]]}房主   ·   种子 {b.seed}   ·   上限 {b.limit} 回合')
         self.seed.setToolTip('同先制同速' + ('房主先手' if b.tie_break == 'host' else '随机先手') +
                              '，回合结束时' + ('先手方优先' if b.turn_end_order == 'initiative' else '房主优先'))
         for side in (0, 1):
             u = b.front(side)
             self.names[side].setText(f'{LABELS[side]}    {u.name}     {u.hp} / {u.maxhp}')
+            soul = soul_note(u.uid, u.soul) if experimental else ''
+            self.soul_notes[side].setText(soul or f'魂印 {u.soul}')
+            self.soul_notes[side].setStyleSheet(f'font-size:12px; color:{GOLD if soul else DIM};')
+            self.soul_notes[side].setVisible(experimental)
             detail = summary(u).split('  ')[2:]
-            self.state[side].setText('  '.join(detail) or f'{u.element}系  ·  魂印 {u.soul}  ·  当前无状态')
+            idle = f'{u.element}系  ·  ' + ('' if experimental else f'魂印 {u.soul}  ·  ') + '当前无状态'
+            self.state[side].setText('  '.join(detail) or idle)
             self.state[side].setToolTip('   '.join(f'{name} {u.stat(k)}' for k, name in NAMES.items() if k != 'hp'))
             bench = [f'{p.name} {p.hp}' for p in b.teams[side] if p is not u]
             self.bench[side].setText('后备   '+('  /  '.join(bench) or '无'))
             q = self.move[side]
-            q.clear()
             ranked = rank(b, side)
-            for action in b.actions(side):
-                q.addItem(('★  ' if action == ranked[0].command else '     ') + describe(b, side, action), action)
-            if ranked:
-                q.setCurrentIndex(q.findData(ranked[0].command))
-            else:
-                q.addItem('本局结束')
-            q.setEnabled(not b.done)
+            with QSignalBlocker(q):
+                q.clear()
+                for action in b.actions(side):
+                    text, note, detail = describe(b, side, action), '', ''
+                    if experimental and isinstance(action, int):
+                        note = skill_note(u.uid, action)
+                        detail = skill_detail(u.uid, action)
+                        if soul:
+                            text = text.removesuffix(f'  【{soul}】')
+                    elif experimental and action.startswith('switch:'):
+                        other = b.teams[side][int(action[7:])]
+                        note = soul_note(other.uid, other.soul)
+                    # Keep the selected line compact. The full note remains
+                    # visible below it, and in the tooltip for each candidate.
+                    if note:
+                        text = text.removesuffix(f'  【{note}】')
+                    q.addItem(('★  ' if action == ranked[0].command else '     ') + text, action)
+                    annotate(q, q.count()-1, note, detail)
+                    q.setItemData(q.count()-1, note, Qt.ItemDataRole.UserRole+1)
+                if ranked:
+                    q.setCurrentIndex(q.findData(ranked[0].command))
+                else:
+                    q.addItem('本局结束')
+            self.update_move_note(side)
+            q.setEnabled(not b.done and (not b.pending or side in b.pending))
         self.undo.setEnabled(bool(self.match.steps))
         self.save_btn.setEnabled(bool(self.match.steps))
         self.advance.setEnabled(not b.done)
+
+    def update_move_note(self, side):
+        q = self.move[side]
+        note = q.currentData(Qt.ItemDataRole.UserRole+1) or ''
+        self.move_notes[side].setText(note)
+        self.move_notes[side].setVisible(self.match.battle.experimental)
+        q.setToolTip(q.currentData(Qt.ItemDataRole.ToolTipRole) or '')
+        self.move_notes[side].setToolTip(q.toolTip())
 
     def step(self):
         self.match.play(*(q.currentData() for q in self.move))
@@ -301,11 +565,16 @@ class Arena(QDialog):
         self.update_match()
 
     def show_step(self, step):
-        lines = [f"\n—— 第 {step['turn']} 回合 ——", *step['events']]
+        lines = [f"\n—— 第 {step['turn']} 回合 · {step['decision']} ——", *step['events']]
+        if self.details.isChecked():
+            lines.extend(details(step['trace']))
         self.events.appendPlainText('\n'.join(lines))
 
     def show_log(self):
         self.events.setPlainText('\n'.join(self.match.battle.opening))
+        if self.details.isChecked():
+            for line in details(self.match.opening_trace):
+                self.events.appendPlainText(line)
         for step in self.match.steps:
             self.show_step(step)
 
@@ -319,7 +588,8 @@ class Arena(QDialog):
 
     def save(self):
         stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-        path, _ = QFileDialog.getSaveFileName(self, '保存文字回放', f'巅峰推演-{stamp}.json',
+        prefix = '试验推演' if self.match.battle.experimental else '巅峰推演'
+        path, _ = QFileDialog.getSaveFileName(self, '保存文字回放', f'{prefix}-{stamp}.json',
                                                '对战记录 (*.json)')
         if path:
             try:
@@ -340,7 +610,10 @@ class Arena(QDialog):
                 if 'format' not in x:
                     self.rebuild(**x)
                     return
-                self.match = Match.replay(x)
+                if x['format'] == session.TRIAL_FORMAT:
+                    self.match = Match.replay(x, experimental=True)
+                else:
+                    self.match = Match.replay(x)
                 self.show_log()
                 self.events.appendPlainText('模拟回放一致性校验通过，未与实机比对。可退回任意回合重新选招。')
                 self.update_match()

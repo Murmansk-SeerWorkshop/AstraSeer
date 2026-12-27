@@ -1,4 +1,21 @@
 """卫岳 (4510). Possession is distinct from remaining shield and cover points."""
+from . import primitives as fx
+from .peak_terms import params, with_effect
+from .terms import status_name
+
+_BOOST, = params(28317, 962)
+_TURNS, _DIVISOR, _THRESHOLD = params(28317, 717)
+_EVADE_TURNS, _EVADE, _FIRST, _SECOND = params(28317, 1975)
+COUNTERS = (status_name(_FIRST), status_name(_SECOND))
+SACRIFICE = with_effect(1979)
+HITS = {
+    28317: (fx.unboosted().then(fx.change(2*_BOOST)).otherwise(fx.change(_BOOST)),
+            fx.give('流水', _TURNS, _DIVISOR),
+            fx.give('闪避攻击', _EVADE_TURNS, _EVADE/100, start=fx.ON_ACTION),
+            fx.give('命中反制', _EVADE_TURNS, start=fx.ON_ACTION),
+            fx.give('先制', *params(28317, 843), start=fx.NEXT)),
+}
+SHIELD = (fx.purge().then(fx.heal()), fx.clear().then(fx.pp(99)))
 
 
 def activate(b, u, kind):
@@ -40,13 +57,15 @@ def power(b, c):
     if c.id == 36613:
         if c.user.charges['拥君之盾']:
             c.multiplier *= 2
-        if b.purge(c.target):
-            b.inflict(c.user, c.target, '臣服')
-        else:
-            c.multiplier *= 2
+        if c.allows(1959):
+            chance, status = params(36613, 1959)
+            if not (b.purge(c.target) and b.inflict(c.user, c.target, status_name(status), chance=chance/100)):
+                c.multiplier *= 2
 
 
 def hit(b, c):
+    if fx.hit(b, c, HITS):
+        return
     u, v, sid = c.user, c.target, c.id
     if sid == 15755:
         b.inflict(u, v, '疲惫', 3, .3)
@@ -57,30 +76,21 @@ def hit(b, c):
         return
     elif sid == 36614:
         if u.charges['绝缘之罩']:
-            b.damage(u, v, u.maxhp//3, '百分比')
-        if b.clear_stages(v):
-            b.inflict(u, v, '麻痹')
-        else:
-            b.damage(u, v, u.maxhp//3, '百分比')
+            divisor, = params(36614, 1977)
+            b.damage(u, v, u.maxhp//divisor, '百分比')
+        chance, status, divisor = params(36614, 1978)
+        if not (b.clear_stages(v) and b.inflict(u, v, status_name(status), chance=chance/100)):
+            b.damage(u, v, u.maxhp//divisor, '百分比')
     elif sid == 28316:
-        u.charges['反弹异常'] = 1
+        u.charges['反弹异常'], = params(28316, 1935)
         open_both(b, u)
-        if b.purge(v):
-            b.heal(u, u.maxhp)
-        if b.clear_stages(v):
-            b.pp(u, 99)
-    elif sid == 28317:
-        b.change(u, 1 if u.up else 2)
-        u.give('流水', 4)
-        u.give('闪避攻击', 4, 1, later=v.acted)
-        u.give('命中反制', 4, later=v.acted)
-        u.give('先制', 2, 2, later=True)
-    elif sid == 28318:
+        fx.run(b, u, v, '命中', SHIELD)
+    elif sid in SACRIFICE:
         if b.purge(v):
             b.party[u.side]['后继满血'] = True
         if b.clear_stages(v):
             b.party[u.side]['后继满气'] = True
-        u.sacrifice()
+        b.sacrifice(u)
         b.note(u, '耗尽自身体力')
     else:
         return False
@@ -89,8 +99,8 @@ def hit(b, c):
 def used(b, c):
     u, v = c.user, c.target
     if u.value('流水'):
-        low = u.low
-        n = b.damage(u, v, v.maxhp//3, '百分比')
+        low = u.hp*_THRESHOLD < u.maxhp
+        n = b.damage(u, v, v.maxhp//u.value('流水'), '百分比')
         b.heal(u, n * (2 if low else 1))
 
 

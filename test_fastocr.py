@@ -155,7 +155,8 @@ class NativeHUD(unittest.TestCase):
             return dict(text=text,x=x/1120,y=y/760,w=.06,h=.04)
         for raw,backup,value in [('5&8%','58.8%',58.8),('58.8%','58·8%',58.8),
                                  ('8.0%','58.8%',None),('8%','',8.),('','58·8%',58.8),
-                                 ('5&8%','5&8%',None)]:
+                                 ('5&8%','5&8%',None),('75、0%','75.0%',75.),
+                                 ('44.3%','.3%',44.3), ('3%','3.0%',3.)]:
             words=[part(raw,710,109),part(backup,335,213),part('第17回合',40,213)]
             with patch.object(self.ocr,'_recognize',return_value=words) as read:
                 got,_=self.ocr.read(self.frame,force=True)
@@ -167,6 +168,23 @@ class NativeHUD(unittest.TestCase):
             self.assertEqual(got['enemy']['pct'],value)
             if value is None:
                 self.assertIsNone(got['enemy']['digits'])
+
+    def test_truncated_decimal_cannot_confirm_an_integer_suffix(self):
+        # At 1680x945 two reads of 44.3% once yielded "3%" and ".3%".
+        for full, fragment in [('3%', '.3%'), ('0%', '·0%'), ('12%', ',12%'),
+                               ('8%', '5&8%'), ('23%', '4?23%'), ('3%', '44.3'),
+                               ('3%', '剩余．３％'), ('3.0%', '.3%')]:
+            for primary, check in ((full, fragment), (fragment, full)):
+                with self.subTest(primary=primary, check=check):
+                    words = [dict(text=primary,x=.63,y=.14,w=.06,h=.04),
+                             dict(text=check,x=.31,y=.28,w=.06,h=.04)]
+                    with patch.object(self.ocr, '_recognize', return_value=words):
+                        got, _ = self.ocr.read(self.frame, force=True)
+                    self.assertIsNone(got['enemy']['pct'])
+                    self.assertIsNone(got['enemy']['digits'])
+                    self.assertTrue(got['enemy']['percent_conflict'])
+                    self.assertTrue(got['raw']['percent'])
+                    self.assertTrue(got['raw']['percent_check'])
 
     def test_real_windows_ocr_damage_only_enemy_side_and_at_different_sizes(self):
         if not self.ocr.helper.is_file() or sys.platform != 'win32':
@@ -204,6 +222,10 @@ class NativeHUD(unittest.TestCase):
         self.assertEqual((got['turn'],got['enemy']['pct'],got['me']['hp'],got['me']['max']),
                          (38,100.,940,1013))
         self.assertEqual([s['pp'] for s in got['skills'][1:]],[1,2,3,4])
+        for size in ((1280,720), (960,540)):
+            small, _ = self.ocr.read(self.frame.resize(size))
+            self.assertEqual(small['enemy']['pct'], 100., (size, small['raw']))
+            self.assertEqual([s['pp'] for s in small['skills'][1:]], [1,2,3,4], size)
         from liveboard.session import Session
         session = Session()
         for _ in range(2):
@@ -222,6 +244,11 @@ class NativeHUD(unittest.TestCase):
         draw.rectangle((1050,34,1500,65),fill='#ca491c')
         put(1060,31,'58.8%',26)
         self.assertEqual(self.ocr.read(self.frame)[0]['enemy']['pct'],58.8)
+        draw.rectangle((1050,34,1500,65),fill='#ca491c')
+        put(1060,31,'44.3%',26)
+        for size in ((1680,945), (1280,720), (960,540)):
+            partial, _ = self.ocr.read(self.frame.resize(size))
+            self.assertIn(partial['enemy']['pct'], (44.3, None), partial['raw'])
 
     @patch.object(fastocr.Path, 'is_file', return_value=True)
     @patch.object(fastocr.subprocess, 'Popen')

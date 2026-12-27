@@ -29,6 +29,7 @@ def _copy_unit(u):
 
 def fork(b, seed):
     new = copy(b)
+    new.ledger = None
     new.rng = random.Random(seed)
     new.teams = [[_copy_unit(p) for p in team] for team in b.teams]
     new.party = [p.copy() for p in b.party]
@@ -66,6 +67,8 @@ def _value(b, side):
 def evaluate(b, side):
     if b.winner is not None:
         return 2000 if b.winner == side else -2000
+    if b.done and b.finish_reason != '练习上限':
+        return 0
     return _value(b, side) - _value(b, 1-side)
 
 

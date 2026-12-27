@@ -62,6 +62,10 @@ def _contrast(tile,i):
         r,g,b = tile.convert('RGB').split()
         mono = ImageChops.darker(ImageChops.darker(r,g),b)
         base = {0:80,1:70,2:80,6:70}.get(i,40)
+        # Tiny counters lose decimal points and the gap between "/" and
+        # the adjacent digit if antialiased edge pixels saturate too early.
+        if tile.height < 24 and (i == 3 or i >= 8 and not i % 2):
+            return mono.point(lambda p:min(255,max(33,33+(p-base)*1.4)))
     return mono.point(lambda p:min(255,max(33,33+(p-base)*3)))
 
 

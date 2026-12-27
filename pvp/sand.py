@@ -1,5 +1,10 @@
 """狂沙之主·萨特. The two souls attach different effects at different times."""
 from .catalog import STAGES, effectiveness
+from .soul_terms import _verified
+from .peak_terms import params
+from .terms import status_name
+
+_, _HIGH_DIVISOR, _CAP_DIVISOR, _, _PRIORITY, _, _ = _verified(1578, 1938, (1, 2, 2, 2, 2, 1, 1))
 
 
 def dust(b,u):
@@ -15,12 +20,12 @@ def enter(b,u):
 
 
 def fifth_factor(u,v):
-    fifth = next(m for m in u.skills.values() if m.fifth)
-    return effectiveness(fifth.element,v.element) if fifth.attack else None
+    fifth = next((m for m in u.skills.values() if m.fifth), None)
+    return effectiveness(fifth.element,v.element) if fifth and fifth.attack else None
 
 
 def start(b,u):
-    if 2*u.hp > u.maxhp:
+    if (_HIGH_DIVISOR if u.soul == 1578 else 2)*u.hp > u.maxhp:
         u.temp['沙限'] = 1
     if u.low and u.soul == 2079:
         u.temp['先制'] += 2
@@ -33,7 +38,8 @@ def cap(b,u,src,amount,cast):
         return amount
     threshold = fifth_factor(src,u) if u.soul == 2079 and cast else None
     tighter = threshold is not None and cast.factor > threshold
-    limit = u.maxhp//(4 if tighter else 2)
+    divisor = _CAP_DIVISOR if u.soul == 1578 else (4 if tighter else 2)
+    limit = u.maxhp//divisor
     if tighter and amount > limit:
         b.heal(u,u.maxhp//2,skill=False)
     return min(amount,limit)
@@ -55,7 +61,7 @@ def opponent_used(b,u,c):
 
 def battle_end(b,u,v):
     if u.soul == 1578 and u.low:
-        u.give('先制',1,2,later=True,removable=False)
+        u.give('先制',1,_PRIORITY,later=True,removable=False)
         if u.temp['对手变招']:
             b.purge(v)
     if u.soul == 2079 and u.temp['对手变招']:
@@ -81,27 +87,34 @@ def spent(b,u,m):
 
 def power(b,c):
     u,v = c.user,c.target
-    if u.temp['旧尘'] or u.temp['新尘']:
+    if u.temp['新尘'] or u.temp['黯穹增伤'] or (b.legacy_replay and u.temp['旧尘']):
         c.multiplier *= 1.8
-    if c.id in (35790,38118):
+    if c.id == 35790 or (c.id == 38118 and c.allows(1568)):
         c.ignore_shield = True
     if c.id == 35790 and not v.status:
         c.multiplier *= 1.5
-    if c.id == 35792 and v.status:
-        c.multiplier *= 2
-    if c.id == 38118:
-        c.multiplier *= 2 if v.status else 1.5
+    if c.id == 35792 and v.status and c.allows(1048):
+        c.multiplier *= 1 + params(35792, 1048)[0]/100
+
+
+def consume_dust(c):
+    # Glossary 497. Resolve the old charge before the fifth grants a new one.
+    u = c.user
+    if c.move.attack and u.temp.pop('新尘', 0):
+        u.spend('黯穹之尘')
+        u.temp['黯穹增伤'] = 1
 
 
 def used(b,c):
+    if c.hit_muted and not c.invalid and not c.missed and not b.legacy_replay:
+        consume_dust(c)
     if c.id == 22410 and c.missed:
         b.heal(c.user,c.user.maxhp//4)
 
 
 def hit(b,c):
     u,v,sid = c.user,c.target,c.id
-    if c.move.attack and u.temp['新尘']:
-        u.spend('黯穹之尘')
+    consume_dust(c)
     if sid == 22409:
         b.change(v,-1,('spe',))
         b.change(v,-2,('acc',))
@@ -111,64 +124,78 @@ def hit(b,c):
         for key in ('免弱化','免异常','地岩装甲'):
             u.give(key,3,later=v.acted)
     elif sid == 27922:
-        u.give('反暴',3,later=v.acted)
-        b.change(u,2,b.rng.sample(STAGES,2))
+        u.give('反暴', params(27922, 692)[0], later=v.acted)
+        count, stage = params(27922, 626)
+        b.change(u, stage, b.rng.sample(STAGES, count))
     elif sid == 35788:
         if b.reverse_up(v):
-            v.charges['封属'] = 1
+            v.charges['封属'] = params(35788, 1110)[0]
         else:
             b.clear_stages(v)
-        b.drain(u,v,v.maxhp//(2 if u.low else 4))
+        divisor, threshold = params(35788, 977)
+        b.drain(u, v, v.maxhp*(2 if u.hp*threshold < u.maxhp else 1)//divisor)
     elif sid == 35790:
         b.drain(u,v,400 if u.hp<v.hp else 200,'固定')
     elif sid == 27923:
-        u.give('弹控',4,later=v.acted)
-        u.give('沙尘闪避',3,later=v.acted)
-        u.give('减粉',4,.4,later=v.acted)
-        u.give('沙尘反制',3,later=v.acted)
+        u.give('弹控', params(27923, 191)[0], later=v.acted)
+        turns, chance, _ = params(27923, 1235)
+        u.give('沙尘闪避', turns, chance/100, later=v.acted)
+        turns, reduction = params(27923, 1475)
+        u.give('减粉', turns, reduction/100, later=v.acted)
+        u.give('沙尘反制', params(27923, 1786)[0], later=v.acted)
     elif sid == 27924:
-        b.change(u,2 if u.hp*2>u.maxhp else 1)
-        u.give('吸取',4,3)
-        u.give('无视强化',2,later=True)
-        u.give('先制',2,2,later=True)
+        stage, threshold = params(27924, 1014)
+        b.change(u, stage*(2 if u.hp*threshold > u.maxhp else 1))
+        u.give('吸取', *params(27924, 971)[:2])
+        u.give('无视强化', params(27924, 486)[0], later=True)
+        u.give('先制', *params(27924, 843), later=True)
     elif sid in (35792,38118):
         if b.reverse_down(u):
-            v.give('封属',2,later=v.acted)
+            turns = params(38118, 1056)[0] if sid == 38118 else params(35792, 1056)[0]
+            v.give('封属', turns, later=v.acted)
         if sid == 35792 and not v.status:
-            b.damage(u,v,250,'真实')
+            b.damage(u, v, params(35792, 1680)[0], '真实')
         elif sid == 38118:
+            amount = params(38118, 2354)[0]
             if v.status:
-                b.drain(u,v,250,'固定')
+                b.drain(u,v,amount,'固定')
             else:
-                n = min(250,v.hp)
-                v.hp -= n
+                n = min(amount,v.hp)
+                b.set_hp(v, v.hp-n, '汲取', src=u)
                 b.heal(u,n,skill=False)
                 b.note(u,f'汲取 {n} 点体力')
                 b.blessing(v)
     elif sid in (35793,38348):
         if sid == 35793:
-            u.charges['黯天之尘'] = 1
+            u.charges['黯天之尘'] = params(35793, 1787)[0]
+            if b.purge(v):
+                b.inflict(u, v, status_name(params(35793, 889)[0]))
+            chance, code, percent = params(35793, 1788)
         else:
             dust(b,u)
-        if b.purge(v) or (u.low and sid == 38348):
-            b.inflict(u,v,'石化')
-            if sid == 38348:
-                b.inflict(u,v,'臣服')
-        if not b.inflict(u,v,'束缚'):
-            b.damage(u,v,u.maxhp*3//10,'真实' if b.immune(v,'百分比') else '百分比')
+            first, petrify, second, submit, threshold = params(38348, 2438)
+            if b.purge(v) or u.hp*100 < u.maxhp*threshold:
+                b.inflict(u, v, status_name(petrify), chance=first/100)
+                b.inflict(u, v, status_name(submit), chance=second/100)
+            chance, code, percent = params(38348, 1788)
+        if not b.inflict(u, v, status_name(code), chance=chance/100):
+            b.damage(u, v, u.maxhp*percent//100, '真实' if b.immune(v,'百分比') else '百分比')
     elif sid not in (35789,35791,10121,13577):
         return False
 
 
 def verdict(b,c,ko):
     u,v = c.user,c.target
-    if c.id in (35793,38348) and ko:
-        b.party[v.side]['下一攻击无效'] = True
-    elif c.id == 38348:
+    if c.id == 35793 and ko and c.allows(1128):
+        b.party[v.side]['下一攻击无效'] = params(35793, 1128)[0]
+    elif c.id == 38348 and ko and c.allows(1128):
+        b.party[v.side]['下一攻击无效'] = params(38348, 1128)[0]
+    elif c.id == 38348 and not ko and c.allows(2440):
+        percent, turns = params(38348, 2440)
         if c.damage:
-            b.heal(u,c.damage//2)
+            b.heal(u, c.damage*percent//100)
         else:
-            v.give('禁换',2,later=True)
+            v.give('禁换', turns, later=True)
     elif c.id == 35789 and not ko:
         u.give('先制',1,1,later=True)
     elif c.id == 35791 and not ko:

@@ -1,6 +1,34 @@
 """Team-wide five-element marks and their entry, switch and defeat triggers."""
+from . import primitives as fx
+from .peak_terms import params
+from .terms import status_name
 
 GOLD, WOOD, WATER, ROCK = MARKS = ('金之肃革', '木之伸曲', '水之掩藏', '火土之烈岩')
+
+_WEAK_CHANCE, _WEAK = params(38483, 2530)
+_BIND_TURNS, _BIND = params(29419, 2529)
+BIND_STATUS = status_name(_BIND)
+_CHANCE, _SUBMIT, _PP = params(29419, 2533)
+NEXT_STATUS = status_name(*params(29419, 2162))
+_SWITCH_TURNS, _SWITCH_CHANCE, _SWITCH_STATUS = params(38485, 2040)
+SWITCH_CHANCE, SWITCH_STATUS = _SWITCH_CHANCE/100, status_name(_SWITCH_STATUS)
+_BOOST, = params(29420, 893)
+
+HITS = {
+    38483: (fx.inflict(status_name(_WEAK), _WEAK_CHANCE/100).otherwise(fx.cleanse()),
+            fx.purge().then(fx.heal()),
+            fx.clear().then(fx.inflict(status_name(*params(38483, 453)))),
+            fx.undebuff().then(fx.charges('免异常', *params(38483, 1700)))),
+    29419: (fx.give('弹控', *params(29419, 191), start=fx.ON_ACTION),
+            fx.give('弹粉', *params(29419, 1818), start=fx.ON_ACTION),
+            fx.give('五门', _BIND_TURNS, start=fx.ON_ACTION),
+            fx.inflict(status_name(_SUBMIT), _CHANCE/100).otherwise(fx.pp(_PP)),
+            fx.charges('继任臣服', 1)),
+    29420: (fx.full().then(fx.change(2*_BOOST)).otherwise(fx.change(_BOOST)),
+            fx.LIFESTEAL, fx.give('五影', *params(29420, 1027)),
+            fx.charges('穿免攻', *params(29420, 1926)),
+            fx.give('先制', *params(29420, 843), start=fx.NEXT)),
+}
 
 
 def active(b, side, key):
@@ -33,59 +61,49 @@ def enter(b, u):
     v = b.enemy(u)
     for key in MARKS:
         mark(b, u.side if key in (GOLD, ROCK) else v.side, key)
+    # 2125 的“每未触发 1 种”暂按本次登场内累加，跨次登场不叠加，待实战核对。
+    failures = 0
     for op in (lambda: b.purge(v), lambda: b.clear_stages(v), lambda: b.cleanse(u))[:count(b)]:
         if not op():
             b.heal(u, 100, skill=False)
         elif not b.inflict(u, v, b.rng.choice(('麻痹', '感染', '冰封', '焚烬', '石化'))):
-            v.give('技能无效', 1, later=v.acted, removable=False)
+            failures += 1
+    if failures:
+        v.give('技能无效', 1 if b.legacy_replay else failures, later=v.acted, removable=False)
 
 
 def start(b, u):
     if u.memory.pop('降魔回体', 0):
-        u.charges['降魔附伤'] = b.heal(u, u.maxhp)
+        divisor, percent = params(38485, 2528)
+        u.charges['降魔附伤'] = b.heal(u, u.maxhp//divisor)*percent//100
 
 
 def hit(b, c):
+    if fx.hit(b, c, HITS):
+        return True
     u, v, sid = c.user, c.target, c.id
-    if sid == 38483:
-        if not b.inflict(u, v, '衰弱'):
-            b.cleanse(u)
-        if b.purge(v):
-            b.heal(u, u.maxhp)
-        if b.clear_stages(v):
-            b.inflict(u, v, '臣服')
-        if b.clear_stages(u, False):
-            u.charges['免异常'] = 1
-    elif sid == 29419:
-        for key in ('弹控', '弹粉', '五门'):
-            u.give(key, 4, later=v.acted)
-        if not b.inflict(u, v, '臣服'):
-            b.pp(u, 2)
-        u.charges['继任臣服'] = 1
-    elif sid == 29420:
-        b.change(u, 2 if u.hp == u.maxhp else 1)
-        u.give('吸取', 4, 3)
-        u.give('五影', 4)
-        u.charges['穿免攻'] = 2
-        u.give('先制', 2, 2, later=True)
-    elif sid == 38484:
-        u.give('五圣', 3, later=v.acted)
+    if sid == 38484:
+        u.give('五圣', *params(38484, 2316), later=v.acted)
+        amount, = params(38484, 2171)
         levels = sum(-x for x in u.stages.values() if x < 0)
-        b.drain(u, v, levels*(120 if v.up else 60), '固定')
+        b.drain(u, v, levels*amount*(2 if v.up else 1), '固定')
     elif sid == 38485:
         side = b.party[u.side]
-        n = min(v.maxhp//2, side.get('场下受伤', 0)//100*100, v.hp)
+        step, amount, cap = params(38485, 2532)
+        n = min(v.maxhp*cap//100, side.get('场下受伤', 0)//step*amount, v.hp)
         if n:
-            v.hp -= n
+            b.set_hp(v, v.hp-n, '扣除体力', src=u)
             if not v.hp:
                 b.blessing(v)
             for p in b.teams[u.side]:
                 if p is not u:
                     b.heal(p, n)
-        rounds = sum(max(0, party.get(k, 0)+1-b.turn) for party in b.party for k in MARKS)//5
+        per, duration = params(38485, 2527)
+        remaining = sum(max(0, party.get(k, 0)+1-b.turn) for party in b.party for k in MARKS)
+        rounds = remaining//per*duration
         if rounds:
             side['五行免粉'] = b.turn+rounds-1
-        b.party[v.side]['切换臣服'] = b.turn+3
+        b.party[v.side]['切换臣服'] = b.turn+_SWITCH_TURNS
     else:
         return False
     return True
@@ -96,14 +114,13 @@ def used(b, c):
     if c.id == 29419 and c.invalid:
         turns = 2 + (u.hp*2 > u.maxhp)
         b.heal(u, u.maxhp*(2 if u.low else 1)//3)
-        v.give('封属', turns, later=v.acted)
-    if u.value('五影'):
-        if u.hp == u.maxhp:
-            for p in b.teams[u.side]:
-                if p is not u:
-                    b.heal(p, 100)
-        if not u.up:
-            b.damage(u, v, 300, '固定')
+        v.give('封属' if b.legacy_replay else '属性命中失效', turns, later=v.acted)
+    if u.value('吸取') and u.hp == u.maxhp:
+        for p in b.teams[u.side]:
+            if p is not u:
+                b.heal(p, 100)
+    if u.value('五影') and not u.up:
+        b.damage(u, v, u.value('五影'), '固定')
     if c.move.attack:
         b.damage(u, v, u.charges.pop('降魔附伤', 0), '百分比')
 
@@ -112,5 +129,5 @@ def verdict(b, c, ko):
     if ko:
         if c.user.spend('继任臣服'):
             b.party[c.target.side]['继任臣服'] = True
-        if c.id == 38485:
+        if c.id == 38485 and c.allows(2528):
             c.user.memory['降魔回体'] = 1

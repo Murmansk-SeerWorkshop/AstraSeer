@@ -1,16 +1,23 @@
 """乔列尼德, with pre-order skill-type checks and the mark on the next entrant."""
 from .state import CONTROL, RESTRICT
+from .soul_terms import _verified
+from .peak_terms import params
+from .terms import status_name
+
+PRIORITY, DIVISOR, SHIELD, GUARDS, REDUCTION, PER_FALLEN, THRESHOLD, _ = _verified(
+    832, 1116, (1, 3, 100, 2, 50, 10, 30, 1))
 
 
 def enter(b, u):
     live = sum(p.hp > 0 for p in b.teams[u.side])
     dead = sum(p.out and not p.memory['消逝'] for p in b.teams[u.side])
-    u.shield += 100*(min(6, live) if u.soul == 832 else live)
+    shield = min(600, SHIELD*live) if u.soul == 832 else 100*live
+    u.shield += shield
     u.charges['古龙增伤'] = dead
     if u.soul == 832:
-        if live < 3:
-            u.charges['减半'] = 2
-        if dead < 3:
+        if shield < 300:
+            u.charges['减半'] = GUARDS
+        if dead*PER_FALLEN < THRESHOLD:
             u.charges['破晓'] = 1
     else:
         u.charges['破晓'] = live//2
@@ -49,11 +56,12 @@ def selected(b, u, sid, other):
         if u.soul == 2005:
             b.pp(u, 1)
     else:
-        n = b.heal(u, u.maxhp//3, skill=False)
+        amount = u.maxhp//3 if u.soul == 2005 else min(u.maxhp-u.hp, u.maxhp//DIVISOR)
+        n = b.heal(u, amount, skill=False)
         if u.soul == 2005:
             u.temp['古龙伤害'] = n
         else:
-            b.damage(u, b.enemy(u), u.maxhp//3, '百分比')
+            b.damage(u, b.enemy(u), amount, '百分比')
 
 
 def acted(b, u):
@@ -68,14 +76,17 @@ def hit(b, c):
     if sid in (31565,38074):
         if sid == 38074:
             n = sum(-n for n in u.stages.values() if n < 0)
-            b.drain(u, v, n*(90 if v.up else 45), '固定')
+            b.drain(u, v, n*params(38074, 2171)[0]*(2 if v.up else 1), '固定')
             if v.up:
-                b.drain(u, v, v.maxhp//4)
+                divisor, code = params(38074, 2327)
+                b.drain(u, v, v.maxhp//divisor)
                 if u.hp < u.maxhp:
-                    b.inflict(u, v, '焚烬')
+                    b.inflict(u, v, status_name(code))
         if b.steal(u, v):
-            v.give('封属', 2 if sid == 38074 else 1, later=v.acted or sid==31565)
-        u.give('先制', 2, 2, later=True)
+            turns = params(38074, 872)[0] if sid == 38074 else params(31565, 985)[0]
+            v.give('封属', turns, later=v.acted or sid==31565)
+        haste = params(38074, 843) if sid == 38074 else params(31565, 843)
+        u.give('先制', *haste, later=True)
     elif sid == 22999:
         b.damage(u, v, v.hp*b.rng.randint(20,50)//100, '百分比')
     elif sid == 31567:
@@ -87,21 +98,27 @@ def hit(b, c):
             if b.change(v, -2*n, (key,)):
                 success = True
         if success:
-            v.charges['技能无效'] = 1
-        b.drain(u, v, min(450,150+100*u.uses[sid]), '固定')
+            v.charges['技能无效'] = params(25892, 1289)[0]
+        base, step, cap = params(25892, 837)
+        b.drain(u, v, min(cap, base+step*max(0, u.uses[sid]-1)), '固定')
     elif sid == 31568:
         u.give('抵减', 2, 200, later=v.acted)
     elif sid == 25893:
-        b.change(u, 2 if u.hp > v.hp else 1)
-        if u.hp*3 < u.maxhp:
-            b.damage(u, v, u.maxhp, '固定')
-        b.heal(u, u.maxhp)
-        u.give('弹控', 5, later=v.acted)
+        b.change(u, params(25893, 885)[0] * (2 if u.hp > v.hp else 1))
+        divisor, threshold = params(25893, 1290)
+        amount = u.maxhp//divisor
+        if u.hp*threshold < u.maxhp:
+            b.damage(u, v, amount, '固定')
+        b.heal(u, amount)
+        u.give('弹控', *params(25893, 191), later=v.acted)
     elif sid == 31569:
         if b.purge(v):
-            b.change(u, 1)
-        if c.damage > 300:
-            b.inflict(u, v, b.rng.choice(CONTROL), chance=.7)
+            b.change(u, *params(31569, 959))
+        threshold, chance, count = params(31569, 1291)
+        if c.damage > threshold:
+            # The data gives the number of ailments but not their pool.
+            for _ in range(count):
+                b.inflict(u, v, b.rng.choice(CONTROL), chance=chance/100)
     elif sid == 29142:
         before = sum(u.stages.values())
         u.stages = v.stages.copy()
@@ -109,29 +126,34 @@ def hit(b, c):
             gain(b, u)
         else:
             intimidate(b, u, v, u.memory['逆命之威'])
-        u.give('弹控', 5, later=v.acted)
+        u.give('弹控', params(29142, 191)[0], later=v.acted)
         if b.cleanse(u):
-            v.give('禁换', 2, later=True)
-        if u.low:
-            b.damage(u, v, u.maxhp, '百分比')
-        b.heal(u, u.maxhp)
-        b.damage(u, v, 2*b.previous_fixed, '百分比')
+            v.give('禁换', params(29142, 2332)[0], later=True)
+        divisor, threshold = params(29142, 1239)
+        amount = u.maxhp//divisor
+        if u.hp*threshold < u.maxhp:
+            b.damage(u, v, amount, '百分比')
+        b.heal(u, amount)
+        b.damage(u, v, params(29142, 2330)[0]*b.previous_fixed//100, '百分比')
     elif sid == 38075:
         if b.purge(v):
-            b.change(v, -1)
-        if c.damage > 300:
+            b.change(v, -params(38075, 1234)[0])
+        high, count = params(38075, 2337)
+        low, turns, _ = params(38075, 793)
+        if c.damage > high:
             pool = [k for k in CONTROL if k not in RESTRICT]+['烧伤','冻伤','流血','中毒','寄生']
-            for key in b.rng.sample(pool,3):
+            for key in b.rng.sample(pool, count):
                 b.inflict(u, v, key)
-        elif c.damage < 300:
-            u.give('龙寤', 2, later=True)
+        elif c.damage < low:
+            u.give('龙寤', turns, later=True)
     elif sid == 38076:
         if c.broke_guard:
             b.purge(v)
-        if not b.inflict(u, v, '臣服'):
-            b.change(u, -1)
+        chance, code, loss = params(38076, 1837)
+        if not b.inflict(u, v, status_name(code), chance=chance/100):
+            b.change(u, -loss)
         if c.crit:
-            u.give('免攻', 1, later=True)
+            u.give('免攻', params(38076, 2334)[0], later=True)
     elif sid != 31570:
         return False
     return True
@@ -140,13 +162,14 @@ def hit(b, c):
 def verdict(b, c, ko):
     u = c.user
     if c.id == 31570:
+        if ko and c.allows(672):
+            b.heal(u, u.maxhp)
+        elif not ko and c.allows(582):
+            u.give('必暴', *params(31570, 582), later=True)
+    elif c.id == 38076 and c.allows(2333):
+        per_mark, percent = params(38076, 2333)
         if ko:
+            u.maxhp += per_mark*c.target.memory['荒古之慑']
             b.heal(u, u.maxhp)
         else:
-            u.give('必暴', 2, later=True)
-    elif c.id == 38076:
-        if ko:
-            u.maxhp += 45*c.target.memory['荒古之慑']
-            b.heal(u, u.maxhp)
-        else:
-            b.heal(u, (u.maxhp-u.hp)*45//100)
+            b.heal(u, (u.maxhp-u.hp)*percent//100)

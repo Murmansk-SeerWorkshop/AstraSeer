@@ -1,9 +1,24 @@
 """武心婵. The three colored scales persist through a switch, white scales do not."""
+from . import primitives as fx
+from .peak_terms import params
 from .state import CONTROL
+from .terms import skill_args
 
 COLORS = ('红色龙鳞', '黄色龙鳞', '蓝色龙鳞')
 SCALE = {'攻击': 0, '固定': 0, '百分比': 0, '异常': 1, '弱化': 2}
 DREAMS = (('王', '火'), ('轮回', '草'), ('神灵', '水'))
+_RESTORE = (fx.heal(*params(28328, 43)), fx.pp(99))
+
+# 瓏灵 and 瓏啸 have separate entries even when their current values agree.
+_RED = {
+    36632: (params(36632, 1984), params(36632, 1475), *params(36632, 1986), *params(36632, 1987)),
+    36635: (skill_args(36635, 1984, 2), skill_args(36635, 1475, 2),
+            *skill_args(36635, 1986, 1), *skill_args(36635, 1987, 1)),
+}
+_YELLOW = {36633: (*params(36633, 48), *params(36633, 1988)),
+           36636: (*skill_args(36636, 48, 1), *skill_args(36636, 1988, 1))}
+_BLUE = {36634: (*params(36634, 47), *params(36634, 1990)),
+         36637: (*skill_args(36637, 47, 1), *skill_args(36637, 1990, 1))}
 
 
 def enter(b, u):
@@ -59,15 +74,42 @@ def white(b, u, v, release):
         random_status(b, u, v, 2, controls=True, later=not release)
     if release or u.temp['白鳞弱化']:
         b.change(v, -2)
-    if release or u.effects['白色龙鳞'].stop == u.turn+1:
-        del u.effects['白色龙鳞']
-        for i in range(3):
-            remove(b, v, i)
+    if release:
+        expire(b, u, v)
+
+
+def expire(b, u, v):
+    del u.effects['白色龙鳞']
+    for i in range(3):
+        remove(b, v, i)
+
+
+def leave(b, u):
+    # Glossary 215: white disappears on switching. The other colors persist.
+    if not b.legacy_replay and u.hp and u.value('白色龙鳞'):
+        expire(b, u, b.enemy(u))
+
+
+def battle_end(b, u, v):
+    if not b.legacy_replay and u.value('白色龙鳞'):
+        white(b, u, v, False)
 
 
 def end(b, u, v):
-    if u.value('白色龙鳞'):
+    if b.legacy_replay and u.value('白色龙鳞'):
         white(b, u, v, False)
+    if u.value('白色龙鳞') and u.effects['白色龙鳞'].stop == u.turn+1:
+        expire(b, u, v)
+    if b.legacy_replay:
+        unlock(b, u)
+
+
+def after_turn(b, u, v):
+    if not b.legacy_replay:
+        unlock(b, u)
+
+
+def unlock(b, u):
     if not u.memory['第五解封'] and not any(u.memory[key] for key in COLORS):
         u.memory['第五解封'] = 1
         u.give('白色龙鳞', 3, later=True, removable=False)
@@ -87,7 +129,7 @@ def hit(b, c):
     elif 28321 <= sid <= 28323:
         u.memory[COLORS[sid-28321]] = 1
     elif sid == 28324:
-        u.hp = max(1, u.hp-300)
+        b.set_hp(u, max(1, u.hp-300), '消耗')
         b.damage(u, v, 300, '固定')
     elif sid == 28325:
         random_status(b, u, u, 1)
@@ -100,29 +142,36 @@ def hit(b, c):
         strong = bool(u.memory[COLORS[index]] or u.value('白色龙鳞'))
         remove(b, v, index)
         if index == 0:
-            u.give('减伤', 5, 1, later=v.acted)
-            u.give('减粉', 5, 1, later=v.acted)
-            b.damage(u, v, 300 if strong else 150, '固定')
-            b.damage(u, v, u.maxhp*(30 if strong else 15)//100, '百分比')
+            (turns, reduction), (rounds, extra), fixed, percent = _RED[sid]
+            u.give('减伤', turns, reduction/100, later=v.acted)
+            u.give('减粉', rounds, extra/100, later=v.acted)
+            scale = 2 if strong else 1
+            b.damage(u, v, fixed*scale, '固定')
+            b.damage(u, v, u.maxhp*percent*scale//100, '百分比')
         elif index == 1:
-            u.give('免异常', 5, later=v.acted)
-            random_status(b, u, v, 2, controls=strong)
+            turns, count = _YELLOW[sid]
+            u.give('免异常', turns, later=v.acted)
+            random_status(b, u, v, count, controls=strong)
         else:
-            u.give('免弱化', 5, later=v.acted)
-            b.change(v, -2 if strong else -1)
+            turns, drop = _BLUE[sid]
+            u.give('免弱化', turns, later=v.acted)
+            b.change(v, -drop*(2 if strong else 1))
     elif sid == 28327:
         n = sum(u.memory[k] for k in COLORS)
-        b.change(u, 2 if n or u.value('白色龙鳞') else 1)
+        boost, = params(28327, 1991)
+        b.change(u, boost*(2 if n or u.value('白色龙鳞') else 1))
         if not n and not u.value('白色龙鳞'):
             enter_colors(u)
             n = 3
-        u.give('用招回复', 4, u.maxhp)
-        u.give('沧吟', 4)
+        turns, divisor = params(28327, 57)
+        u.give('用招回复', turns, u.maxhp//divisor)
+        u.give('沧吟', *params(28327, 1993))
+        rounds, priority, lock = params(28327, 1994)
         if n:
-            u.give('先制', 2, n, later=True)
+            u.give('先制', rounds, n*priority, later=True)
         if u.value('白色龙鳞'):
-            v.give('禁换', 2, later=True)
-            v.give('失先', 2, later=True)
+            v.give('禁换', lock, later=True)
+            v.give('失先', lock, later=True)
     elif sid == 28328:
         n = sum(u.memory[k] for k in COLORS)
         if n:
@@ -133,8 +182,7 @@ def hit(b, c):
             v.give('锁弱化', n, later=v.acted)
         if u.value('白色龙鳞'):
             white(b, u, v, True)
-        b.heal(u, u.maxhp)
-        b.pp(u, 99)
+        fx.run(b, u, v, '命中', _RESTORE)
     else:
         return False
     return True

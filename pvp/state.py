@@ -1,7 +1,9 @@
 """Per-battle state. A group member owns its HP and PP, the field slot owns effects."""
 from collections import Counter
 from dataclasses import dataclass
-from .catalog import STAGES, loadout, profile, scaled, stats
+from .catalog import DEFAULT, STAGES, loadout, profile, scaled, stats
+from .terms import trigger_tag
+from .peak_terms import SOULS
 
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
@@ -31,16 +33,23 @@ class Effect:
 
 class Unit:
     def __init__(self, uid, side, slot, *, moves=None, panel=None, resist=None,
-                 soul=None, traits=None, advanced=None, **training):
-        row = profile(uid)
+                 soul=None, traits=None, advanced=None, experimental=False, **training):
+        if type(experimental) is not bool:
+            raise ValueError('试验模式开关必须是布尔值。')
+        row = profile(uid, experimental=experimental)
+        self.trial_only = uid not in DEFAULT
         self.side, self.slot, self.uid = side, slot, uid
         self.name, self.element = row['name'], row['element']
         self.soul = soul if soul is not None else row['souls'][-1]['id']
-        if self.soul not in {s['id'] for s in row['souls']}:
+        if type(self.soul) is not int or self.soul not in {s['id'] for s in row['souls']}:
             raise ValueError(f'{self.name} 没有该魂印。')
+        if self.trial_only:
+            self.soul_eid = next(s['effect_id'] for s in row['souls'] if s['id'] == self.soul)
+        else:
+            self.soul_eid = SOULS[self.soul][1]
         self.advanced = self.soul == row['souls'][-1]['id'] if advanced is None else advanced
-        self.skills = {s.id: s for s in loadout(uid, moves, advanced=self.advanced)}
-        self.base = stats(uid, advanced=self.advanced, **training)
+        self.skills = {s.id: s for s in loadout(uid, moves, advanced=self.advanced, experimental=experimental)}
+        self.base = stats(uid, advanced=self.advanced, experimental=experimental, **training)
         if uid == 4661:
             self.base = dict.fromkeys(self.base, sum(self.base.values())//2)
         self.rival = None
@@ -223,6 +232,12 @@ class Cast:
     rage_chance: float = 0
     rage_power: bool = False
     reflect: bool = False
+    damage_guard: bool = False  # Carries across segments of this attack only.
+    hit_muted: bool = False
+
+    def allows(self, eid):
+        """For reviewed clauses that run outside the regular hit handler."""
+        return not self.hit_muted or self.bypass or trigger_tag(eid) != 'iconHit'
 
     @property
     def id(self):

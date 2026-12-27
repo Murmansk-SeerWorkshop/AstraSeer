@@ -139,7 +139,8 @@ class Conditions(unittest.TestCase):
         b, u, v = self.b, self.u, self.v
         b.inflict(u, u, '失明')
         c = b.execute(u, 38538, True)
-        self.assertTrue(c.invalid)
+        self.assertTrue(c.hit_muted)
+        self.assertFalse(c.invalid or c.missed)
         self.assertEqual((c.damage, v.hp), (0, 9000))
         b.cleanse(u)
         b.inflict(u, u, '混乱')

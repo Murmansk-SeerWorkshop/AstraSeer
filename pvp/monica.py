@@ -1,5 +1,21 @@
 """圣光莫妮卡. Natural blessings, laws and teammate protection have distinct lifetimes."""
+from . import primitives as fx
 from .catalog import effectiveness, parts, same_type
+from .soul_terms import _verified
+from .peak_terms import params
+from .terms import status_name
+
+_FIRST, _REENTRY, _SPENT, _GAINED = _verified(987, 1287, (4, 2, 1, 1))
+_SLEEP_CHANCE, _SLEEP_CODE, _DRAIN = params(26358, 1047)
+
+HITS = {
+    25442: (fx.give('免异常', 4, start=fx.ON_ACTION), fx.give('免弱化', 4, start=fx.ON_ACTION),
+            fx.give('神灵涤荡', 3, start=fx.ON_ACTION)),
+    26358: (fx.inflict(status_name(_SLEEP_CODE), _SLEEP_CHANCE/100).otherwise(fx.drain(_DRAIN)),
+            fx.give('弹控', params(26358, 191)[0], start=fx.ON_ACTION),
+            fx.give('必暴', params(26358, 58)[0], start=fx.NEXT),
+            fx.give('先制', *params(26358, 843), start=fx.NEXT)),
+}
 
 
 def layers(u):
@@ -14,7 +30,7 @@ def give(u, n, law=False):
 
 def enter(b, u):
     if u.soul == 987:
-        u.memory['自然祝福'] = 4 if u.entries == 1 else 2
+        u.memory['自然祝福'] = _FIRST if u.entries == 1 else _REENTRY
         return
     give(u, 4, True)
     if b.previous[u.side] is None:
@@ -23,6 +39,8 @@ def enter(b, u):
     restored = False
     for sid, mid in zip(u.pp, old.pp):
         if not old.pp[mid] and old.skills[mid].pp:
+            if b.ledger is not None:
+                b.ledger.pp(b, u, sid, u.pp[sid], 0, '登场')
             u.pp[sid] = 0
             if b.pp(old, old.skills[mid].pp, [mid]):
                 restored = True
@@ -66,12 +84,12 @@ def factor(b, c, original):
 
 def battle_end(b, u, v):
     if u.soul == 987:
-        give(u, -1 if u.temp['使用技能'] else 1)
+        give(u, -_SPENT if u.temp['使用技能'] else _GAINED)
 
 
 def end(b, u, v):
     if u.temp['鸾歌'] and u.hp:
-        u.hp = u.maxhp
+        b.set_hp(u, u.maxhp*params(38318, 1909)[0]//100, '恢复', reason='鸾歌余音')
         b.note(u, '鸾歌余音再次回满体力')
     if u.soul != 987 and layers(u):
         n = 2 + (layers(u) == 5)
@@ -88,6 +106,8 @@ def halve(u):
 
 
 def hit(b, c):
+    if fx.hit(b, c, HITS):
+        return True
     u, v, sid = c.user, c.target, c.id
     if sid in (32516, 38317):
         up = v.up
@@ -96,24 +116,17 @@ def hit(b, c):
         if b.purge(v):
             b.heal(u, u.maxhp)
         if removed:
-            v.give('封属', 2, later=v.acted)
+            turns = params(38317, 736)[0] if sid == 38317 else params(32516, 736)[0]
+            v.give('封属', turns, later=v.acted)
         if sid == 32516:
-            give(u, 1 + (c.damage > 250))
+            count, threshold, extra = params(32516, 1382)
+            give(u, count + (extra if c.damage > threshold else 0))
         else:
-            if not (up and b.inflict(u, v, '睡眠')):
-                b.inflict(u, v, '空定')
+            chance, code, fallback, other = params(38317, 1485)
+            if not (up and b.inflict(u, v, status_name(code), chance=chance/100)):
+                b.inflict(u, v, status_name(other), chance=fallback/100)
             if timed:
-                b.pp(v, -99)
-    elif sid == 25442:
-        u.give('免异常', 4, later=v.acted)
-        u.give('免弱化', 4, later=v.acted)
-        u.give('神灵涤荡', 3, later=v.acted)
-    elif sid == 26358:
-        if not b.inflict(u, v, '睡眠', chance=.8):
-            b.drain(u, v, v.maxhp//3)
-        u.give('弹控', 4, later=v.acted)
-        u.give('必暴', 2, later=True)
-        u.give('先制', 2, 2, later=True)
+                b.pp(v, -99, list(v.pp)[:params(38317, 2429)[0]])
     elif sid == 32517:
         if c.first:
             u.give('闪避攻击', 1)
@@ -121,51 +134,53 @@ def hit(b, c):
             b.damage(u, v, u.maxhp//3, '百分比')
             b.heal(u, u.maxhp//3)
     elif sid == 26359:
-        b.change(u, 2 if u.memory['自然祝福'] else 1)
-        u.give('吸取', 4, 3)
-        give(u, 2)
+        b.change(u, params(26359, 1383)[0]*(2 if u.memory['自然祝福'] else 1))
+        u.give('吸取', *params(26359, 971)[:2])
+        give(u, params(26359, 1384)[0])
     elif sid == 32518:
         if b.clear_stages(u, False):
-            u.give('免弱化', 3, later=v.acted)
+            u.give('免弱化', params(32518, 710)[0], later=v.acted)
         b.pp(v, -99, b.rng.sample(list(v.pp), u.memory['自然祝福']))
         u.memory['自然祝福'] = 0
     elif sid == 29299:
-        b.change(u, 2 if c.first else 1)
-        u.give('吸取', 4, 3)
+        b.change(u, params(29299, 1283)[0]*(2 if c.first else 1))
+        u.give('吸取', *params(29299, 971)[:2])
         shelter_count = sum(p.memory['琼华之庇'] for p in b.teams[u.side])
         if layers(u) < shelter_count:
             give(u, shelter_count, True)
-        u.give('暴击增伤', 3, 1, later=True)
-        u.charges['暴击强制命中'] = 2
+        turns, bonus = params(29299, 1558)
+        u.give('暴击增伤', turns, bonus/100, later=True)
+        u.charges['暴击强制命中'] = params(29299, 2380)[0]
     elif sid == 38318:
         if not b.reverse_up(v):
             b.clear_stages(v)
             b.purge(v)
         if b.reverse_down(u):
-            b.inflict(u, v, '空定')
+            b.inflict(u, v, status_name(params(38318, 1054)[0]))
         n = halve(u)
         if n:
-            v.give('封属', n, later=v.acted)
+            v.give('封属' if b.legacy_replay else '属性命中失效', n, later=v.acted)
         if u.hp:
-            u.temp['鸾歌'] = u.hp*2 > u.maxhp
-            u.hp = u.maxhp
+            percent, threshold = params(38318, 1909)
+            u.temp['鸾歌'] = u.hp*100 > u.maxhp*threshold
+            b.set_hp(u, u.maxhp*percent//100, '恢复', reason='鸾歌余音')
             b.note(u, '鸾歌余音回满体力')
     elif sid == 38319:
         if c.damage:
             side = b.party[u.side]
-            side['后继回气'] = side.get('后继回气', 0)+1
+            side['后继回气'] = side.get('后继回气', 0)+params(38319, 2432)[1]
         else:
             b.purge(v)
-            b.inflict(u, v, '空定')
+            b.inflict(u, v, status_name(params(38319, 2430)[0]))
     elif sid != 32519:
         return False
     return True
 
 
 def verdict(b, c, ko):
-    if ko and c.id == 32519:
-        give(c.user, -1)
-    if ko and c.id == 38319:
+    if ko and c.id == 32519 and c.allows(1386):
+        give(c.user, -params(32519, 1386)[0])
+    if ko and c.id == 38319 and c.allows(2426):
         n = halve(c.user)
         if n:
             b.party[c.target.side]['圣语空心'] = b.turn+n

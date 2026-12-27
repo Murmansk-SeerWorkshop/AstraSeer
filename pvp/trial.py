@@ -1,0 +1,131 @@
+"""Opt-in peak roster. No patching the standard registry, learnsets or soul hooks."""
+from functools import lru_cache
+import json
+
+from . import catalog, terms, trial_effects
+
+
+def source_versions():
+    return {**terms.source_versions(), **terms.trial_table()['resource_hash'], 'trial_rules': 1}
+
+
+def _preset(entries, advanced):
+    """Role labels first. For missing labels use priority, status and finishing moves.
+
+    The resulting four regular slots are editable suggestions, not frequency data.
+    Never substitute an ordinary skill for a missing fifth.
+    """
+    available = [m for m in entries if advanced or not m['advanced']]
+    fifths = [m for m in available if m['fifth']]
+    choices = [m for m in available if not m['fifth']]
+    if len(choices) < 4:
+        raise ValueError('试验配招缺少普通技能')
+    selected = []
+    for role in ('先手', '防御', '强化', '制敌'):
+        candidates = [m for m in choices if m['role'] == role]
+        if not candidates:
+            unlabeled = [m for m in choices if m['role'] in (None, '追加')]
+            candidates = [m for m in unlabeled if (m['kind'] == '属性攻击') == (role in ('防御', '强化'))]
+        if role == '制敌':
+            key = lambda m: (m['power'], m['index'])
+        elif role == '先手':
+            key = lambda m: (m['priority'], m['advanced'], m['special'], m['power'], m['index'])
+        else:
+            key = lambda m: (m['advanced'], m['index'])
+        chosen = max(candidates or choices, key=key)
+        selected.append(chosen['id'])
+        choices.remove(chosen)
+    if fifths:
+        selected.append((fifths[-1] if advanced else fifths[0])['id'])
+    # 龙琰's five chart labels all point to non-damaging moves. The trial
+    # cannot rely on its unimplemented mechanics for a way to deal damage.
+    attacks = [m for m in available if m['kind'] != '属性攻击' and m['power'] > 0]
+    if not any(m['id'] in selected for m in attacks):
+        regular = [m for m in attacks if not m['fifth']]
+        if regular:
+            selected[3] = max(regular, key=lambda m: m['power'])['id']
+    return tuple(selected)
+
+
+@lru_cache(None)
+def roster():
+    table = terms.trial_table()
+    refs = terms.references()
+    standard = catalog.data()
+    panels = {**terms.combat()['skills'], **{k: v[1:] for k, v in table['skills'].items()}}
+    rows = {}
+    for row in json.loads((terms.ROOT / 'facts.json').read_text(encoding='utf8')):
+        uid = row['id']
+        if uid in standard:
+            rows[uid] = standard[uid]
+            continue
+        p = table['pets'][str(uid)]
+        row['element'] = catalog._TYPES[str(p['element'])]
+        row['stats'] = dict(zip(catalog.NAMES.values(), p['stats'], strict=True))
+        row['bonus'] = {k: n-row['stats'][k] for k, n in
+                        zip(catalog.NAMES.values(), p.get('advanced', p['stats']), strict=True)}
+        soul_ids = {s['id']: s for s in row['souls']}
+        if (set(p['souls']) != set(soul_ids) or any(
+                refs['souls'][str(sid)][0] != mark['effect_id'] for sid, mark in soul_ids.items())):
+            raise ValueError(f'试验池 {uid} 的魂印归属或 EID 不符')
+        row['souls'] = sorted(soul_ids.values(), key=lambda s: s['id'] == p.get('advanced_soul'))
+        raw = {m['id']:m for m in row['skills']}
+        row['skills'] = []
+        for index, (sid, fifth, advanced, special) in enumerate(p['moves']):
+            if str(sid) in refs['conflicts']:
+                raise ValueError(f'试验池不得启用来源冲突技能 {sid}')
+            m = dict(raw[sid]) if sid in raw else dict(id=sid, name=table['skills'][str(sid)][0])
+            role = m.get('role')
+            if fifth:
+                role = '追加第五' if advanced or special else '第五'
+            elif role and '第五' in role:
+                role = None
+            m.update(role=role, fifth=fifth, advanced=advanced, special=special, index=index)
+            row['skills'].append(m)
+        catalog.apply_panels(row, panels)
+        row['trial_presets'] = tuple(_preset(row['skills'], advanced) for advanced in (False, True))
+        rows[uid] = row
+    if set(map(str, rows)) != set(table['pets']) or len(rows) != 120:
+        raise ValueError('试验池与双榜 120 的名单不一致')
+    return rows
+
+
+@lru_cache(None)
+def missing(uid, sid):
+    if uid in catalog.DEFAULT:
+        return ()
+    refs = terms.references()
+    rows = refs['skills'][str(sid)]
+    flags = trial_effects.covered(sid)
+    skipped = [str(eid) for (eid, _), ok in zip(rows, flags, strict=True) if not ok]
+    hidden = refs['hidden'].get(str(sid))
+    if hidden is not None and not trial_effects.hidden_covered(sid):
+        skipped.append(f'隐藏{hidden}')
+    return tuple(skipped)
+
+
+def skill_note(uid, sid):
+    skipped = missing(uid, sid)
+    return '未实现 ' + '、'.join(skipped) if skipped else ''
+
+
+def skill_detail(uid, sid):
+    """One line per skipped occurrence, even when an effect ID repeats."""
+    if not missing(uid, sid):
+        return ''
+    refs = terms.references()
+    hints = terms.trial_table().get('hints', {}).get(str(sid), ())
+    lines = ['试验版未实现项 · 相关词仅供查找']
+    for i, ((eid, _), ok) in enumerate(zip(refs['skills'][str(sid)], trial_effects.covered(sid), strict=True)):
+        if not ok:
+            label = hints[i] if i < len(hints) and hints[i] else terms.tag_label(eid)
+            lines.append(f'第 {i+1} 条 · {eid}  {label}')
+    if str(sid) in refs['hidden'] and not trial_effects.hidden_covered(sid):
+        lines.append(f"隐藏效果 {refs['hidden'][str(sid)]}")
+    return '\n'.join(lines)
+
+
+def soul_note(uid, soul):
+    if uid in catalog.DEFAULT:
+        return ''
+    return f'魂印 {soul} 未实现'

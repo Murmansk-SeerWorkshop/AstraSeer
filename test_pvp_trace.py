@@ -1,0 +1,102 @@
+"""Verify the first differing field and preservation of decisions, not just final HP."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from pvp import Battle
+from pvp.session import Match
+from pvp.advice import rank
+
+
+def record(m):
+    with TemporaryDirectory() as d:
+        path = Path(d) / '战况.json'
+        m.save(path)
+        return json.loads(path.read_text(encoding='utf8'))
+
+
+class Trace(unittest.TestCase):
+    def test_separate_pp_cost_and_enemy_effect(self):
+        m = Match([dict(uid=4950, panel={'atk': 160})],
+                  [dict(uid=4422, panel={'hp': 1100, 'def': 480})])
+        b = m.battle
+        b.change(b.front(0), 1)
+        m.play(38567, 28091)
+        trace = m.steps[0]['trace']
+        self.assertIn('pp', trace.keys())
+        cost = next(x for x in trace['pp'] if x['skill'] == 38567)
+        self.assertEqual((cost['move'], cost['before'], cost['after']), (38567, 5, 4))
+        cleared = [x for x in trace['pp'] if x['target']['side'] == 0 and x['skill'] == 28091]
+        self.assertEqual(len({x['move'] for x in cleared}), 2)
+        self.assertEqual([x['after'] for x in cleared], [0, 0])
+
+    def make(self):
+        m = Match([4950], [dict(uid=4510, panel={'hp': 1600}), 3432, 3586], seed=42)
+        m.play(38567, 28318)
+        return m
+
+    def test_resume_mid_replacement_without_replaying_turn_effects(self):
+        data = record(self.make())
+        self.assertIn('trace', data['steps'][0])
+        m = Match.replay(data)
+        self.assertEqual(m.battle.actions(0), ['wait'])
+        m.play('wait', 'switch:2')
+        self.assertEqual(m.steps[1]['decision'], '补位')
+        self.assertEqual(m.battle.turn, 2)
+        saved = record(m)
+        self.assertEqual(Match.replay(saved).battle.snapshot(), m.battle.snapshot())
+        self.assertEqual(saved['steps'][1]['trace']['events'], [])
+        self.assertIn('阵亡补位', [r['phase'] for r in saved['steps'][1]['trace']['timeline']])
+
+    def test_wrong_hit_rejected_with_path_before_any_later_turn(self):
+        m = self.make()
+        m.play('wait', 'switch:2')
+        data = record(m)
+        self.assertIn('trace', data['steps'][0])
+        data['steps'][0]['trace']['events'][0]['raw'] += 1
+        data['steps'][1]['commands'] = []
+        with self.assertRaisesRegex(ValueError, r'第 1 回合.*trace\.events\[0\]\.raw.*记录.*复算'):
+            Match.replay(data)
+
+    def test_incompatible_seerapi_snapshot_is_identified_before_replay(self):
+        data = record(self.make())
+        self.assertIn('soulmark', data['seerapi'])
+        data['seerapi']['skill'] = 'old'
+        with self.assertRaisesRegex(ValueError, 'seerapi.skill'):
+            Match.replay(data)
+        del data['seerapi']  # v2 records predating source tagging
+        Match.replay(data)
+
+    def test_reserve_pp_and_random_stream_checked(self):
+        data = record(self.make())
+        self.assertIn('opening_trace', data)
+        data['steps'][0]['state']['teams'][0][0]['reserve']['pp']['38567'] = 1
+        with self.assertRaisesRegex(ValueError, r'reserve\.pp\.38567'):
+            Match.replay(data)
+        data = record(self.make())
+        self.assertTrue(data['steps'][0]['trace']['draws'])
+        data['steps'][0]['trace']['draws'][0][-1] = -1
+        with self.assertRaisesRegex(ValueError, r'draws\[0\]'):
+            Match.replay(data)
+
+    def test_audited_random_order_and_preview_leave_no_trace_in_real_match(self):
+        m = Match([3586], [3586], tie_break='random', seed=8)
+        b = Battle(**m.setup)
+        m.play(26056, 26056)
+        b.step(26056, 26056)
+        self.assertEqual(m.battle.rng.getstate(), b.rng.getstate())
+        self.assertEqual(m.battle.snapshot(), b.snapshot())
+        saved = record(m)
+        rank(m.battle, 0)
+        self.assertEqual(record(m), saved)
+        self.assertIn('trace', saved['steps'][0])
+        phases = [x['phase'] for x in m.steps[0]['trace']['timeline'] if 'hook' not in x]
+        self.assertLess(phases.index('战斗阶段结束'), phases.index('回合结束'))
+        self.assertLess(phases.index('击败判定'), phases.index('队伍结算'))
+
+    def test_no_forged_legacy_record_silently_accepted(self):
+        data = record(self.make())
+        data['format'] = 'seer-pvp-offline/1'
+        with self.assertRaises(ValueError):
+            Match.replay(data)

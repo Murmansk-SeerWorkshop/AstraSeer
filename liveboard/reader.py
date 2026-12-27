@@ -78,13 +78,26 @@ def fraction(text, limit):
 
 def percent(text):
     # Windows Chinese OCR can render a decimal point as a middle dot.
-    digits = as_number(text).replace('·', '.')
+    digits = as_number(text).replace('·', '.').replace('、', '.')
     hit = re.fullmatch(r'(?:(?:敌方|对方|剩余|体力|血量|HP):?)*(\d{1,3}(?:[.,]\d{1,2})?)%', digits)
     if hit:
         v = hit[1].replace(',', '.')
         if float(v) <= 100:
             return float(v), len(v.split('.', 1)[1]) if '.' in v else 0
     return None, None
+
+
+def _percent_conflict(fragment, value, digits):
+    """A partial decimal cannot validate a surviving integer tail."""
+    text = as_number(fragment)
+    if not text:
+        return False
+    if digits == 0:
+        return True
+    tail = re.search(r'[.,·、](\d{1,2})%?$', text)
+    if tail:
+        return not f'{value:.{digits}f}'.endswith('.'+tail[1])
+    return False
 
 
 def read_turn(text):
@@ -168,12 +181,17 @@ def decode(lines, *, check_percent=False):
     if check_percent:
         raw['percent_check'] = ''.join(t for x,t in sorted(checks))[:100]
         value, digits = percent(raw['percent_check'])
-        if enemy['pct'] is None:
-            enemy.update(pct=value,digits=digits)
-        elif value is not None and enemy['pct'] != value:
-            enemy.update(pct=None,digits=None,percent_conflict=True)
-        elif value is not None:
-            enemy['digits'] = max(digits,enemy['digits'])
+        if value is not None and enemy['pct'] is not None:
+            if enemy['pct'] != value:
+                enemy.update(pct=None, digits=None, percent_conflict=True)
+            else:
+                enemy['digits'] = max(digits, enemy['digits'])
+        elif value is not None or enemy['pct'] is not None:
+            partial = raw['percent'] if value is not None else raw['percent_check']
+            if value is not None:
+                enemy.update(pct=value, digits=digits)
+            if _percent_conflict(partial, enemy['pct'], enemy['digits']):
+                enemy.update(pct=None, digits=None, percent_conflict=True)
     skills = [read_skill(slot, field(y, False, 65 if slot == 5 else 39),
                          field(y, True), me['name']) for slot, y in zip(SLOTS, SKILL_ROWS)]
     fields = [turn, me['name'], me['hp'], enemy['name'], enemy['pct']]

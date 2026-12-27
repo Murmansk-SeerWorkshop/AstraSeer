@@ -2,9 +2,63 @@
 from dataclasses import dataclass
 import json
 from . import imitation as im, rong
-from .state import Unit
+from .state import Cast, Unit
+from .catalog import STAGES
+from .engine import Battle
 
 FILE = im.ROOT / '回放校准' / '实机对照.json'
+
+
+def observations():
+    return json.loads(FILE.with_name('逐回合实战.json').read_text(encoding='utf8'))
+
+
+def _check_moves(row):
+    # Initialize only the visible fields. The skill banner is the evidence of
+    # use, not the PP difference. No previous predicted endpoint is reused.
+    before, after = row['before'], row['after']
+    b = Battle([dict(uid=row['actor'], panel={'hp':row['max']})], [row['foe']])
+    u, v = b.front(0), b.front(1)
+    b.turn = u.turn = v.turn = row['turn']
+    u.hp = before['active']
+    u.pp.update({int(k):n for k,n in before['pp'].items()})
+    u.spend_pp(row['skill'])
+    predicted = u.pp.copy()
+    seen = {int(k):n for k,n in after['pp'].items()}
+    zeroed = sorted(k for k in predicted if predicted[k] and seen.get(k) == 0)
+    clear_ok = None
+    if row['foe_skill'] == 28091 and 'boosts' in row and row['first'] == 'actor':
+        # Start at the independently observed pre-hit stages. Only test the
+        # successful clear and the number of distinct slots, never the RNG seed.
+        boosts = row['boosts']
+        u.stages.update(zip(STAGES, boosts['before'], strict=True))
+        b.resolve_hit(Cast(v, u, v.skills[28091], False))
+        clear_ok = (any(n > 0 for n in boosts['before']) and
+                    [u.stages[k] for k in STAGES] == boosts['after'])
+        n = sum(predicted[k] > 0 and u.pp[k] == 0 for k in predicted)
+        pp_ok = (len(zeroed) == n and
+                 all(seen.get(k) == (0 if k in zeroed else p) for k,p in predicted.items()))
+    else:
+        pp_ok = seen == predicted
+    return dict(turn=row['turn'], delta=after['active']-before['active'],
+                zeroed=zeroed, clear_ok=clear_ok, pp_ok=pp_ok)
+
+
+def field_report(rows=None):
+    """One uninterrupted target. Intersect only the stable pre/post-hit readings."""
+    from liveboard.health import possible
+    rows = observations() if rows is None else rows
+    if len({(r['bvid'], r['actor'], r['foe']) for r in rows}) != 1:
+        raise ValueError('请对同一场、同一对阵的受击片段分别核对。')
+    rounds, compatible = [], None
+    for row in rows:
+        hit = row['hit']
+        choices = possible(dict(before=hit['from_pct'], after=hit['to_pct'], loss=hit['damage'],
+                                from_digits=1, to_digits=1))
+        compatible = choices if compatible is None else compatible & choices
+        rounds.append(dict(_check_moves(row), damage=hit['damage'],
+                           capacities=sorted({n for _,n in choices})))
+    return dict(rounds=rounds, capacities=sorted({n for _,n in compatible}))
 
 
 @dataclass(frozen=True)
@@ -58,6 +112,7 @@ def compare():
 
 
 def audit():
+    from .peak_terms import coverage
     d = im.corpus()
     paired = im.evaluate(d.fit,d.test)
     report = im.history_score(d)
@@ -66,6 +121,7 @@ def audit():
     labeled = sum(bool(r['skill']) for r in d.observations)
     actors = len({r['actor'] for r in d.observations if r['actor']})
     lines = [
+        coverage(), '',
         '归山老犬  ·  2026-12-25  ·  AlphaSeer 圣皇实战',
         '公开预览图和播放器抽查。只记录左侧实际出现的技能，无法确认每次均由 AI 决定。',
         f'横幅候选 {len(d.observations)} 条，辨出 {labeled} 条，涉及 {actors} 只精灵。出招前局面可用 {total} 条。',
@@ -87,6 +143,16 @@ def audit():
         label = '相符' if x.matches else '存在差异'
         lines += [f'{label}  ·  {x.field}',f'起点 {fmt(x.initial)}，推算 {fmt(x.actual)}，画面 {fmt(x.measured)}。',
                   x.pending, x.link, '']
+    field = field_report()
+    lines.append('戎对东辉 · 第 6 至 8 回合逐段核对（第 6 回合与上项重合）')
+    for r in field['rounds']:
+        verdict = '相符' if r['pp_ok'] else '有差异'
+        clear = '' if r['clear_ok'] is None else ('，消强相符' if r['clear_ok'] else '，消强有差异')
+        lines.append(f"第 {r['turn']} 回合  PP 变化数量{verdict}{clear}  "
+                     f"东辉受击 −{r['damage']}，戎体力净变化 {r['delta']:+}。")
+    sizes = ' 或 '.join(map(str,field['capacities'])) or '无共同候选'
+    lines += [f'按受击前后的百分比交叉反推，东辉体力上限候选为 {sizes}。',
+              '未预测随机清空的具体技能，未核准回血分项、面板或完整伤害。']
     return '\n'.join(lines).rstrip()
 
 

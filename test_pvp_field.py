@@ -94,13 +94,15 @@ class Monica(unittest.TestCase):
         b.execute(u, 38318, True)
         self.assertEqual(u.hp, 3000)
         self.assertEqual(u.memory['宁界之律'], 2)
-        self.assertTrue(v.value('封属'))
+        self.assertTrue(v.value('属性命中失效'))
+        self.assertFalse(v.value('封属'))
         self.assertIn('空定', v.status)
         u.memory['宁界之律'] = 0
         self.assertNotIn(38319, b.actions(0))
 
     def test_switch_response_to_no_choice_and_full_law_immunity(self):
-        b = Battle([3711], [3432, 4946])
+        # Keep 雷伊 above the awakening threshold to isolate the switch response.
+        b = Battle([3711], [3432, unit(4946, 1000)])
         u = b.front(0)
         b.step(38317, 'switch:1')
         self.assertEqual(u.memory['宁界之律'], 3)
@@ -497,10 +499,11 @@ class Forest(unittest.TestCase):
         u.memory['灵茉之芯'] = 2
         b.damage(v, u, 4000, '真实')
         b.resolve_ko()
+        self.assertEqual(b.actions(0), ['switch:1', 'switch:2'])
+        b.step('switch:1', 'wait')
         first = b.front(0)
         self.assertEqual((first.shield, first.cover, first.maxhp), (500,500,3500))
-        b.turn += 1
-        b.start()
+        self.assertEqual(b.turn, 2)
         self.assertTrue(b.immune(first, '异常'))
         b.switch(0,2)
         self.assertEqual(first.maxhp,3500)
@@ -561,8 +564,10 @@ class Chaos(unittest.TestCase):
             b, u, v = duel(unit(3414), unit(3432, soul=748),seed=seed)
             c = b.execute(v,31090,True)
             if seed == 1:
-                self.assertTrue(c.invalid)
-                self.assertFalse(b.execute(v,31090,False).invalid)
+                self.assertTrue(c.damage_guard)
+                self.assertFalse(c.invalid)
+                self.assertEqual(c.damage, 0)
+                self.assertGreater(b.execute(v,31090,False).damage, 0)
             else:
                 self.assertEqual(c.damage, c.raw//2)
 

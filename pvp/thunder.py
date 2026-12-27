@@ -1,4 +1,18 @@
 """万霆神律·雷伊. 辰律 belongs to a side, lit 雷辰 belong to its current user."""
+from . import primitives as fx
+from .peak_terms import params
+from .terms import status_name
+
+# Soul 2146 / EID 2548 provides only [1, 0]. Its description specifies
+# the 雷辰 cycle and 70% effect, but does not identify either argument.
+RAGE_TURNS, HEAL_DIVISOR, LOW_DIVISOR = params(29456, 927)
+HITS = {
+    29455: (fx.give('弹控', *params(29455, 191), start=fx.ON_ACTION),
+            fx.give('锁强化', *params(29455, 1683), start=fx.ON_ACTION),
+            fx.give('鸣天', params(29455, 1200)[0], start=fx.ON_ACTION),
+            fx.give('粉伤上限', *params(29455, 2576), start=fx.ON_ACTION),
+            fx.charges('天锻', params(29455, 1834)[0])),
+}
 
 
 def named(u):
@@ -31,6 +45,19 @@ def team_phase(b, side):
         b.inflict(u, v, '麻痹', later=True)
 
 
+def pre_start(b, u):
+    # Glossary 445. Expire both sides' lights before either side can
+    # convert the opposing lights in start(), even in a mirror match.
+    if not b.legacy_replay and 0 < u.memory['觉醒截止'] <= b.turn:
+        u.memory['雷辰'] = u.memory['觉醒截止'] = 0
+
+
+def leave(b, u):
+    # reset_field() ends awakening. Unawakened progress is unaffected.
+    if not b.legacy_replay and u.memory['觉醒截止']:
+        u.memory['雷辰'] = u.memory['觉醒截止'] = 0
+
+
 def start(b, u):
     v = b.enemy(u)
     if v.up:
@@ -40,7 +67,7 @@ def start(b, u):
         u.temp['减伤上限'] = 1
     if u.value('觉醒'):
         return
-    if u.memory['觉醒截止'] and b.turn >= u.memory['觉醒截止']:
+    if b.legacy_replay and 0 < u.memory['觉醒截止'] <= b.turn:
         u.memory['雷辰'] = u.memory['觉醒截止'] = 0
     for party in b.party:
         n = min(4-u.memory['雷辰'], party.get('辰律', 0))
@@ -62,6 +89,19 @@ def battle_end(b, u, v):
         b.clear_shield(v)
         u.memory['雷辰'] = 4
         b.note(u, '体力低于三分之一，点亮四颗雷辰')
+    if b.legacy_replay:
+        _awaken(b, u)
+
+
+def after_turn(b, u, v):
+    # Glossary 444. Filling the lights at battle end and activating the
+    # shape after turn-end effects are two different windows.
+    if not b.legacy_replay:
+        _awaken(b, u)
+
+
+def _awaken(b, u):
+    # All current lighting sources connect in ㄣ order (soulmark 2146).
     if u.hp and u.memory['雷辰'] >= 4 and not u.value('觉醒') and not u.memory['觉醒截止']:
         b.cleanse(u)
         b.clear_stages(u, False)
@@ -71,12 +111,16 @@ def battle_end(b, u, v):
 
 
 def hit(b, c):
+    if fx.hit(b, c, HITS):
+        return True
     u, v, sid = c.user, c.target, c.id
     if sid in (30944, 38536):
         if b.purge(v):
-            v.give('封属', 2, later=v.acted)
+            turns = params(38536, 781)[0] if sid == 38536 else 2
+            v.give('封属', turns, later=v.acted)
         if b.clear_stages(v):
-            u.give('免攻击', 2, later=v.acted)
+            turns = params(38536, 794)[0] if sid == 38536 else 2
+            u.give('免攻击', turns, later=v.acted)
     elif sid == 25581:
         u.give('弹控', 5, later=v.acted)
         u.charges['粉减半'] = 1
@@ -92,31 +136,29 @@ def hit(b, c):
     elif sid == 30948:
         v.give('概率封属', 3, .7, later=v.acted)
         b.damage(u, v, min(350, 50+100*u.streak), '固定')
-    elif sid == 29455:
-        for key in ('弹控', '锁强化', '鸣天'):
-            u.give(key, 4, later=v.acted)
-        u.give('粉伤上限', 4, 70, later=v.acted)
-        u.charges['天锻'] = 1
     elif sid == 29456:
-        b.change(u, 2 if u.hp*2 > u.maxhp else 1)
-        u.give('雷怒', 3)
-        u.give('锁回合', 2+int(not c.first))
-        u.give('免弱化', 3, later=v.acted)
-        u.give('先制', 2, 2, later=True)
+        boost, threshold = params(29456, 1014)
+        b.change(u, boost * (2 if u.hp*threshold > u.maxhp else 1))
+        u.give('雷怒', RAGE_TURNS)
+        u.give('锁回合', params(29456, 821)[0]+int(not c.first))
+        u.give('免弱化', *params(29456, 47), later=v.acted)
+        u.give('先制', *params(29456, 843), later=True)
     elif sid == 38537:
         if b.clear_stages(u, False):
-            u.charges['免异常'] = 1
+            u.charges['免异常'] = params(38537, 1700)[0]
         if not c.damage:
             b.purge(v)
-            b.inflict(u, v, '麻痹')
-        v.give('封属', 3, later=v.acted)
+            b.inflict(u, v, status_name(*params(38537, 2430)))
+        v.give('封属', *params(38537, 478), later=v.acted)
     elif sid == 38538:
+        divisor, chance, code = params(38538, 1885)
         if b.immune(v, '百分比'):
-            b.inflict(u, v, '瘫痪')
+            b.inflict(u, v, status_name(code), chance=chance/100)
         else:
-            b.drain(u, v, v.maxhp//3)
+            b.drain(u, v, v.maxhp//divisor)
+        duration, = params(38538, 2574)
         for party in b.party:
-            party['隔绝'] = b.turn+2
+            party['隔绝'] = b.turn+duration-1
     else:
         return False
     return True
@@ -124,7 +166,7 @@ def hit(b, c):
 
 def used(b, c):
     u, v = c.user, c.target
-    if c.id == 38536 and c.invalid:
+    if c.id == 38536 and c.invalid and c.allows(2570):
         b.purge(v)
         b.heal(u, u.maxhp)
     if c.move.attack:
@@ -135,30 +177,32 @@ def used(b, c):
         if u.hp and v.hp and named(u) and not b.inflict(u, v, '麻痹', chance=u.hp/u.maxhp):
             n = v.hp*7//10
             if b.immune(v, '百分比'):
-                v.hp -= n
+                b.set_hp(v, v.hp-n, '汲取', src=u)
                 b.note(u, f'汲取 {n} 点体力')
                 b.heal(u, n, skill=False)
             else:
                 b.drain(u, v, n, skill=False)
     if u.value('雷怒'):
-        if u.low:
-            b.damage(u, v, u.maxhp, '百分比')
-        b.heal(u, u.maxhp)
+        amount = u.maxhp//HEAL_DIVISOR
+        if u.hp*LOW_DIVISOR < u.maxhp:
+            b.damage(u, v, amount, '百分比')
+        b.heal(u, amount)
 
 
 def verdict(b, c, ko):
     u, v = c.user, c.target
     if c.id == 38537:
-        if ko:
+        if ko and c.allows(2572):
             b.inflict(u, u, '雷解', later=True)
             gain(b, u)
-        elif u.memory['雷辰']:
+        elif not ko and c.allows(2571) and u.memory['雷辰']:
             u.memory['雷辰'] -= 1
             u.marks['秒杀对象'] = v.slot
             b.note(u, '指定秒杀对象 ' + v.name)
     elif c.id == 38538:
-        if ko:
+        if ko and c.allows(2017):
             b.party[v.side]['后继失先'] = True
-        else:
-            b.pp(u, 1)
-            u.give('增伤', 1, 1, later=True)
+        elif not ko and c.allows(2591):
+            refill, boost = params(38538, 2591)
+            b.pp(u, refill)
+            u.give('增伤', 1, boost/100, later=True)

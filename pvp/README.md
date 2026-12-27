@@ -1,0 +1,111 @@
+# 巅峰文字模拟器
+
+从桌面版「更多 → 巅峰文字模拟器」进入。这个窗口只做离线推演，不连接或操纵游戏。使用自定义阵容时请填写自己的面板。默认值未计装备，测试中的高血量仅用于保证多次结算能够完成。
+
+## 双榜 120 试验版
+
+点击「阵容与配招 → 对战模式 → 试验版 · 120 只」。按名称或编号筛选，双方各选 1 到 6 只。在「配招」调整四个普通技能、独立第五、魂印和面板。悬停查看金色未实现提示，点「查词条」查看编号、来源、触发分类和参数。提示词从 SeerAPI 的技能描述抽取，仅帮助查找，不能据此判断触发条件。
+
+- 名单来自[2026-12-25 全段位竞技双榜](../巅峰榜单/竞技精灵池.json)。原有 24 只仍走原规则。新增 96 只按[独立试验表](../图鉴数据/双榜120/trial.json)加载，使用 SeerAPI 的种族值、进阶、技能面板、学习表和第五标记。试验配招依据图鉴标签、先制、威力等推选，可自行替换。龙琰按角色标签会选到五个属性技，因此用一招直接攻击替换普通第四格。未核验每只在正式服的使用频率。
+- 新增 96 只合计 1,617 个不同技能。共 3,380 条普通效果，其中 1,748 条有试验处理逻辑，1,632 条会跳过。以预设配招去重计，478 招有 1,682 条效果，接入 673 条。[逐只缺项清单](双榜120覆盖.md)列出每个默认招式的缺失编号。所有新增 126 个魂印都可以选，选择影响对应面板或预设，专属被动尚未实现。全未实现的属性招仍会消耗 PP。仅用来测试对局流程，胜负与推荐不用于正式评测或训练。
+- [幻影蝶 2724](https://api.seerapi.com/v1/pet/2724)没有第五技能，保留四招。遇到比较第五技能剩余次数或系别的效果，未规定该情况时暂不触发额外加成。涂蝶 38236 存在同号异名冲突，不可装备，可查来源。
+- 标准模式默认 24 只。试验对局即使只选原有精灵，也单独保存为 `seer-pvp-trial/1`，桌面版打开后保留试验标记。命令行须显式启用试验模式，不能与实战留出评测或录像样本查询组合使用。
+
+```powershell
+python -B -m pvp --experimental --list
+python -B -m pvp --experimental --skills 4586
+python -B -m pvp --experimental --auto --left 4586,2724,4000 --right 4950,4903,4354 --save 试验局.json
+python -B -m pvp --experimental --replay 试验局.json
+python -B -m tools.audit_trial --output pvp/双榜120覆盖.md
+python -B -m tools.import_seerapi_trial ..\api-data\data\v1\sharded_data --output trial.new.json
+```
+
+## 操作和核对
+
+- 选招时可手动改选双方动作。★ 是单回合离线评分首选，推演会读取双方模拟状态，分数不代表胜率。
+- 有多个存活替补时进入补位步骤。无需补位的一方等待。唯一合法人选自动上场。补位不扣技能 PP，不再次执行已经结算过的回合阶段。再次因登场效果倒下会继续处理补位。
+- 双换先完成两方退场和位置切换，再触发登场效果。此目标规则来自玩家确认。双方登场效果仍按原有先后顺序结算，先制同速和回合结束顺序有可选对照设置。
+- 帝皇之戎主副位分别保存体力和 PP，共占一格。主位阵亡优先由副位接替。玩家确认，第四招击败对手后获得的额外星皇仅提供回血，不新开三回合免控、不占格、不参与补位和存活计数。原阵容自带的星皇仍可出战。
+- [巅峰 50 回合规则](https://wiki.biligame.com/seer/巅峰圣战)按存活精灵数判定，同数平局。自定义其他上限为练习截断，记作未决。团灭仍会立刻结束。计数支持带有[黄金万象](https://api.seerapi.com/v1/glossary_entry/523)的观测阵容，持有者再多也只计入一只已阵亡的薇尔诗。4000 现可在试验池选择，黄金万象的生成与消耗尚未实现。
+
+## 逐击记录和回放
+
+勾选「逐击明细」查看分段、护盾、护罩、辛分担、免疫、恢复与合计净扣血。正数表示扣血，负数表示回血。明细中的伤害请求值可能高于实际扣血。复活等连带效果的合计已去重。
+
+保存的 `seer-pvp-offline/2` JSON 按决策记录，包含开局和每一步的阶段、魂印处理入口、效果条件、实际抽取的随机值、PP 变更、体力账目和双方快照。字段详见 [ledger.py](ledger.py) 和 [trace.py](trace.py)。`timeline` 中的 hook 表示引擎调用了处理函数，是否满足效果条件需看 `rules` 及实际状态。执行者与接收者按双方、位置、编号和主副位区分。技能原语覆盖范围可查 [primitives.py](primitives.py)，特殊机制仍有专属脚本。
+
+「打开回放」从阵容和种子重算，遇到首个不一致的步骤会显示字段路径和两边读数，不会用保存值覆盖结果。旧版回放使用原先的自动补位、双换和练习上限模式，若涉及已改正的星皇追加等差异，会报告不一致。请用新开局评估当前规则。战报和明细属于裁判信息，不能直接作为单侧策略输入。
+
+## 词条查询
+
+「查词条」默认为我方选中的技能。可切换到对方，或选择编号类型并输入 ID。选中换人或等待时默认显示该方当前魂印。技能、技能效果、魂印、魂印 EID 和术语分属不同编号体系。「术语链接」提供可复制的网址，需联网查看释义。
+
+[SeerAPI](https://github.com/SeerAPI) 社区整理了[三端客户端配置](https://github.com/SeerAPI/config-sources)与[结构化分片](https://github.com/SeerAPI/api-data/tree/main/data/v1/sharded_data)。在公开仓库和 [API 目录](https://api.seerapi.com/v1/)中未找到淘米服务器的结算代码或可调用的战斗接口。对局离线加载[战斗表](../图鉴数据/双榜120/combat.json)和[效果表](../图鉴数据/双榜120/effect_refs.json)，依靠本地引擎调度。查询结果会区分面板、已接入的词条和仅供核对的索引。
+
+### 标准池接入范围
+
+| 项目 | 使用的源数据 | 仍由本地决定的部分 |
+| --- | --- | --- |
+| 技能面板 | 24 只精灵的 463 个不同技能，类别、系别、威力、PP、命中、先制、必中、暴击率 | 学习列表与第五格归属。属性技的空暴击率在计算中视为零 |
+| 克制 | 26 个单系的 676 项有向倍率和 139 种系别组合 | 双系合并与本系判定按[客户端帮助 1 至 5](https://github.com/SeerAPI/config-sources/blob/c7a4b0b74afe69c342004e6db39cda0afedd3b2a/unity/helper.json#L4-L57)计算 |
+| 技能效果 | [默认 120 招](peak_terms.py) 有 465 条效果，其中 365 条带参、100 条无参。再加旧配招独有的 23 招、备选的 15 招，共 158 招、575 条效果，其中 449 条带参 | 每条带参效果至少有一处读取，未必能解释数组中每个位置。无参项靠效果编号、触发标签和本地规则执行。未将所有可学技能等同于已核实的常用招式 |
+| 魂印 | 29 个可选魂印均核对归属和 EID，15 个使用 EID 中能确认语义的数值，包括东辉、混元天尊、瀚宇星皇和混沌魔君索伦森 | 所有触发条件仍需本地实现。其余 14 个只给出 `[1,0]` 或 `[0,0]`，例如[帝皇之戎 2149](https://api.seerapi.com/v1/soulmark/2149)的 EID 2552 没有提供双人切换、反伤、蓄势等逻辑 |
+
+技能的 `analyze_info` 前缀补充了 513 种效果的标签。475 种标为命中，33 种标为固有，3 种标为复合，另 2 种无标签。标签只表示客户端分类。现阶段在戎和东辉等已核对分支中区分命中失效与固有效果。例子是[钺·破夜黎明](https://api.seerapi.com/v1/skill/38567)的命中增伤 2588 和固有回血 2589。复合和未标注项不自动推断时机。
+
+### 结算依据与保留假设
+
+- [客户端帮助 171 至 181](https://github.com/SeerAPI/config-sources/blob/c7a4b0b74afe69c342004e6db39cda0afedd3b2a/unity/helper.json#L1880-L1990)给出了伤害流程。本轮校正了部分普通增减伤的相加、额外提升的独立相乘，以及固定减免、比例减免、限伤、抵挡、转化和护盾的先后。索伦森抵挡保留命中效果，玩家确认同一次抵挡覆盖本招所有攻击段，固伤等命中效果仍能触发。以东辉第五为例，[回归用例](../test_pvp_soul_terms.py)还会检查盾和转化次数未被消耗。
+- 帮助 172 的简式缺少现有基础计算中的除以 50，且未列随机区间与取整。沿用 [base_damage](catalog.py) 的 100 级近似公式和 217 至 255 的浮动整数。帮助 173 提及的二次重算尚未覆盖所有技能。不得把这些假设当作已核实的服务器流程。
+- [帮助 82](https://github.com/SeerAPI/config-sources/blob/c7a4b0b74afe69c342004e6db39cda0afedd3b2a/unity/helper.json#L895-L910)用于同先制、同速时随机先手。[战斗阶段结束](https://api.seerapi.com/v1/glossary_entry/317)按行动顺序，[回合结束](https://api.seerapi.com/v1/glossary_entry/330)按被挑战方优先。模拟器将房主映射为被挑战方，保留 `--tie-break host --turn-end-order initiative` 做旧口径对照。旧回放优先采用记录的模式。
+- 待实战核对 [星火 738](https://api.seerapi.com/v1/skill_effect_type/738) 对 [静默 1861](https://api.seerapi.com/v1/skill_effect_type/1861) 的影响。当前按攻击伤害和命中效果受抑制处理，单凭星火不会触发整招无效补偿。核对时应确认东辉先用属性技、下回合使用静默，并排除另有攻击免疫。观察戎的回合效果是否被消除以及是否沉默 3 回合。模拟器逐击记录会标为待核对。
+- [钺·破夜黎明 2588](https://api.seerapi.com/v1/skill_effect_type/2588)按玩家确认，首次登场先手增伤 200%，以后每次再登场减少 25 个百分点，最低 100%。同一次登场重复用招不再递减。钺主位的 50% 另加，因此首次在无其他修正时为基础伤害的 3.5 倍。
+- [失明 18](https://api.seerapi.com/v1/glossary_entry/18)触发时，普通攻击未命中，必中攻击失去攻击伤害和命中效果。[转化 310](https://api.seerapi.com/v1/glossary_entry/310)跳过附加异常的反弹和免疫响应。流血转诅咒、星执异常转换未明示持续时间时暂按 1 回合处理。[反弹 409](https://api.seerapi.com/v1/glossary_entry/409)禁止重复反弹。
+- [蚩庸之锁 277](https://api.seerapi.com/v1/glossary_entry/277)比魂印修订说明更详细，米斯蒂克离场后锁仍限制攻击附加异常与弱化。[宁界之律 487](https://api.seerapi.com/v1/glossary_entry/487)的普通减伤先加算，再乘[琼华之庇 488](https://api.seerapi.com/v1/glossary_entry/488)的额外减伤。满五层保护场下体力和 PP。
+- 其余待核项包括圣甲·盖亚反击取当回合累计攻击伤害还是致死一击、武道回血的具体时点、雷辰非标准连线和镜像争夺、帝皇铠甲一次登场多项未触发的累计、帝录天锋重复触发次数、萨特克制系数的级数、武心婵解放时机、乾坤破灵阵的随机异常池。现用当回合累计、战斗阶段结束回血、尽可能连成ㄣ、同次累计、按登场计次、克制系数取整、命中解放以及现有控场池，仍须实战区分。
+
+### 离线更新与复核
+
+在独立目录检出 `SeerAPI/api-data` 后，使用[导入脚本](../tools/import_seerapi_combat.py)生成新文件。脚本只读取本地分片，按数值 ID 排序，检查技能资源版本、名称、词条序列、实参、隐藏效果、标签冲突和克制矩阵。技能分片的版本变化时，须先复核 `effect_refs.json`，避免混用版本。
+
+```powershell
+python -B tools/import_seerapi_combat.py ..\api-data\data\v1\sharded_data --output combat.new.json
+git diff --no-index -- 图鉴数据/双榜120/combat.json combat.new.json
+python -B -m tools.audit_peak
+python -B -m tools.audit_peak --source ..\api-data\data\v1\sharded_data
+python -B -m unittest discover -q
+```
+
+[配招检查](../tools/audit_peak.py)可独立扫描源码中的参数读取位置。指定 `--source` 时另与 SeerAPI 技能和魂印分片比对。启动时会核对配招、面板、词条顺序、实参、标签、异常编号表以及魂印所属精灵与 EID。版本变更时先审核受影响的脚本和用例，再更新 [REVIEWED](peak_terms.py) 中对应签名。参数读取检查和随机对战都不能证明执行逻辑符合正式服。
+
+逐项确认差异后再替换战斗表并重新运行测试。新回放写入五张源表的资源版本，复算遇到不同版本会报告字段。旧回放没有该字段时仍逐步比较。独立核对直接读取标准池原始图鉴 477 行，再检查标准池额外 9 个强化技能的效果序列，避免将战斗表与自身比较。
+
+技能映射值按来源顺序保存为 `[[效果编号, 参数数组], ...]`。魂印映射值为 `[EID, 参数数组]`。隐藏效果另列。举例说，[技能 38567](https://api.seerapi.com/v1/skill/38567) 的第二条效果 2588 参数为 `[200, 1, 25, 100]`。更新数据时需同时核对技能归属、版本、强化形态和实战表现。表中空数组表示来源未列普通效果。
+
+### 本次数据范围和复查方法
+
+2026-12-27 快照覆盖本项目双榜 120 图鉴和增补技能，共 1,973 个技能编号、155 个魂印编号。1,814 个技能带非空普通效果，去重后有 1,393 个技能效果编号。魂印对应 149 个不同 EID。24 宠的 120 个默认配招位均有普通效果编号。计算覆盖率时不把仅有图鉴记录的词条计为已实现。
+
+1. 从 [技能分片目录](https://github.com/SeerAPI/api-data/tree/main/data/v1/sharded_data/skill) 和 [魂印分片目录](https://github.com/SeerAPI/api-data/tree/main/data/v1/sharded_data/soulmark) 的 `id-index.json` 读取 `by_id`，按分片路径找到记录。索引文件头保存了两个 `resource_hash` 以区分数据版次。
+2. 核对 `id` 和名称，按原顺序保留 `skill_effect[].effect.id`、`skill_effect[].args`，单独列出 `hide_effect.id`。魂印取 `effect.effect.id` 和 `effect.effect_args`。可与 [SeerAPI 模型定义](https://github.com/SeerAPI/seerapi/tree/main/packages/seerapi-models/seerapi_models) 对照。
+3. 与本地 1,955 个图鉴技能交叉核对，17 项补得原表未列的普通效果。另有一项不同名的同号记录。编号 38236 在 [BWIKI](https://wiki.biligame.com/seer/技能:38236) 和本地图鉴中是「混色」，在 [SeerAPI 的对应快照](https://github.com/SeerAPI/api-data/blob/main/data/v1/data/skill/38236/index.json) 是「太息」。查询页标出冲突并保留两种来源，反查按 SeerAPI 单一来源进行。此项不在 24 宠池。
+4. 新增或更新词条时，先执行 `python -B -m unittest test_pvp_terms`。技能描述和资料修订只用于找出差异，不会自动改写战斗规则。
+
+## 运行示例
+
+在项目根目录用 Python 3.12 运行。Windows 打包版可将下面命令的 `python -B -m pvp` 替换为 `赛尔号战局看板.exe --pvp`。
+
+```powershell
+python -B -m pvp --auto --trace --save 本局.json
+python -B -m pvp --replay 本局.json --trace
+python -B -m pvp --terms skill 38567
+python -B -m pvp --terms effect 2588
+python -B -m pvp --terms soul 2149
+python -B -m pvp --terms eid 2552
+python -B -m pvp --terms glossary 523
+python -B -m pvp --audit
+```
+
+## 正式服证据边界
+
+[录像说明和时间点](../回放校准/结算核对.md)记录了归山老犬实战的独立读数。每个片段从自己的可见状态重新开始。第 6 回合核对「狂浪之心」消强与随机清空数量，不强求随机命中录像里的同一对技能。只用受击前后的稳定百分比和净扣血约束体力上限，换人或治疗后重新取端点。第 6 至 8 回合来自同一局，不能当作三局独立胜负样本。取整和回血分项仍需新的外部证据。

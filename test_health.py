@@ -71,6 +71,21 @@ class HealthLog(unittest.TestCase):
         self.assertEqual(again['samples'],1)
         json.dumps(self.session.rows,allow_nan=False)
 
+    def test_donghui_switch_does_not_mix_bv12bs3zseg2_hits(self):
+        from pvp.evidence import observations
+        for row in observations():
+            hit, t = row['hit'], row['turn']
+            self.pair(hit['from_pct'], t)
+            self.pair(hit['to_pct'], t, hit['damage'])
+        est = self.pair(56.8,9)['enemy']['estimate']
+        self.assertEqual((est['min'],est['max'],est['samples']), (1099,1100,3))
+        switched = self.pair(55.2,9,483,name='墨影星魂')
+        self.assertFalse(switched.get('enemy_drop'))
+        self.assertNotIn('estimate', switched['enemy'])
+        self.pair(68.1,10,name='墨影星魂')
+        fresh = self.pair(32.7,10,382,name='墨影星魂')['enemy']['estimate']
+        self.assertEqual((fresh['min'],fresh['max'],fresh['samples']), (1078,1081,1))
+
     def test_damage_visible_before_or_after_bar_updates(self):
         for early in (True,False):
             self.session.clear()

@@ -59,6 +59,9 @@ class Boundaries(unittest.TestCase):
                 v.memory['荒古之慑']=1
                 b.ko(b.front(0),v)
                 b.resolve_ko()
+                if bench:
+                    self.assertEqual(b.actions(1), ['switch:1', 'switch:2'])
+                    b.step('wait', 'switch:1')
                 self.assertTrue(b.teams[1][1].out)
                 if bench:
                     self.assertFalse(b.done)
@@ -78,6 +81,29 @@ class Boundaries(unittest.TestCase):
 
 
 class Observations(unittest.TestCase):
+    def test_fresh_video_endpoints_constrain_foe_and_clear_pp(self):
+        from pvp.evidence import audit, field_report
+        result = field_report()
+        self.assertEqual([row['turn'] for row in result['rounds']], [6, 7, 8])
+        self.assertEqual(result['capacities'], [1099, 1100])
+        self.assertEqual([r['delta'] for r in result['rounds']], [50, 13, 117])
+        self.assertEqual([r['pp_ok'] for r in result['rounds']], [True, True, True])
+        self.assertEqual(result['rounds'][0]['zeroed'], [29466, 29467])
+        self.assertTrue(result['rounds'][0]['clear_ok'])
+        self.assertIn('1099', audit())
+
+    def test_bad_observation_cannot_contaminate_other_rounds(self):
+        from pvp.evidence import field_report, observations
+        rows = observations()
+        rows[0]['after']['pp']['29466'] = 4
+        rows[0]['boosts']['before'] = [0]*6
+        rows[0]['hit']['damage'] = 999
+        result = field_report(rows)
+        self.assertEqual(result['capacities'], [])
+        self.assertFalse(result['rounds'][0]['clear_ok'])
+        self.assertFalse(result['rounds'][0]['pp_ok'])
+        self.assertEqual(result['rounds'][1:], field_report()['rounds'][1:])
+
     def test_measured_hp_and_pp_dont_hide_unexplained_changes(self):
         from pvp.evidence import compare
         hp, pp = compare()

@@ -4,24 +4,28 @@ import json
 from pathlib import Path
 from .engine import Battle
 from .catalog import data, NAMES
+from .trace import capture, verify
+from .terms import source_versions
 
-FORMAT = 'seer-pvp-offline/1'
+LEGACY = 'seer-pvp-offline/1'
+FORMAT = 'seer-pvp-offline/2'
+TRIAL_FORMAT = 'seer-pvp-trial/1'
 LEFT = (4950, 4766, 4946)
 RIGHT = (3432, 3586, 3788)
 LABELS = ('我方', '对方')
 STATS = {**NAMES, 'acc': '命中'}
 
 
-def resolve(name):
+def resolve(name, *, experimental=False):
     name = str(name).strip()
-    for uid, row in data().items():
+    for uid, row in data(experimental=experimental).items():
         if name in (str(uid), row['name']):
             return uid
     raise ValueError(f'尚未收录 {name}，请用 --list 查看可用编号。')
 
 
-def lineup(value):
-    return [resolve(s) for s in value.replace('，',' ').replace(',',' ').split()]
+def lineup(value, *, experimental=False):
+    return [resolve(s, experimental=experimental) for s in value.replace('，',' ').replace(',',' ').split()]
 
 
 def summary(u):
@@ -51,37 +55,89 @@ def summary(u):
 
 def describe(b, side, action):
     if action == 'wait':
-        return '跳过本回合'
+        return '等待对方补位' if b.pending else '跳过本回合'
     if isinstance(action, str):
         p = b.teams[side][int(action[7:])]
-        return f'换入 {p.name}  {p.hp}/{p.maxhp}'
+        label = '补位' if b.pending else '换入'
+        text = f'{label} {p.name}  {p.hp}/{p.maxhp}'
+        if b.experimental:
+            from .trial import soul_note
+            note = soul_note(p.uid, p.soul)
+            if note:
+                text += f'  【{note}】'
+        return text
     u = b.front(side)
     m = u.skills[action]
     kind = '属性' if not m.attack else ('特攻' if m.special else '物攻') + str(m.power)
     pp = f'{u.pp[action]}/{m.pp}'
     if b.free_pp(u,action) or not m.pp:
         pp += '·可零次使用'
-    return f'{m.name}  {kind}  先制{b.priority(side,action):+d}  PP {pp}'
+    text = f'{m.name}  {kind}  先制{b.priority(side,action):+d}  PP {pp}'
+    if b.experimental:
+        from .trial import skill_note, soul_note
+        for note in (skill_note(u.uid, action), soul_note(u.uid, u.soul)):
+            if note:
+                text += f'  【{note}】'
+    return text
 
 
 def outcome(b):
     if not b.done:
         return '进行中'
-    return LABELS[b.winner]+'获胜' if b.winner is not None else '未分胜负'
+    if b.finish_reason == '练习上限':
+        return '未决（练习上限）'
+    return LABELS[b.winner]+'获胜' if b.winner is not None else '平局'
 
 
 def canonical(value):
     return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
 
 
+def _versions(experimental):
+    if experimental:
+        from . import trial
+        return trial.source_versions()
+    return source_versions()
+
+
+def _check_nested(value):
+    # Teams, custom panels and other nested config cannot opt into a second mode.
+    if isinstance(value, dict):
+        if 'experimental' in value:
+            raise ValueError('不能在精灵或嵌套配置中设置 experimental。')
+        for child in value.values():
+            _check_nested(child)
+    elif isinstance(value, (tuple, list)):
+        for child in value:
+            _check_nested(child)
+
+
+def check_setup(setup, *, experimental):
+    if type(experimental) is not bool:
+        raise ValueError('experimental 必须是布尔值。')
+    if experimental:
+        if setup.get('experimental') is not True or 'legacy_replay' in setup:
+            raise ValueError('试验版配置标记不一致，且不能使用旧版回放规则。')
+    elif 'experimental' in setup:
+        raise ValueError('试验版配置须显式启用 --experimental。')
+    for value in setup.values():
+        _check_nested(value)
+
+
 class Match:
     def __init__(self, left=LEFT, right=RIGHT, seed=1, host=0, limit=50,
-                 tie_break='host', turn_end_order='initiative'):
+                 tie_break='random', turn_end_order='host', legacy_replay=False, *, experimental=False):
         if type(seed) is not int:
             raise ValueError('种子需要整数。')
         self.setup = deepcopy(dict(left=list(left), right=list(right), seed=seed, host=host, limit=limit,
                                    tie_break=tie_break, turn_end_order=turn_end_order))
-        self.battle = Battle(**self.setup)
+        if legacy_replay:
+            self.setup['legacy_replay'] = True
+        if experimental:
+            self.setup['experimental'] = True
+        check_setup(self.setup, experimental=experimental)
+        self.battle = Battle(**self.setup, audit=True)
+        self.opening_trace = capture(self.battle)
         self.steps = []
 
     def play(self, left, right):
@@ -89,34 +145,65 @@ class Match:
         commands = [left, right]
         actions = [describe(b, i, a) for i, a in enumerate(commands) if a in b.actions(i)]
         turn = b.turn
+        decision = '补位' if b.pending else '出招'
         events = b.step(*commands)
-        item = dict(turn=turn, commands=commands, actions=actions, events=events,
-                    state=b.snapshot())
+        item = dict(turn=turn, decision=decision, commands=commands, actions=actions,
+                    trace=capture(b), events=events, state=b.snapshot())
         self.steps.append(item)
         return events
 
     def save(self, path):
-        record = dict(format=FORMAT, setup=self.setup, opening=self.battle.opening,
+        experimental = self.battle.experimental
+        check_setup(self.setup, experimental=experimental)
+        record = dict(format=TRIAL_FORMAT if experimental else FORMAT, seerapi=_versions(experimental),
+                      setup=self.setup, opening=self.battle.opening, opening_trace=self.opening_trace,
                       steps=self.steps, result=outcome(self.battle))
+        if experimental:
+            record['experimental'] = True
         content = json.dumps(record, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
         with Path(path).open('x', encoding='utf8') as f:
             f.write(content+'\n')
 
     @classmethod
-    def replay(cls, data):
-        if not isinstance(data, dict) or data.get('format') != FORMAT:
+    def replay(cls, data, *, experimental=False):
+        if not isinstance(data, dict) or data.get('format') not in (FORMAT, LEGACY, TRIAL_FORMAT):
             raise ValueError('回放格式不匹配，请选择由本模拟器保存的 JSON 文件。')
         if not isinstance(data.get('steps'), list) or not isinstance(data.get('setup'), dict):
             raise ValueError('回放缺少有效阵容或动作记录。')
-        m = cls(**data['setup'])
-        if data.get('opening') != m.battle.opening:
-            raise ValueError('初始状态与当前规则不一致。')
+        trial = data['format'] == TRIAL_FORMAT
+        if trial is not experimental:
+            raise ValueError('试验版回放需要 --experimental，正式版回放请关闭该选项。')
+        if (trial and data.get('experimental') is not True) or (not trial and 'experimental' in data):
+            raise ValueError('回放格式与 experimental 标记不一致。')
+        setup = data['setup'].copy()
+        check_setup(setup, experimental=experimental)
+        legacy = data['format'] == LEGACY
+        if trial or 'seerapi' in data:
+            verify(data.get('seerapi'), _versions(experimental), 'SeerAPI 数据版本', 'seerapi')
+        # Saves without explicit modes predate the client-help defaults.
+        if not trial:
+            setup.setdefault('tie_break', 'host')
+            setup.setdefault('turn_end_order', 'initiative')
+        if legacy:
+            setup['legacy_replay'] = True
+        m = cls(**setup)
+        verify(data.get('opening'), m.battle.opening, '初始状态', 'opening')
+        if not legacy:
+            verify(canonical(data.get('opening_trace')), canonical(m.opening_trace), '开局', 'opening_trace')
         for i, step in enumerate(data['steps'], start=1):
+            where = f'第 {m.battle.turn} 回合（第 {i} 步）'
             if not isinstance(step, dict) or not isinstance(step.get('commands'), list) or len(step['commands']) != 2:
-                raise ValueError(f'第 {i} 回合缺少双方出招。')
-            m.play(*step['commands'])
-            if canonical(m.steps[-1]) != canonical(step):
-                raise ValueError(f'第 {i} 回合与当前规则结算不一致。')
-        if data.get('result') != outcome(m.battle):
-            raise ValueError('回放结局与当前规则结算不一致。')
+                raise ValueError(f'{where} 缺少双方出招。')
+            try:
+                m.play(*step['commands'])
+            except ValueError as exc:
+                raise ValueError(f'{where} commands 无法复算，{exc}') from exc
+            actual = canonical(m.steps[-1])
+            if legacy:
+                del actual['trace'], actual['decision']
+            verify(canonical(step), actual, where)
+        result = outcome(m.battle)
+        if legacy and m.battle.done and m.battle.winner is None:
+            result = '未分胜负'
+        verify(data.get('result'), result, '回放结局', 'result')
         return m

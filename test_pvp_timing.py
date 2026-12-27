@@ -14,9 +14,16 @@ def panel(uid, hp=1000, **stats):
 
 
 class Initiative(unittest.TestCase):
+    def test_new_matches_default_to_helper_82_and_glossary_330(self):
+        for b in (Battle([3586], [3586], seed=7), Match([3586], [3586], seed=7).battle):
+            self.assertEqual(b.tie_break, 'random')
+            self.assertEqual(b._order_actions((26056, 26056)), (1, 0))
+            b.initiative = (1, 0)
+            self.assertEqual(b.end_order, (0, 1))
+
     def test_equal_priority_speed_obeys_host_without_consuming_rng(self):
         for host in (0, 1):
-            b = Battle([3586], [3586], host=host)
+            b = Battle([3586], [3586], host=host, tie_break='host')
             state = b.rng.getstate()
             self.assertEqual(b._order_actions((26056, 26056)), (host, 1-host))
             self.assertEqual(b.rng.getstate(), state)

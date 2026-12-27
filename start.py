@@ -11,6 +11,10 @@ RECORDS=HOME/'运行记录'
 TESTS=('test_arena','test_profiles','test_roster','test_rule_text','test_effect_battles',
        'test_pvp','test_pvp_kits','test_pvp_shared','test_pvp_play','test_pvp_field',
        'test_pvp_imitation','test_pvp_evidence','test_pvp_opponents','test_pvp_timing',
+       'test_pvp_ledger','test_pvp_primitives','test_pvp_replacement','test_pvp_trace','test_pvp_terms',
+       'test_pvp_seerapi','test_pvp_skill_terms','test_pvp_soul_terms',
+       'test_pvp_peak','test_pvp_peak_a','test_pvp_peak_b','test_pvp_peak_c',
+       'test_trial','test_trial_effects','test_trial_session','test_trial_desktop',
        'test_event_pack','test_replays','test_liveboard','test_windows','test_dock','test_session','test_health')
 if FROZEN:
     TESTS+=('test_fastocr','test_desktop')

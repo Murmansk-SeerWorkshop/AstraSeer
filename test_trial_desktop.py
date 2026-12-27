@@ -1,0 +1,221 @@
+"""Native offline simulator checks. No screen capture or visible windows."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+@unittest.skipUnless(importlib.util.find_spec('PySide6') and importlib.util.find_spec('PIL'),
+                     'Desktop dependencies')
+class TrialDesktop(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        from liveboard import text_arena as ui
+        cls.ui = ui
+        cls.app = QApplication.instance() or QApplication(['trial-tests', '-platform', 'offscreen'])
+        cls.app.setStyleSheet(ui.STYLE)
+
+    def dialog(self, widget, *args, **kwargs):
+        dialog = widget(*args, **kwargs)
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def test_pool_switch_filters_by_name_and_id_and_restores_trial_slots(self):
+        ui = self.ui
+        setup = ui.Match(left=[dict(uid=4950, panel={'hp': 876})], right=[3788]).setup
+        cfg = self.dialog(ui.Formation, setup, None)
+        self.assertFalse(cfg.mode.currentData())
+        self.assertNotIn('experimental', cfg.settings())
+        self.assertTrue(all(q.count() == 25 for team in cfg.rows for q in team))
+        cfg.mode.setCurrentIndex(cfg.mode.findData(True))
+        self.assertTrue(all(q.count() == 121 for team in cfg.rows for q in team))
+        q = cfg.rows[0][1]
+        for search, count in (('艾欧丽娅', 3), ('3437', 2)):
+            cfg.search.setText(search)
+            self.assertEqual(q.count(), count)
+            self.assertEqual(q.itemData(1), 3437)
+        q.setCurrentIndex(1)
+        cfg.items[0, 1, 3437] = dict(uid=3437, panel={'hp': 1111})
+        cfg.search.setText('不存在的精灵')
+        self.assertEqual(q.currentData(), 3437)
+        cfg.mode.setCurrentIndex(0)
+        self.assertEqual(cfg.settings()['left'], setup['left'])
+        self.assertIsNone(q.currentData())
+        cfg.mode.setCurrentIndex(1)
+        self.assertEqual(q.currentData(), 3437)
+        self.assertEqual(cfg.settings()['left'][1]['panel']['hp'], 1111)
+        self.assertTrue(cfg.settings()['experimental'])
+        cfg.mode.setCurrentIndex(0)
+        q.setCurrentIndex(q.findData(4946))
+        cfg.mode.setCurrentIndex(1)
+        self.assertEqual(q.currentData(), 4946)
+
+    def test_six_per_side_and_invalid_teams(self):
+        ui = self.ui
+        cfg = self.dialog(ui.Formation, ui.Match().setup, None)
+        cfg.mode.setCurrentIndex(1)
+        extra = sorted(ui.data(experimental=True).keys() - ui.data().keys())[:12]
+        for side, slots in enumerate(cfg.rows):
+            for i, q in enumerate(slots):
+                q.setCurrentIndex(q.findData(extra[side*6+i]))
+        b = ui.Match(**cfg.settings()).battle
+        self.assertEqual([len(team) for team in b.teams], [6, 6])
+        first, second = cfg.rows[0][:2]
+        second.setCurrentIndex(first.currentIndex())
+        with patch.object(ui.QMessageBox, 'warning') as warning:
+            cfg.accept()
+            warning.assert_called_once()
+            for q in cfg.rows[0]:
+                q.setCurrentIndex(0)
+            cfg.accept()
+            self.assertEqual(warning.call_count, 2)
+        self.assertFalse(cfg.result())
+
+    def test_trial_loadout_displays_notes_for_each_selected_skill_and_soul(self):
+        from pvp.trial import skill_detail, skill_note, soul_note
+        ui = self.ui
+        cfg = self.dialog(ui.Loadout, dict(uid=3437, panel={'hp': 1027}), None, experimental=True)
+        self.assertEqual(len(cfg.slots), 5)
+        self.assertEqual(cfg.soul_note.text(), soul_note(3437, cfg.soul.currentData()))
+        self.assertTrue(cfg.soul_note.text())
+        self.assertTrue(any(note.text() for note in cfg.move_notes))
+        for select, note in zip(cfg.slots, cfg.move_notes):
+            self.assertEqual(note.text(), skill_note(3437, select.currentData()))
+            for i in range(select.count()):
+                detail = skill_detail(3437, select.itemData(i))
+                if detail:
+                    self.assertIn(detail, select.itemData(i, ui.Qt.ItemDataRole.ToolTipRole))
+            if note.text():
+                self.assertIn(skill_detail(3437, select.currentData()), select.toolTip())
+        initial = cfg.soul.currentIndex()
+        self.assertGreater(cfg.soul.count(), 1)
+        first = cfg.slots[0]
+        first.setCurrentIndex(next(i for i in range(first.count())
+                                   if first.itemData(i) not in cfg.settings()['moves']))
+        edited = cfg.settings()
+        self.assertEqual(cfg.move_notes[0].text(), skill_note(3437, cfg.slots[0].currentData()))
+        cfg.soul.setCurrentIndex(1-initial)
+        self.assertEqual(cfg.soul_note.text(), soul_note(3437, cfg.soul.currentData()))
+        self.assertEqual(cfg.settings()['panel']['hp'], 1027)
+        ui.Unit(side=0, slot=0, experimental=True, **cfg.settings())
+        cfg.soul.setCurrentIndex(initial)
+        self.assertEqual(cfg.settings(), edited)
+
+    def test_four_slot_species_and_conflicting_skill_are_handled_without_guessing(self):
+        ui = self.ui
+        butterfly = self.dialog(ui.Loadout, 2724, None, experimental=True)
+        self.assertEqual(len(butterfly.slots), 4)
+        item = butterfly.settings()
+        self.assertEqual(len(item['moves']), 4)
+        game = self.dialog(ui.Arena)
+        game.rebuild(left=[item], right=[4861], experimental=True)
+        self.assertEqual(game.move[0].count(), 4)
+        self.assertNotIn(38236, game.match.battle.front(1).skills)
+        palette = self.dialog(ui.Loadout, 4861, None, experimental=True)
+        self.assertTrue(all(select.findData(38236) < 0 for select in palette.slots))
+        game.advance.click()
+        self.assertEqual(len(game.match.steps), 1)
+
+    def test_all_trial_loadout_editors_round_trip_each_available_soul(self):
+        ui = self.ui
+        rows = ui.data(experimental=True)
+        self.assertEqual(len(rows), 120)
+        for uid in rows:
+            editor = ui.Loadout(uid, None, experimental=True)
+            try:
+                for index in range(editor.soul.count()):
+                    with self.subTest(uid=uid, index=index):
+                        editor.soul.setCurrentIndex(index)
+                        settings = editor.settings()
+                        self.assertTrue(all(settings['moves']))
+                        unit = ui.Unit(side=0, slot=0, experimental=True, **settings)
+                        self.assertEqual(list(unit.skills), settings['moves'])
+                        self.assertEqual(unit.soul, editor.soul.itemData(index))
+            finally:
+                editor.close()
+
+    def test_replay_preserves_trial_warning_and_undo_then_switches_back(self):
+        from pvp.session import TRIAL_FORMAT
+        from pvp.trial import skill_detail, skill_note, soul_note
+        ui = self.ui
+        game = self.dialog(ui.Arena)
+        self.assertTrue(game.trial_banner.isHidden())
+        game.rebuild(left=[3437], right=[4364], experimental=True, seed=2)
+        self.assertFalse(game.trial_banner.isHidden())
+        self.assertIn('试验', game.windowTitle())
+        u = game.match.battle.front(0)
+        self.assertIn(soul_note(u.uid, u.soul), game.soul_notes[0].text())
+        for i in range(game.move[0].count()):
+            game.move[0].setCurrentIndex(i)
+            note = skill_note(u.uid, game.move[0].currentData())
+            self.assertEqual(note, game.move_notes[0].text())
+            if note:
+                self.assertIn(skill_detail(u.uid, game.move[0].currentData()), game.move[0].toolTip())
+        game.advance.click()
+        state = game.match.battle.snapshot()
+        with tempfile.TemporaryDirectory() as root:
+            path = str(Path(root) / 'trial.json')
+            with patch.object(ui.QFileDialog, 'getSaveFileName', return_value=(path, '')):
+                game.save()
+            record = json.loads(Path(path).read_text(encoding='utf8'))
+            self.assertEqual(record['format'], TRIAL_FORMAT)
+            game.rebuild()
+            with patch.object(ui.QFileDialog, 'getOpenFileName', return_value=(path, '')), \
+                    patch.object(ui.QMessageBox, 'warning') as warning:
+                game.load()
+                warning.assert_not_called()
+        self.assertEqual(game.match.battle.snapshot(), state)
+        game.undo.click()
+        self.assertEqual(game.match.steps, [])
+        self.assertTrue(game.match.battle.experimental)
+        game.restart()
+        self.assertFalse(game.trial_banner.isHidden())
+        game.rebuild()
+        self.assertTrue(game.trial_banner.isHidden())
+        self.assertNotIn('试验', game.windowTitle())
+
+    def test_mislabeled_replay_cannot_enable_experimental_mode(self):
+        from pvp.session import FORMAT
+        ui = self.ui
+        game = self.dialog(ui.Arena)
+        previous = game.match
+        record = dict(format=FORMAT, setup=dict(left=[3437], right=[4950], experimental=True), steps=[])
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'bad.json'
+            path.write_text(json.dumps(record), encoding='utf8')
+            with patch.object(ui.QFileDialog, 'getOpenFileName', return_value=(str(path), '')), \
+                    patch.object(ui.QMessageBox, 'warning') as warning:
+                game.load()
+                warning.assert_called_once()
+        self.assertIs(game.match, previous)
+        self.assertTrue(game.trial_banner.isHidden())
+
+    def test_compact_layouts_preserve_controls(self):
+        ui = self.ui
+        game = self.dialog(ui.Arena)
+        game.rebuild(left=[3437, 4364, 4950, 4766, 4946, 3586],
+                     right=[4861, 3432, 3788, 4510, 4422, 4661], experimental=True)
+        cfg = self.dialog(ui.Formation, game.match.setup, game)
+        editor = self.dialog(ui.Loadout, 3437, cfg, experimental=True)
+        for view in (game, cfg, editor):
+            view.show()
+            view.resize(800, 525)
+            self.app.processEvents()
+            self.assertLessEqual(view.width(), 800)
+            self.assertLessEqual(view.height(), 525)
+        self.assertTrue(game.trial_banner.isVisible())
+        self.assertGreaterEqual(game.events.height(), 52)
+        self.assertTrue(all(q.isVisible() and q.width() >= 135 for team in cfg.rows for q in team))
+        self.assertTrue(all(n.isVisible() for n in editor.move_notes if n.text()))
+        game.resize(1366, 768)
+        self.app.processEvents()
+        self.assertEqual(game.move[0].y(), game.move[1].y())
+        for button in (game.advance, game.undo, game.save_btn):
+            self.assertGreater(button.width(), button.fontMetrics().horizontalAdvance(button.text()))
+
+
+if __name__ == '__main__':
+    unittest.main()

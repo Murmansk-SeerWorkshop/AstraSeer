@@ -239,10 +239,12 @@ class Rong(unittest.TestCase):
         v.hp = 20
         b.step(38567, 29466)
         self.assertEqual(len(b.teams[0]), 1)
+        self.assertFalse(b.star_aid(u))
         self.assertGreater(u.hp, 200)
         v.hp = 20
         b.step(38567, 29466)
-        self.assertEqual([x.uid for x in b.teams[0]], [4950, 3291])
+        self.assertEqual([x.uid for x in b.teams[0]], [4950])
+        self.assertTrue(b.star_aid(u))
         self.assertTrue(b.done)
 
     def test_emperor_gift_targets_only_intact_pair(self):

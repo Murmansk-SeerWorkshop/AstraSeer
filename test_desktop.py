@@ -138,6 +138,42 @@ class Desktop(unittest.TestCase):
         self.assertFalse(game.advance.isEnabled())
         self.assertTrue(game.undo.isEnabled())
 
+    def test_text_arena_replacement_undo_and_damage_trace(self):
+        from liveboard.text_arena import Arena
+        game = Arena()
+        self.addCleanup(game.close)
+        game.rebuild(left=[4950], right=[dict(uid=4510, panel={'hp':1600}),3432,3586],seed=42)
+        for q, command in zip(game.move, [38567,28318]):
+            q.setCurrentIndex(q.findData(command))
+        game.advance.click()
+        self.assertIn('补位', game.advance.text())
+        self.assertFalse(game.move[0].isEnabled())
+        self.assertEqual(game.move[1].count(), 2)
+        game.details.click()
+        self.assertIn('净扣血', game.events.toPlainText())
+        game.move[1].setCurrentIndex(game.move[1].findData('switch:2'))
+        game.advance.click()
+        self.assertEqual(game.match.battle.turn, 2)
+        self.assertTrue(game.move[0].isEnabled())
+        game.undo.click()
+        self.assertIn('补位', game.advance.text())
+        self.assertEqual(game.move[1].count(), 2)
+
+    def test_offline_terms_default_to_current_move_and_can_find_soul(self):
+        from liveboard.text_arena import Arena
+        game = Arena()
+        self.addCleanup(game.close)
+        game.move[0].setCurrentIndex(game.move[0].findData(38567))
+        self.assertTrue(hasattr(game, 'open_terms'))
+        game.open_terms()
+        lookup = game.term_view
+        self.assertIn('钺·破夜黎明', lookup.content.toPlainText())
+        self.assertIn('[200, 1, 25, 100]', lookup.content.toPlainText())
+        lookup.kind.setCurrentIndex(lookup.kind.findData('soul'))
+        lookup.code.setValue(2149)
+        self.assertIn('2552', lookup.content.toPlainText())
+        self.assertFalse(game.match.steps)
+
     def test_custom_moves_advanced_stats_and_import_are_preserved(self):
         from liveboard.text_arena import Formation, Arena
         game = Arena()

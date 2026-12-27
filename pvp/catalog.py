@@ -3,10 +3,10 @@
 Data provenance, rounding and scope are documented in pvp/README.md.
 """
 from dataclasses import dataclass
-from fractions import Fraction
 from functools import lru_cache
 import json
 from pathlib import Path
+from .terms import combat, references
 
 
 # Four regular slots and a separate fifth. No synthetic moves or fallback names.
@@ -45,68 +45,42 @@ ORIGINAL = {
     3432: (31086, 25652, 25653, 31090, 31091),
 }
 # The local species table lacks the advanced forms listed in SeerAPI pet_advance.
-# Only missing numeric move data and short display names are supplied here.
+# Only missing IDs, names and fifth-slot roles are supplied here.
 ADVANCE_STATS = {3432: (143, 124, 80, 124, 139, 180)}
 ADDITIONS = {
     3311: (
-        (38633, '盛凌', '物理', 90, 20, 100, 3, False, 0, False),
-        (29506, '谳世还生', '属性', 0, 5, 95, 0, True, 0, False),
-        (29507, '诸魔挽章', '属性', 0, 5, 95, 0, True, 0, False),
-        (38634, '众我的凯歌', '物理', 160, 5, 95, 1, True, 0, False),
-        (38635, '神诏之诀别', '物理', 0, 7, 95, 0, True, 0, True),
+        (38633, '盛凌', False),
+        (29506, '谳世还生', False),
+        (29507, '诸魔挽章', False),
+        (38634, '众我的凯歌', False),
+        (38635, '神诏之诀别', True),
     ),
     3432: (
-        (29465, '丧月之夜', '属性', 0, 5, 100, 0, True, 0, False),
-        (38551, '雾影界天', '物理', 85, 20, 100, 3, False, 1/16, False),
-        (38552, '王·融冬诉死', '物理', 150, 5, 95, 0, True, 1/16, False),
-        (38553, '王·冥津哑噤', '物理', 160, 5, 95, 0, True, 1/16, True),
+        (29465, '丧月之夜', False),
+        (38551, '雾影界天', False),
+        (38552, '王·融冬诉死', False),
+        (38553, '王·冥津哑噤', True),
     ),
 }
 NAMES = {'atk': '攻击', 'def': '防御', 'spa': '特攻', 'spd': '特防', 'spe': '速度', 'hp': '体力'}
 STAGES = ('atk', 'def', 'spa', 'spd', 'spe', 'acc')
-# Attack -> strong, weak, ineffective. Neutral pairs omitted.
-_CHART = {
-    '草': ('水 地面 光', '火 草 飞行 机械 圣灵 远古 混沌 神灵', ''),
-    '水': ('火 地面', '水 草 圣灵 自然 混沌 神灵', ''),
-    '火': ('草 机械 冰', '火 水 圣灵 自然 混沌 神灵', ''),
-    '飞行': ('草 战斗 虫', '电 机械 次元 邪灵 自然 混沌', ''),
-    '电': ('水 飞行 暗影 次元 混沌 虚空', '草 电 神秘 圣灵 自然 神灵', '地面'),
-    '机械': ('冰 战斗 远古 邪灵 神灵', '火 水 电 机械 次元', ''),
-    '地面': ('火 电 机械 王 轮回', '草 超能 暗影 龙 圣灵 自然 神灵 虫', '飞行'),
-    '普通': ('', '', ''),
-    '冰': ('草 飞行 地面 次元 远古 轮回 虫', '火 水 机械 冰 圣灵 混沌 神灵', ''),
-    '超能': ('战斗 神秘 自然', '机械 超能 虫', '光'),
-    '战斗': ('机械 冰 龙 圣灵', '超能 战斗 暗影 王 邪灵', ''),
-    '光': ('超能 暗影 虫', '机械 冰 光 圣灵 邪灵 自然 神灵 轮回 虚空', '草'),
-    '暗影': ('超能 暗影 次元', '机械 冰 光 圣灵 邪灵 神灵', ''),
-    '神秘': ('电 神秘 圣灵 自然 王 神灵 轮回', '地面 战斗 邪灵 混沌 虫', ''),
-    '龙': ('冰 龙 圣灵 邪灵', '火 水 草 电 远古 虫', ''),
-    '圣灵': ('火 水 草 电 冰 远古 虚空', '战斗 龙 神秘 轮回', ''),
-    '次元': ('飞行 机械 超能 邪灵 自然 虫 虚空', '冰 王 混沌 神灵 轮回', '暗影'),
-    '远古': ('草 飞行 龙 神秘 虚空', '机械 冰 王 轮回', ''),
-    '邪灵': ('暗影 光 神秘 次元 自然', '机械 冰 超能 圣灵 王 混沌 轮回', '神灵'),
-    '自然': ('火 水 草 飞行 电 地面 光 王 轮回', '机械 超能 战斗 暗影 神秘 次元 邪灵 混沌 虚空', ''),
-    '王': ('战斗 暗影 次元 邪灵', '超能 自然 虫', ''),
-    '混沌': ('飞行 冰 神秘 次元 邪灵 自然 神灵', '电 机械 战斗 轮回', '虚空'),
-    '神灵': ('火 水 草 电 冰 远古 邪灵 混沌', '机械 战斗 龙', ''),
-    '轮回': ('暗影 光 圣灵 次元 邪灵 混沌', '冰 超能 自然 虚空', ''),
-    '虫': ('草 地面 战斗 混沌 虫', '火 水 冰 光', ''),
-    '虚空': ('超能 战斗 光 神秘 自然 轮回', '飞行 暗影 圣灵 次元', ''),
-}
-_PAIRS = {(element, target): factor
-          for element, row in _CHART.items()
-          for factor, targets in zip((2, .5, 0), row)
-          for target in targets.split()}
+# Both the rows and columns of the pinned matrix follow numeric element IDs.
+_ELEMENTS = combat()['elements']
+_ORDER = sorted(_ELEMENTS, key=int)
+_PAIRS = {(_ELEMENTS[a], _ELEMENTS[d]): factor
+          for a in _ORDER for d, factor in zip(_ORDER, combat()['relations'][a], strict=True)}
+_TYPES = {k: ''.join(_ELEMENTS[str(i)] for i in ids) for k, ids in combat()['combinations'].items()}
+_SINGLE = tuple(_ELEMENTS.values())
 
 
 @lru_cache(None)
 def parts(element):
     name = element.removesuffix('系').replace('·', '')
-    if name in _CHART:
+    if name in _SINGLE:
         return (name,)
-    for first in _CHART:
+    for first in _SINGLE:
         second = name[len(first):]
-        if name.startswith(first) and second in _CHART and second != first:
+        if name.startswith(first) and second in _SINGLE and second != first:
             return first, second
     raise ValueError(f'未知系别 {element}')
 
@@ -125,8 +99,8 @@ def _combine(a, b):
 def effectiveness(attack, defense):
     a, d = parts(attack), parts(defense)
     def against(target):
-        q = _PAIRS.get((a[0], target), 1)
-        return q if len(a) == 1 else _combine(q, _PAIRS.get((a[1], target), 1))
+        q = _PAIRS[a[0], target]
+        return q if len(a) == 1 else _combine(q, _PAIRS[a[1], target])
     x = against(d[0])
     if len(d) == 1:
         return x
@@ -149,7 +123,10 @@ def base_damage(power, attack, defense, multiplier, roll):
 
 
 @lru_cache(None)
-def data():
+def data(*, experimental=False):
+    if experimental:
+        from .trial import roster
+        return roster()
     path = Path(__file__).resolve().parents[1] / '图鉴数据' / '双榜120' / 'facts.json'
     rows = {r['id']: r for r in json.loads(path.read_text(encoding='utf8')) if r['id'] in DEFAULT}
     # The chart has no slot labels for 3056. The fifth is explicit in pet/3056.
@@ -159,23 +136,41 @@ def data():
     for uid, additions in ADDITIONS.items():
         row = rows[uid]
         known = {m['id'] for m in row['skills']}
-        for sid, name, kind, power, pp, acc, priority, sure, crit, fifth in additions:
+        for sid, name, fifth in additions:
             if sid not in known:
-                row['skills'].append(dict(id=sid, name=name, element=row['element'] if kind != '属性' else '普通',
-                                          kind=kind+'攻击', power=power, pp=pp, accuracy=acc, priority=priority,
-                                          sure=sure, crit=str(crit), role='追加第五' if fifth else '追加'))
+                row['skills'].append(dict(id=sid, name=name, role='追加第五' if fifth else '追加'))
+    # Local facts select learnsets, names and slot roles. Never mix a local
+    # power/PP value with a different SeerAPI effect revision.
+    table = combat()['skills']
+    for row in rows.values():
+        apply_panels(row, table)
     return rows
 
 
-def profile(uid):
-    if uid not in data():
+def apply_panels(row, table):
+    for entry in row['skills']:
+        key = str(entry['id'])
+        if key not in table:
+            raise ValueError(f'技能 {key} 缺失 SeerAPI 战斗数据')
+        category, tid, power, pp, accuracy, priority, sure, crit = table[key]
+        kind = {1: '物理攻击', 2: '特殊攻击', 4: '属性攻击'}[category]
+        if (category != 4 and crit is None) or type(sure) is not bool:
+            raise ValueError(f'技能 {key} 的暴击或必中字段不完整')
+        entry.update(kind=kind, element=_TYPES[str(tid)], power=power, pp=pp, accuracy=accuracy,
+                     priority=priority, sure=sure, crit=(crit or 0)/100,
+                     effect_ids=[k for k, _ in references()['skills'][key]])
+
+
+def profile(uid, *, experimental=False):
+    rows = data(experimental=True) if experimental else data()
+    if uid not in rows:
         raise ValueError(f'当前规则还未收录编号 {uid}。')
-    return data()[uid]
+    return rows[uid]
 
 
-def stats(uid, *, iv=31, effort=None, nature=None, extra=None, advanced=True):
+def stats(uid, *, iv=31, effort=None, nature=None, extra=None, advanced=True, experimental=False):
     """Level 100. Equipment is an explicit flat modifier, never guessed from species."""
-    r = profile(uid)
+    r = profile(uid, experimental=experimental)
     effort, extra = effort or {}, extra or {}
     if type(iv) is not int or not 0 <= iv <= 31:
         raise ValueError('个体应为 0 至 31 的整数。')
@@ -219,8 +214,9 @@ class Skill:
 
 
 @lru_cache(None)
-def skill(uid, sid):
-    for row in profile(uid)['skills']:
+def skill(uid, sid, *, experimental=False):
+    owner = profile(uid, experimental=experimental)
+    for row in owner['skills']:
         if row['id'] != sid:
             continue
         atk = row['kind'] != '属性攻击'
@@ -229,20 +225,25 @@ def skill(uid, sid):
             parts(element)
         return Skill(sid, row['name'], element, atk, row['kind'] == '特殊攻击',
                      row['pp'], row['power'], row['priority'], row['accuracy']/100,
-                     row['sure'], float(Fraction(row['crit'] or '0')), '第五' in (row['role'] or ''))
-    raise ValueError(f'{profile(uid)["name"]} 不会技能 {sid}。')
+                     row['sure'], row['crit'], '第五' in (row['role'] or ''))
+    raise ValueError(f'{owner["name"]} 不会技能 {sid}。')
 
 
-def loadout(uid, ids=None, *, advanced=True):
-    profile(uid)
-    preset = DEFAULT[uid] if advanced else ORIGINAL.get(uid, DEFAULT[uid])
+def loadout(uid, ids=None, *, advanced=True, experimental=False):
+    owner = profile(uid, experimental=experimental)
+    if uid in DEFAULT:
+        preset = DEFAULT[uid] if advanced else ORIGINAL.get(uid, DEFAULT[uid])
+    else:
+        preset = owner['trial_presets'][bool(advanced)]
     if ids is None:
         ids = preset
-    if len(ids) == 4:
+    if len(ids) == 4 and len(preset) == 5:
         ids = (*ids, preset[-1])
-    if len(ids) != 5 or len(set(ids)) != 5:
+    if len(preset) == 4 and (len(ids) != 4 or len(set(ids)) != 4):
+        raise ValueError('该精灵没有独立第五技能，请选择四个不同的普通技能。')
+    if len(ids) != len(preset) or len(set(ids)) != len(preset):
         raise ValueError('请选择四个不同的普通技能和一个独立第五技能。')
-    skills = tuple(skill(uid, sid) for sid in ids)
+    skills = tuple(skill(uid, sid, experimental=experimental) for sid in ids)
     if any(s.fifth != (i == 4) for i, s in enumerate(skills)):
         raise ValueError('第五技能只能放在第五格。')
     return skills
