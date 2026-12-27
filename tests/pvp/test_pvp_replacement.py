@@ -1,6 +1,8 @@
 """Replacement is a decision between turns, never a free attack or an extra tick."""
 import unittest
-from pvp import Battle
+from unittest.mock import patch
+
+from pvp import Battle, trial_effects
 from pvp.session import Match, outcome, describe
 from pvp.advice import rank
 
@@ -8,6 +10,130 @@ from pvp.advice import rank
 def sacrifice():
     return Match([4950, 4766, 4422],
                  [dict(uid=4510, panel={'hp': 1600}), 3432, 3586], seed=42)
+
+
+class Displacement(unittest.TestCase):
+    def test_invalid_expel_never_chooses_a_replacement_or_spends_randomness(self):
+        # Glossaries 189 and 402. Only the living front can be displaced.
+        for case in ('bench', 'dead', 'alone', 'pending', 'done'):
+            with self.subTest(case=case):
+                b = Battle([4422, 3432, 3586], [3586, 4422, 3432], audit=True)
+                u, spare, last = b.teams[0]
+                if case == 'alone':
+                    spare.hp = last.hp = 0
+                if case == 'dead':
+                    u.hp = 0
+                if case == 'pending':
+                    b.front(1).hp = 0
+                    b.resolve_ko()
+                if case == 'done':
+                    b.done = True
+                before = b.snapshot(), b.rng.getstate(), b.log[:]
+                self.assertFalse(b.expel(spare if case == 'bench' else u))
+                self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
+
+    def test_forced_switch_does_not_recharge_the_replacements_copy_of_the_move(self):
+        # Inject expulsion between actions. Both owners know 暮色华章.
+        for version, pp in [(2, 5), (3, 1)]:
+            with self.subTest(version=version):
+                b = Battle([2724], [4532, 4502], experimental=True, limit=1, rules_version=version)
+                old, new = b.teams[1]
+                new.pp[36571] = 1
+                b.front(0).give('先制', 1, 10)
+
+                def displace(u, mid, first):
+                    self.assertTrue(b.expel(old))
+                    new.status['超频'] = 3
+                    # The opposing periodic clock still advances at this boundary.
+                    u.status['流血'] = 2
+
+                hp = b.front(0).hp
+                with patch.object(b, 'execute', side_effect=displace) as execute:
+                    b.step(23977, 36571)
+                execute.assert_called_once()
+                self.assertIs(b.front(1), new)
+                self.assertEqual((new.pp[36571], b.front(0).hp), (pp, hp-80))
+
+    def test_forced_return_cannot_restore_pre_exit_choice_or_verdict(self):
+        b = Battle([4532, 4502], [4532, 4502], experimental=True, limit=1)
+        left, right = b.front(0), b.front(1)
+        left.give('先制', 1, 10)
+        left.give('必中', 1)
+        right.pp[36571] = 1
+        execute = b.execute
+
+        def return_both(u, mid, first):
+            self.assertIs(u, left)
+            cast = execute(u, mid, first)
+            for owner in (left, right):
+                self.assertTrue(b.expel(owner))
+                self.assertTrue(b.expel(b.front(owner.side)))
+            right.status['超频'] = 3
+            return cast
+
+        with patch.object(b, 'execute', side_effect=return_both), \
+                patch.object(trial_effects, 'verdict', create=True) as verdict:
+            b.step(36571, 36571)
+        self.assertEqual((left.entries, right.entries, right.pp[36571]), (2, 2, 1))
+        verdict.assert_not_called()
+
+    def test_only_living_front_is_a_trial_turn_end_owner_after_expulsion(self):
+        b = Battle([4532, 4502, 2724], [3586], experimental=True)
+        u, dead, spare = b.teams[0]
+        dead.hp = 0
+        u.give('禁换', 1)
+        self.assertNotIn('switch:2', b.actions(0))
+        self.assertTrue(b.expel(u))
+        self.assertIsNone(u.rival)
+        self.assertIs(b.front(1).rival, spare)
+        with patch.object(trial_effects, 'turn_end', create=True) as end:
+            b.end_phase()
+        end.assert_called_once_with(b, spare, b.front(1))
+
+    def test_sacrifice_and_revival_do_not_count_as_a_ko(self):
+        for uid, hp, move in [(4510, 5000, 28318), (2724, 1, 23977)]:
+            with self.subTest(uid=uid):
+                b = Battle([3541], [dict(uid=uid, panel={'hp': hp}), 3586, 3432], experimental=True)
+                u, v = b.front(0), b.front(1)
+                u.give('先制', 1, 10)
+                if uid == 2724:
+                    v.give('堕世', 1)
+                seen = []
+
+                def verdict(b, c, ko):
+                    if c.user is u:
+                        seen.append((c.target, c.id, ko))
+
+                with patch.object(trial_effects, 'verdict', verdict, create=True):
+                    b.step(38372, move)
+                self.assertEqual(seen, [(v, 38372, False)])
+                self.assertEqual((v.hp, b.pending), (0, (1,)) if uid == 4510 else (1, ()))
+
+    def test_leader_and_reserve_have_two_separate_falls_but_one_ko(self):
+        # Glossaries 579–581. No team replacement when only the leader falls.
+        b = Battle([3541], [dict(uid=4950, panel={'hp': 1}), 2724, 3577],
+                   experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        v.reserve.pp[38567] = 2
+        seen = []
+
+        def verdict(b, c, ko):
+            seen.append((b.phase, c.target.lead, ko))
+
+        with patch.object(trial_effects, 'verdict', verdict, create=True):
+            for role in ('钺', '御'):
+                u.give('先制', 1, 10)
+                b.step(38372, 38568)
+                report = b.ledger.report(b)
+                self.assertFalse(any(h['residual'] for h in report['net']))
+                self.assertEqual([h['role'] for h in report['net'] if h['net_loss']], [role])
+                if role == '钺':
+                    self.assertEqual((v.lead, v.hp, v.pp[38567], v.entries), ('御', 1, 2, 1))
+                    self.assertFalse(b.pending)
+            self.assertEqual(b.pending, (1,))
+            b.step('wait', 'switch:2')
+        self.assertEqual(seen, [('击败判定', '钺', False), ('击败判定', '御', True)])
+        self.assertEqual(b.front(1).uid, 3577)
 
 
 class Replacement(unittest.TestCase):

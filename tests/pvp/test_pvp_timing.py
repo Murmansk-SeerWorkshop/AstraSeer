@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle
-from pvp.session import Match
+from pvp import Battle, trial_effects, trial_souls
+from pvp.session import Match, describe
 
 
 def panel(uid, hp=1000, **stats):
@@ -97,6 +97,201 @@ class Initiative(unittest.TestCase):
             b.step(26056, 26056)
         self.assertEqual(act.call_count, 1)
         self.assertEqual(b.front(1).uid, 3673)
+
+
+class TrialDispatch(unittest.TestCase):
+    """Exercise optional callbacks independently of the trial effect catalogue."""
+
+    def test_missing_hooks_and_standard_owners(self):
+        with patch.multiple(trial_effects, create=True, verdict=None, priority_bonus=None, turn_end=None):
+            b = Battle([4866], [panel(2724)], experimental=True)
+            self.assertEqual(b.priority(0, 29255), 0)
+            b.step(29255, 23977)
+
+        def unexpected(*args):
+            self.fail('standard owner entered a trial callback')
+
+        with patch.multiple(trial_effects, create=True, verdict=unexpected,
+                            priority_bonus=unexpected, turn_end=unexpected):
+            for trial in (False, True):
+                b = Battle([panel(3586)], [panel(3586)], experimental=trial)
+                b.step(26056, 26056)
+
+    def test_priority_uses_current_foe_pp_before_suppression_and_without_draws(self):
+        # 2302 appears on an attribute move as well as damaging moves.
+        def bonus(b, u, mid):
+            self.assertIs(u, b.front(0))
+            return sum(pp < 3 for pp in b.enemy(u).pp.values())
+
+        for uid, mid, base in [(4866, 29255, 0), (4933, 38492, 3)]:
+            with self.subTest(mid=mid), patch.object(trial_effects, 'priority_bonus', bonus, create=True):
+                b = Battle([panel(uid, spe=1)], [2724, 3432], experimental=True, audit=True)
+                u, v = b.front(0), b.front(1)
+                # Four real slots. PP 3 is excluded, PP 0 included.
+                v.pp.update({17226: 0, 23977: 3, 23976: 1, 12011: 2})
+                before = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+                self.assertIn(f'先制+{base+3}', describe(b, 0, mid))
+                self.assertEqual(b.priority(0, mid), base+3)
+                self.assertEqual((b.snapshot(), b.rng.getstate(), b.ledger.report(b)), before)
+                v.pp[12011] = 3
+                self.assertEqual(b.priority(0, mid), base+2)
+                u.status['束缚'] = 2
+                self.assertEqual(b.priority(0, mid), 0)
+                u.status.clear()
+                u.give('失先', 1)
+                self.assertEqual(b.priority(0, mid), 0)
+                u.effects.clear()
+                b.switch(1, 1)
+                self.assertEqual(b.priority(0, mid, against=38552), 0)
+                self.assertEqual(b._priorities((mid, 'switch:0')), (0, 0))
+
+    def test_action_order_freezes_priority_once_before_spending_pp(self):
+        seen = []
+
+        def bonus(b, u, mid):
+            seen.append((b.phase, u.uid, mid, u.pp[mid]))
+            return 4
+
+        b = Battle([panel(4866, spe=1)], [panel(3586, spe=900)], experimental=True, limit=1)
+        u = b.front(0)
+        pp = u.pp[29255]
+        with patch.object(trial_effects, 'priority_bonus', bonus, create=True):
+            b.step(29255, 31894)
+        self.assertEqual(seen, [('选择技能', 4866, 29255, pp)])
+        self.assertEqual((b.initiative, u.temp['本招先制'], u.pp[29255]), ((0, 1), 4, pp-1))
+
+    def test_turn_end_runs_once_per_living_front_even_after_double_switch(self):
+        for mode, order in [('host', [1, 0]), ('initiative', [0, 1])]:
+            b = Battle([2724, 3577], [4866, 4933], host=1,
+                       turn_end_order=mode, experimental=True)
+            seen = []
+
+            def end(b, u, v):
+                seen.append((b.phase, u, v))
+
+            with patch.object(trial_effects, 'turn_end', end, create=True):
+                b.finish_conditions()
+                b.step('switch:1', 'switch:1')
+            self.assertEqual(seen, [('回合结束', b.teams[s][1], b.teams[1-s][1]) for s in order])
+
+    def test_end_reads_only_live_timers_and_skips_a_fallen_second_owner(self):
+        b = Battle([3577], [2724], experimental=True, host=1, audit=True)
+        u, v = b.front(0), b.front(1)
+        v.give('测试时限', 2)
+        seen = []
+
+        def end(b, owner, foe):
+            if owner.value('测试时限'):
+                seen.append((b.turn, owner))
+            if b.turn == 3:
+                b.ko(owner, foe)
+
+        with patch.object(trial_effects, 'turn_end', end, create=True):
+            for _ in range(3):
+                b.step(26031, 23977)
+        self.assertEqual(seen, [(1, v), (2, v)])
+        self.assertEqual((u.hp, b.winner), (0, 1))
+        self.assertEqual([e['phase'] for e in b.ledger.report(b)['events'] if e['kind'] == '归零'],
+                         ['回合结束'])
+
+    def test_deferred_pp_change_keeps_the_original_skill_and_owner(self):
+        b = Battle([3541], [panel(2724, 5000)], experimental=True, audit=True)
+        u = b.front(0)
+        u.pp.update(dict.fromkeys(u.pp, 1))
+
+        def verdict(b, c, ko):
+            if c.user is u and not ko:
+                b.pp(u, 2)
+
+        with patch.object(trial_effects, 'verdict', verdict, create=True):
+            b.step(38372, 23977)
+        changes = [e for e in b.ledger.report(b)['pp'] if e['phase'] == '击败判定']
+        self.assertEqual(len(changes), len(u.pp))
+        self.assertEqual({(e['target']['uid'], e['skill']) for e in changes}, {(3541, 38372)})
+        self.assertEqual({e['move']: e['after'] for e in changes},
+                         {mid: 2 if mid == 38372 else 3 for mid in u.pp})
+
+    def test_end_precedes_expiry_and_verdict_accounts_for_after_turn_loss(self):
+        b = Battle([panel(3577)], [panel(2724, 800)], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        v.hp = 800//3 + 1  # 26032 drains a third; 沉默 takes the final point.
+        v.status.update(沉默=2, 睡眠=2)
+        seen = []
+
+        def end(b, owner, foe):
+            seen.append((b.phase, owner, foe.hp))
+
+        def verdict(b, c, ko):
+            seen.append((b.phase, c.user, c.id, ko, b.ledger.skill))
+
+        with patch.multiple(trial_effects, create=True, turn_end=end, verdict=verdict):
+            b.step(26032, 23977)
+        self.assertEqual(seen, [('回合结束', u, 1), ('回合结束', v, u.hp),
+                                ('击败判定', u, 26032, True, 26032)])
+        self.assertEqual(b.winner, 0)
+
+    def test_ko_interrupt_skips_dead_owner_and_replacement_never_repeats_hooks(self):
+        b = Battle([panel(3541)], [panel(2724, 1), 3577, 4866], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.give('先制', 1, 5)
+        with patch.object(trial_effects, 'verdict', create=True) as verdict, \
+                patch.object(trial_effects, 'turn_end', create=True) as end:
+            b.step(38372, 23977)
+            self.assertNotIn('战斗阶段结束', [e['phase'] for e in b.timeline])
+            self.assertEqual(b.pending, (1,))
+            b.step('wait', 'switch:2')
+        end.assert_called_once_with(b, u, v)
+        verdict.assert_called_once()
+        battle, cast, ko = verdict.call_args.args
+        self.assertEqual((battle, cast.user, cast.target, cast.id, ko), (b, u, v, 38372, True))
+
+    def test_verdict_requires_live_owner_and_landed_hit_not_positive_damage(self):
+        for case in ('免攻', '免攻击', '命中失效', '技能无效', '未命中', '无法行动', '离场', '阵亡', '强制命中'):
+            with self.subTest(case=case), patch.object(trial_effects, 'verdict', create=True) as fn:
+                b = Battle([panel(3541), 3577], [panel(2724, 5000)], experimental=True)
+                u, v = b.front(0), b.front(1)
+                if case in ('免攻', '免攻击'):
+                    v.give(case, 1)
+                elif case in ('命中失效', '技能无效', '强制命中'):
+                    u.charges['命中失效' if case == '强制命中' else case] = 1
+                    if case == '强制命中':
+                        u.give('觉醒', 1)
+                elif case == '未命中':
+                    v.temp['闪避'] = 1
+                elif case == '无法行动':
+                    u.give('停动', 1)
+                c = b.execute(u, 31661 if case == '未命中' else 38372, True)
+                if case == '离场':
+                    b.expel(u)
+                elif case == '阵亡':
+                    b.ko(v, u)
+                if c:
+                    b.verdict(c)
+                if case in ('免攻击', '强制命中'):
+                    fn.assert_called_once_with(b, c, False)
+                    self.assertEqual(c.damage == 0, case == '免攻击')
+                else:
+                    fn.assert_not_called()
+
+    def test_many_segments_have_one_hit_one_soul_and_one_verdict(self):
+        actor = dict(uid=4712, moves=[15247, 28934, 28936, 37743])
+        b = Battle([actor], [panel(3414, 5000)], seed=1, experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        v.shield = 200
+        v.charges['攻击转化'] = 1
+        u.give('必中', 1)
+        with patch.object(trial_effects, 'hit', wraps=trial_effects.hit) as hit, \
+                patch.object(trial_souls, 'after_attack', wraps=trial_souls.after_attack) as soul, \
+                patch.object(trial_effects, 'verdict', create=True) as verdict:
+            c = b.execute(u, 15247, True)
+            b.verdict(c)
+        self.assertTrue(4 <= c.hits <= 6)
+        self.assertEqual((c.damage, v.shield, v.charges['攻击转化']), (0, 200, 1))
+        self.assertEqual([e['reason'] for e in b.ledger.report(b)['events'] if e['kind'] == '攻击'],
+                         ['魔君抵挡']*c.hits)
+        hit.assert_called_once_with(b, c)
+        soul.assert_called_once_with(b, c)
+        verdict.assert_called_once_with(b, c, False)
 
 
 class PhaseOrder(unittest.TestCase):

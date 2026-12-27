@@ -28,6 +28,24 @@ def soul_handler(u, phase):
         return getattr(SOUL_HANDLERS[u.soul_eid], phase, None)
 
 
+def _trial_handler(b, u, phase):
+    """Rule 3 extensions belong to the active trial owner, never to its slot."""
+    if b.rules_version >= 3 and u.trial_only and u.hp and u is b.front(u.side):
+        return getattr(trial_effects, phase, None)
+
+
+def priority_bonus(b, u, mid):
+    """Read-only delta. Previews may query it again before either side spends PP."""
+    handler = _trial_handler(b, u, 'priority_bonus')
+    return handler(b, u, mid) if handler else 0
+
+
+def turn_end(b, u):
+    handler = _trial_handler(b, u, 'turn_end')
+    if handler:
+        handler(b, u, b.enemy(u))
+
+
 def prepare(b, c):
     (trial_effects if c.user.trial_only else basic).prepare(b, c)
 
@@ -48,6 +66,11 @@ def move_hook(b, phase, c, *args):
     if u.trial_only:
         if phase == 'used':
             trial_effects.used(b, c)
+        elif phase == 'verdict' and (not c.hit_muted or c.bypass):
+            # Deferred on-hit clauses (e.g. 1821) need the final KO decision.
+            handler = _trial_handler(b, u, phase)
+            if handler:
+                handler(b, c, *args)
         return
     if u.uid in WARRIOR_HITS:
         if phase == 'verdict':

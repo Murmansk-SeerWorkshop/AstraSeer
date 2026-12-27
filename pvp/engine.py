@@ -196,6 +196,10 @@ class Battle(Effects):
         transfer = field_rules.transfer(old, entering, replacement)
         self.trigger('leave', old)
         old.reset_field()
+        if self.rules_version >= 3:
+            # A forced return in the same turn is a new entry, with no command.
+            for key in ('选择技能', '选择编号', '精灵先制'):
+                old.temp.pop(key, None)
         old.rival = None
         self.previous[side] = old.slot
         return transfer
@@ -213,6 +217,10 @@ class Battle(Effects):
             u.field_turns += 1
 
     def expel(self, u):
+        # Glossaries 189, 402. Displacement cannot replace KO resolution
+        # or spend a random draw on a target that has already left.
+        if self.rules_version >= 3 and (self.done or self.pending or not u.hp or u is not self.front(u.side)):
+            return False
         valid = self.choices(u.side)
         if valid:
             self.note(u, '被驱逐')
@@ -235,6 +243,7 @@ class Battle(Effects):
             if u.charges['攻击先制']:
                 value += 2
         value += move_rules.priority_bonus(self, u, mid)
+        value += registry.priority_bonus(self, u, mid)
         if against is not None:
             return move_rules.opposed_priority(value, mid, self.enemy(u), against)
         return value
@@ -446,12 +455,15 @@ class Battle(Effects):
                 if c.invalid or not u.hp or not v.hp:
                     break
                 segment = Cast(u, v, m, first, power=c.power, damage_guard=c.damage_guard,
+                               pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
                 self.strike(segment)
                 c.damage_guard |= segment.damage_guard
                 c.raw += segment.raw
                 c.damage += segment.damage
                 c.crit |= segment.crit
+                if self.rules_version >= 3:
+                    c.limited = c.damage < c.raw
         elif m.attack and self.ledger is not None:
             self.ledger.blocked(self, c, '技能无效' if c.invalid else '未命中')
         if c.invalid or c.missed:
@@ -502,6 +514,7 @@ class Battle(Effects):
             if with_hooks:
                 self.trigger('end', u, self.enemy(u))
                 field_rules.turn_end(self, u)
+                registry.turn_end(self, u)
             if u.hp and self.rules_version >= 2:
                 conditions.turn_end(self, u)
         if with_hooks:
@@ -543,6 +556,8 @@ class Battle(Effects):
     def verdict(self, c):
         u, v = c.user, c.target
         if ((c.invalid or c.missed) and not c.bypass) or not u.hp:
+            return
+        if self.rules_version >= 3 and (u is not self.front(u.side) or u.entries != c.user_entry):
             return
         ko = not v.hp and not v.reserve and not v.temp['主动退场']
         registry.move_hook(self, 'verdict', c, ko)
@@ -679,6 +694,10 @@ class Battle(Effects):
             u = self.front(s)
             self._phase('先手行动' if s == self.initiative[0] else '后手行动')
             if u.hp and self.enemy(u).hp:
+                # A forced replacement still has an action boundary, but no
+                # selected skill, even when it knows the same move (超频).
+                if self.rules_version >= 3 and isinstance(action, int) and u.temp['选择编号'] != action:
+                    action = 'wait'
                 self.action_start(u, action)
             if u.hp and self.enemy(u).hp and isinstance(action, int) and u is selected[s]:
                 c = self.execute(u, action, s == self.initiative[0])
