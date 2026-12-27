@@ -417,6 +417,8 @@ class Effects:
             reason = '体力为零'
         elif self.annihilated(u):
             reason = '湮灭'
+        elif self.rules_version >= 5 and self.experimental and u.value('星火之灼'):
+            reason = '星火之灼'
         elif skill and u.value('禁疗'):
             reason = '禁疗'
         else:
@@ -517,15 +519,16 @@ class Effects:
         return loss
 
     def _outgoing_amount(self, src, amount, kind):
-        """2228 and glossary 302. Use integer percentages and truncate once."""
+        """2228 and glossary 268/302. Use integer percentages and truncate once."""
         if self.rules_version < 5 or not self.experimental:
             return amount
         rate = src.value('固定百分比输出降低') if kind in ('固定', '百分比') else 0
         fear = src.value('威怯')
-        if not (rate or fear):
+        tangled = kind == '攻击' and src.value('星芳之缠')
+        if not (rate or fear or tangled):
             return amount
         kept = 100-round(100*rate) if type(rate) in (float, int) and 0 < rate <= 1 else 100
-        return amount * kept * (40 if fear else 100) // 10000
+        return amount * kept * (40 if fear else 100) // (20000 if tangled else 10000)
 
     def _damage(self, src, dst, amount, kind, cast, reflected, event=None):
         silent = cast and cast.bonus

@@ -172,6 +172,14 @@ def priority_bonus(b, u, mid):
     return handler(b, u, mid) if handler else 0
 
 
+def finish(b, u):
+    """2373 reads the soul's original HP comparison at the same battle boundary."""
+    if b.rules_version >= 5:
+        handler = _trial_handler(b, u, 'finish')
+        if handler:
+            handler(b, u, b.enemy(u))
+
+
 def turn_end(b, u):
     handler = _trial_handler(b, u, 'turn_end')
     if handler:
@@ -277,7 +285,8 @@ def on_opponent_purge(b, u, v, removed):
 
 def on_purge(b, u, removed):
     """Dispatch once per successful purge, after removing the source marker."""
-    if b.rules_version >= 4 and '消回合反制' in removed:
+    if ((b.rules_version >= 4 and '消回合反制' in removed)
+            or (b.rules_version >= 5 and u.uid == 4853 and removed)):
         handler = _trial_handler(b, u, 'on_purge')
         if handler:
             handler(b, u, b.enemy(u), removed)

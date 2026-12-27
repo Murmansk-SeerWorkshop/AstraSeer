@@ -442,12 +442,15 @@ class Battle(Effects):
             c.invalid = True
             return c
         team_seal = not m.attack and self.rules_version >= 5 and self.party[u.side].get('全队封属截止', 0) >= self.turn
+        star_seal = not m.attack and self.rules_version >= 5 and self.experimental and u.value('星海之浸')
         c.invalid = bool(c.invalid or u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
-                         or (m.fifth and '沉默' in u.status) or team_seal
+                         or (m.fifth and '沉默' in u.status) or team_seal or star_seal
                          or (not m.attack and self.chance(u.value('概率封属'))))
         locked = move_rules.locked(u)
         if team_seal:
             self.note(u, '全队封属令属性技能无效')
+        if star_seal:
+            self.note(u, '星海之浸令属性技能无效')
         if not m.attack and (locked or u.spend('封属') or self.party[u.side].pop('下一属性无效', False)):
             c.invalid = True
         if m.attack and self.party[u.side].pop('下一攻击无效', False):
@@ -630,6 +633,7 @@ class Battle(Effects):
                 u = self.front(side)
                 if u.hp:
                     self.trigger('battle_end', u, self.enemy(u))
+                    registry.finish(self, u)
                     field_rules.battle_end(self, u)
                 elif not u.temp['不触发遗愿'] and not u.memory['消逝']:
                     self.trigger('fallen_at_end', u, self.enemy(u))

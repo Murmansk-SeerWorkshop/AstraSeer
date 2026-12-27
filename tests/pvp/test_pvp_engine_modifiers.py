@@ -482,3 +482,123 @@ class Annihilation(unittest.TestCase):
         u.turn += 1
         self.assertIsNone(b.execute(u, 31894, True))
         self.assertEqual(b.heal(u, 20), 10)
+
+
+class StarConditions(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.enterContext(patch.object(trial_effects, 'events', return_value=None, create=True))
+
+    def test_268_is_an_independent_attack_only_output_penalty_including_a_standard_user(self):
+        for owner in (3586, 4586):
+            b, u, v = pair(owner)
+            u.give('星芳之缠', 3, removable=False)
+            self.assertEqual(b.damage(u, v, 333, '攻击'), 166)
+            for kind in ('固定', '百分比', '真实'):
+                self.assertEqual(b.damage(u, v, 333, kind), 333)
+            if u.trial_only:
+                self.assertEqual(b.element_damage(u, v, 100, '次元龙'), 25)
+            u.give('威怯', 1)
+            u.give('攻击伤害减少', 1, 10)
+            v.give('减伤', 1, .5)
+            self.assertEqual(b.damage(u, v, 333, '攻击'), 28)
+            self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
+
+    def test_269_invalidates_attribute_skills_only_after_actual_pp_and_use(self):
+        for owner, attr, attack in ((3586, 26056, 31894), (3541, 29016, 31663)):
+            b, u, v = pair(owner)
+            u.give('星海之浸', 3, removable=False)
+            start = u.pp[attr]
+            with patch.object(b, 'resolve_hit') as hit:
+                c = b.execute(u, attr, True)
+                self.assertTrue(c.invalid)
+                self.assertFalse(c.missed)
+                self.assertEqual((u.pp[attr], u.uses[attr]), (start-1, 1))
+                hit.assert_not_called()
+                c = b.execute(u, attack, False)
+                self.assertFalse(c.invalid)
+                self.assertGreater(c.damage, 0)
+                hit.assert_called_once_with(c)
+
+    def test_270_blocks_skill_and_non_skill_recovery_but_not_a_direct_assignment(self):
+        b, u, v = pair()
+        b.set_hp(u, 100, '消耗')
+        u.give('星火之灼', 3, removable=False)
+        for skill in (False, True):
+            self.assertEqual(b.heal(u, 300, skill=skill), 0)
+            self.assertEqual(b.ledger.report(b)['events'][-1]['reason'], '星火之灼')
+            self.assertEqual(b.drain(u, v, 200, '固定', skill=skill), 200)
+            self.assertEqual(u.hp, 100)
+        b.set_hp(u, 700, '重置')
+        self.assertEqual(u.hp, 700)
+        self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
+
+    def test_star_effects_expire_independently_and_never_affect_old_or_standard_modes(self):
+        for version, trial in ((1, True), (2, True), (3, True), (4, True), (5, False), (5, True)):
+            b, u, v = pair(version=version, trial=trial)
+            for key in ('星芳之缠', '星海之浸', '星火之灼'):
+                u.give(key, 1, later=True, removable=False)
+            self.assertFalse(b.purge(u))
+            b.set_hp(u, 100, '消耗')
+            baseline = b.damage(u, v, 100, '攻击')
+            for offset in range(3):
+                active = version == 5 and trial and offset == 1
+                with patch.object(b, 'resolve_hit'):
+                    self.assertEqual(b.execute(u, 26056, True).invalid, active)
+                self.assertEqual(b.damage(u, v, 100, '攻击'), 50 if active else baseline)
+                self.assertEqual(b.heal(u, 10, skill=False), 0 if active else 10)
+                u.turn += 1
+            u.give('星海之浸', 3, removable=False)
+            b.switch(0, 1)
+            self.assertFalse(u.value('星海之浸') or b.front(0).value('星海之浸'))
+
+
+class EquippedChants(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_effects, 'events', return_value=None, create=True))
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.finish = self.enterContext(patch.object(trial_effects, 'finish', create=True))
+        self.purged = self.enterContext(patch.object(trial_effects, 'on_purge', create=True))
+
+    def test_2373_after_the_soul_at_battle_end_before_turn_end(self):
+        b = Battle([4853], [3056], experimental=True)
+        u, v = b.front(0), b.front(1)
+        order = []
+        self.finish.side_effect = lambda *args: order.append('skill')
+        with patch.object(trial_souls, 'finish', side_effect=lambda *args: order.append('soul'), create=True), \
+                patch.object(trial_effects, 'turn_end', side_effect=lambda *args: order.append('turn_end')):
+            b.end_phase()
+        self.assertEqual(order, ['soul', 'skill', 'turn_end'])
+        self.finish.assert_called_once_with(b, u, v)
+
+    def test_2373_skips_interrupted_dead_benched_and_legacy_cases(self):
+        for case in ('interrupted', 'dead', 'switch', 'old'):
+            b = Battle([4853, 3586], [3056], experimental=True, rules_version=4 if case == 'old' else 5)
+            if case == 'dead':
+                b.front(0).hp = 0
+            if case == 'switch':
+                b.switch(0, 1)
+            b.end_phase(interrupted=case == 'interrupted')
+        self.finish.assert_not_called()
+
+    def test_2375_one_notification_for_active_removals_even_without_a_1400_marker(self):
+        b, u, v = pair(4853)
+        u.give('先制', 1, 2)
+        u.give('增伤', 1, .5)
+        u.give('延时', 1, 1, later=True)
+        u.give('不可消', 1, removable=False)
+        self.assertTrue(b.purge(u))
+        self.purged.assert_called_once_with(b, u, v, {'先制': 2, '增伤': .5})
+        self.assertFalse(b.purge(u))
+        self.purged.assert_called_once()
+
+    def test_2375_does_not_fire_on_a_delayed_only_purge_a_blocked_purge_or_a_stale_owner(self):
+        for case in ('delayed', 'locked', 'old', 'dead', 'other'):
+            b, u, v = pair(3541 if case == 'other' else 4853, version=4 if case == 'old' else 5)
+            u.give('先制', 1, 2, later=case == 'delayed')
+            if case == 'locked':
+                u.give('锁回合', 1)
+            if case == 'dead':
+                u.hp = 0
+            b.purge(u)
+        self.purged.assert_not_called()
