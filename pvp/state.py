@@ -234,6 +234,8 @@ class Cast:
     reflect_guard: bool = False  # 816 has spent one charge for this skill.
     immunity_guard: bool = False  # 972 covers the remaining segments too.
     half_guards: tuple[bool, bool] | None = None  # Ordinary and extra, shared by all attack segments.
+    ignored_shield: int = 0  # Cumulative bypassed capacity, never subtracted from the shield.
+    next_attack_bonus: int | None = None  # 2383, percentage points committed on a landed attack.
     hit_multiplier: int | None = None  # Hit clauses resolved once after all invalidation checks.
     segment: int = 0  # Zero-based index in a multi-hit attack.
     interrupted: bool = False  # A pre-impact effect removed a participant.

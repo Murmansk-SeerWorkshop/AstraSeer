@@ -7,6 +7,7 @@ side/slot/uid/role 区分双方、格子、精灵和团体成员，换位不合�
 kind 为伤害类型或恢复、消耗等，reason 解释免疫、反伤等特殊路径。
 
 raw 为请求量。adjusted 是减免和上限后的量，shield/cover 为盾/罩吸收量。
+ignored_shield 仅记录该段绕过的有效护盾量，不从护盾或体力流水重复扣减。
 按次免伤、免伤反真及保留体力的 prevented 是该段被阻止的量，反击实扣单列嵌套条目。
 shared 为辛分担量，share_before/share_after 为辛实际血量。pending 是落血前数值。
 loss 是保留体力判定后的直接扣除值（扣血后复活前），recovered 是实际增加值，max_before/max_after
