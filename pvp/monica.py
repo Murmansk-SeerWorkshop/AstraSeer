@@ -3,14 +3,16 @@ from . import primitives as fx
 from .catalog import effectiveness, parts, same_type
 from .soul_terms import _verified
 from .peak_terms import params
-from .terms import status_name
+from .terms import skill_args, status_name
 
 _FIRST, _REENTRY, _SPENT, _GAINED = _verified(987, 1287, (4, 2, 1, 1))
 _SLEEP_CHANCE, _SLEEP_CODE, _DRAIN = params(26358, 1047)
+_WATCH, _SUPPRESS = skill_args(25442, 738, 2)
 
 HITS = {
-    25442: (fx.give('免异常', 4, start=fx.ON_ACTION), fx.give('免弱化', 4, start=fx.ON_ACTION),
-            fx.give('神灵涤荡', 3, start=fx.ON_ACTION)),
+    25442: (fx.give('免异常', *skill_args(25442, 48, 1), start=fx.ON_ACTION),
+            fx.give('免弱化', *skill_args(25442, 47, 1), start=fx.ON_ACTION),
+            fx.give('神灵涤荡', _WATCH, start=fx.ON_ACTION)),
     26358: (fx.inflict(status_name(_SLEEP_CODE), _SLEEP_CHANCE/100).otherwise(fx.drain(_DRAIN)),
             fx.give('弹控', params(26358, 191)[0], start=fx.ON_ACTION),
             fx.give('必暴', params(26358, 58)[0], start=fx.NEXT),
@@ -88,10 +90,26 @@ def battle_end(b, u, v):
         give(u, -_SPENT if u.temp['使用技能'] else _GAINED)
 
 
-def end(b, u, v):
-    if u.temp['鸾歌'] and u.hp:
+def on_attribute(b, foe):
+    if b.rules_version < 5:
+        foe.give('封攻', _SUPPRESS, later=True)
+    elif foe.hp:
+        fx.suppress_next_attacks(foe, _SUPPRESS)
+
+
+def reprise(b, u):
+    if b.rules_version >= 5:
+        due = u.temp.pop('鸾歌', 0) == u.entries
+    else:
+        due = u.temp['鸾歌']
+    if due and u.hp:
         b.set_hp(u, u.maxhp*params(38318, 1909)[0]//100, '恢复', reason='鸾歌余音')
         b.note(u, '鸾歌余音再次回满体力')
+
+
+def end(b, u, v):
+    if b.rules_version < 5:
+        reprise(b, u)
     if u.soul != 987 and layers(u):
         n = 2 + (layers(u) == 5)
         if not v.temp['选择技能']:
@@ -164,6 +182,8 @@ def hit(b, c):
         if u.hp:
             percent, threshold = params(38318, 1909)
             u.temp['鸾歌'] = u.hp*100 > u.maxhp*threshold
+            if b.rules_version >= 5 and u.temp['鸾歌']:
+                u.temp['鸾歌'] = u.entries
             b.set_hp(u, u.maxhp*percent//100, '恢复', reason='鸾歌余音')
             b.note(u, '鸾歌余音回满体力')
     elif sid == 38319:

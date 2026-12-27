@@ -1,5 +1,5 @@
 """Team and field effects at the boundaries of a turn or a switch."""
-from . import ancient, armor, constellation, forest, mystic, star, thunder, warriors
+from . import ancient, armor, constellation, forest, monica, mystic, star, thunder, warriors
 from .peak_terms import params
 
 
@@ -164,6 +164,10 @@ def turn_end(b, u):
 
 
 def after_turn(b, side):
+    u = b.front(side)
+    if b.rules_version >= 5 and u.uid == 3711 and u.hp:
+        # 1909 and glossary 329. Same clock as the other 1909 users.
+        monica.reprise(b, u)
     if not b.legacy_replay:
         # glossary_entry/568. Consume pending 辰律 even if 雷伊 is on the bench.
         thunder.team_phase(b, side)

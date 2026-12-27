@@ -230,6 +230,16 @@ NEXT = '下回合'
 ON_ACTION = '对手已行动则顺延'
 
 
+def suppress_next_attacks(foe, turns, *, starfire=False):
+    """738. Suppress damage and hit clauses without marking a whole skill invalid.
+
+    Keep the original starfire key for diagnostic observers. Repeated triggers
+    provisionally extend through the later deadline, as in Unit.give.
+    """
+    key = '星火抑制' if starfire else '属性后攻击抑制'
+    foe.give(key, turns, later=True)
+
+
 @primitive('回合效果')
 def give(b, u, v, key, turns, value=1, start=NOW, foe=False, removable=True):
     if start not in (NOW, NEXT, ON_ACTION):

@@ -123,13 +123,15 @@ def sure_hit(u, mid):
 def suppression(c):
     if c.move.attack and c.user.value('星火抑制'):
         return '星火抑制'
+    if c.move.attack and c.user.value('属性后攻击抑制'):
+        return '属性后攻击抑制'
 
 
 def record_suppression(b, c, reason):
     b.ledger.blocked(b, c, reason)
     # Whether 738 also triggers invalidation compensation (1861) needs a live observation.
-    if reason == '星火抑制':
-        b.ledger.rule(b, c.user, '星火抑制与技能无效分开处理（待实战核对）', True, effect_id=738)
+    if reason in ('星火抑制', '属性后攻击抑制'):
+        b.ledger.rule(b, c.user, reason + '与技能无效分开处理（待实战核对）', True, effect_id=738)
 
 
 def evade(b, c, sure):
@@ -218,7 +220,7 @@ def after_use(b, c):
     if v.hp and m.attack and v.value('瀚空之门'):
         b.damage(v, u, u.maxhp//3, '百分比')
     if v.hp and not m.attack and v.value('神灵涤荡'):
-        u.give('封攻', 2, later=True)
+        monica.on_attribute(b, u)
     if u.uid == 3291:
         star.rage(b, c)
     if b.party[u.side].get('星执者'):
