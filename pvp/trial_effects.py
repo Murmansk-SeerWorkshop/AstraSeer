@@ -858,6 +858,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             elif rules5 and a == _DAMAGE_5.get(eid, {}).get(sid):
                 if eid == 1808:
                     hits.append((eid, a))
+                elif eid == 1686:
+                    prep.append((eid, a))
                 damage.append((eid, a))
             elif rules5 and a == _RECEIVE_5.get(eid, {}).get(sid):
                 status_name(a[1 if eid == 1188 else 2])
@@ -1236,7 +1238,7 @@ def on_opponent_use(b, c):
 
 
 def damage_bonus(b, c):
-    """Ordinary increases share the additive pool. Glossary 325 is independent."""
+    """Read-only query for ordinary increases. Extra multipliers belong to prepare()."""
     u, v = c.user, c.target
     if not u.trial_only or c.id not in u.skills or not _landed(b, c):
         return 0
@@ -1250,11 +1252,8 @@ def damage_bonus(b, c):
                 increase += args[0]/100
         elif eid == 2073:
             increase += len(v.status)*args[0]/100
-        elif eid == 1686:
-            if c.first:
-                increase += args[0]/100
-            if v.hp > u.hp:
-                c.multiplier *= 1 + args[1]/100
+        elif eid == 1686 and c.first:
+            increase += args[0]/100
     return increase
 
 
@@ -1371,6 +1370,9 @@ def prepare(b, c):
             c.power += a[0]*v.down
         elif eid == 1103 and v.up:
             c.multiplier *= 1 + a[0]/100
+        elif eid == 1686 and _landed(b, c) and v.hp > u.hp:
+            # Glossary 325. Apply the independent factor once for this cast.
+            c.multiplier *= 1 + a[1]/100
         elif eid == 2100 and u.shield:
             c.multiplier *= 2
         elif eid == 921:
