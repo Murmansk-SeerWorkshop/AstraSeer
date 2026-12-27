@@ -11,7 +11,7 @@ from pvp import session
 from pvp.advice import rank
 from pvp.catalog import data, loadout, NAMES, profile, skill
 from pvp.session import Match, LABELS, describe, outcome, summary
-from pvp.state import Unit
+from pvp.state import CURRENT_RULES, Unit
 from pvp.trace import details
 from .panels import AQUA, DIM, GOLD, ROSE, STYLE, button, label, layout, panel
 
@@ -336,7 +336,7 @@ class TermView(QDialog):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle('技能和魂印词条 · 离线查表')
+        self.rules_version = None
         self.resize(760, 384)
         box = layout(self, margin=18, spacing=12)
         row = layout(horizontal=True)
@@ -371,8 +371,10 @@ class TermView(QDialog):
 
     def refresh(self):
         from pvp.terms import explain
+        self.rules_version = self.parent().match.battle.rules_version
+        self.setWindowTitle(f'技能和魂印词条 · 离线查表 · 规则 {self.rules_version}')
         try:
-            text = explain(self.kind.currentData(), self.code.value())
+            text = explain(self.kind.currentData(), self.code.value(), rules_version=self.rules_version)
         except ValueError as exc:
             text = str(exc)
         self.content.setPlainText(text)
@@ -493,9 +495,11 @@ class Arena(QDialog):
         b = self.match.battle
         experimental = b.experimental
         title = '巅峰文字模拟器 · ' + ('试验版 120 只' if experimental else '离线练习')
-        if b.rules_version == 1:
-            title += ' · 旧版规则'
+        if b.rules_version < CURRENT_RULES:
+            title += f' · 旧版规则 {b.rules_version}'
         self.setWindowTitle(title)
+        if hasattr(self, 'term_view') and self.term_view.rules_version != b.rules_version:
+            self.term_view.refresh()
         self.trial_banner.setVisible(experimental)
         self.advice.setText('★ 试验建议，悬停查看缺失项。' if experimental else '★ 推演首选，可手动改选。')
         if experimental:

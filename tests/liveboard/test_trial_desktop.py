@@ -202,6 +202,44 @@ class TrialDesktop(unittest.TestCase):
         game.move[0].setCurrentIndex(game.move[0].findData(31846))
         self.assertEqual(game.move_notes[0].text(), '')
 
+    def test_rule_two_replay_is_labeled_in_both_pools(self):
+        game = self.dialog(self.ui.Arena)
+        for experimental in (False, True):
+            game.rebuild(experimental=experimental, rules_version=2)
+            self.assertIn('旧版规则 2', game.windowTitle())
+            game.restart()
+            self.assertIn('旧版规则 2', game.windowTitle())
+            game.rebuild(experimental=experimental)
+            self.assertNotIn('旧版规则', game.windowTitle())
+
+    def test_open_lookup_tracks_skill_and_soul_coverage_across_replay_versions(self):
+        game = self.dialog(self.ui.Arena)
+        teams = dict(left=[3577], right=[4605], experimental=True)
+        game.rebuild(**teams, rules_version=2)
+        game.open_terms()
+        lookup = game.term_view
+        lookup.kind.setCurrentIndex(lookup.kind.findData('skill'))
+        lookup.code.setValue(26032)
+
+        def effect_433():
+            return next(line for line in lookup.content.toPlainText().splitlines() if '效果 433 ' in line)
+
+        self.assertIn('新增精灵未实现', effect_433())
+        game.rebuild(**teams)
+        self.assertIn('新增精灵已接入', effect_433())
+        lookup.kind.setCurrentIndex(lookup.kind.findData('soul'))
+        lookup.code.setValue(1810)
+        self.assertIn('试验池部分接入', lookup.content.toPlainText())
+        game.rebuild(**teams, rules_version=2)
+        self.assertIn('魂印效果未实现', lookup.content.toPlainText())
+        lookup.code.setValue(881)
+        self.assertIn('试验池部分接入', lookup.content.toPlainText())
+        self.assertNotIn('所有技能先制 +1', lookup.content.toPlainText())
+        game.rebuild(**teams, rules_version=1)
+        self.assertIn('魂印效果未实现', lookup.content.toPlainText())
+        game.rebuild(**teams)
+        self.assertIn('所有技能先制 +1', lookup.content.toPlainText())
+
     def test_mislabeled_replay_cannot_enable_experimental_mode(self):
         from pvp.session import FORMAT
         ui = self.ui
