@@ -1,0 +1,346 @@
+"""Reviewed rules-5 trial clauses from the F assignment, SeerAPI 4c7b35c4.
+
+The trial compiler checks source ownership, labels and slot order. A match here
+requires the reviewed skill and its exact arguments together, even for EIDs
+also found in standard kits. Unknown or multi-phase clauses stay unbound.
+"""
+from .catalog import STAGES, parts
+from .peak_terms import stage_change
+from .terms import combat, status_name
+
+
+# EID -> phase, {skill ID: original argument tuple}.
+_CLAUSES = {
+    148: ('hit', {37555: (5, 100, -3)}),
+    429: ('hit', {30948: (150, 100, 350)}),
+    479: ('hit', {
+        22197: (200, 300, 200, 1),
+        24750: (250, 400, 250, 1),
+        26429: (350, 500, 350, 1),
+        38252: (320, 320, 320, 1),
+    }),
+    496: ('hit', {37391: ()}),
+    548: ('hit', {37382: (400,)}),
+    594: ('hit', {36129: (300, 100, 7), 37132: (260, 100, 7)}),
+    633: ('hit', {38064: (1, 100, 100)}),
+    660: ('hit', {30134: (0, 100)}),
+    671: ('hit', {31480: (100,)}),
+    774: ('hit', {32178: (3,)}),
+    807: ('hit', {19102: ()}),
+    837: ('hit', {28659: (300, 100, 500)}),
+    870: ('hit', {28602: (200,), 37375: (240,)}),
+    931: ('hit', {33691: (2,), 37132: (2,)}),
+    978: ('hit', {37906: (), 38055: ()}),
+    982: ('hit', {25581: (50, 0, 8), 30872: (40, 7, 10)}),
+    988: ('hit', {30786: (1,)}),
+    1017: ('hit', {31616: ()}),
+    1038: ('hit', {32396: (300,), 38526: (400,)}),
+    1084: ('hit', {33751: (200,)}),
+    1088: ('hit', {37132: (260, 3)}),
+    1108: ('prepare', {35067: (1, 1)}),
+    1124: ('hit', {32587: (2, 100), 33470: (2, 100)}),
+    1136: ('hit', {30949: (2, 3)}),
+    1146: ('hit', {31404: (1, 60)}),
+    1180: ('hit', {30810: (2,), 32670: (2,)}),
+    1190: ('hit', {30855: (0, 0, 0, -2, -2, -2)}),
+    1198: ('prepare', {37304: (100,)}),
+    1217: ('hit', {31140: (1,)}),
+    1225: ('hit', {36745: (3,)}),
+    1238: ('hit', {25679: (1, 222)}),
+    1254: ('hit', {38054: ()}),
+    1289: ('hit', {26949: (1,)}),
+    1302: ('hit', {25899: (1, 50)}),
+    1317: ('hit', {31580: (4,), 38161: (2,)}),
+    1350: ('hit', {33693: (1,)}),
+    1357: ('prepare', {32664: (60,)}),
+    1366: ('hit', {38274: (33, 33, 99)}),
+    1397: ('hit', {28726: (1, 2)}),
+    1472: ('prepare', {37684: (50,)}),
+    1523: ('hit', {37908: (350,)}),
+    1529: ('hit', {33889: (200,)}),
+    1591: ('hit', {34906: (10, 1)}),
+    1639: ('prepare', {35377: ()}),
+    1659: ('hit', {38042: (250, 350, 350, 450)}),
+    1740: ('hit', {35439: (150,), 37094: (150,)}),
+    1791: ('hit', {35794: (50, 600, 100)}),
+    1823: ('hit', {
+        28648: (100, 6, 100, 10, 1, -2, 0, -2, 0, -2, 0),
+        37304: (100, 1, 100, 27, 0, 0, 1, 1, 1, -1, 1),
+    }),
+    1843: ('hit', {36574: (280, 100, 15), 38384: (250, 100, 6)}),
+    1856: ('hit', {29056: (1,), 29211: (1,), 29464: (1,)}),
+    2126: ('invalid', {37218: ()}),
+    2165: ('hit', {37300: (300,)}),
+    2176: ('hit', {29369: (100, 43)}),
+    2200: ('hit', {37928: (30, 8)}),
+    2482: ('hit', {29528: (1, 30), 38407: (1, 30)}),
+}
+
+TAGS = {eid: 'iconInherent' if eid in (1639, 2126) else 'iconHit' for eid in _CLAUSES}
+
+
+def compile_clause(sid: int, eid: int, args: tuple) -> str | None:
+    if (type(sid) is not int or type(eid) is not int or type(args) is not tuple
+            or any(type(n) is not int for n in args)):
+        return None
+    row = _CLAUSES.get(eid)
+    if row and row[1].get(sid) == args:
+        return row[0]
+    return None
+
+
+def _matches(b, c, eid, args, phase):
+    return (b.rules_version >= 5 and c.user.trial_only and c.id in c.user.skills
+            and compile_clause(c.id, eid, args) == phase)
+
+
+def prepare(b, c, eid, args) -> bool:
+    if not c.move.attack or c.missed or c.invalid or not _matches(b, c, eid, args, 'prepare'):
+        return False
+    if c.hit_muted and not c.bypass and TAGS[eid] != 'iconInherent':
+        return False
+    u, v = c.user, c.target
+    if eid == 1108:
+        extra = u.up*args[0] + v.down*args[1]
+        c.hits += extra
+        return bool(extra)
+    if eid == 1639 and u.up:
+        c.crit = True
+        return True
+    if (eid == 1198 and not v.down) or (eid == 1357 and not c.first):
+        bonus = args[0]
+    elif eid == 1472 and u.up:
+        bonus = args[0]*(2 if c.first else 1)
+    else:
+        return False
+    c.multiplier *= 1 + bonus/100
+    return True
+
+
+def invalid(b, c, eid, args) -> bool:
+    if not c.invalid or not c.user.hp or not _matches(b, c, eid, args, 'invalid'):
+        return False
+    # 37218 does not make the status conditional on successful removal.
+    v = c.target
+    purged = b.purge(v)
+    cleared = b.clear_stages(v)
+    return bool(_applied(b, c.user, v, 22) or cleared or purged)  # 焚烬
+
+
+def _applied(b, src, dst, code, chance=100):
+    # Glossary 319. As in trial_effects, conversion to 星赐 fails the requested
+    # status, while immediate expiry of a successfully applied status counts.
+    before = dst.status.get('星赐')
+    applied = b.inflict(src, dst, status_name(code), chance=chance/100)
+    return applied and dst.status.get('星赐') == before
+
+
+def _stages(b, recipient, steps):
+    # Param 0 is a signed six-stat vector. Weakness immunity should not block
+    # positive changes in the same fallback (37304).
+    changed = False
+    for step in dict.fromkeys(steps):
+        if step:
+            keys = tuple(key for key, n in zip(STAGES, steps) if n == step)
+            changed |= b.change(recipient, step, keys)
+    return changed
+
+
+def hit(b, c, eid, args) -> bool:
+    if ((c.missed or c.invalid or c.hit_muted) and not c.bypass
+            or not _matches(b, c, eid, args, 'hit')):
+        return False
+    u, v = c.user, c.target
+    if eid == 148 and not c.first:
+        stage, chance, step = args
+        return b.chance(chance/100) and b.change(v, step, (STAGES[stage],))
+    if eid in (429, 837, 1366):
+        # Both counters include this use. Only 429 resets with a different move.
+        count = u.streak if eid == 429 else u.uses[c.id]
+        base, step, cap = args
+        amount = min(cap, base+step*max(0, count-1))
+        if eid == 1366:
+            return bool(b.damage(u, v, c.damage*amount//100, '百分比'))
+        apply = b.damage if eid == 429 else b.drain
+        return bool(apply(u, v, amount, '固定'))
+    if eid == 479 and u.hp:
+        # Same EID as 28324. The existing resolver retains 1 HP even at equality.
+        cost, damage, threshold, floor = args
+        before = u.hp
+        remaining = floor if before <= threshold else before-cost
+        if remaining != before:
+            b.set_hp(u, remaining, '消耗')
+        return bool(b.damage(u, v, damage, '固定') or remaining != before)
+    if eid == 496 and c.crit:
+        return bool(b.heal(u, u.maxhp))
+    if eid in (548, 660) and b.clear_stages(v):
+        # 660 uses skill_effect_param/10 index 0 (opponent's boosts).
+        b.heal(u, args[0] if eid == 548 else u.maxhp*args[1]//100)
+        return True
+    if (eid == 594 and c.damage < args[0]) or (eid == 1843 and c.damage > args[0]):
+        return _applied(b, u, v, args[2], args[1])
+    # 633 uses skill_effect_param/12 index 1 (strictly above).
+    if (eid == 633 and c.damage > args[1]) or (eid == 671 and v.status):
+        return bool(b.heal(u, c.damage*args[-1]//100))
+    if eid == 774 and u.hp > v.hp:
+        return bool(b.damage(u, v, v.maxhp//args[0], '百分比'))
+    if eid == 807 and v.memory['上次伤害']:
+        return bool(b.damage(u, v, v.memory['上次伤害'], '固定'))
+    if eid == 870:
+        return bool(b.drain(u, v, args[0], '固定'))
+    if eid == 931 and b.steal(u, v):
+        # Glossary 434, skill_effect_param/27 index 2. Include the fifth slot.
+        b.pp(v, -99, b.rng.sample(list(v.pp), min(args[0], len(v.pp))))
+        return True
+
+    if eid == 978:
+        # Glossaries 316, 434. Both operations use the original boosts.
+        # 1683 protects against clearing and stealing, not reversal.
+        can_steal = not (u.value('禁止强化') or v.value('锁强化'))
+        turned = b.reverse_up(v)
+        if not turned:
+            return b.steal(u, v)
+        if can_steal:
+            for key, amount in turned.items():
+                b.change(u, amount, (key,))
+        return True
+    if eid == 982:
+        base, code, step = args
+        return _applied(b, u, v, code, base+step*u.up)
+    if eid in (988, 1217) and b.clear_stages(v):
+        if eid == 988:
+            v.give('技能无效', args[0], later=True)
+        else:
+            v.charges['封攻'] = args[0]
+        return True
+    if eid == 1017:
+        shield = b.clear_shield(u)
+        if shield:
+            b.damage(u, v, shield, '固定')
+        return bool(shield)
+    if eid == 1038:
+        down = b.clear_stages(u, False)
+        for key, amount in down.items():
+            b.change(u, 2*amount, (key,))
+        # Merely clearing negative levels under 禁止强化 grants no shield.
+        if any(u.stages[key] > 0 for key in down):
+            u.shield += args[0]
+        return bool(down)
+    if eid == 1084:
+        return bool(b.damage(u, v, args[0]*(2 if v.status else 1), '固定'))
+    if (eid == 1088 and c.damage > args[0]) or (eid == 1225 and v.down):
+        return bool(b.drain(u, v, v.maxhp//args[-1]))
+    if eid in (1124, 1190) and b.purge(v):
+        if eid == 1124:
+            u.give('额外增伤', args[0], args[1]/100, later=True)
+        else:
+            b.change(v, *stage_change(args))
+        return True
+    if eid == 1136 and u.hp*args[0] > u.maxhp:
+        return bool(b.damage(u, v, u.hp//args[1], '百分比'))
+    if eid == 1146:
+        groups = (u.up+v.up)//args[0]
+        return bool(groups and b.damage(u, v, groups*args[1], '固定'))
+    if eid == 1180 and b.steal(u, v):
+        u.give('必暴', args[0], later=True)
+        return True
+
+    if eid in (1238, 1397):
+        # 25679 uses element 222. As for 充电, check both parts of a dual type.
+        step, condition = args
+        double = (combat()['elements'][str(condition)] not in parts(v.element)
+                  if eid == 1238 else u.hp*condition < u.maxhp)
+        return b.change(u, step*(2 if double else 1))
+    if eid == 1254 and c.first:
+        return b.purge(v)
+    if eid == 1289:
+        # Same EID as 25892. Remove all drops, but a lock requires at least
+        # one successful transfer, even when the target is immune or capped.
+        gone = b.clear_stages(u, False)
+        transferred = False
+        for key, amount in gone.items():
+            transferred |= b.change(v, -2*amount, (key,))
+        if transferred:
+            v.charges['技能无效'] = args[0]
+        return bool(gone)
+    if eid == 1302:
+        step, chance = args
+        doubled = b.chance(chance/100)
+        changed = b.change(u, step*(2 if doubled else 1))
+        if not doubled:
+            changed |= b.steal(u, v)
+        return changed
+    if eid == 1317 and not c.first:
+        return bool(b.heal(u, u.maxhp//args[0]))
+    if eid == 1350:
+        reversed_stages = b.reverse_down(u)
+        # Clearing a drop under 禁止强化 does not turn it into a boost.
+        if any(u.stages[key] > 0 for key in reversed_stages):
+            v.give('封攻', args[0], later=True)
+        return bool(reversed_stages)
+    if eid == 1523 and b.purge(v):
+        b.drain(u, v, args[0], '固定')
+        return True
+    if eid == 1529 and b.clear_stages(v):
+        b.damage(u, v, args[0], '真实')
+        return True
+
+    if eid == 1591:
+        if v.hp and b.chance(args[0]/100):
+            b.ko(u, v)  # Glossary 354. A later revival does not undo the KO action.
+            return True
+        return b.change(u, args[1])
+    if eid == 1659:
+        if c.crit:
+            return bool(b.drain(u, v, b.rng.randint(*args[2:]), '固定'))
+        return bool(b.damage(u, v, b.rng.randint(*args[:2]), '固定'))
+    if eid == 1740:
+        # Inspect immunity before the fixed hit can consume it. A cover or
+        # resistance reducing the damage to zero does not qualify.
+        immune = b.immune(v, '固定')
+        count = sum(not m.fifth and u.pp[m.id] < m.pp for m in u.skills.values())
+        loss = count and b.damage(u, v, count*args[0], '固定')
+        extra = immune and b.damage(u, v, 200, '真实')
+        return bool(loss or extra)
+    if eid == 1791:
+        shields = b.clear_shield(u) + b.clear_shield(v)
+        if shields:
+            rate = args[2] if shields > args[1] else args[0]
+            b.damage(u, v, shields*rate//100, '百分比')
+            return True
+    if eid == 1823:
+        if _applied(b, u, v, args[1], args[0]) or _applied(b, u, v, args[3], args[2]):
+            return True
+        return _stages(b, (u, v)[args[4]], args[5:])
+    if eid == 1856:
+        extra = tuple(max(0, -u.stages[key]) for key in STAGES)
+        changed = b.change(u, args[0])
+        return _stages(b, u, extra) or changed
+    if eid == 2165 and v.status:
+        # As in ice.battle_end, transfer the existing timers without rolling
+        # another application. Keep the longer expiry on a name collision.
+        count = len(v.status)
+        for name, expiry in v.status.items():
+            u.status[name] = max(u.status.get(name, 0), expiry)
+        v.status.clear()
+        b.drain(u, v, count*args[0], '固定')
+        return True
+    if eid == 2176:
+        if _applied(b, u, v, args[1], args[0]):
+            return True
+        # Use loadout order on equal power. Zero PP does not remove a move
+        # from the comparison, and the fifth can be the strongest attack.
+        best = max((m for m in v.skills.values() if m.attack), key=lambda m: m.power, default=None)
+        return bool(best and b.pp(v, -99, (best.id,)))
+    if eid == 2200:
+        own = _applied(b, u, u, args[0])
+        foe = _applied(b, u, v, args[0])
+        if own and foe:
+            return True
+        return _applied(b, u, v, args[1]) or own or foe
+    if eid == 2482:
+        count = b.cleanse(u)
+        if count:
+            b.heal(u, u.maxhp*(count//args[0])*args[1]//100)
+            return True
+    return False
