@@ -1,5 +1,5 @@
 """Shared state transitions. Keep ability stages, ailments, counters and timed effects separate."""
-from .catalog import STAGES, NAMES, parts
+from .catalog import STAGES, NAMES, effectiveness, parts
 from .state import CONTROL, WEAK
 from .terms import status_name
 from . import conditions, passives, registry, trial_passives as trial, soul_group_b_special as team_rules
@@ -428,6 +428,8 @@ class Effects:
             reason = '湮灭'
         elif self.experimental and u is self.front(u.side) and trial.invoke(self, self.enemy(u), 'blocks_heal'):
             reason = '烧伤禁疗'
+        elif self.rules_version >= 5 and self.experimental and u.value('星火之灼'):
+            reason = '星火之灼'
         elif skill and u.value('禁疗'):
             reason = '禁疗'
         else:
@@ -500,26 +502,44 @@ class Effects:
             if self.ledger is not None:
                 self.ledger.end(event, dst, loss=event['before'])
 
+    def element_damage(self, src, dst, amount, element, *, reason=''):
+        """Helpers 168/170. Declared points times the current type matchup only."""
+        if self.rules_version < 5 or not self.experimental or not src.trial_only:
+            return 0
+        if type(amount) is not int or amount < 0 or not isinstance(element, str):
+            raise ValueError('属性伤害需要非负整数点数和系别名称')
+        element = ''.join(parts(element.replace('•', '·')))
+        factor = effectiveness(element, dst.element)
+        formula = dict(element=element, base=amount, factor=factor)
+        return self._packet(src, dst, int(amount*factor), '属性', None, False, reason, formula)
+
     def damage(self, src, dst, amount, kind, *, cast=None, reflected=False, reason=''):
         """Return damage credited before survival effects. The ledger also reports net HP."""
-        amount = max(0, int(amount))
+        if kind == '属性':
+            raise ValueError('属性伤害须通过 element_damage 提供系别')
+        return self._packet(src, dst, max(0, int(amount)), kind, cast, reflected, reason)
+
+    def _packet(self, src, dst, amount, kind, cast, reflected, reason, formula=None):
         if self.ledger is None:
             return self._damage(src, dst, amount, kind, cast, reflected)
         event = self.ledger.begin(self, src, dst, kind, amount, cast=cast, reason=reason)
+        if formula is not None:
+            event['formula'] = formula
         loss = self._damage(src, dst, amount, kind, cast, reflected, event)
         self.ledger.end(event, dst, loss=loss)
         return loss
 
-    def _outgoing_amount(self, src, amount, *, extra=False):
-        """2228 and glossary 302. Use integer percentages and truncate once."""
+    def _outgoing_amount(self, src, amount, kind):
+        """2228 and glossary 268/302. Use integer percentages and truncate once."""
         if self.rules_version < 5 or not self.experimental:
             return amount
-        rate = src.value('固定百分比输出降低') if extra else 0
+        rate = src.value('固定百分比输出降低') if kind in ('固定', '百分比') else 0
         fear = src.value('威怯')
-        if not (rate or fear):
+        tangled = kind == '攻击' and src.value('星芳之缠')
+        if not (rate or fear or tangled):
             return amount
         kept = 100-round(100*rate) if type(rate) in (float, int) and 0 < rate <= 1 else 100
-        return amount * kept * (40 if fear else 100) // 10000
+        return amount * kept * (40 if fear else 100) // (20000 if tangled else 10000)
 
     def _damage(self, src, dst, amount, kind, cast, reflected, event=None):
         silent = cast and cast.bonus
@@ -566,6 +586,15 @@ class Effects:
                 return 0
             if self.experimental:
                 amount = team_rules.received_damage(self, dst, kind, amount, cast)
+            if kind == '属性':
+                # Helper 169 and glossaries 111/112. Attack-only modifiers,
+                # attack shields and fixed/percentage covers do not apply.
+                amount = self._outgoing_amount(src, amount, kind)
+                amount = registry.incoming_damage(self, dst, kind, amount, cast)
+                if event:
+                    event['adjusted'] = amount
+                amount = passives.share_damage(self, dst, amount, event)
+                return self._lose_hp(src, dst, amount, kind, cast, silent, event)
             if dst.value('易伤'):
                 amount *= 2
             # SeerAPI config-sources/unity/helper.json 174–181. Extra damage
@@ -575,7 +604,7 @@ class Effects:
             if kind == '攻击' and dst.spend('古龙减伤'):
                 dst.temp['心盾'] = 1
             if kind == '攻击':
-                amount = self._outgoing_amount(src, amount)
+                amount = self._outgoing_amount(src, amount, kind)
             # Helper 176. Flat reductions precede percentage reductions.
             outgoing = (src.value('攻击伤害减少') if self.rules_version >= 5 and self.experimental
                         and kind == '攻击' else 0)
@@ -586,7 +615,7 @@ class Effects:
                 amount = passives.extra_damage(self, src, amount, kind)
                 if '星哲' in src.status:
                     amount = amount*13//10
-                amount = self._outgoing_amount(src, amount, extra=True)
+                amount = self._outgoing_amount(src, amount, kind)
                 resist = dst.resist[kind] + passives.extra_resistance(dst)
                 amount = amount * max(0, 100-resist) // 100
                 if dst.value('减粉'):
@@ -686,6 +715,9 @@ class Effects:
             amount = min(amount, dst.hp - 1)
         else:
             registry.incoming_damage(self, dst, kind, amount, cast)
+        return self._lose_hp(src, dst, amount, kind, cast, silent, event)
+
+    def _lose_hp(self, src, dst, amount, kind, cast, silent, event):
         # Glossaries 363 and 366. Test lethality on actual incoming HP loss,
         # after absorption and sharing. Retention also applies to true damage.
         amount = max(0, int(amount))
@@ -708,6 +740,8 @@ class Effects:
             if kind == '攻击':
                 dst.temp['技能承伤'] += amount
                 dst.memory['上次受击'] = amount
+            elif kind == '属性':
+                dst.temp['属性承伤'] += amount
             if kind == '固定':
                 self.this_fixed += loss
             if dst is not self.front(dst.side):

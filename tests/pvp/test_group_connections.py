@@ -56,6 +56,16 @@ class OpeningAndParty(unittest.TestCase):
         b.teams[1][1].memory['消逝'] = 1
         self.assertTrue(b.bench_target(p, v))
 
+    def test_forced_return_does_not_reuse_an_earlier_voluntary_entry(self):
+        b, u, v = pair(3389, allies=(3432,))
+        b.switch(0, 1)
+        first = b.front(0)
+        self.assertEqual(first.temp['已切换'], 1)
+        b.switch(0, 0, entering=True)
+        b.switch(0, 1, entering=True)
+        self.assertIs(first, b.front(0))
+        self.assertFalse(first.temp['已切换'])
+
     def test_future_link_transfers_pp_by_slot_only_on_voluntary_switch(self):
         for forced in (False, True):
             b, u, _ = pair(4600, allies=(dict(uid=3432, panel={'hp': 1500}),))
@@ -144,6 +154,16 @@ class CastAndSurvival(unittest.TestCase):
         self.assertFalse(b.inflict(v, u, '麻痹', turns=5))
         self.assertEqual(v.status, {'害怕': 5})
         self.assertFalse(u.status)
+
+    def test_410_counter_counts_attack_and_typed_skill_only(self):
+        b, u, v = pair(4712, 3056)
+        b.set_hp(v, 100, '消耗')
+        self.assertEqual(b.damage(u, v, 30, '攻击'), 30)
+        self.assertEqual(b.damage(u, v, 20, '固定'), 20)
+        self.assertEqual(b.element_damage(u, v, 50, '普通'), 50)
+        self.assertEqual((u.hp, v.hp), (1920, 0))
+        self.assertEqual((v.temp['技能承伤'], v.temp['属性承伤']), (30, 50))
+        self.assertFalse(any(x['residual'] for x in b.ledger.report(b)['net']))
 
     def test_true_damage_gains_a_layer_without_reducing_the_packet(self):
         b, u, v = pair(3886)

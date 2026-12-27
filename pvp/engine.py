@@ -248,6 +248,10 @@ class Battle(Effects):
         if not replacement and old.hp:
             registry.leave(self, old, reason='驱逐' if entering else '主动')
         old.reset_field()
+        if self.experimental and self.rules_version >= 5:
+            # Only the current entry can count as a voluntary switch. A forced
+            # return in this same turn must not inherit the old entry's marker.
+            old.temp.pop('已切换', None)
         if self.rules_version >= 3:
             # A forced return in the same turn is a new entry, with no command.
             for key in ('选择技能', '选择编号', '精灵先制'):
@@ -483,12 +487,15 @@ class Battle(Effects):
             c.invalid = True
             return c
         team_seal = not m.attack and self.rules_version >= 5 and self.party[u.side].get('全队封属截止', 0) >= self.turn
+        star_seal = not m.attack and self.rules_version >= 5 and self.experimental and u.value('星海之浸')
         c.invalid = bool(c.invalid or u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
-                         or (m.fifth and '沉默' in u.status) or team_seal
+                         or (m.fifth and '沉默' in u.status) or team_seal or star_seal
                          or (not m.attack and self.chance(u.value('概率封属'))))
         locked = move_rules.locked(u)
         if team_seal:
             self.note(u, '全队封属令属性技能无效')
+        if star_seal:
+            self.note(u, '星海之浸令属性技能无效')
         if not m.attack and (locked or u.spend('封属') or self.party[u.side].pop('下一属性无效', False)):
             c.invalid = True
         if m.attack and self.party[u.side].pop('下一攻击无效', False):
@@ -677,6 +684,7 @@ class Battle(Effects):
                 u = self.front(side)
                 if u.hp:
                     self.trigger('battle_end', u, self.enemy(u))
+                    registry.finish(self, u)
                     field_rules.battle_end(self, u)
                     if self.experimental and self.rules_version >= 5:
                         team_rules.team_finish(self, u)
@@ -695,6 +703,8 @@ class Battle(Effects):
         ko = not v.hp and not v.reserve and not v.temp['主动退场']
         registry.move_hook(self, 'verdict', c, ko)
         move_rules.verdict(self, c, ko)
+        if ko:
+            registry.after_ko(self, c)
 
     def team_phase(self):
         for side in self.order:

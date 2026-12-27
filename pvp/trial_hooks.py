@@ -45,7 +45,7 @@ def _valid(b, u, v, phase, args):
             return b._current_attack(c, user, target) and (phase != 'after_attack' or c.damage > 0)
     elif phase == 'incoming_damage':
         kind, amount, c = args
-        return (kind in ('攻击', '固定', '百分比') and type(amount) is int and amount > 0
+        return (kind in ('攻击', '固定', '百分比', '属性') and type(amount) is int and amount > 0
                 and (not c or not c.bonus))
     elif phase in ('purged', 'boosts_cleared'):
         return isinstance(args[0], dict) and bool(args[0])
