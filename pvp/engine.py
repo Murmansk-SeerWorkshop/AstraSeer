@@ -91,12 +91,15 @@ class Battle(Effects):
             self.timeline.append(dict(turn=self.turn, phase=name))
 
     def trigger(self, phase, u, *args):
-        func = registry.soul_handler(u, phase)
+        func = (registry.trial_soul_handler(self, u, phase) if u.trial_only
+                else registry.soul_handler(u, phase))
         if func:
             if self.ledger is not None:
                 # Dispatch is observable even if a conditional handler does nothing.
                 self.timeline.append(dict(turn=self.turn, phase=self.phase, hook=phase,
                                           side=u.side, slot=u.slot, uid=u.uid, soul=u.soul))
+            if u.trial_only:
+                return func(self, u, self.enemy(u))
             return func(self, u, *args)
 
     def snapshot(self):
@@ -541,6 +544,7 @@ class Battle(Effects):
             if with_hooks:
                 if u.hp:
                     self.trigger('after_turn', u, self.enemy(u))
+                    registry.after_turn(self, u)
                 field_rules.after_turn(self, side)
 
     def action_end(self, u):
