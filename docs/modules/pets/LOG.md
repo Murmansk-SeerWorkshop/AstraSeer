@@ -2,6 +2,12 @@
 
 对应分支 `codex/pets`。新进展放在最上方，记录日期、目标、改动和依据、验证结果、剩余风险及需要总控协调的接口。提交编号可在交接回复中给出。
 
+## 2026-12-28 规则 5 候选第二十一批 · 帝皇之御的保命反弹与沧岚免耗
+
+- 对照 `0824039`、[魂印 821](https://api.seerapi.com/v1/soulmark/821)、[术语 363](https://api.seerapi.com/v1/glossary_entry/363)、[366](https://api.seerapi.com/v1/glossary_entry/366)、[409](https://api.seerapi.com/v1/glossary_entry/409)、[435](https://api.seerapi.com/v1/glossary_entry/435)。首次登场前两回合，每段致死伤害保留 1 点体力，只有致死攻击伤害转为固定伤害反弹，仍过抗性、护罩和固定免疫，不可再次反弹。反弹量暂取承伤盾后、保命前的致死数值，保命入口在实际扣血前，先后与多段待实证。阵亡后标记下只两回合攻击和固定减伤各 50%，献祭、消逝、不触发遗愿均不授予。
+- [1932](https://api.seerapi.com/v1/soulmark/1932) 通过①的 `skip_pp_cost` 在无有效护盾时免除本次扣费，不授予零 PP 出招资格。原盾标记在消耗、击破或消除时都清理，三泪时不触发护盾增益。①请注册 `original_skip_pp_cost(b,u,v,mid)` 1932，`original_lethal_damage(b,u,v,kind,amount,c)` 加 821、`original_defeated(b,u,v)` 821。②接 `b.party[u.side]['后继攻击固定减伤']=2`。
+- Mac 无 `pwsh`，新增 5 项、849 项模块、叠② `f5d5f45` 共 940 项通过，4,772 场均实际出招并复算，覆盖计数不变。只读① `4b810ba` 以进程内注册本模块回调，96 组真实免耗判定和 96 组致死判定通过；后继标记待实接。叠② `f5d5f45` 和 D `643ea2b` 的 44 组装备及额外唱词直接联调通过，含共享前体力比较、成对条件反例与仅已生效回合效果触发。
+
 ## 2026-12-28 规则 5 候选第二十批 · 怒涛·沧岚水泪和两版魂印
 
 - 对照 `a7bda86` 和 SeerAPI `4c7b35c4`，[2262](https://api.seerapi.com/v1/skill_effect_type/2262)、[2263](https://api.seerapi.com/v1/skill_effect_type/2263)、[2264](https://api.seerapi.com/v1/skill_effect_type/2264) 覆盖 3740 的 28972、37807、37808。两枚魂印均可合法选这三招。默认 1118 → 1121 / 1682，默认第五 211 → 212 / 352，全部 2343 → 2346 / 3380。1,973 行旧版覆盖标志不变。

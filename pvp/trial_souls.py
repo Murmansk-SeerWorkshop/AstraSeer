@@ -72,10 +72,11 @@ _V5 = {
                   '登场加盾 400，'+_CANG+'，使用攻击技能每次增伤 25% 最高 100%，战阶结束按承伤免下次攻击伤害或回血并附等量固伤',
                   '本招增伤与免伤是否抵挡整招待核'),
     1932: Partial(3740, 2343, (1, 1, 1),
-                  '登场加盾 400 并限固定和百分比伤害，'+_CANG+'，盾下用攻击获得永恒之水，无盾攻击后附泪，战阶结束按承伤抵挡或回复附伤，水泪同场锁弱化',
+                  '登场加盾 400 并限固定和百分比伤害，'+_CANG+'，盾下用攻击获得永恒之水，无盾免耗 PP 并在攻击后附泪，战阶结束按承伤抵挡或回复附伤，水泪同场锁弱化',
                   '与其他护盾叠加后的限伤、用招和攻击后分别判盾、泪对免疫和转化的顺序待核'),
-    821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1), '首次登场前两回合免疫异常且所有技能先制 +2',
-                 '保命与反伤、被击败后保护下只精灵'),
+    821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1),
+                 '首次登场前两回合免疫异常、全技能先制 +2、保留 1 点体力并反弹致死攻击，阵亡后继两回合攻击和固定减伤 50%',
+                 '致死分段、反弹数值与后继减伤叠加顺序待核'),
     1727: Partial(4515, 2116, (1, 0), '北冥之刃和北冥狂刃共有的攻击必暴',
                   '武器升级、附加真伤及强击、无罔、威破形态'),
     1482: Partial(4258, 1845, (80, 300, 1, 1, 1, 1),
@@ -229,7 +230,15 @@ def original_before_extra_damage(b, u, v, kind, amount):
     return amount
 
 
+def original_skip_pp_cost(b, u, v, mid):
+    # This is a cost waiver, never permission to select an exhausted skill.
+    return bool(mid in u.skills and v is b.enemy(u) and _original_args(b, u, 1932)
+                and not owners.effective_shield(b, u))
+
+
 def original_shield_broken(b, u, v, kind):
+    # Clear the entry marker on loss for any reason, including consumption
+    # or dispel while shield benefits are disabled. No break benefit is due.
     if kind == '盾' and _original_args(b, u, 1932):
         u.charges.pop('沧岚登场盾', None)
 
@@ -274,11 +283,34 @@ def original_used(b, c):
         _record(b, u, '使用攻击后附加'+key)
 
 
+def original_defeated(b, u, v):
+    # Glossary 413. The successor, not this defeated slot, owns the duration.
+    mark = _V5[821]
+    if (b.rules_version < 5 or not u.trial_only or u.hp or u.reserve or u is not b.front(u.side)
+            or u.temp['主动退场'] or u.temp['不触发遗愿'] or u.memory['消逝']
+            or (u.uid, u.soul, u.soul_eid) != (mark.owner, 821, mark.eid)):
+        return
+    args = _verified(u.soul, mark.eid, mark.expected)
+    b.party[u.side]['后继攻击固定减伤'] = args[4]
+    _record(b, u, '后继攻击与固定减伤', turns=args[4], percent=args[5])
+
+
 def original_lethal_damage(b, u, v, kind, amount, c):
+    args = _original_args(b, u, 821, 1848)
+    if not args or amount < u.hp or v is not b.enemy(u):
+        return
+    if u.soul == 821:
+        if u.entries != 1 or u.stay > args[1]:
+            return
+        # Glossaries 363, 366, 409 and 435. Reflect the lethal attack packet
+        # after shield absorption, before reducing it to leave one HP.
+        if kind == '攻击' and v.hp:
+            b.damage(u, v, amount, '固定', reflected=True, reason='帝皇之御反弹致死攻击')
+        _record(b, u, '首次登场保留体力')
+        return max(0, min(amount, u.hp-args[3]))
     # The catalogue uses level 100. Mark the once-per-battle expenditure
     # before any purge response can recursively cause another lethal hit.
-    if (not _original_args(b, u, 1848) or amount < u.hp or u.memory['星海保命']
-            or v is not b.enemy(u)):
+    if u.memory['星海保命']:
         return
     u.memory['星海保命'] = 1
     if v.hp:
