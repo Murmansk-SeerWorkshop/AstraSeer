@@ -119,6 +119,22 @@ class NativeHUD(unittest.TestCase):
             self.assertGreater(tile.getpixel((220,10)),220)
             self.assertLess(tile.getpixel((60,10)),50)
 
+    def test_dialog_dimmed_health_and_turn_recover_white_strokes_in_both_layouts(self):
+        from PIL import ImageDraw
+        for lower in (False, True):
+            with self.subTest(lower=lower), patch.object(fastocr, '_lower', return_value=lower):
+                frame = Image.new('RGB', (1680, 945), (9, 9, 9))
+                draw = ImageDraw.Draw(frame)
+                for x, y in ((560, 42), (1100, 42), (820, 90)):
+                    draw.rectangle((x, y, x+5, y+12), fill=(98, 98, 98))
+                tiles = fastocr._regions(frame, with_damage=True)[0]
+                for i in (1, 3, 4):
+                    self.assertGreater(tiles[i].getextrema()[1], 200)
+                    self.assertLess(tiles[i].getextrema()[0], 35)
+        for level in (25, 100, 211):
+            flat = Image.new('RGB', (120, 50), (level,)*3)
+            self.assertEqual(fastocr._contrast(flat, 4).getextrema(), (level, level))
+
     def test_hp_corner_decoration_requires_a_bright_rim_and_clear_gap(self):
         from PIL import ImageDraw
         bar = Image.new('RGB',(169,30),'#ca491c')
@@ -187,6 +203,23 @@ class NativeHUD(unittest.TestCase):
             put(x-36,776,'神灵涤荡' if i == 0 and not swapped else '神泣',25)
             put(x+39,823,str(pp if i == 0 else i+1)+'/5',24)
         return frame if width == 1680 else frame.resize((width,round(width*9/16)))
+
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_dimmed_dialog_keeps_two_digit_turn_and_fraction_at_small_sizes(self):
+        from PIL import ImageDraw, ImageFont
+        frame = self.decorated()
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((480, 34, 648, 63), fill='#122239')
+        draw.rectangle((1043, 34, 1210, 65), fill='#ca491c')
+        font = ImageFont.truetype('C:/Windows/Fonts/msyhbd.ttc', 21)
+        draw.text((519, 33), '522/1078', font=font, fill='white')
+        draw.text((1057, 33), '73.9%', font=font, fill='white')
+        dimmed = frame.point(lambda v: round(v * .4))
+        for width in (1440, 1024, 960, 896):
+            with self.subTest(width=width):
+                data, _ = self.ocr.read(dimmed.resize((width, round(width*9/16))))
+                self.assertEqual((data['turn'], data['me']['hp'], data['me']['max'], data['enemy']['pct']),
+                                 (19, 522, 1078, 73.9), data['raw'])
 
     @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
     def test_real_ocr_recognizes_both_names_on_decorated_bars_in_one_pass(self):

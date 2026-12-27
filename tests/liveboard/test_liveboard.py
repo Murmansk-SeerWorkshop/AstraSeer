@@ -112,6 +112,13 @@ class ScreenRead(unittest.TestCase):
             self.assertIsNone(reader.read_turn(raw))
         self.assertEqual(reader.read_turn('第 8 回合'), 8)
 
+    def test_clipped_turn_must_not_be_read_as_a_single_digit(self):
+        for raw in ('第]9回合《', '第1?9回合', '第口9回合', '1?9回合', '第19回合第20回合'):
+            with self.subTest(raw=raw):
+                self.assertIsNone(reader.read_turn(raw))
+        for raw in ('》第19回合飞', '19回合', '第 I9 回合', '第19囬合'):
+            self.assertEqual(reader.read_turn(raw), 19)
+
     def test_weak_match_is_explicit(self):
         result = reader.read_skill(1, '枯胥遗沙锁', '4/5', '狂沙之主·萨特')
         self.assertEqual(result['source'], 'candidate')

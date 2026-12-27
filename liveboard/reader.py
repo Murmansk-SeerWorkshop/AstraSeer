@@ -105,10 +105,17 @@ def _percent_conflict(fragment, value, digits):
 
 
 def read_turn(text):
-    hits = re.findall(r'第?(?<![\d.\-])(\d{1,3})(?:回|囬|輪)', as_number(text))
-    if len(hits) == 1 and 0 < int(hits[0]) <= 999:
-        return int(hits[0])
-    return None
+    value = as_number(text)
+    hits = list(re.finditer(r'(?<![\d.\-])(\d{1,3})(?:回|囬|輪)', value))
+    if len(hits) != 1:
+        return None
+    # A dimmed 19 can look like 第]9 or 1?9. Do not treat the surviving
+    # suffix as a turn. Decorations outside an intact label are harmless.
+    prefix = value[:hits[0].start()]
+    if not prefix.endswith('第') and ('第' in prefix or any(c.isdigit() for c in prefix)):
+        return None
+    turn = int(hits[0][1])
+    return turn or None
 
 
 def read_pet(raw):

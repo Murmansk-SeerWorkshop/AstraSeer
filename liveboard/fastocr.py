@@ -129,15 +129,33 @@ def _visible_decimal(bar):
     return False
 
 
+# A translucent dialog leaves white glyphs at about 40% brightness. HP
+# already has a high-gain filter, so lift it less to keep the "/" and
+# decimal point separate. Use fixed LUTs to avoid per-frame setup.
+_DIM_TURN = [min(255, round(n * 2.5)) for n in range(256)]
+_DIM_HP = [min(255, round(n * 1.85)) for n in range(256)]
+
+
+def _restore_dim(mono, table):
+    low, high = mono.getextrema()
+    if 65 <= high <= 130 and low < .45 * high:
+        return mono.point(table)
+    return mono
+
+
 def _contrast(tile,i):
     # White glyphs on red/orange HP bars are clearer in the weakest channel.
-    if i == 4 or i >= 7 and i%2:
+    if i == 4:
+        return _restore_dim(tile.convert('L'), _DIM_TURN)
+    if i >= 7 and i%2:
         return tile.convert('L')
     if i == 5:
         mono,base = tile.convert('L'),100
     else:
         r,g,b = tile.convert('RGB').split()
         mono = ImageChops.darker(ImageChops.darker(r,g),b)
+        if i in (1,3):
+            mono = _restore_dim(mono, _DIM_HP)
         if i in (0,2):
             enhanced = _name_strip(mono)
             if enhanced is not None:
@@ -204,7 +222,7 @@ def _regions(frame, with_damage=False, *, cache=None):
     tiles = []
     for i,(x,y,w,h,*_) in enumerate(layout):
         tile = crop(x,y,w,h)
-        if i in (0,2) or layout is _LOWER or (i in (1,3) and with_damage):
+        if i in (0,2) or layout is _LOWER or (i in (1,3,4) and with_damage):
             tile = process(i, tile, lambda t: _contrast(t,i))
         tiles.append(tile.convert('L'))
     result = tiles, (crop(23, 13, 127, 127), crop(1533, 13, 127, 127))
@@ -238,6 +256,9 @@ def _pack(tiles, readings=(), layout=_TILES, banners=None):
         tiny_name = tiny and i in (0,2)
         if tiny_name:
             w, h = 550, 48
+        elif tiny and i == 1:
+            # Excessive enlargement can join the fraction slash to the 1.
+            w, h = 300, 54
         tiny_pp = i >= 6 and not i % 2 and tile.height < 17
         # A blurred turn number discards otherwise readable banner frames.
         tiny_turn = i == 4 and tile.height < 27
@@ -245,7 +266,8 @@ def _pack(tiles, readings=(), layout=_TILES, banners=None):
         canvas.paste(tile.resize((w, h), method), (x, y))
     # Read the enemy counter at another aspect ratio in the same worker call.
     # The original turn crop ends at 235, damage starts at 683.
-    check_height = 52 if tiny else 62
+    # Keep small decimals separate from the following digit and percent sign.
+    check_height = 52 if tiles[3].height < 16 else 55 if tiles[3].height < 24 else 62
     canvas.paste(tiles[3].resize((340,check_height),Image.Resampling.BILINEAR),(275,193))
     for (_,_,tile,_),(x,y,w) in zip(readings,_DAMAGE_BOXES):
         if tile is not None:
