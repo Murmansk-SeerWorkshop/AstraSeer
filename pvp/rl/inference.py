@@ -47,28 +47,34 @@ def _validate(row):
 class Predictor:
     """Pass state explicitly to make crossing players, games or branches opt-in."""
 
-    def __init__(self, net, *, temperature=None):
+    def __init__(self, net, *, temperature=None, view='full'):
+        from .model import trained
+
         self.net = net.eval()
         self.device = next(net.parameters()).device
         metadata = getattr(net, 'metadata', {})
-        self.trained = bool(metadata.get('updates') or metadata.get('imitation_epochs'))
+        self.purpose = metadata.get('provenance', {}).get('purpose', 'untrained')
+        self.trained = trained(net)
+        if view not in ('full', 'bars'):
+            raise ValueError('预测视角应为 full 或 bars')
+        self.view = view
         if temperature is not None and not .1 <= temperature <= 10.:
             raise ValueError('校准温度不合法')
         self.temperature = temperature
 
     @classmethod
-    def from_checkpoint(cls, path, *, device='cpu', calibration=None):
+    def from_checkpoint(cls, path, *, device='cpu', calibration=None, view='full'):
         from .model import load_policy
 
         net = load_policy(path, device=device)
-        temperature = load_temperature(calibration, path) if calibration is not None else None
-        return cls(net, temperature=temperature)
+        temperature = load_temperature(calibration, path, view=view) if calibration is not None else None
+        return cls(net, temperature=temperature, view=view)
 
     def predict(self, row, state=None):
         """Predict the next decision only. Keep one state for one side of one game."""
         import numpy as np
         import torch
-        from .model import HIDDEN
+        from .model import HIDDEN, bar_only
 
         if isinstance(row, dict):
             row = encode_report(row)
@@ -81,11 +87,13 @@ class Predictor:
             state = state.to(self.device, dtype=torch.float32)
         with torch.inference_mode():
             x = torch.as_tensor(row, device=self.device)[None, None]
+            if self.view == 'bars':
+                x = bar_only(x)
             logits, value, outcomes, output = self.net.predict_all(x, state, allow_empty=True)
             if not all(torch.isfinite(t).all() for t in (logits, value, outcomes, output)):
                 raise ValueError('模型产生了非有限预测')
             probabilities = None
-            if row[-ACTION_COUNT:].any():
+            if self.view == 'full' and row[-ACTION_COUNT:].any():
                 probabilities = tuple(logits[0, 0].softmax(-1).cpu().tolist())
             scores = outcomes[0, 0]
             loss, draw, win = (scores / (self.temperature or 1.)).softmax(-1).cpu().tolist()

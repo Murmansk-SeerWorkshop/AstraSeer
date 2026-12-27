@@ -17,6 +17,11 @@ from training import SPLITS, Sampler, MissingBuild, resistance_percentages
 
 
 class Limits(unittest.TestCase):
+    def test_bp_and_self_play_share_the_same_groups(self):
+        from pvp.draft.rules import restrictions, SEASON
+        draft, episode = restrictions(SEASON), Season.load()
+        self.assertEqual(dict(draft.groups), dict(episode.groups))
+
     def test_pinned_pool_and_twelve_slot_bag(self):
         rules = Season.load()
         self.assertFalse(rules.allows([4000]))

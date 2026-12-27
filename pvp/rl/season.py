@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-TABLE = Path(__file__).with_name('banlist.json')
+TABLE = Path(__file__).resolve().parents[2] / 'data/rules/draft/peak_pool.json'
 
 
 def _unique(pairs):

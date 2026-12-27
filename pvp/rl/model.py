@@ -9,6 +9,7 @@ from .observation import ENTITY, GLOBAL, MOVE, WIDTH, unpack
 
 HIDDEN = 256
 FORMAT = 'seer-policy/2'
+PURPOSES = ('training', 'quick', 'smoke', 'untrained')
 
 
 def _index(keys, capacity):
@@ -29,6 +30,24 @@ def _embed(ids, index, table):
     # 0 = unobserved/padding. Unknown IDs do not alias a known character.
     valid = (ids > 0) & (ids < len(index))
     return table(index[ids.masked_fill(~valid, 0).long()])
+
+
+def bar_only(x):
+    """Project to a minimal reader: two names, own HP/cap, opposing bar and turn."""
+    ids, units, _, _, context, _ = unpack(x)
+    slim = torch.zeros_like(x, memory_format=torch.contiguous_format)
+    names, seen, _, _, info, _ = unpack(slim)
+    front = units[..., ENTITY.index('active')]
+    names.copy_(ids * front)
+    for name in ('active', 'alive', 'hp_fraction', 'hp_known', 'type_out', 'type_in'):
+        k = ENTITY.index(name)
+        seen[..., k].copy_(units[..., k] * front)
+    seen[..., :6, 3:5].copy_(units[..., :6, 3:5] * front[..., :6, None])
+    info[..., 0].copy_(context[..., 0])
+    info[..., GLOBAL.index('own_alive')] = seen[..., :6, 1].sum(-1)/6
+    info[..., GLOBAL.index('foes_seen')] = front[..., 6:].sum(-1)/6
+    info[..., GLOBAL.index('foes_ko')] = (seen[..., 6:, 15] - seen[..., 6:, 1]).sum(-1)/6
+    return slim
 
 
 class Policy(nn.Module):
@@ -102,8 +121,11 @@ def export(path, net, *, updates, imitation_epochs=0, overwrite=False, provenanc
     """Export only inference tensors. Optimizer, histories and RNGs belong in state.pt."""
     if any(type(n) is not int or n < 0 for n in (updates, imitation_epochs)):
         raise ValueError('检查点轮数不合法')
+    origin = dict(provenance or {})
+    if origin.setdefault('purpose', 'untrained') not in PURPOSES:
+        raise ValueError('未知的策略用途')
     data = dict(format=FORMAT, fingerprint=fingerprint(), updates=updates,
-                imitation_epochs=imitation_epochs, provenance=provenance or {},
+                imitation_epochs=imitation_epochs, provenance=origin,
                 split='train', weights=net.state_dict())
     atomic_save(path, data, overwrite=overwrite)
 
@@ -112,6 +134,8 @@ def load_policy(path, *, device='cpu'):
     data = torch.load(path, weights_only=True, map_location='cpu')
     if (not isinstance(data, dict) or data.get('format') != FORMAT
             or data.get('split') != 'train' or data.get('fingerprint') != fingerprint()
+            or not isinstance(data.get('provenance'), dict)
+            or data['provenance'].get('purpose') not in PURPOSES
             or any(type(data.get(k)) is not int or data[k] < 0
                    for k in ('updates', 'imitation_epochs'))):
         raise ValueError('模型的版本、规则、数据分组、赛季或特征不匹配')
@@ -123,3 +147,9 @@ def load_policy(path, *, device='cpu'):
         raise ValueError('模型包含非有限权重')
     net.metadata = {k: data[k] for k in ('updates', 'imitation_epochs', 'provenance', 'fingerprint')}
     return net.to(device).eval()
+
+
+def trained(net):
+    metadata = getattr(net, 'metadata', {})
+    return (metadata.get('provenance', {}).get('purpose') == 'training'
+            and bool(metadata.get('updates') or metadata.get('imitation_epochs')))

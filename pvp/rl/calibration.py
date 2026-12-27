@@ -98,24 +98,31 @@ def summarize_episodes(episodes, *, temperature=1., fit=False):
                 after=metrics(rows, labels, weights, temperature=temperature))
 
 
-def calibration_record(model, episodes, *, split, seed, against, inventory):
+def calibration_record(model, episodes, *, split, seed, against, inventory, bars=None):
     if split != 'validation':
         raise ValueError('仅允许用 validation 的成对整局校准')
     if len(episodes) < 2 or len(episodes) % 2:
         raise ValueError('校准需要完整的换边对局')
-    return dict(format=FORMAT, model_sha256=file_hash(model), fingerprint=fingerprint(),
-                source='simulation', split=split, classes=list(CLASSES), seed=seed,
-                against=against, inventory=inventory, **summarize_episodes(episodes, fit=True))
+    result = dict(format=FORMAT, model_sha256=file_hash(model), fingerprint=fingerprint(),
+                  source='simulation', split=split, classes=list(CLASSES), seed=seed,
+                  against=against, inventory=inventory, **summarize_episodes(episodes, fit=True))
+    if bars is not None:
+        if [(len(x), y) for x, y in episodes] != [(len(x), y) for x, y in bars]:
+            raise ValueError('完整与精简视角必须来自相同对局和决策时点')
+        result['bars'] = summarize_episodes(bars, fit=True)
+    return result
 
 
-def load_temperature(path, model):
+def load_temperature(path, model, *, view='full'):
     data = json.loads(Path(path).read_text(encoding='utf8'))
     if (not isinstance(data, dict) or data.get('format') != FORMAT
             or data.get('source') != 'simulation' or data.get('split') != 'validation'
             or data.get('classes') != list(CLASSES)
             or data.get('model_sha256') != file_hash(model) or data.get('fingerprint') != fingerprint()):
         raise ValueError('校准文件与模型、规则或验证分组不匹配')
-    temperature = data.get('temperature')
+    if view not in ('full', 'bars') or view == 'bars' and not isinstance(data.get('bars'), dict):
+        raise ValueError('校准文件缺少相应视角')
+    temperature = (data if view == 'full' else data['bars']).get('temperature')
     if type(temperature) not in (int, float) or not isfinite(temperature) or not .1 <= temperature <= 10:
         raise ValueError('校准温度不合法')
     return float(temperature)
