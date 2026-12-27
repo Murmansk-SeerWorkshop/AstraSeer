@@ -98,7 +98,7 @@ def _skill_binding(sid):
     return f'模拟器采用 SeerAPI 面板，{source}。'
 
 
-def _soul_binding(soul):
+def _soul_binding(soul, rules_version):
     uses = {410: '反击保命与回血', 622: '星皇之怒、星皇之赐及开局星皇之佑',
             638: '上次受击附伤和复活增威时长', 728: '禁强、恢复、抵挡概率与减伤',
             748: '减伤、残血先制、增伤、吸血与弹控', 832: '护盾、伤害提升与恢复上限',
@@ -112,11 +112,11 @@ def _soul_binding(soul):
     from .peak_terms import SOULS
     if soul in SOULS:
         return 'EID 已核对。参数未提供具体结算规则，按魂印说明和术语由本地脚本处理。'
-    from .trial_souls import PARTIAL
-    if soul in PARTIAL:
-        mark = PARTIAL[soul]
+    from .trial_souls import partial_for
+    mark = partial_for(rules_version).get(soul)
+    if mark:
         return (f'试验池部分接入。{mark.active}。{mark.missing}未实现。'
-                '暂按攻击伤害大于零才判断，零伤、溢出治疗及与其他效果的先后顺序待实战核实。')
+                '攻击后分支暂按攻击伤害大于零才判断，零伤、溢出治疗及与其他效果的先后顺序待实战核实。')
     return '仅试验池可选，魂印效果未实现，不参与结算。'
 
 
@@ -167,7 +167,10 @@ def _shared_with_trial():
             for mid, *_ in p['moves'] if str(mid) in combat()['skills']}
 
 
-def explain(kind, uid):
+def explain(kind, uid, *, rules_version=None):
+    if rules_version is None:
+        from .state import CURRENT_RULES
+        rules_version = CURRENT_RULES
     if type(uid) is not int or uid <= 0:
         raise ValueError('词条查询需要正整数编号。')
     refs = references()
@@ -198,7 +201,7 @@ def explain(kind, uid):
         hints = trial_table().get('hints', {}).get(str(uid), ())
         if trial_move:
             from .trial_effects import covered
-            flags = covered(uid)
+            flags = covered(uid, rules_version=rules_version)
         if not effects:
             lines.append('未列普通效果，不能据此推断技能无效。')
         for i, (effect, args) in enumerate(effects, 1):
@@ -215,7 +218,7 @@ def explain(kind, uid):
     elif kind == 'soul' and str(uid) in refs['souls']:
         eid, args = refs['souls'][str(uid)]
         lines += [f'魂印 {uid}  {souls[uid]}  {api}soulmark/{uid}', f'EID {eid}  参数 {args}  {api}eid_effect/{eid}']
-        lines.append(_soul_binding(uid))
+        lines.append(_soul_binding(uid, rules_version))
         if uid == 728:
             lines.append('玩家确认 · 抵挡成功时本招所有攻击段归零，固伤等命中效果仍可触发。')
         if uid == 1878:

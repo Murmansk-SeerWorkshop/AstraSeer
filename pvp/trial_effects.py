@@ -28,6 +28,16 @@ _V1_EFFECTS = frozenset({
 })
 
 _INHERENT = {881, 699, 760}  # priority, pierce and effectiveness live in Battle
+# These clauses require the separate trial dispatch points introduced after
+# rules 2. Keep even the removable marker out of earlier battles.
+_PRIORITY = {779: (), 1002: (1,), 2302: ()}
+_VERDICT = {
+    820: ((1, 2), (2, 1), (2, 2)), 984: ((2,), (3,)), 1128: ((1,),),
+    1156: ((),), 1218: ((2, 1), (2, 2)), 1821: ((2,), (5,)), 1960: ((2,), (3,)),
+    2105: ((),),  # 38009 [1] and 38541 / 1156 [3] remain unresolved.
+}
+PHASE_EFFECTS = {'击败判定': tuple(_VERDICT), '回合结束': (433,), '先制计算': tuple(_PRIORITY)}
+_V3_EFFECTS = frozenset(eid for group in PHASE_EFFECTS.values() for eid in group)
 _INVALID = {1794: (2, 1, 50), 2086: (), 2280: (), 2593: ()}
 _SHARED = {3, 10, 11, 14, 15, 29, 33, 42, 43, 46, 48, 54, 58, 191, 417, 570, 749}
 _PREPARE = {2: 0, 30: 0, 31: 2, 37: 2, 40: 0, 88: 2, 447: 1, 511: 3, 567: 0,
@@ -381,6 +391,8 @@ class _Plan:
     hits: tuple
     pulses: tuple
     invalid: tuple = ()
+    verdict: tuple = ()
+    per_turn: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -410,6 +422,7 @@ def _plan(sid, rules_version=CURRENT_RULES):
     if str(sid) in refs['conflicts']:
         return _Plan(tuple(flags), frozenset(), (), (), ())
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
+    verdicts, per_turn = [], []
     stage_rows, indices = [], set()
 
     def flush():
@@ -424,10 +437,11 @@ def _plan(sid, rules_version=CURRENT_RULES):
             flush()
             continue
         eid, a = row[0], tuple(row[1])
-        if rules_version == 1 and eid not in _V1_EFFECTS:
+        if ((rules_version == 1 and eid not in _V1_EFFECTS)
+                or (rules_version < 3 and eid in _V3_EFFECTS)):
             flush()
             continue
-        expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID else
+        expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID or eid in _PRIORITY else
                     'unmarked' if eid in (31, 42) else 'iconHit')
         try:
             tag = trigger_tag(eid)
@@ -448,6 +462,15 @@ def _plan(sid, rules_version=CURRENT_RULES):
         try:
             if eid in _INHERENT and not a:
                 inherent.add(eid)
+            elif eid in _PRIORITY and a == _PRIORITY[eid]:
+                inherent.add(eid)
+            elif eid in _VERDICT and a in _VERDICT[eid]:
+                verdicts.append((eid, a))
+            elif (eid == 433 and len(a) == 1+len(STAGES) and a[0] in (2, 3)
+                  and any(a[1:]) and set(a[1:]) <= {-1, 0, 1}):
+                marker = fx.give('逐回合强化', a[0], sid)
+                hits.append(replace(marker, terms=((eid, a),)))
+                per_turn.append(a)
             elif eid in _INVALID and a == _INVALID[eid]:
                 inherent.add(eid)
                 invalid.append((eid, a))
@@ -466,7 +489,8 @@ def _plan(sid, rules_version=CURRENT_RULES):
             continue  # an unknown status or invalid shared shape affects just this clause
         flags[i] = True
     flush()
-    return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses), tuple(invalid))
+    return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
+                 tuple(invalid), tuple(verdicts), tuple(per_turn))
 
 
 def covered(sid, *, rules_version=CURRENT_RULES):
@@ -492,9 +516,89 @@ def _record(b, c, label, eid, args, triggered):
                       seerapi=[dict(effect_id=eid, args=list(args))])
 
 
+def priority_bonus(b, u, mid):
+    """A pure delta. The engine handles loss of priority and the older 881."""
+    if (b.rules_version < 3 or not u.trial_only or not u.hp
+            or b.front(u.side) is not u or mid not in u.skills):
+        return 0
+    v = b.enemy(u)
+    inherent = _plan(mid, b.rules_version).inherent
+    bonus = trial_souls.priority_bonus(b, u, mid)
+    if 2302 in inherent:
+        bonus += sum(pp < 3 for pp in v.pp.values())
+    if 1002 in inherent and v.status:
+        bonus += 1
+    if 779 in inherent and v.up:
+        bonus += 2
+    return bonus
+
+
+def _vanish_first(b, side):
+    for p in b.teams[side]:
+        if p is b.front(side) or p.hp or p.reserve or not p.out or p.memory['消逝']:
+            continue
+        p.memory['消逝'] = 1
+        p.maxhp = 0
+        b.note(p, '消逝')
+        return True
+    return False
+
+
+def verdict(b, c, ko):
+    """Use the engine verdict after defeat responses, never infer KO at hit."""
+    u = c.user
+    if (b.rules_version < 3 or not u.trial_only or not u.hp or b.front(u.side) is not u
+            or ((c.invalid or c.missed) and not c.bypass)):
+        return
+    for eid, args in _plan(c.id, b.rules_version).verdict:
+        if not c.allows(eid):
+            continue
+        result = False
+        if eid == 1821 and not ko:
+            result = b.pp(u, args[0])
+        elif eid == 1156 and ko:
+            restored = b.pp(u, 99)
+            result = b.heal(u, u.maxhp) or restored
+        elif eid in (820, 984, 1218) and not ko:
+            turns, amount = (1, args[0]) if eid == 984 else args
+            u.give('先制', turns, amount, later=True)
+            result = True
+        elif eid == 1128 and ko:
+            b.party[c.target.side]['下一攻击无效'] = args[0]
+            result = True
+        elif eid == 1960 and ko:
+            u.give('锁强化', args[0], later=True)
+            result = True
+        elif eid == 2105 and not ko:
+            result = _vanish_first(b, c.target.side)
+        _record(b, c, '试验·击败判定', eid, args, result)
+
+
+def turn_end(b, u, v):
+    """433 counts the casting turn. Read the surviving marker after purges."""
+    if b.rules_version < 3 or not u.trial_only or not u.hp or b.front(u.side) is not u:
+        return
+    sid = u.value('逐回合强化')
+    if sid not in u.skills:
+        return
+    for args in _plan(sid, b.rules_version).per_turn:
+        changed = False
+        # 28701 lowers the user's own speed. Group each sign separately so
+        # weakness immunity cannot block the remaining positive stages.
+        for amount in (1, -1):
+            keys = tuple(key for key, n in zip(STAGES, args[1:]) if n == amount)
+            if keys:
+                changed |= b.change(u, amount, keys)
+        if b.ledger is not None:
+            b.ledger.rule(b, u, '试验·回合结束', changed, source_skill=sid,
+                          seerapi=[dict(effect_id=433, args=list(args))])
+
+
 def prepare(b, c):
     """Attack preparation for trial users only, in place of basic.prepare."""
     u, v = c.user, c.target
+    if b.rules_version >= 3:
+        trial_souls.prepare(b, c)
     for eid, a in _plan(c.id, b.rules_version).prepare:
         if c.hit_muted and not c.bypass and eid != 31:  # 31 has no iconHit tag
             continue

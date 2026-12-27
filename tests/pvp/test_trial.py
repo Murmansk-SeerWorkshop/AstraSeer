@@ -3,11 +3,11 @@ import json
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle
+from pvp import Battle, trial_effects, trial_souls
 from pvp.advice import rank
 from pvp.catalog import DEFAULT, data, loadout, profile, skill
 from pvp.session import Match, canonical
-from pvp.state import Cast, Unit
+from pvp.state import CURRENT_RULES, Cast, Unit
 from pvp.terms import ROOT, combat, explain, references, trigger_tag, trial_table
 from pvp.trial import missing, skill_detail, skill_note, soul_note
 from pvp.trial_effects import covered, used
@@ -15,6 +15,39 @@ from tools import audit_trial
 
 
 class TrialReport(unittest.TestCase):
+    def test_phase_counts_are_separate_from_current_totals_until_dispatch(self):
+        report = audit_trial.report()
+        self.assertEqual('规则 3 候选待联调' in report, CURRENT_RULES < 3)
+        for phase, counts in (('击败判定', (28, 18, 34)), ('回合结束', (5, 1, 10)), ('先制计算', (11, 3, 14))):
+            row, = (line for line in report.splitlines() if line.startswith(f'| {phase} |'))
+            self.assertEqual(tuple(map(int, row.split('|')[3:6])), counts)
+        for sid, eid in ((38009, 2105), (36391, 1767), (38541, 1156)):
+            index, = (i for i, (code, _) in enumerate(references()['skills'][str(sid)]) if code == eid)
+            self.assertFalse(covered(sid, rules_version=3)[index])
+
+    def test_historical_coverage_repeats_without_leaking_newer_skill_or_soul_notes(self):
+        pool = {uid: p for uid, p in data(experimental=True).items() if uid not in DEFAULT}
+        defaults = {m.id: m for uid in pool for m in loadout(uid, experimental=True)}
+        groups = (defaults, {s for s, m in defaults.items() if m.fifth},
+                  {m['id'] for p in pool.values() for m in p['skills']})
+        for version, totals in ((2, (758, 101, 1842)), (1, (673, 84, 1748)), (2, (758, 101, 1842))):
+            counts = tuple(sum(sum(covered(s, rules_version=version)) for s in ids) for ids in groups)
+            self.assertEqual(counts, totals)
+        for version in (3, 1, 2, 3):
+            old = version < 3
+            self.assertEqual('1821' in missing(3541, 38372, rules_version=version), old)
+            self.assertEqual('433' in skill_detail(3577, 26032, rules_version=version), old)
+            self.assertEqual('2302' in skill_note(4933, 38492, rules_version=version), old)
+            text = explain('skill', 38372, rules_version=version)
+            self.assertIn('效果 1821 · 命中 · 新增精灵'+('未实现' if old else '已接入'), text)
+            for uid, soul in ((4605, 1810), (4732, 1930)):
+                self.assertEqual('部分接入' in soul_note(uid, soul, rules_version=version), not old)
+                self.assertEqual('部分接入' in explain('soul', soul, rules_version=version), not old)
+            self.assertEqual('形态免弱化' in soul_note(3577, 881, rules_version=version), not old)
+            self.assertEqual('光之惩戒形态与圣光祝福' in soul_note(3577, 881, rules_version=version),
+                             version == 2)
+        self.assertEqual(trial_souls.PARTIAL, trial_souls.partial_for(CURRENT_RULES))
+
     def test_partial_souls_are_identified_separately_from_skill_coverage(self):
         from pvp.trial_souls import PARTIAL
         report = audit_trial.report()
@@ -143,6 +176,136 @@ class TrialAttackSouls(unittest.TestCase):
             self.assertTrue(unit.value(key))
             unit.turn += 2
             self.assertTrue(unit.value(key))
+
+
+class TrialStandingSouls(unittest.TestCase):
+    @staticmethod
+    def setup_cast(uid, mid, allies=(), version=3):
+        b = Battle([uid, *allies], [2724], experimental=True, audit=True, rules_version=2)
+        b.rules_version = version
+        u = b.front(0)
+        return b, Cast(u, b.front(1), u.skills[mid], True, power=u.skills[mid].power)
+
+    def test_1810_uses_battle_clock_and_grants_priority_to_status_moves_too(self):
+        for turn in (1, 9, 10, 19, 20):
+            for mid in (37132, 28610):
+                b, c = self.setup_cast(4605, mid)
+                b.turn = turn
+                before = b.snapshot(), b.rng.getstate(), list(b.log)
+                for _ in range(2):
+                    self.assertEqual(trial_effects.priority_bonus(b, c.user, mid), turn//10)
+                self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
+                trial_effects.prepare(b, c)
+                self.assertEqual(c.power, 85+5*turn if mid == 37132 else 0)
+
+    def test_881_priority_is_bound_to_the_form_and_never_added_to_older_rules(self):
+        for version in (1, 2, 3):
+            b, c = self.setup_cast(3577, 31846, version=version)
+            for mid in c.user.skills:
+                self.assertEqual(trial_effects.priority_bonus(b, c.user, mid), int(version == 3))
+        c.user.soul_eid = 0
+        self.assertEqual(trial_effects.priority_bonus(b, c.user, c.id), 0)
+
+    def test_1930_counts_other_living_slots_and_heals_once_after_damage(self):
+        b, c = self.setup_cast(4732, 37813, (4950, 3577, 4605, 4808))
+        u, pair, _, fallen, gone = b.teams[0]
+        self.assertIsNotNone(pair.reserve)
+        fallen.hp, gone.memory['消逝'] = 0, 1
+        u.hp = 100
+        u.give('禁疗', 1)
+        c.damage = 399
+        trial_effects.prepare(b, c)
+        self.assertAlmostEqual(c.multiplier, 1.1)
+        self.assertEqual(u.hp, 100)
+        used(b, c)
+        self.assertEqual(u.hp, 139)
+        self.assertEqual(len([r for r in b.ledger.report(b)['rules'] if r.get('soul') == 1930]), 2)
+
+    def test_1930_does_not_heal_a_miss_status_or_solo_attacker(self):
+        for mid, allies, miss in ((37813, (), False), (28976, (4950,), False), (37813, (4950,), True)):
+            b, c = self.setup_cast(4732, mid, allies)
+            c.user.hp, c.damage, c.missed = 100, 399, miss
+            trial_effects.prepare(b, c)
+            used(b, c)
+            self.assertEqual((c.multiplier, c.user.hp), (1, 100))
+
+    def test_new_standing_effects_require_the_right_eid_and_version(self):
+        for uid, mid in ((4605, 37132), (4732, 37813)):
+            for version in (1, 2, 3):
+                b, c = self.setup_cast(uid, mid, (4950,), version)
+                b.turn, c.damage, c.user.hp = 10, 400, 100
+                if version == 3:
+                    c.user.soul_eid = 0
+                trial_effects.prepare(b, c)
+                used(b, c)
+                self.assertEqual((c.power, c.multiplier, c.user.hp), (c.move.power, 1, 100))
+                self.assertEqual(trial_effects.priority_bonus(b, c.user, mid), 0)
+
+    def test_execute_1930_multiplies_attack_and_heals_once_from_actual_damage(self):
+        for version in (2, 3, 2):
+            with self.subTest(version=version):
+                b, c = self.setup_cast(4732, 37813, (4950, 3896), version)
+                c.user.hp = 100
+                c.user.give('必中', 1)
+                c.target.shield = 50
+                attack = b.execute(c.user, c.id, True)
+                events = b.ledger.report(b)['events']
+                formula, = (e['formula'] for e in events if e['kind'] == '攻击')
+                self.assertAlmostEqual(formula['multiplier'], 1.1 if version == 3 else 1)
+                self.assertEqual(attack.raw, int(formula['base'] * formula['multiplier']))
+                self.assertGreater(attack.damage, 0)
+                self.assertEqual(attack.damage, attack.raw-50)
+                recovered = [e['recovered'] for e in events if e['kind'] == '恢复']
+                self.assertEqual(recovered, [attack.damage//10] if version == 3 else [])
+                self.assertEqual(c.user.hp, 100+sum(recovered))
+
+    def test_execute_1810_uses_versioned_power_once_in_damage_formula(self):
+        damage = {}
+        for version, power in ((2, 85), (3, 135)):
+            b, c = self.setup_cast(4605, 37132, version=version)
+            b.turn = 10
+            b.start()
+            c.user.give('必中', 1)
+            attack = b.execute(c.user, c.id, True)
+            report = b.ledger.report(b)
+            formula, = (e['formula'] for e in report['events'] if e['kind'] == '攻击')
+            self.assertEqual((attack.power, formula['power']), (power, power))
+            self.assertEqual(c.move.power, 85)
+            self.assertEqual([r['eid'] for r in report['rules'] if r.get('soul') == 1810],
+                             [2203] if version == 3 else [])
+            damage[version] = attack.damage
+        self.assertGreater(damage[3], damage[2])
+
+    def test_execute_rejects_valid_soul_and_eid_from_the_wrong_owner(self):
+        for uid, mid, soul, eid in ((4605, 37132, 1930, 2346), (4732, 37813, 1810, 2203)):
+            with self.subTest(uid=uid):
+                b, c = self.setup_cast(uid, mid, (4950,))
+                b.turn = 10
+                b.start()
+                c.user.soul, c.user.soul_eid = soul, eid
+                c.user.hp = 100
+                c.user.give('必中', 1)
+                attack = b.execute(c.user, c.id, True)
+                self.assertGreater(attack.damage, 0)
+                self.assertEqual((attack.power, attack.multiplier, c.user.hp), (c.move.power, 1, 100))
+                self.assertEqual(trial_effects.priority_bonus(b, c.user, mid), 0)
+                self.assertFalse(any('soul' in r for r in b.ledger.report(b)['rules']))
+
+    def test_execute_original_attack_souls_dispatch_once_from_rules_two_onward(self):
+        for uid, soul, mid in ((3425, 740, 31056), (3425, 1030, 31056),
+                               (3577, 881, 31846), (3739, 1017, 32664)):
+            for version in (1, 2, 3):
+                with self.subTest(soul=soul, version=version):
+                    b = Battle([dict(uid=uid, soul=soul)], [dict(uid=2724, panel={'hp': 2000})],
+                               experimental=True, audit=True, rules_version=min(version, CURRENT_RULES))
+                    b.rules_version = version
+                    u = b.front(0)
+                    u.hp = 100
+                    u.give('必中', 1)
+                    attack = b.execute(u, mid, True)
+                    self.assertGreater(attack.damage, 0)
+                    applied = [r['soul'] for r in b.ledger.report(b)['rules'] if 'soul' in r]
+                    self.assertEqual(applied, [] if version == 1 else [soul])
 
 
 class TrialPool(unittest.TestCase):

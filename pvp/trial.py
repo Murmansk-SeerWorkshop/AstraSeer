@@ -131,7 +131,7 @@ def skill_detail(uid, sid, *, rules_version=CURRENT_RULES):
 def soul_note(uid, soul, *, rules_version=CURRENT_RULES):
     if uid in catalog.DEFAULT:
         return ''
-    mark = trial_souls.PARTIAL.get(soul)
-    if rules_version >= 2 and mark and uid == mark.owner:
+    mark = trial_souls.partial_for(rules_version).get(soul)
+    if mark and uid == mark.owner:
         return f'魂印 {soul} 部分接入，{mark.missing}未实现'
     return f'魂印 {soul} 未实现'
