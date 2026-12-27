@@ -238,16 +238,16 @@ class Reactions(unittest.TestCase):
         v.charges['技能无效'] = 2
         self.assertTrue(b.execute(v, 37812, False).invalid)
         self.assertEqual(list(v.pp.values()).count(0), 1)
-        self.assertFalse(u.charges['减半'])
+        self.assertFalse(u.charges['下次攻击减伤'])
         status = next(mid for mid, m in v.skills.items() if not m.attack and v.pp[mid])
         self.assertTrue(b.execute(v, status, False).invalid)
-        self.assertEqual(u.charges['减半'], 1)
+        self.assertEqual(u.charges['下次攻击减伤'], 1)
         self.assertTrue(b.purge(u))
         self.assertEqual(b.damage(v, u, 100, '固定'), 100)
         self.assertEqual(b.damage(v, u, 101, '攻击'), 50)
         self.assertEqual(b.damage(v, u, 101, '攻击'), 101)
         b.execute(v, status, False)
-        self.assertFalse(u.charges['减半'])
+        self.assertFalse(u.charges['下次攻击减伤'])
 
     def test_1645_shares_one_charge_with_1265_until_departure(self):
         spec = actor(4258, 27639)
@@ -260,12 +260,12 @@ class Reactions(unittest.TestCase):
                 if sid == 27639:
                     v.charges['技能无效'] = 1
                     self.assertTrue(b.execute(v, 28976, False).invalid)
-                self.assertEqual(u.charges['减半'], 1)
+                self.assertEqual(u.charges['下次攻击减伤'], 1)
             self.assertTrue(b.purge(u))
-            self.assertEqual(u.charges['减半'], 1)
+            self.assertEqual(u.charges['下次攻击减伤'], 1)
             b.switch(0, 1)
             b.switch(0, 0)
-            self.assertFalse(u.charges['减半'])
+            self.assertFalse(u.charges['下次攻击减伤'])
 
     def test_live_mirror_sources_do_not_survive_switch_or_cross_sides(self):
         team = [actor(4942, 21669), 4732]

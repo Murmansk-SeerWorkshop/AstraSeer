@@ -233,6 +233,7 @@ class Cast:
     ignore_defense: int | None = None  # None until the first direct attack formula.
     reflect_guard: bool = False  # 816 has spent one charge for this skill.
     immunity_guard: bool = False  # 972 covers the remaining segments too.
+    half_guards: tuple[bool, bool] | None = None  # Ordinary and extra, shared by all attack segments.
     hit_multiplier: int | None = None  # Hit clauses resolved once after all invalidation checks.
     segment: int = 0  # Zero-based index in a multi-hit attack.
     interrupted: bool = False  # A pre-impact effect removed a participant.

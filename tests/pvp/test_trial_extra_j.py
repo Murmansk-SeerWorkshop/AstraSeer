@@ -497,7 +497,7 @@ class DamageClauses(unittest.TestCase):
                 v.stages['spe'] = 2
                 u.give('禁止强化', 1)
                 self.assertFalse(extra.hit(b, c, eid, args))
-                self.assertFalse(u.charges['减半'])
+                self.assertFalse(u.charges['下次攻击减伤'])
                 del u.effects['禁止强化']
             self.assertTrue(extra.hit(b, c, eid, args))
             if eid == 1287:

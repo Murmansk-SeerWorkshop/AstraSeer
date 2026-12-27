@@ -8,6 +8,14 @@ def initialize_team(b, side):
         b.party[side]['星皇之佑'] = star.PROTECTION_TURNS
 
 
+def successor_defenses(b, u):
+    """Prepare both replacements before either entrant can deal damage."""
+    if turns := b.party[u.side].pop('后继攻击固定减伤', 0):
+        # 821 is a soul effect, outside glossary 313's unnamed skill timers.
+        u.give('后继攻击固定减伤', turns, .5, removable=False)
+        b.note(u, f'出战前 {turns} 回合攻击和固定伤害减半')
+
+
 def entered(b, u):
     party = b.party[u.side]
     if b.rules_version >= 5 and (uses := party.pop('后继技能强化', 0)):

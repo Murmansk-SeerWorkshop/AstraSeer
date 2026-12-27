@@ -269,8 +269,24 @@ def attack_reductions(b, dst, cast):
     return ordinary, extra
 
 
-def remaining_reductions(b, dst, amount, ignore, ceiling):
-    if dst.spend('减半'):
+def charged_reductions(b, src, dst, amount, cast):
+    """1265/1287/1645 are ordinary. 897/1794 are independent (glossary 332)."""
+    if b.rules_version < 5 or not dst.trial_only:
+        return False, None
+    if amount <= 0 or (cast and not b._current_attack(cast, src, dst)):
+        return False, False
+    if cast and cast.half_guards is not None:
+        return cast.half_guards
+    guards = dst.spend('下次攻击减伤'), dst.spend('减半')
+    if cast:
+        cast.half_guards = guards
+    return guards
+
+
+def remaining_reductions(b, dst, amount, ignore, ceiling, extra_half):
+    if extra_half is None:
+        extra_half = dst.spend('减半')
+    if extra_half:
         rate = ancient.REDUCTION/100 if dst.soul == 832 else .5
         amount = int(amount*(1-min(ceiling, rate)*(1-ignore)))
     if dst.uid == 3432:

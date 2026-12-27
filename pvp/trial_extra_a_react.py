@@ -34,9 +34,9 @@ def opponent_use(b, u, v, sid, eid, args, c):
         return False
     if eid == 1645:
         # Only the [3, 1, 50] binding uses the existing 50% attack charge.
-        if u.charges['减半'] >= args[1]:
+        if u.charges['下次攻击减伤'] >= args[1]:
             return False
-        u.charges['减半'] = args[1]
+        u.charges['下次攻击减伤'] = args[1]
         return True
     chance = args[1] / 100 if eid == 152 else 1
     return inflict(b, u, v, status_name(args[-1]), chance=chance)

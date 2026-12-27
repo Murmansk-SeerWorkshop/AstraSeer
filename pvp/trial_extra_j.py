@@ -234,7 +234,7 @@ def hit(b, c, eid, args):
         if eid == 1287 and not b.steal(u, v):
             return False
         # Both EIDs use the existing attack-only 50% charge.
-        u.charges['减半'] = max(u.charges['减半'], args[0])
+        u.charges['下次攻击减伤'] = max(u.charges['下次攻击减伤'], args[0])
     elif eid == 1469:
         # Same effect as 38391 in blade.py. Starts before the next clause
         # (notably 28835 / 57), and only scales fixed and percentage damage.
