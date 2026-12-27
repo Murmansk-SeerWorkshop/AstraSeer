@@ -2,7 +2,7 @@
 
 赛尔号巅峰对战工具，提供 Windows 实时看板、离线文字模拟器和录像核对。看板记录可见信息，出招由玩家操作。离线建议与录像片段只供对照，不能直接换算为实战胜率。
 
-**在 Mac 上继续开发**　从[项目交接与启动指南](docs/MAC_HANDOFF.md)开始。主分支使用规则 5，可直接[核对八回合实战](replays/field/README.md)。源码支持[四种练习药](pvp/README.md)、[BP 建议](docs/BP.md)、[战报胜平负](docs/ODDS_PANEL.md)、[人工示范](docs/DEMONSTRATIONS.md)和[强化学习前的自检与预演](pvp/rl/README.md)。尚无经实战校准的策略。
+**在 Mac 上继续开发**　从[项目交接与启动指南](docs/MAC_HANDOFF.md)开始。主分支使用规则 5，可直接[核对八回合实战](replays/field/README.md)。源码支持[四种练习药](pvp/README.md)、[BP 建议](docs/BP.md)、[战报胜平负](docs/ODDS_PANEL.md)、[网页胜率走势](docs/WEB_ODDS.md)、[人机对练和示范录入](docs/DEMONSTRATIONS.md)和[强化学习前的自检与预演](pvp/rl/README.md)。尚无经实战校准的策略。
 
 ## 打开应用
 

@@ -35,12 +35,13 @@ python3 -m venv .venv
 | `python3 -B -m pvp --both --trace --items` | 终端控制双方，四种练习药各一份。去掉 `--items` 时默认无药 |
 | `python3 -B -m pvp --experimental --both --items --left 3237,4950 --right 4468,4422` | 使用双榜 120 只试验池。记录会标出跳过的条目 |
 | [BP 建议.command](../tools/macos/BP%20建议.command) | 训练前可使用的禁选、首发及补齐建议，见 [BP 说明](BP.md) |
+| [人工对练.command](../tools/macos/人工对练.command) | 标准池人机对练，逐次出招和用药，可选[保存人工示范](DEMONSTRATIONS.md) |
 | [战报胜率.command](../tools/macos/战报胜率.command) | 打开[逐回合面板](ODDS_PANEL.md)，导入看板数据或粘贴文本。没有权重时只显示读数 |
 | `python3 -B -m tools.live_odds --mode field` | 八回合决策前读数。添加 `--model .cache/prior/bars.json` 使用已生成的本机模拟基线 |
 | `python3 -B -m tools.exercise_roster --teams 12 --items` | 对试验池逐招演练并复算整队对局，输出成功、受阻、未实现与失败统计 |
 | `python3 -B -m pvp --skills 4950` · `python3 -B -m pvp --terms effect 738` | 查戎的配招和指定效果的来源、参数 |
 | `python3 -B -m pvp --audit` | 查标准配招、录像留出核对等汇总 |
-| `python3 -B -m liveboard.server` 或 [战局看板.command](../tools/macos/战局看板.command) | 本机网页版看板。可导入截图、视频或共享游戏窗口。终端按 Ctrl+C 关闭 |
+| `python3 -B -m liveboard.server` 或 [战局看板.command](../tools/macos/战局看板.command) | 本机网页版看板。可导入截图、视频或共享游戏窗口。模型验收通过时显示[胜平负走势](WEB_ODDS.md)。终端按 Ctrl+C 关闭 |
 | [启动.command](../tools/macos/启动.command) | 综合菜单，内含旧版实验入口 |
 
 Mac 网页 OCR 会尝试用 Apple 命令行开发工具中的 `clang` 编译 [Vision 辅助程序](../liveboard/vision.m)，共享窗口还需浏览器的屏幕录制权限。离线复核和文字模拟器均无需读屏。原生游戏窗口停靠、Windows OCR、`.exe` 打包仍在 Windows 上验证。切换平台时重新创建虚拟环境，构建产物、本地完整录像、运行记录及外部参考应用不随 Git 同步。

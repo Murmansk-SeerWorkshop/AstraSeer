@@ -625,7 +625,7 @@ class LateClauses(unittest.TestCase):
         u.shield, u.cover, v.cover = 80, 35, 45
         with patch.object(b, '_barrier_broken', wraps=b._barrier_broken) as broken:
             self.assertTrue(extra.hit(b, c, 2492, args))
-        self.assertEqual([call.args for call in broken.call_args_list], [(u, '盾'), (u, '罩'), (v, '罩')])
+        self.assertEqual([call.args for call in broken.call_args_list], [(u, '盾', '消除'), (u, '罩'), (v, '罩')])
         self.assertEqual(v.value('封属'), 1)
 
     def test_2500_best_matchup_retains_divine_stab_and_lasts_one_strike(self):

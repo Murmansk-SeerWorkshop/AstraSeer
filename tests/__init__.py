@@ -140,6 +140,9 @@ DESKTOP_TESTS = (
 SOURCE_ONLY_TESTS = (
     "tests.liveboard.test_battle_report_replay",
     "tests.liveboard.test_live_odds",
+    "tests.liveboard.test_web_odds",
+    "tests.liveboard.test_demo_panel",
+    "tests.liveboard.test_demo_panel_session",
     "tests.liveboard.test_odds_panel",
     "tests.liveboard.test_odds_panel_chart",
     "tests.liveboard.test_odds_panel_input",
