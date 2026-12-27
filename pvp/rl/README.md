@@ -80,3 +80,19 @@ for report in reports_in_decision_order:
 - `value` 估计折扣后的训练回报。另一个分类头以完整对局的胜、平、负为监督目标，`outcome_logits` 按负、平、胜排列，概率属性分别为 `loss`、`draw`、`win`。平局单列。随机初始权重只用于测试，`predictor.trained` 为假时不应展示为胜率。
 - `from_checkpoint(..., calibration="…/calibration.json")` 只接受当前版本和同一模型文件在验证集上得到的温度。每局总权重相同，避免长局压过短局。记录三分类负对数似然、Brier 分数、胜率的 Brier 与十组校准误差。`calibrated=True` 仅表示套用了离线验证温度。模拟规则、对手与战报完整程度改变时，这些概率仍需重新评估。
 - 模型加载校验分组、标准数据、赛季、规则实现、输入版本和动作词表。只读取可信的本地权重，使用 `torch.load(..., weights_only=True)`。权重、运行目录和私人战报均留在仓库忽略的 `.cache/`。
+
+## 人工整局示范
+
+建议先用人工控制的文字对战记录真实选择。记录器需保存初始分组、原始配置、双方每一步实际选择和人工操作者阵营。拍摄到的技能横幅无法说明没有执行的选择，画面中不完整的阵容、私有配置或 PP 不能用模拟补齐。局部视频和自动对战保留独立来源，不能改标为已确认的人工示范。
+
+```sh
+python -X utf8 -B -m pvp.rl.demonstrations .cache/human/games.jsonl --output .cache/human/audit.json
+```
+
+验收只需要标准库，逐行检查并重算至当前规则的完整终局。整份文件通过后，输出按分组汇总的局数、来源数、观察侧数及动作类别计数。任意一行失败会指出原始行号，不产生部分结果。请把三组记录一起验收，避免同一来源跨文件重复使用。
+
+- 每行一个 UTF-8 JSON 对象，必填 `game_id`、`source_id`、`split`、`confirmed`、`pool`、`rules_version`、`setup`、`group_ids`、`steps`、`sides`。可附 `winner`，值 0 为左胜、1 为右胜、`null` 为平局。使用去标识的稳定字符串标记对局和来源。同局只允许一行，同一来源只能在一组。只有人工复核后才设 `confirmed=true`。此标记来自记录者，复算只能核验记录与规则的一致性。
+- `pool` 取 `"standard"`。在开始游戏前指定 `split` 为 `train`、`validation` 或 `test`。`setup` 采用标准 `Match.setup`，含 `left`、`right`、`seed`、`host` 和当前的 `rules_version`，可附双方实际 `inventory`，缺省无药。使用默认 50 回合、随机同速和房主先结算回合结束。每方 1～6 只。
+- `group_ids` 由左右两队各自按队伍位置排列的组号列表组成。每个队员字典必须与 `member(sampler.build(uid, group_id))` 完全一致。
+- `steps` 中每一项的 `left`、`right` 是技能编号整数、`"switch:1"` 这样的换人命令、`"item:300749"` 这样的药剂命令或 `"wait"`。补位单列一步，可附 `turn` 和 `decision` 供重算校对。`sides` 取 `[0]`、`[1]` 或 `[0, 1]`，只列确由人操作的侧。
+- Python 接口 `validate_game(row)` 和 `read_games(path)` 分别返回已检查的 `Game` 与列表，失败抛出 `ValueError`。访问 `game.episodes` 时，在读取本步命令之前生成相应阵营的观测。每一侧是独立的时序样本，属于同一局。每个样本的 `arrays()` 给出输入序列、动作槽序列和终局标签，模型只能读取第一项。
