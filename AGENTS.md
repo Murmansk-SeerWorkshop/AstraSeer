@@ -6,12 +6,17 @@
 
 | 分支 | 窗口 | 必读说明 | 本窗口唯一维护的日志 |
 | --- | --- | --- | --- |
-| `main` | ① 总控与发布 | 本文件、[四窗口操作](协作/README.md) | [开发日志.md](开发日志.md) |
-| `codex/engine` | ② 文字模拟器核心 | [引擎 AGENTS.md](协作/引擎/AGENTS.md) | [引擎日志](协作/引擎/开发日志.md) |
-| `codex/pets` | ③ 精灵技能与魂印 | [精灵 AGENTS.md](协作/精灵/AGENTS.md) | [精灵日志](协作/精灵/开发日志.md) |
-| `codex/liveboard` | ④ 看板与读屏 | [看板 AGENTS.md](协作/看板/AGENTS.md) | [看板日志](协作/看板/开发日志.md) |
+| `main` | ① 总控与发布 | 本文件、[四窗口操作](docs/modules/README.md) | [总控日志](docs/CHANGELOG.md) |
+| `codex/engine` | ② 文字模拟器核心 | [引擎 AGENTS.md](docs/modules/engine/AGENTS.md) | [引擎日志](docs/modules/engine/LOG.md) |
+| `codex/pets` | ③ 精灵技能与魂印 | [精灵 AGENTS.md](docs/modules/pets/AGENTS.md) | [精灵日志](docs/modules/pets/LOG.md) |
+| `codex/liveboard` | ④ 看板与读屏 | [看板 AGENTS.md](docs/modules/liveboard/AGENTS.md) | [看板日志](docs/modules/liveboard/LOG.md) |
 
 分支与窗口角色不一致、处于游离 HEAD 或存在他人改动时，先检查 `git worktree list` 和差异，不覆盖已有工作。不要在总控目录来回切开发分支，不把其他工作树用作自己的输出目录。新会话不会自动接收别的会话里的决定，以仓库记录和用户明示为准。
+
+## 目录约定
+
+- 根目录仅保留启动与构建入口、说明和 Git 配置。使用英文目录名。测试放在 `tests/pvp/`、`tests/liveboard/` 或 `tests/legacy/`，跨测试导入写完整包名。集合清单在 `tests/__init__.py`。
+- 图鉴在 `data/roster/`，榜单在 `data/rankings/`，练习模板在 `data/rules/`。旧版实验在 `legacy/`，回放和校准在 `replays/`。查看 [项目导航](README.md)。
 
 ## 三个开发窗口
 
@@ -22,6 +27,6 @@
 
 ## ① 总控与发布
 
-- 负责跨模块接口、合并、根目录说明与日志、`tools/check_module.ps1`、`start.py`、`seer.spec`、`build_windows.ps1` 和正式 `dist`。只有总控将就绪改动合入 `main`、创建版本标签并推送到远程。总控支持用户随时指定的单独修复，先核对开发窗口是否也在改相关文件。
+- 负责跨模块接口、合并、根目录说明与版本日志、`tools/check_module.ps1`、`start.py`、`seer.spec`、`build_windows.ps1` 和正式 `dist`。只有总控将就绪改动合入 `main`、创建版本标签并推送到远程。总控支持用户随时指定的单独修复，先核对开发窗口是否也在改相关文件。
 - 引擎拥有通用结算和注册入口。精灵拥有专属逻辑、词条数据和试验覆盖报告。看板拥有界面、读屏和显示。涉及公用数据结构时一并检查 `pvp/session.py`、`pvp/catalog.py`、`liveboard/text_arena.py`、`liveboard/reference.py` 及回放兼容性。
-- 先审查模块日志、变更范围、实战依据和测试，再按依赖顺序合并。新增测试模块要检查 `start.TESTS` 和冻结包收录。验证步骤见[四窗口操作](协作/README.md)。仅协作文档或工具更新不重打应用包。发布应用时保留唯一入口 `dist/赛尔号战局看板.exe`，现有打包脚本验证成功后才替换旧包。
+- 先审查模块日志、变更范围、实战依据和测试，再按依赖顺序合并。新增测试模块要检查 `tests/__init__.py` 的打包清单和 `start.TESTS` 和冻结包收录。验证步骤见[四窗口操作](docs/modules/README.md)。仅协作文档或工具更新不重打应用包。发布应用时保留唯一入口 `dist/赛尔号战局看板.exe`，现有打包脚本验证成功后才替换旧包。

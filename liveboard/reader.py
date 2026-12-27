@@ -36,7 +36,7 @@ def plain_name(value):
 
 @lru_cache(maxsize=1)
 def roster():
-    with (ROOT / '图鉴数据/双榜120/facts.json').open(encoding='utf8') as f:
+    with (ROOT / 'data/roster/ranked120/facts.json').open(encoding='utf8') as f:
         return {row['name']: row for row in json.load(f)}
 
 
