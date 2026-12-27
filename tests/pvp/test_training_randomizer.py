@@ -67,6 +67,15 @@ class TrainingCommand(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip(), '[]')
 
+    def test_evidence_is_a_review_only_lookup_not_a_team_draw(self):
+        self.assertNotEqual(self.run_cli('--evidence', '3022').returncode, 0)
+        result = self.run_cli('--review', '--evidence', '3022', '4648')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = json.loads(result.stdout)
+        self.assertEqual([(r['sprite_id'], r['groups']) for r in rows], [(3022, 0), (4648, 1)])
+        self.assertNotEqual(self.run_cli('--review', '--evidence', '--coverage').returncode, 0)
+        self.assertNotEqual(self.run_cli('--standard-only', '--review', '--evidence', '3022').returncode, 0)
+
 
 class TrainingData(unittest.TestCase):
     def test_original_snapshot_and_supplemental_share_selection(self):
@@ -77,7 +86,7 @@ class TrainingData(unittest.TestCase):
         rows = (DATA / 'review.jsonl').read_text(encoding='utf-8').splitlines()
         self.assertCountEqual([r['reference_share_id'] for r in map(json.loads, rows)],
                               [1647, 841, 1658, 1672, 1693, 1704, 1748, 801, 1852, 1404, 758,
-                               2043, 666, 2177, 2169, 2446, 2324, 1162, 2396, 1667])
+                               2043, 666, 2177, 2169, 2446, 2324, 1162, 2396, 1667, 532, 1294])
 
     def test_all_records_have_complete_stats_and_no_duplicate_or_inflated_weights(self):
         effects = json.loads((DATA / 'abnormal.json').read_text(encoding='utf-8'))
@@ -85,7 +94,7 @@ class TrainingData(unittest.TestCase):
                 for s in (DATA / file).read_text(encoding='utf-8').splitlines()]
         sizes = Counter(r['sprite_id'] for r in rows)
         self.assertEqual(len({r['group_id'] for r in rows}), len(rows))
-        self.assertEqual(len(sizes), 110)
+        self.assertEqual(len(sizes), 112)
         shares = [sid for r in rows for sid in r['linked_share_ids']]
         self.assertEqual(len(set(shares)), len(shares))
         stats = {'hp', 'attack', 'defense', 'specialAttack', 'specialDefense', 'speed'}
@@ -176,13 +185,13 @@ class WholeBuilds(unittest.TestCase):
         for uid in ids * 3:
             self.assertEqual(original.sample(uid), review.sample(uid))
         status = review.coverage()
-        self.assertEqual(sum(row['groups'] for row in status), 258)
-        self.assertEqual(sum(row['groups'] > 0 for row in status), 110)
+        self.assertEqual(sum(row['groups'] for row in status), 260)
+        self.assertEqual(sum(row['groups'] > 0 for row in status), 112)
         self.assertEqual(Counter(r['tier'] for r in status),
                          {'core': 97, 'hp_review': 8, 'special_review': 2, 'title_review': 2,
-                          'custom_review': 1, None: 10})
+                          'custom_review': 1, 'gear_review': 1, 'hp_conflict_review': 1, None: 8})
         self.assertEqual({row['sprite_id'] for row in status if not row['groups']},
-                         {4648, 4902, 4377, 3022, 4502, 3437, 4636, 4344, 2724, 3389})
+                         {4377, 3022, 4502, 3437, 4636, 4344, 2724, 3389})
         with self.assertRaises(training.MissingBuild):
             review.sample(2724)
 
@@ -230,3 +239,64 @@ class WholeBuilds(unittest.TestCase):
         partial = training.Sampler(2).sample(4288)
         self.assertEqual(partial['included_global_bonus_pp'], 0)
         self.assertEqual(training.resistance_percentages(partial)['狂信'], 0)
+
+
+class ReviewEvidence(unittest.TestCase):
+    def test_incomplete_equipment_and_hp_discrepancy_preserve_the_bag_not_video_numbers(self):
+        review = training.Sampler(33, review=True)
+        for uid in (4648, 4902):
+            with self.assertRaises(training.MissingBuild):
+                training.Sampler(33).sample(uid)
+        king, doctor = review.sample_team([4648, 4902])
+        self.assertEqual((king['tier'], king['reference_share_id']), ('gear_review', 532))
+        self.assertEqual(king['suit'], {'id': None, 'name': None})
+        self.assertEqual(king['base_snapshot']['hp'], 684)
+        self.assertEqual([m['id'] for m in king['marks']], [42387, 42387, 40997])
+        self.assertEqual(training.resistance_percentages(king)['麻痹'], 55)
+        self.assertEqual((doctor['tier'], doctor['reference_share_id']), ('hp_conflict_review', 1294))
+        self.assertEqual(doctor['base_snapshot']['hp'], 740)
+        self.assertIn('18', doctor['panel_verification'])
+        self.assertEqual(training.resistance_percentages(doctor)['疲惫'], 55)
+
+    def test_all_ten_gaps_have_independent_references_with_replay_locations(self):
+        review = training.Sampler(13, review=True)
+        evidence = review.evidence()
+        self.assertEqual(len(evidence), 10)
+        docs = {r['sprite_id']: r for r in evidence}
+        roster = {r['sprite_id']: r for r in review.coverage()}
+        self.assertEqual(set(docs), {4648, 4902, 4377, 3022, 4502, 3437, 4636, 4344, 2724, 3389})
+        self.assertFalse(docs[2724]['resistance_applicable'])
+        for uid, doc in docs.items():
+            self.assertEqual(doc['sprite_name'], roster[uid]['sprite_name'])
+            self.assertEqual(doc['groups'], roster[uid]['groups'])
+            video = [r for r in doc['observations'] if r['source'] == 'bilibili']
+            self.assertTrue(video, uid)
+            for item in video:
+                self.assertRegex(item['bvid'], r'^BV[A-Za-z0-9]{10}$')
+                self.assertRegex(item['date'], r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+                self.assertTrue(item['seconds'] and min(item['seconds']) >= 0)
+                self.assertNotIn('group_id', item['values'])
+            candidates = [o for o in doc['observations'] if o['kind'] == 'candidate']
+            if uid in (4648, 4902):
+                draw = review.sample(uid)
+                self.assertEqual(len(candidates), 1)
+                self.assertEqual(candidates[0]['source'], 'seer_bag')
+                self.assertEqual(candidates[0]['values']['group_id'], draw['group_id'])
+                self.assertEqual(candidates[0]['share_id'], draw['reference_share_id'])
+            else:
+                self.assertFalse(candidates)
+                with self.assertRaises(training.MissingBuild):
+                    review.sample(uid)
+        self.assertEqual({row['sprite_id'] for row in docs.values()
+                          if any(o['source'] == 'dafeiyu' for o in row['observations'])}, {4648})
+        hp = {r['values']['max_hp'] for r in docs[4377]['observations'] if r['kind'] == 'pvp'}
+        self.assertEqual(hp, {964, 978})
+
+    def test_evidence_does_not_leak_into_other_pools_or_consume_random_state(self):
+        with self.assertRaises(ValueError):
+            training.Sampler().evidence()
+        self.assertEqual(training.Sampler(review=True, standard_only=True).evidence(), [])
+        a, b = training.Sampler(42, review=True), training.Sampler(42, review=True)
+        a.evidence([3022])[0]['observations'].clear()
+        self.assertTrue(a.evidence([3022])[0]['observations'])
+        self.assertEqual(a.sample_team([4950, 4510, 4648]), b.sample_team([4950, 4510, 4648]))

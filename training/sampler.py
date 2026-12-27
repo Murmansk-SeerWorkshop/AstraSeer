@@ -61,6 +61,7 @@ class Sampler:
         if type(review) is not bool or type(standard_only) is not bool:
             raise TypeError('review 和 standard_only 只接受布尔值')
         self._rng = Random(seed)
+        self._review = review
         roster, self._builds = _catalog(review)
         self._roster = {uid: row for uid, row in roster.items() if not standard_only or row['standard']}
 
@@ -69,11 +70,29 @@ class Sampler:
         return [dict(row, groups=len(self._builds.get(uid, ())))
                 for uid, row in self._roster.items()]
 
-    def _options(self, uid: int) -> tuple[str, ...]:
+    def _entry(self, uid: int) -> dict:
         if type(uid) is not int or uid not in self._roster:
             raise ValueError(f'当前名单不含精灵编号 {uid!r}')
+        return self._roster[uid]
+
+    def evidence(self, sprite_ids: Iterable[int] = ()) -> list[dict]:
+        """Look up observations separately. They can never become draw options."""
+        if not self._review:
+            raise ValueError('待核证据仅在 review=True 时开放')
+        # Lookups are infrequent. Read fresh objects without touching the draw cache.
+        records = json.loads((DATA / 'review_evidence.json').read_text(encoding='utf-8'))
+        by_id = {r['sprite_id']: r for r in records if r['sprite_id'] in self._roster}
+        result = []
+        for uid in list(sprite_ids) or by_id:
+            entry = self._entry(uid)
+            if uid not in by_id:
+                raise ValueError(f"{uid} {entry['sprite_name']} 没有本批补充证据")
+            result.append(dict(by_id[uid], tier=entry['tier'], groups=len(self._builds.get(uid, ()))))
+        return result
+
+    def _options(self, uid: int) -> tuple[str, ...]:
+        row = self._entry(uid)
         if uid not in self._builds:
-            row = self._roster[uid]
             raise MissingBuild(f"{uid} {row['sprite_name']} 暂不可抽取，{row.get('gap', '无配置')}")
         return self._builds[uid]
 
