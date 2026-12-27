@@ -157,6 +157,7 @@ class DamageWindow:
     def tap(self, data, last, live):
         now = monotonic()
         pet = data['enemy']
+        popup_visible = bool(data.get('damage') or data.get('damage_ambiguous'))
         if (not live or not last or last['source'] != 'live' or not pet.get('name')
                 or pet.get('name') != last['enemy'].get('name')
                 or data['turn']-last['turn'] not in (0,1)
@@ -165,9 +166,13 @@ class DamageWindow:
                 or any(p.get('source') in ('matched','unverified','candidate','missing')
                        for p in (pet,last['enemy']))):
             self.reset()
+            # A popup still on screen during a switch or an OCR gap belongs
+            # to neither new sample. Require a blank before using it again.
+            self.consumed = popup_visible
             return
         if self.anchor is None or now - self.anchor > 1.5:
             self.reset()
+            self.consumed = popup_visible
             if pet['pct'] == last['enemy']['pct']:
                 self.anchor = now
             return

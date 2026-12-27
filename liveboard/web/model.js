@@ -8,10 +8,17 @@
   }
   const valid=x=>x!==null&&x!==undefined&&Number.isFinite(x);
   const copy=x=>JSON.parse(JSON.stringify(x));
-  const samePet=(a,b)=>Boolean(a&&b&&a.name&&a.name===b.name);
+  const identified=p=>Boolean(p?.name&&p.source!=="unverified");
+  const samePet=(a,b)=>identified(a)&&identified(b)&&(a.id&&b.id?a.id===b.id:a.name===b.name);
+  function confirmName(pet,name) {
+    if(name===pet.name)return {...pet,source:"manual"};
+    const {id,element,...rest}=pet;
+    return {...rest,name,source:"manual"};
+  }
   const signed=n=>(n>0?"+":"")+String(n).replace("-","−");
   function signature(s) {
-    return JSON.stringify([s.turn,s.me.name,s.me.hp,s.me.max,s.enemy.name,s.enemy.pct,s.enemy.digits,s.status,s.status_hint,
+    return JSON.stringify([s.turn,s.me.name,s.me.id,identified(s.me),s.me.hp,s.me.max,
+      s.enemy.name,s.enemy.id,identified(s.enemy),s.enemy.pct,s.enemy.digits,s.status,s.status_hint,
       s.skills.map(a=>[a.slot,a.name,a.pp,a.max_pp])]);
   }
   function changes(a,b) {
@@ -20,7 +27,7 @@
     if(b.turn>a.turn+1) list.push({side:"neutral",text:"中间未读取",value:(b.turn-a.turn-1)+" 回合"});
     for(const side of ["me","enemy"]) {
       const prev=a[side],cur=b[side];
-      if(!prev.name||!cur.name) continue;
+      if(!identified(prev)||!identified(cur)) continue;
       if(!samePet(prev,cur)) {
         list.push({side,text:(side==="me"?"我方":"对方")+"换上",value:cur.name}); continue;
       }
@@ -76,7 +83,7 @@
     return result;
   }
   function estimate(entry,enemy) {
-    if(!entry||!enemy||!valid(enemy.pct))return null;
+    if(!entry||!enemy||enemy.source==="unverified"||!valid(enemy.pct))return null;
     const span=bounds(enemy.pct,enemy.digits??1,entry.mode);
     let lo=Infinity,hi=-Infinity,min=Infinity,max=-Infinity,count=0;
     for(const n of entry.candidates) {
@@ -111,14 +118,18 @@
       this.readings.forEach(s=>m.set(s.turn,s));
       return [...m.values()];
     }
-    key(side,pet){return side+"|"+pet.name;}
+    key(side,pet){
+      for(const [key,entry] of this.known)
+        if(entry.side===side&&samePet(pet,entry.pet))return key;
+      return side+"|"+(pet.id?"id:"+pet.id:"name:"+pet.name);
+    }
     store(s,portraits=[],replace=false) {
       if(!Number.isInteger(s.turn)||s.turn<1||s.turn>999)return "invalid";
       const before=this.last;
       if(!replace&&before&&s.turn<before.turn)return "restart";
       if(replace&&before&&this.readings.length>1&&s.turn<this.readings[this.readings.length-2].turn)return "restart";
       if(!replace&&before&&s.turn===before.turn&&before.locked)return "locked";
-      if(!replace&&s.status==="unknown"&&this.statusByTurn.has(s.turn+"|"+s.me.name))
+      if(!replace&&identified(s.me)&&s.status==="unknown"&&this.statusByTurn.has(s.turn+"|"+s.me.name))
         s.status=this.statusByTurn.get(s.turn+"|"+s.me.name);
       if(!replace&&before&&signature(before)===signature(s))return "same";
       if(replace&&before)this.readings.pop();
@@ -126,27 +137,29 @@
         this.known.clear();
         for(const row of this.readings)this.remember(row);
       }
-      if(s.status!=="unknown")this.statusByTurn.set(s.turn+"|"+s.me.name,s.status);
+      if(identified(s.me)&&s.status!=="unknown")this.statusByTurn.set(s.turn+"|"+s.me.name,s.status);
       else if(replace)this.statusByTurn.delete(s.turn+"|"+s.me.name);
       s.at=s.at||new Date().toISOString();
       s.events=changes(this.last,s);
       this.readings.push(s);
       this.remember(s,portraits);
+      if(replace)for(const id of this.pictures.keys())if(!this.known.has(id))this.pictures.delete(id);
       return "added";
     }
     remember(s,pics=[]) {
       ["me","enemy"].forEach((side,i)=>{
         const pet=s[side];
-        if(!pet.name)return;
+        if(!identified(pet))return;
         const id=this.key(side,pet);
+        if(!this.known.has(id)&&this.roster(side).length>=6)return;
         if(pics[i])this.pictures.set(id,pics[i]);
         this.known.set(id,{pet,side,turn:s.turn});
       });
     }
     roster(side) {return [...this.known.values()].filter(x=>x.side===side);}
-    picture(side,pet){return pet?.name?this.pictures.get(this.key(side,pet)):null;}
+    picture(side,pet){return identified(pet)?this.pictures.get(this.key(side,pet)):null;}
     recentHigher() {
-      if(!this.last||!valid(this.last.enemy.pct))return null;
+      if(!identified(this.last?.enemy)||!valid(this.last.enemy.pct))return null;
       for(let i=this.readings.length-2;i>=0;i--){
         const unit=this.readings[i].enemy;
         if(!samePet(unit,this.last.enemy))break;
@@ -155,7 +168,7 @@
       return null;
     }
     saveEstimate(name,rows,mode,known) {
-      if(!name)throw Error("请先核对对方精灵名。");
+      if(!name||this.last?.enemy.source==="unverified")throw Error("请先核对对方精灵名。");
       if(!rows.length&&known===null){this.constraints.delete(name);return;}
       const candidates=possible(rows,mode,known);
       if(!candidates.length)throw Error("这些数据没有共同解，请核对净扣血、精灵和显示精度。");
@@ -163,7 +176,7 @@
     }
     exportLines(){
       return this.readings.map(row=>{
-        const inference=this.constraints.get(row.enemy.name);
+        const inference=identified(row.enemy)&&this.constraints.get(row.enemy.name);
         const data={schema:"battle-screen-v1",...copy(row)};
         if(inference) {
           const {rows,mode,known}=inference;
@@ -174,7 +187,7 @@
       }).join("\n")+"\n";
     }
   }
-  const api={blank,slots,copy,valid,samePet,signature,changes,possible,estimate,Stable,Journal};
+  const api={blank,slots,copy,valid,identified,samePet,confirmName,signature,changes,possible,estimate,Stable,Journal};
   if(typeof module!=="undefined")module.exports=api;
   else root.Battle=api;
 })(globalThis);

@@ -25,9 +25,13 @@ def spelling(value):
     return re.sub(r'[^\u3400-\u9fffA-Za-z0-9]', '', value).lower()
 
 
-def plain_name(value):
+def _label(value):
     value = re.sub(r'(?i)^.*?L[VY][\.·,:]?\d{1,3}', '', compact(value))
-    return re.sub(r'[^\u3400-\u9fffA-Za-z0-9·-]', '', re.sub(r'[・‧•⋅●]', '·', value)).strip('·-')
+    return re.sub(r'[^\u3400-\u9fffA-Za-z0-9·-]', '', re.sub(r'[・‧•⋅●]', '·', value))
+
+
+def plain_name(value):
+    return _label(value).strip('·-')
 
 
 @lru_cache(maxsize=1)
@@ -108,10 +112,15 @@ def read_turn(text):
 
 
 def read_pet(raw):
-    observed = plain_name(raw)
+    label = _label(raw)
+    observed = label.strip('·-')
+    book = roster()
+    # A leading separator can expose only the tail of a longer title.
+    # In particular, ·迹 must not be logged as a confirmed appearance of 迹.
+    if label.startswith('·') and any(n.endswith('·' + observed) for n in book):
+        observed = ''
     if re.search(r'(?i)首个|史上|直播|bilibili',observed):
         observed = ''
-    book = roster()
     name = match(observed, book)
     if not name:
         # The HUD level can survive plain_name as Lvh00, L归00 or just

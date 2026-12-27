@@ -44,6 +44,71 @@ test("a switch is not damage or healing",()=>{
   assert(!book.exportLines().includes("private-avatar"));
   book.clear();assert.equal(book.last,null);assert.equal(book.pictures.size,0);
 });
+test("partial OCR names never consume slots on either side or announce a switch",()=>{
+  const book=new B.Journal();
+  const original=snapshot();
+  for(const side of ["me","enemy"])Object.assign(original[side],{name:"无极圣武",id:4800,source:"ocr"});
+  book.store(original,["ours","theirs"]);
+  for(const [i,raw] of ["L100无圣武","fr无圣武","羌圣武","无"].entries()){
+    const row=snapshot(2+i,500,60,1);
+    for(const side of ["me","enemy"])Object.assign(row[side],{name:raw,raw_name:raw,source:"unverified"});
+    book.store(row,["bad","bad"]);
+    assert.equal(book.last.me.raw_name,raw);
+    assert(!book.last.events.some(e=>e.side!=="neutral"));
+  }
+  const back=B.copy(original);back.turn=6;
+  back.me.name="无极·圣武";back.me.hp=650;
+  book.store(back,["again"]);
+  for(const side of ["me","enemy"])assert.equal(book.roster(side).length,1);
+  assert.equal(book.roster("me")[0].pet.hp,650);
+  assert.equal(book.picture("me",original.me),"again");
+  assert.equal(book.picture("enemy",original.enemy),"theirs");
+  assert(!book.last.events.some(e=>e.side!=="neutral"));
+  assert(book.exportLines().includes("L100无圣武"));
+});
+test("a manual check of the unchanged name admits that side only",()=>{
+  const book=new B.Journal(),s=snapshot();
+  for(const side of ["me","enemy"])Object.assign(s[side],{name:"迹",raw_name:"Lv100迹",source:"unverified"});
+  book.store(s);
+  const edit=B.copy(s);
+  edit.enemy=B.confirmName(edit.enemy,"迹");
+  book.store(edit,[],true);
+  assert.equal(book.roster("me").length,0);
+  assert.equal(book.roster("enemy").length,1);
+  assert.equal(book.last.enemy.source,"manual");
+  assert.equal(book.last.enemy.raw_name,"Lv100迹");
+  const changed=B.confirmName({name:"艾夏拉",id:3788,source:"ocr"},"迹");
+  assert.equal(changed.id,undefined);
+});
+test("identity uncertainty breaks the HP evidence chain even when text is identical",()=>{
+  const j=new B.Journal(),gap=snapshot(2,800,80);
+  j.store(snapshot());j.saveEstimate("乙",[],"round",1200);
+  gap.enemy.source="unverified";
+  j.store(gap);
+  assert.equal(j.recentHigher(),null);
+  assert.equal(B.estimate(j.constraints.get("乙"),gap.enemy),null);
+  assert.throws(()=>j.saveEstimate("乙",[],"round",999));
+  const after=snapshot(2,800,80);
+  assert.equal(j.store(after),"added");
+  assert.equal(j.recentHigher(),null);
+  const rows=j.exportLines().trim().split("\n").map(JSON.parse);
+  assert.equal(rows[1].enemy_hp_estimate,undefined);
+  assert.equal(rows[1].manual_enemy_evidence,undefined);
+  assert.equal(rows[2].enemy_hp_estimate.max,1200);
+});
+test("six slots per side retain their first positions and allow reentry",()=>{
+  const book=new B.Journal();
+  for(let i=0;i<7;i++){
+    const row=snapshot(1+i);row.me.name="我"+i;row.enemy.name="敌"+i;
+    book.store(row,["m"+i,"e"+i]);
+  }
+  assert.equal(book.roster("me").length,6);
+  assert.equal(book.roster("enemy").length,6);
+  assert.equal(book.pictures.size,12);
+  const row=snapshot(8,333);row.me.name="我0";row.enemy.name="敌0";
+  book.store(row);
+  assert.equal(book.roster("me")[0].pet.hp,333);
+});
 test("corrections apply to this turn only",()=>{
   const book=new B.Journal();
   book.store(snapshot());

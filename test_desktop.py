@@ -88,6 +88,32 @@ class Desktop(unittest.TestCase):
         self.assertEqual(v.teams[0].health(1),('522','/ 1078'))
         self.assertIn('换上 圣光莫妮卡',v.log.item(0).toolTip())
 
+    def test_pending_enemy_offers_the_correct_menu_even_at_six(self):
+        from concurrent.futures import Future
+        from test_session import hud
+        from liveboard.reader import read_pet
+        v = self.view
+        for i,raw in enumerate(('无极圣武','帝皇之戎','迹','帝皇之御','帝皇铠甲','圣光莫妮卡','帝皇之'),1):
+            data = hud(i,'无极圣武')
+            data['enemy'].update(read_pet(raw))
+            result = Future()
+            result.set_result((data,(None,None),25,10,False))
+            v._finish(result,v.generation,'image')
+        self.assertEqual(v.seen.counts,(1,6))
+        self.assertIn('校对对方名称',v.message.text())
+        self.assertNotIn('阵容已满',v.message.text())
+        self.assertTrue(v.correct_enemy.isEnabled())
+        self.assertIsNone(v.teams[1].active)
+        self.assertNotIn('换上',v.log.item(0).toolTip())
+        with patch.object(self.d.QInputDialog,'getItem',return_value=('天启帝君', True)):
+            v.correct('enemy')
+        self.assertIn('已满',v.message.text())
+        self.assertEqual(v.seen.counts,(1,6))
+        with patch.object(self.d.QInputDialog,'getItem',return_value=('帝皇之御', True)):
+            v.correct('enemy')
+        self.assertEqual(v.teams[1].active,4)
+        self.assertIn('已校对',v.message.text())
+
     def test_manual_status_dialog_current_observation_and_undo(self):
         from test_session import frame
         from liveboard.desktop import StateDialog

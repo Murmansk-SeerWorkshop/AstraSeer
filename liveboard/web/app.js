@@ -130,7 +130,9 @@ function renderUnit(side,s){
   const team=journal.roster(side),title=ours?"我方":"对方", result=enemyResult(s);
   const name=esc(pet.name||"未识别");
 
-  const trigger=ours?`<button data-do="correct" class="quiet inline ${s.status!=="unknown"?"marked":""}" title="手动核对本回合状态" ${!s.turn?"disabled":""}>${statusLabel(s)}${icon("edit")}</button>`:
+  const pending=pet.source==="unverified";
+  const trigger=pending?`<button data-do="correct" class="quiet inline" title="校对名称后加入阵容">名称待核${icon("edit")}</button>`:
+    ours?`<button data-do="correct" class="quiet inline ${s.status!=="unknown"?"marked":""}" title="手动核对本回合状态" ${!s.turn?"disabled":""}>${statusLabel(s)}${icon("edit")}</button>`:
      `<button data-do="estimate" class="quiet inline" ${!pet.name?"disabled":""} title="输入实际净扣血与前后百分比">推算体力${icon("arrow")}</button>`;
   let hp,notes;
   if(ours){
@@ -141,18 +143,16 @@ function renderUnit(side,s){
     notes="估算 · "+pct(pet.pct,pet.digits??1);
   }else {
     hp=`<b>${pct(value,pet.digits??1)}</b>`;
-    notes=journal.constraints.has(pet.name)?"样本与读数冲突":pet.name?"体力上限未知":"";
+    notes=pending?"待核对精灵名":journal.constraints.has(pet.name)?"样本与读数冲突":pet.name?"体力上限未知":"";
   }
   let cells="";
-  const ordered=team.slice();
-  const active=ordered.findIndex(x=>x.pet.name===pet.name);
-  if(active>5)ordered.splice(0,1,...ordered.splice(active,1));
-  ordered.slice(0,6).forEach((unit,i)=>{
+  const active=team.findIndex(x=>B.samePet(x.pet,pet));
+  team.forEach((unit,i)=>{
     const p=unit.pet,photo=journal.picture(side,p);
-    const current=p.name===pet.name;
+    const current=i===active;
     cells+=`<button class="portrait ${current?"active":""} ${p.pct===0?"dead":""}" data-do="pet" data-side="${side}" data-name="${esc(p.name)}" title="${esc(p.name)} · 回合 ${unit.turn} · ${pct(p.pct)}" aria-label="查看${esc(p.name)}的记录">${photo?`<img src="${photo}" alt="">`:esc(p.name.slice(-1))}</button>`;
   });
-  if(!ordered.length||active<0)cells+='<span class="mobile-placeholder">—</span>';
+  if(active<0)cells+='<span class="mobile-placeholder">—</span>';
   for(let i=team.length;i<6;i++)cells+='<div class="slot" title="未观察到" aria-hidden="true"></div>';
   return `<div class="player"><h3><i class="tag">${title}</i><span title="${name}">${name}</span></h3>${trigger}</div>
     <div class="health">${hp}<em>${notes}</em></div>
@@ -524,7 +524,8 @@ function showRaw(){
 }
 function petInfo(btn){
   const {side,name}=btn.dataset;
-  const rows=journal.rounds.filter(r=>r[side].name===name).reverse();
+  const pet=journal.roster(side).find(x=>x.pet.name===name)?.pet;
+  const rows=journal.rounds.filter(r=>B.samePet(r[side],pet)).reverse();
   const records=rows.map(r=>`<tr><td>${r.turn}</td><td>${pct(r[side].pct,r[side].digits??1)}</td><td>${side==="me"?number(r.me.hp)+" / "+number(r.me.max):enemyResult(r)?span(enemyResult(r).lo,enemyResult(r).hi)+"（估）":"—"}</td></tr>`).join("");
   openBox(name,`<p class="note">只列出每回合最后一个已记录画面。</p><table><thead><tr><th>回合</th><th>体力占比</th><th>体力</th></tr></thead><tbody>${records}</tbody></table><div class="dialog-actions"><button data-do="close">返回</button></div>`);
 }
@@ -559,6 +560,8 @@ function correct(){
     </div>
     <button class="quiet small" id="clearBadges" type="button" ${templates.length?"":"hidden"}>清空图标模板（${templates.length}）</button>
     <div class="fieldrow">${field("myName","我方精灵",s.me.name,names)}${field("theirName","对方精灵",s.enemy.name,names)}</div>
+    ${["me","enemy"].filter(side=>s[side].source==="unverified").map(side=>
+      `<label class="check"><input type="checkbox" id="confirm-${side}">确认${side==="me"?"我方":"对方"}名称「${esc(s[side].name)}」并加入阵容</label>`).join("")}
     <div class="fieldrow trio">${field("hpNow","剩余体力",s.me.hp,num)}${field("hpMax","体力上限",s.me.max,num)}${field("pctEdit","对方体力 %",B.valid(s.enemy.pct)?s.enemy.pct.toFixed(s.enemy.digits??1):"",'inputmode="decimal" maxlength="6" placeholder="—"')}</div>
     <h3>技能栏</h3>
     <div class="skill-inputs note"><span></span><span>技能名称</span><span>剩余 PP</span><span>上限</span></div>
@@ -605,8 +608,8 @@ function correct(){
       const hp=numField("hpNow",99999),max=numField("hpMax",99999);
       if((hp===null)!==(max===null)||hp>max||max===0)throw Error("请同时填好剩余体力和上限，或者将两项都留空。");
       const p=numField("pctEdit",100,true,true);
-      if(name!==s.me.name)data.me={raw_name:s.me.raw_name,source:"manual"};
-      if(other!==s.enemy.name)data.enemy={raw_name:s.enemy.raw_name,source:"manual"};
+      if(name!==s.me.name||$("confirm-me")?.checked)data.me=B.confirmName(data.me,name);
+      if(other!==s.enemy.name||$("confirm-enemy")?.checked)data.enemy=B.confirmName(data.enemy,other);
       Object.assign(data.me,{name,hp,max,pct:max?+(hp*100/max).toFixed(3):null});
       Object.assign(data.enemy,{name:other,pct:p,digits:p===null?null:digits($("pctEdit").value.trim())});
       data.skills=s.skills.map((a,i)=>{
@@ -633,7 +636,7 @@ function correct(){
 }
 function estimation(){
   const row=journal.last,e=row?.enemy;
-  if(!e?.name)return;
+  if(!B.identified(e))return;
   const constraints=journal.constraints.get(e.name);
   let rows=B.copy(constraints?.rows||[]);
   const prev=journal.recentHigher();

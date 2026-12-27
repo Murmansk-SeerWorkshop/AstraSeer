@@ -622,8 +622,12 @@ class Board(QWidget):
             uncertain = any(item.get('source') not in ('ocr','manual') for item in [row['me'],row['enemy']])
             if row['enemy'].get('estimate_state') == 'conflict':
                 self.status('扣血记录有冲突，请核对扣血',GOLD)
+            elif row['me'].get('slot_pending') and row['enemy'].get('slot_pending'):
+                self.status('双方名称待确认，请在「更多」中分别校对',GOLD)
             elif row['me'].get('slot_pending'):
                 self.status('暂未入队，可在「更多 → 校对我方名称」确认',GOLD)
+            elif row['enemy'].get('slot_pending'):
+                self.status('暂未入队，可在「更多 → 校对对方名称」确认',GOLD)
             elif any(p.get('name') and not p.get('slot') for p in (row['me'],row['enemy'])):
                 self.status('阵容已满，请校对名称或开始新一局',GOLD)
             elif uncertain:
@@ -720,13 +724,17 @@ class Board(QWidget):
         self._invalidate()
         paused, self.paused = self.paused, True
         try:
+            scope = '相同的识别原文' if pet.get('source') == 'matched' else '同名记录'
             name, ok = QInputDialog.getItem(self, '校对精灵名称',
-                f"识别原文  {pet.get('raw_name') or original}\n只校正本局同一方的同名记录，可直接输入名称。",
+                f"识别原文  {pet.get('raw_name') or original}\n只校正本局同一方的{scope}，可直接输入名称。",
                 choices, 0, True)
             name = name.strip()
             if ok and 0 < len(name) <= 20:
-                self.session.correct(side, name, index)
-                self._render()
+                if self.session.correct(side, name, index):
+                    self._render()
+                    self.status(f'已校对为「{name}」',AQUA)
+                else:
+                    self.status('阵容已满，请选已有成员或先校对重复的格子',GOLD)
         finally:
             self.paused = paused if self.target else False
             self._controls()

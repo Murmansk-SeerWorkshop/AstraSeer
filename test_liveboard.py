@@ -37,6 +37,15 @@ class ScreenRead(unittest.TestCase):
         self.assertEqual(reader.read_pet('Lv.100极渊DS-001')['name'],'极渊DS-001')
         self.assertEqual(reader.read_pet('SP新的对手')['name'],'SP新的对手')
 
+    def test_partial_title_is_not_a_verified_shorter_pet(self):
+        for raw in ('·柯尔德','Lv.100·艾欧丽娅','·迹'):
+            with self.subTest(raw=raw):
+                pet = reader.read_pet(raw)
+                self.assertIsNone(pet['id'])
+                self.assertEqual(pet['raw_name'],raw)
+        for clean in ('迹','圣光灵神SP','艾欧丽娅','卫岳','极渊DS-001'):
+            self.assertEqual(reader.read_pet('Lv.100'+clean)['name'],clean)
+
     def test_montage(self):
         got = reader.decode(list(reversed(fixture())))
         self.assertTrue(got['usable'])

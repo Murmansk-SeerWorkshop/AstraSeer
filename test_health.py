@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from liveboard import health
+from liveboard.reader import read_pet
 from liveboard.session import Session
 from test_session import frame
 
@@ -48,6 +49,75 @@ class HealthLog(unittest.TestCase):
         self.session.push(row,self.pics)
         self.session.push(row,self.pics)
         return self.session.last
+
+    def read_enemy(self, name, pct, loss=None):
+        data = shot(pct,loss=loss)
+        data['enemy'].update(read_pet(name))
+        for _ in range(2):
+            self.session.push(data,self.pics)
+        return self.session.last
+
+    def test_uncertain_enemy_does_not_inherit_estimate_or_relabel_confirmed_enemy(self):
+        self.read_enemy('帝皇之戎',100)
+        first = self.read_enemy('帝皇之戎',75,250)
+        weak = self.read_enemy('帝皇之',50,250)
+        self.assertIsNone(weak['enemy']['slot'])
+        self.assertNotIn('estimate', weak['enemy'])
+        self.assertNotIn('enemy_drop',weak)
+        self.session.correct('enemy','帝皇之御')
+        self.assertEqual(first['enemy']['id'],4950)
+        self.assertEqual(first['enemy']['estimate']['current'],750)
+        self.assertEqual(weak['enemy']['id'],3512)
+        self.assertNotIn('estimate', weak['enemy'])
+        back = self.read_enemy('帝皇之戎',65)
+        self.assertEqual(back['enemy']['slot'],1)
+        self.assertEqual(back['enemy']['estimate']['current'],650)
+
+    def test_confirmed_gap_opens_manual_drop_without_reusing_popup(self):
+        self.read_enemy('无极圣武',100)
+        first = self.read_enemy('无极圣武',75,250)
+        weak = self.read_enemy('无级圣五',50,250)
+        self.assertNotIn('enemy_drop',weak)
+        self.session.correct('enemy','无极圣武')
+        self.assertEqual(first['enemy_drop']['loss'],250)
+        self.assertIsNone(weak['enemy_drop']['loss'])
+        self.assertTrue(self.session.set_loss(weak,250))
+        self.assertEqual(weak['enemy']['estimate']['samples'],2)
+        self.assertEqual(weak['enemy']['estimate']['current'],500)
+
+    def test_correct_fuzzy_alias_does_not_move_confirmed_name_damage_or_portrait(self):
+        first_pic, other_pic = object(), object()
+        self.pics = (None,first_pic)
+        self.read_enemy('帝皇之戎',100)
+        first = self.read_enemy('帝皇之戎',75,250)
+        self.pics = (None,other_pic)
+        weak = self.read_enemy('帝皇戎',55)
+        self.assertEqual(weak['enemy']['source'],'matched')
+        self.session.correct('enemy','帝皇之御')
+        self.assertEqual((first['enemy']['id'],first['enemy']['slot']),(4950,1))
+        self.assertEqual(first['enemy']['estimate']['current'],750)
+        self.assertEqual((weak['enemy']['id'],weak['enemy']['slot']),(3512,2))
+        self.assertNotIn('enemy_drop',weak)
+        self.assertNotIn('estimate',weak['enemy'])
+        self.assertEqual(self.session.teams['enemy'],{'帝皇之戎':first_pic,'帝皇之御':other_pic})
+        self.assertEqual(self.read_enemy('帝皇之戎',70)['enemy']['slot'],1)
+        self.assertEqual(self.read_enemy('帝皇戎',45)['enemy']['slot'],2)
+
+    def test_continuous_popup_consumed_once_across_switch_or_ocr_gap(self):
+        for raw in ('帝皇之戎','无级圣五','L100无圣武'):
+            with self.subTest(raw=raw):
+                self.session.clear()
+                self.read_enemy('无极圣武',100)
+                self.read_enemy('无极圣武',75,250)
+                switched = raw=='帝皇之戎'
+                target = raw if switched else '无极圣武'
+                self.read_enemy(raw,100 if switched else 75,250)
+                self.read_enemy(target,100 if switched else 75,250)
+                step = self.read_enemy(target,75 if switched else 50,250)
+                self.assertIsNone(step['enemy_drop']['loss'])
+                self.read_enemy(target,75 if switched else 50)
+                next_step = self.read_enemy(target,50 if switched else 25,250)
+                self.assertEqual(next_step['enemy_drop']['loss'],250)
 
     def test_same_pet_only_infer_after_two_reads_and_keep_real_observations(self):
         self.assertNotIn('estimate',self.pair(100)['enemy'])

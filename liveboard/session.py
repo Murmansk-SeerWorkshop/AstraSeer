@@ -25,6 +25,12 @@ def _key(name):
     return spelling(plain_name(name)) if name else ''
 
 
+def _correction_key(pet):
+    if pet.get('source') == 'matched' and pet.get('raw_name'):
+        return pet['raw_name']
+    return pet.get('original_name', pet.get('name'))
+
+
 def _near(a, b):
     """One uncertain glyph. Never equate two verified names this way."""
     if max(len(a),len(b)) < 4 or abs(len(a)-len(b)) > 1:
@@ -168,7 +174,8 @@ class Session:
         self.estimates = Estimates()
         self.damage = DamageWindow()
         self.names = {}
-        self._pending_pic = None
+        self._pending_pics = {}
+        self._before_match = {}
         self.interrupt()
 
     def interrupt(self):
@@ -190,8 +197,8 @@ class Session:
         row.update(summary=_summary(before, row), events=_events(before, row))
 
     def _apply_name(self, side, pet):
-        key = pet.get('original_name', pet.get('name'))
-        name = self.names.get((side, key))
+        key = _correction_key(pet)
+        name = self.names.get((side, key)) or self.names.get((side, pet.get('name')))
         if name:
             ref = roster().get(name, {})
             pet.update(original_name=key, name=name, id=ref.get('id'),
@@ -199,6 +206,10 @@ class Session:
 
     def _resolve(self, side, pet):
         self._apply_name(side, pet)
+        if side == 'enemy' and pet.get('source') == 'unverified':
+            # The opponent only exposes a percentage. A similar name among
+            # the pets already seen cannot rule out a different, unseen pet.
+            return
         name = pet.get('name')
         k = _key(name)
         if not k:
@@ -218,32 +229,52 @@ class Session:
                 pet.update(original_name=name, name=prior['name'], id=prior.get('id'),
                            element=prior.get('element'), source='matched')
 
-    def _rename(self, side, old, new, ref, source):
+    def _rename(self, side, old, new, ref, source, alias=None):
         """Keep the first occupied position. A merge frees just the duplicate."""
         slots, photos = self.slots[side], self.teams[side]
-        groups = [i for i,p in enumerate(slots) if p and p['name'] in (old,new)]
+        # Correcting an OCR guess must not rename verified occurrences of
+        # the guessed pet. Restore its last independent observation if split.
+        kept = None
+        if alias and old != new:
+            kept = next((r[side] for r in reversed(self.rows) if r[side].get('slot') and r[side].get('name') == old
+                         and _correction_key(r[side]) != alias), None)
+        groups = [i for i,p in enumerate(slots) if p and
+                  (p['name'] == new or (not kept and p['name'] == old))]
         if not groups and None not in slots:
-            return
+            return False
         index = min(groups) if groups else slots.index(None)
         for i in groups:
             slots[i] = None
         pic = photos.pop(old,None)
+        prior = self._before_match.pop((side,old),None)
+        if kept:
+            slots[kept['slot']-1] = kept
+            photos[old] = prior
         if pic is not None or new not in photos:
             photos[new] = pic
         for i,row in enumerate(self.rows):
             p = row[side]
-            if p.get('name') == old:
-                p.setdefault('original_name',old)
+            if p.get('name') == old and (not alias or _correction_key(p) == alias):
+                p.setdefault('original_name',alias or old)
                 if source == 'manual':
-                    self.names[side,p['original_name']] = new
+                    self.names[side,alias or p['original_name']] = new
                 p.update(name=new, id=ref.get('id'), element=ref.get('element'), source=source)
             if p.get('name') == new:
                 p.pop('slot_pending', None)
                 p['slot'] = index + 1
                 slots[index] = p
+            if side == 'enemy':
+                # A correction can join two readings or separate them.
+                # Preserve existing losses only on still-valid transitions.
+                drop = drop_between(self.rows[i-1] if i else None, row)
+                if drop is None:
+                    row.pop('enemy_drop', None)
+                else:
+                    row.setdefault('enemy_drop', drop)
             self._describe(i)
         if side == 'enemy':
             self.estimates.rebuild(self.rows)
+        return True
 
     def _doubtful_new_member(self, pet):
         # A cached frame can repeat broken OCR indefinitely. Permit clear
@@ -273,13 +304,17 @@ class Session:
                 self._rename(side,possible[0]['name'],name,pet,'matched')
         pos = next((i for i,p in enumerate(slots) if p and p['name'] == name), None)
         if pos is None:
-            if side == 'me' and pet.get('source') == 'unverified' and self._doubtful_new_member(pet):
+            if pet.get('source') == 'unverified' and (side == 'enemy' or self._doubtful_new_member(pet)):
                 pet['slot_pending'] = True
                 return
             if None not in slots:
                 return
             pos = slots.index(None)
         pet['slot'] = pos + 1
+        if pet.get('source') == 'matched':
+            self._before_match.setdefault((side,name),self.teams[side].get(name))
+        else:
+            self._before_match.pop((side,name),None)
         if pic is not None or name not in self.teams[side]:
             self.teams[side][name] = pic
         slots[pos] = pet
@@ -293,13 +328,15 @@ class Session:
             return
         old = current['name']
         pending = current.get('slot_pending')
-        self.names[side, current.get('original_name', old)] = name
-        self.names[side,old] = name
-        self._rename(side,old,name,roster().get(name,{}),'manual')
-        if pending and current.get('slot') and self._pending_pic is not None:
-            self.teams[side][name] = self._pending_pic
-            self._pending_pic = None
+        key = _correction_key(current)
+        alias = key if key != old and current.get('source') in ('matched','manual') else None
+        if not self._rename(side,old,name,roster().get(name,{}),'manual',alias):
+            return False
+        self.names[side,alias or old] = name
+        if pending and current.get('slot') and side in self._pending_pics:
+            self.teams[side][name] = self._pending_pics.pop(side)
         self.interrupt()
+        return True
 
     @staticmethod
     def _mark(row, side, value):
@@ -363,7 +400,7 @@ class Session:
             for side,pic in zip(('me','enemy'),pics):
                 name = data[side].get('name')
                 if self.last[side].get('slot_pending') and pic is not None:
-                    self._pending_pic = pic
+                    self._pending_pics[side] = pic
                 if name in self.teams[side] and pic is not None:
                     self.teams[side][name] = pic
             if self.damage.associate(self.last, False):
@@ -391,7 +428,8 @@ class Session:
             fields.extend((skill.get('name'), skill.get('pp')))
         row.update(observed=sum(value is not None for value in fields), source=source,
                    at=datetime.now(timezone.utc).isoformat(timespec='milliseconds'))
-        self._pending_pic = pics[0] if row['me'].get('slot_pending') else None
+        self._pending_pics = {side:pic for side,pic in zip(('me','enemy'),pics)
+                              if row[side].get('slot_pending') and pic is not None}
         drop = drop_between(self.last,row)
         if drop:
             row['enemy_drop'] = drop

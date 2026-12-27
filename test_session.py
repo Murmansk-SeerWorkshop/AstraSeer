@@ -208,6 +208,53 @@ class TestSession(unittest.TestCase):
         self.assertEqual(self.s.last['me']['source'],'manual')
         self.assertEqual(list(self.s.teams['me']),['无极圣武'])
 
+    def test_enemy_junk_does_not_consume_slots_or_overwrite_ko(self):
+        for turn,(name,pct) in enumerate([
+                ('无极圣武',100),('L100无圣武',73.9),('无极圣武',0),
+                ('无',100),('羌圣武',100),('无级圣五',100),('无极圣五',100),
+                ('天启帝君',100),('帝皇之戎',100),('星辰万象·天启星魂',0),
+                ('帝皇铠甲',48.3),('圣光莫妮卡',100),('天启帝君',43.7)],1):
+            data = hud(turn,'无极圣武')
+            data['enemy'].update(read_pet(name),pct=pct)
+            self.confirm(data)
+        self.assertEqual([p and p['name'] for p in self.s.slots['enemy']],
+                         ['无极圣武','天启帝君','帝皇之戎','星辰万象·天启星魂','帝皇铠甲','圣光莫妮卡'])
+        self.assertEqual(self.s.slots['enemy'][0]['pct'],0)
+        self.assertEqual(self.s.last['enemy']['slot'],2)
+        self.assertEqual(self.s.last['enemy']['pct'],43.7)
+        self.assertEqual(list(self.s.teams['me']),['无极圣武'])
+        for r in self.s.rows[3:7]:
+            self.assertIsNone(r['enemy']['slot'])
+            self.assertNotIn('换上',r['summary'])
+            self.assertEqual(r['events']['enemy'],'')
+
+    def test_two_uncertain_names_are_corrected_with_their_own_latest_photos(self):
+        data = hud(1,'无')
+        data['enemy'].update(read_pet('无'))
+        self.confirm(data)
+        latest = (object(),object())
+        self.assertEqual(self.s.push(data,latest),'same')
+        self.assertEqual(self.s.teams,{'me':{},'enemy':{}})
+        self.s.correct('enemy','圣光莫妮卡')
+        self.s.correct('me','无极圣武')
+        self.assertIs(self.s.teams['me']['无极圣武'],latest[0])
+        self.assertIs(self.s.teams['enemy']['圣光莫妮卡'],latest[1])
+        self.assertEqual(self.s.last['enemy']['raw_name'],'无')
+        self.s.clear()
+        self.confirm(data)
+        self.assertEqual(self.s.teams,{'me':{},'enemy':{}})
+
+    def test_enemy_outside_book_can_be_confirmed_without_changing_text(self):
+        data = hud(1,'迹')
+        data['enemy'].update(read_pet('Lv.100新的对手'))
+        self.confirm(data)
+        self.assertTrue(self.s.last['enemy'].get('slot_pending'))
+        self.s.correct('enemy','新的对手')
+        data['turn'] = 2
+        self.confirm(data)
+        self.assertEqual(self.s.last['enemy']['source'],'manual')
+        self.assertEqual(self.s.last['enemy']['slot'],1)
+
     def test_same_hp_cap_and_similar_verified_names_are_not_identity(self):
         for turn,raw in enumerate(('迹','帝皇之御','帝皇之戎','圣光灵神','圣光灵神SP','极渊DS-001','迹'),1):
             self.confirm(hud(turn,raw))
