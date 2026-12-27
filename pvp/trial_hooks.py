@@ -55,8 +55,9 @@ def _valid(b, u, v, phase, args):
 def _listeners(b, u, phase):
     from .trial_effects import listeners
 
-    if phase in _SOUL_EVENTS:
-        handler = trial_souls.get_hook(b, u, phase, allow_dead=phase == 'leave')
+    resolve = getattr(trial_souls, 'get_hook', None)
+    if phase in _SOUL_EVENTS and resolve:
+        handler = resolve(b, u, phase, allow_dead=phase == 'leave')
         if handler:
             yield None, None, handler
     for sid, extra in listeners(u, phase, b.rules_version):

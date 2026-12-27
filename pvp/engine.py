@@ -69,8 +69,10 @@ class Battle(Effects):
             for u in self.teams[side]:
                 self.trigger('initialize', u)
             field_rules.initialize_team(self, side)
+        arrivals = self._entry_batch(self.order)
         for side in self.order:
             self.enter(self.front(side))
+        registry.trial_entries(self, arrivals)
         self.start()
         self.opening = self.log[:]
 
@@ -109,6 +111,11 @@ class Battle(Effects):
                     teams=[[u.info() for u in team] for team in self.teams],
                     party=[dict(x) for x in self.party], previous_fixed=self.previous_fixed,
                     this_fixed=self.this_fixed, done=self.done, winner=self.winner)
+
+    def _entry_batch(self, sides):
+        if self.rules_version >= 5 and self.experimental:
+            return tuple((u, u.entries+1) for u in map(self.front, sides))
+        return ()
 
     def enter(self, u):
         u.rival = self.enemy(u)
@@ -201,8 +208,10 @@ class Battle(Effects):
                 if u.turn != self.turn+1:
                     u.turn = self.turn+1
                     u.reset_turn()
+        arrivals = self._entry_batch(side for side, _ in swaps)
         for (side, _), transfer in zip(swaps, transfers):
             self._arrive(side, transfer, entering, replacement, during_start)
+        registry.trial_entries(self, arrivals)
 
     def _leave(self, side, entering, replacement):
         old = self.front(side)

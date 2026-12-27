@@ -5,7 +5,7 @@ from pathlib import Path
 from .engine import Battle, CURRENT_RULES
 from .catalog import data, NAMES
 from .trace import capture, verify
-from .terms import source_versions
+from .terms import source_versions, status_name
 from . import items
 
 LEGACY = 'seer-pvp-offline/1'
@@ -49,7 +49,12 @@ def summary(u):
     parts += [f'{key}×{u.marks[key]}' for key in ('讨', '连诛') if u.marks.get(key)]
     parts += [f'{STATS[k]}{n:+d}' for k, n in u.stages.items() if n]
     parts += [f'{k}({stop-u.turn})' for k, stop in u.status.items()]
-    parts += [f'{k}({e.stop-u.turn})' for k, e in u.effects.items() if u.value(k)]
+    for key, effect in u.effects.items():
+        if key == '例外免异常' and effect.start <= u.turn < effect.stop:
+            # 0 is the status ID of 麻痹, not an inactive immunity.
+            parts.append(f'免异常·{status_name(effect.value)}除外({effect.stop-u.turn})')
+        elif u.value(key):
+            parts.append(f'{key}({effect.stop-u.turn})')
     parts += [f'{k} {n}%' if k == '下次忽略双防' else f'{k}×{n}'
               for k, n in u.charges.items() if n and k != '已破先制']
     return '  '.join(parts)

@@ -2,7 +2,8 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, registry, trial_effects, trial_hooks, trial_souls
+from pvp import Battle, dragon, registry, trial_effects, trial_hooks, trial_souls
+from pvp.session import summary
 from pvp.state import Cast
 
 
@@ -174,6 +175,28 @@ class SecondaryEvents(unittest.TestCase):
             return True
         self.handlers['start'] = [switch, lambda *args: self.fail('stale listener')]
         registry.trial_event(b, b.front(0), 'start')
+
+    def test_dragon_scale_clears_both_barriers_and_triggers_each_once(self):
+        self.trace('shield_broken')
+        for version in (4, 5):
+            b = self.game(version)
+            u = b.front(0)
+            u.shield, u.cover = 20, 10
+            dragon.remove(b, u, 2)
+            dragon.remove(b, u, 2)
+            self.assertEqual((u.shield, u.cover), (0, 0))
+            self.assertEqual(self.events, [] if version == 4 else [
+                (0, 'shield_broken', '盾'), (0, 'shield_broken', '罩')])
+
+    def test_summary_renders_the_active_exception_even_with_status_id_zero(self):
+        b = self.game()
+        u = b.front(0)
+        u.give('例外免异常', 1, 0, later=True)
+        self.assertNotIn('除外', summary(u))
+        u.turn += 1
+        self.assertIn('免异常·麻痹除外(1)', summary(u))
+        u.turn += 1
+        self.assertNotIn('除外', summary(u))
 
     def test_old_rules_bench_and_standard_members_never_subscribe(self):
         self.trace('start')

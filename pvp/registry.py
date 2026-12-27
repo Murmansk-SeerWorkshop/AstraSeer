@@ -69,6 +69,39 @@ def trial_event(b, u, phase, *payload):
             return handler(b, u, phase, *payload)
 
 
+def trial_entries(b, arrivals):
+    """Finish both soul and field entries before a skill can respond to either."""
+    if not arrivals:
+        return
+    pairs = [(u, entry, b.enemy(u), b.enemy(u).entries) for u, entry in arrivals]
+    for u, entry, v, other_entry in pairs:
+        if not u.hp or u is not b.front(u.side) or entry != u.entries:
+            continue
+        trial_event(b, u, 'enter')
+        if (u.hp and u is b.front(u.side) and entry == u.entries
+                and v is b.enemy(u) and other_entry == v.entries):
+            trial_event(b, v, 'enemy_entry')
+
+
+def incoming_damage(b, u, kind, amount, cast):
+    """One packet after reductions, before conversion and shields. Glossary 322."""
+    if (b.rules_version < 5 or not u.trial_only or not u.hp or u is not b.front(u.side)
+            or amount <= 0 or (cast and cast.bonus) or u.temp['受伤监听中']):
+        return amount
+    # A triggered counterattack can in turn meet another counterattack.
+    # Keep the state local to this chain, including when a listener raises.
+    u.temp['受伤监听中'] = 1
+    try:
+        adjusted = trial_event(b, u, 'incoming_damage', kind, amount, cast)
+    finally:
+        u.temp.pop('受伤监听中', None)
+    if kind == '真实' or adjusted is None:
+        return amount
+    if type(adjusted) is not int or adjusted < 0:
+        raise ValueError('技能调整后的承伤应为非负整数')
+    return adjusted
+
+
 def _active_pair(b, c):
     u, v = c.user, c.target
     return (u.hp and v.hp and u is b.front(u.side) and v is b.enemy(u)
