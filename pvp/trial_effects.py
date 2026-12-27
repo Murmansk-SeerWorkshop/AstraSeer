@@ -11,7 +11,7 @@ from functools import lru_cache
 from . import primitives as fx, skill_terms as shared, trial_souls
 from .catalog import DEFAULT, STAGES, effectiveness, parts
 from .peak_terms import stage_change
-from .state import CURRENT_RULES
+from .state import CONTROL, CURRENT_RULES
 from .terms import combat, references, status_name, trial_table, trigger_tag
 
 
@@ -104,6 +104,20 @@ _OWNER_HITS_5 = {
 # Parameter tables 30 and 31. Bit zero is unused.
 _CURTAINS = ('', '白幕', '红幕', '蓝幕', '黄幕', '黑幕')
 _PRIMARY = (1 << 2) | (1 << 3) | (1 << 4)
+_OPPONENT_USE_5 = {
+    1165: {25584: (3, 2), 28534: (3, 2), 38225: (2, 1)},
+    716: {27639: (3, 1), 27681: (3, 1), 29043: (3, 1)},
+    663: {26950: (3, 100, 2), 28935: (3, 100, 23), 37906: (1, 100, 0)},
+    2060: {29043: (3, 100, 0, 3), 37135: (3, 100, 8, 3)},
+    1717: {27681: (3, 2, 300), 27933: (3, 2, 300)},
+}
+_USE_KEYS = {1165: '对手攻击封属性命中', 716: '对手攻击清PP', 663: '对手攻击附异常',
+             2060: '对手用属性附异常或回血', 1717: '对手用属性降低攻击伤害'}
+_DAMAGE_5 = {
+    1808: {36998: (100,), 38452: (100,)},
+    2073: {38228: (50,), 38390: (50,)},
+    1686: {37083: (100, 50), 38054: (60, 40)},
+}
 _RECEIVE_5 = {
     164: {22586: (3, 30, 8), 23686: (2, 60, 7), 24299: (3, 100, 6), 25035: (3, 100, 15),
           25255: (3, 100, 8), 27680: (4, 100, 2), 28658: (4, 100, 2)},
@@ -704,6 +718,8 @@ class _Plan:
     receive: tuple = ()
     before_damage: tuple = ()
     events: tuple = ()
+    opponent_use: tuple = ()
+    damage: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -744,6 +760,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
     verdicts, per_turn, priority, deferred = [], [], [], []
     receive, before, events = [], [], []
+    opponent_use, damage = [], []
     on_purge = ()
     stage_rows, indices = [], set()
 
@@ -832,6 +849,16 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                 if eid == 921:
                     hits.append((eid, a))
                 prep.append((eid, a))
+            elif rules5 and a == _OPPONENT_USE_5.get(eid, {}).get(sid):
+                if eid in (663, 2060):
+                    status_name(a[2])
+                marker = fx.give(_USE_KEYS[eid], a[0], sid, start=fx.ON_ACTION)
+                hits.append(replace(marker, terms=((eid, a),)))
+                opponent_use.append((eid, a))
+            elif rules5 and a == _DAMAGE_5.get(eid, {}).get(sid):
+                if eid == 1808:
+                    hits.append((eid, a))
+                damage.append((eid, a))
             elif rules5 and a == _RECEIVE_5.get(eid, {}).get(sid):
                 status_name(a[1 if eid == 1188 else 2])
                 marker = fx.give(_RECEIVE_KEYS[eid], a[0], sid, start=fx.ON_ACTION)
@@ -909,7 +936,8 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
         before.clear()
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
                  tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority),
-                 tuple(deferred), tuple(receive), tuple((eid, a) for _, eid, a in before), tuple(events))
+                 tuple(deferred), tuple(receive), tuple((eid, a) for _, eid, a in before), tuple(events),
+                 tuple(opponent_use), tuple(damage))
 
 
 def listeners(u, phase, rules_version):
@@ -1162,6 +1190,74 @@ def on_attack(b, c):
                           seerapi=[dict(effect_id=eid, args=list(args))])
 
 
+def _react_to_use(b, u, v, eid, args):
+    if eid == 1165:
+        v.give('属性命中失效', args[1], later=True)
+    elif eid == 1717:
+        v.give('攻击伤害减少', args[1], args[2], later=True)
+    elif eid == 716:
+        # Reuse the common random-slot rule, including a draw of an empty slot.
+        effect = fx.drain_pp(args[1])
+        return effect.operation(b, u, v, *effect.args)
+    else:
+        status = status_name(args[2])
+        # The user has already reached its action. Periodic statuses instead
+        # follow the opponent's action-start clock in conditions.deadline.
+        if not _applied(b, u, v, status, args[1]/100, later=status in CONTROL):
+            if eid != 2060:
+                return False
+            gain = b.heal(u, u.maxhp//args[3])
+            if gain and v.hp:
+                b.damage(u, v, gain, '百分比')
+            return bool(gain)
+    return True
+
+
+def on_opponent_use(b, c):
+    """Respond to actual use, before the attempted move's hit or invalid check."""
+    u, v = c.target, c.user
+    if (b.rules_version < 5 or c.bonus or not u.trial_only or not u.hp or not v.hp
+            or b.front(u.side) is not u or b.enemy(u) is not v or c.id not in v.skills
+            or c.user_entry != v.entries or getattr(c, 'target_entry', u.entries) != u.entries):
+        return
+    for sid in u.skills:
+        for eid, args in _plan(sid, b.rules_version).opponent_use:
+            if c.move.attack != (eid in (1165, 716, 663)) or u.value(_USE_KEYS[eid]) != sid:
+                continue
+            changed = _react_to_use(b, u, v, eid, args)
+            if b.ledger is not None:
+                details = {}
+                if isinstance(changed, fx.Outcome):
+                    changed, details = changed.triggered, changed.details
+                b.ledger.rule(b, u, '试验·对手使用技能', bool(changed), source_skill=sid,
+                              seerapi=[dict(effect_id=eid, args=list(args))], **details)
+            if not u.hp or not v.hp or b.front(u.side) is not u or b.enemy(u) is not v:
+                return
+
+
+def damage_bonus(b, c):
+    """Ordinary increases share the additive pool. Glossary 325 is independent."""
+    u, v = c.user, c.target
+    if not u.trial_only or c.id not in u.skills or not _landed(b, c):
+        return 0
+    increase = 0
+    for eid, args in _plan(c.id, b.rules_version).damage:
+        if not c.allows(eid):
+            continue
+        if eid == 1808:
+            # Same timing as 38019. The purge itself belongs to hit().
+            if any(effect.removable for effect in v.effects.values()):
+                increase += args[0]/100
+        elif eid == 2073:
+            increase += len(v.status)*args[0]/100
+        elif eid == 1686:
+            if c.first:
+                increase += args[0]/100
+            if v.hp > u.hp:
+                c.multiplier *= 1 + args[1]/100
+    return increase
+
+
 def before_damage(b, c):
     """Return a multiplier after critical vetoes. The engine owns rolls and damage."""
     u, v = c.user, c.target
@@ -1337,6 +1433,8 @@ def leave(b, u, v, *, reason):
 
 def _cast_effect(b, c, eid, a):
     u, v = c.user, c.target
+    if eid == 1808:
+        return b.purge(v) if any(effect.removable for effect in v.effects.values()) else False
     if eid == 2391:
         return _paint(b, u, *a)
     if eid == 2392:
