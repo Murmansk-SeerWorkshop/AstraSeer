@@ -414,6 +414,20 @@ class Desktop(unittest.TestCase):
         self.assertTrue(d.apply.isEnabled())
         self.assertIs(d.selected(),v.session.rows[1])
 
+    def test_draft_is_modeless_offline_and_preserves_choices(self):
+        self.view.open_draft()
+        panel = self.view.draft_view
+        self.addCleanup(panel.close)
+        self.assertTrue(panel.isWindow())
+        self.assertTrue(panel.isVisible())
+        panel.fields['ours'].setText('4950')
+        panel.analyze.click()
+        panel.close()
+        self.view.open_draft()
+        self.assertIs(panel, self.view.draft_view)
+        self.assertEqual(panel.result.team[0], 4950)
+        self.assertIsNone(self.view.target)
+
     def test_text_arena_is_offline_and_playable(self):
         self.view.open_pvp()
         game = self.view.arena_view

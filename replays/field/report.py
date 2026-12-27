@@ -20,6 +20,10 @@ details[open]>summary{background:#e8f4f2}article{padding:10px 18px 15px}
 .grid div{background:#f2f6f9;padding:12px 15px;border-radius:8px}.grid div:first-child{background:#e4f5ee}
 strong{font-size:20px;display:block}em{color:#9b400b;font-style:normal}ol{padding-left:23px}
 aside{font-size:14px;color:#486575}a+ a{margin-left:22px}li{padding:2px 0}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{padding:7px 12px;text-align:right;border-bottom:1px solid #e1e9ec}
+th{font-size:13px;color:#486575;background:#f2f6f9}th:first-child,td:first-child{text-align:left}
+tr.observed{background:#e4f5ee;font-weight:600}caption{text-align:left;padding:7px 0;font-weight:600}
 @media(max-width:810px){main{padding:12px}header,article,section{padding:14px}.grid{grid-template-columns:1fr}summary span{float:none;display:block}summary b{display:inline-block}}
 @media print{main{padding:0}details{break-inside:avoid}body{font-size:12px}}
 """
@@ -79,6 +83,63 @@ def observed_details(row, anchored):
     return ''.join(notes)
 
 
+def timing_table(report):
+    t = report['timing']
+    rows = report['observed']
+    hit = rows[3]['foe_hit']
+    parts = ['<h2>04　静默为什么没有打出红伤</h2><section>',
+             f'<p>每一行从头重放，统一使用种子 {t["seed"]}。红字与回合末体力分开比较。'
+             '前 3 回合，星火每次遇到对方的属性技能都会尝试续期。</p>',
+             '<div class="scroll"><table><caption>同一出招顺序下，逐一改变抑制条件</caption>',
+             '<thead><tr><th>核对条件</th><th>静默红伤</th><th>受击后</th><th>回合末</th>'
+             '<th>消除星火</th></tr></thead><tbody>',
+             f'<tr class="observed"><td>录像实际读数</td><td>{hit["damage"]}</td>'
+             f'<td>{hit["active_after"]}</td><td>{rows[3]["after"]["active"]}</td><td>未知</td></tr>']
+    for key, label in [('normal','正常续期'), ('omit_second','只跳过第 2 回合续期'),
+                       ('omit_third','只跳过第 3 回合续期'), ('no_refresh','生效期内不续期'),
+                       ('whole_invalid','改为整招无效'), ('only_mute','仅命中效果失效')]:
+        case = t['starfire'][key]
+        purge = '是' if case['lost_starfire'] else '否'
+        parts.append(f'<tr><td>{label}</td><td>{case["red"]}</td><td>{case["after_red"]}</td>'
+                     f'<td>{case["end_hp"]}</td><td>{purge}</td></tr>')
+    red = t['red']
+    plain = red['variants']['plain']
+    parts.extend(['</tbody></table></div>',
+                  f'<p>放行静默，保留相同等级、威力和倍率。{len(red["panels"])} 对面板 × 39 档浮动，'
+                  f'无额外减伤时普通红伤为 {plain["range"][0]}～{plain["range"][1]}，'
+                  f'有 {plain["matches"]} 档得到 {hit["damage"]}。</p>',
+                  '<aside>整招无效会触发 1861，红伤仍为零。不同装备与取整可产生同一个红字，'
+                  '单凭画面无法确定对战配置。</aside></section>',
+                  '<h2>05　星火退回的 PP 能否填满刚用掉的次数</h2><section>',
+                  '<div class="scroll"><table><caption>假设 2533 已触发回复，正常消耗 1，回复 2，上限 5</caption>',
+                  '<thead><tr><th>出招前</th><th>先扣后回</th><th>先回后扣</th>'
+                  '<th>不补本次消耗</th><th>只回其他技能</th></tr></thead><tbody>'])
+    for r in t['pp']['counterexamples']:
+        style = ' class="observed"' if r['start'] == rows[4]['before']['pp']['29466'] else ''
+        parts.append(f'<tr{style}><td>{r["start"]}</td><td>{r["spend_first"]}</td>'
+                     f'<td>{r["refund_first"]}</td><td>{r["protect_cost"]}</td><td>{r["other_slots"]}</td></tr>')
+    cases = t['pp']['joint']
+    parts.extend(['</tbody></table></div>',
+                  f'<p>第 1、5 回合五格一起核对，{len(cases)} 种组合有 {sum(c["compatible"] for c in cases)} 种相容。'
+                  '第 5 回合宇从 2 回到 4。只看星火与宇的终值，无法区分先回后扣和当次消耗不可回。</p>',
+                  '<aside>需要能看到中间次数、或在扣除与恢复之间还有其他明确效果的独立回放。'
+                  '只再录一张低 PP 的结算图，仍无法区分这两种顺序。</aside></section>'])
+    on_use, on_valid = (t['late'][k] for k in ('on_use', 'on_valid'))
+    if not (on_use['stop'] or on_valid['stop']):
+        wave, silence = t['rounding']['wave'], t['rounding']['silence']
+        parts.extend(['<h2>08　同样的零伤害，两条路径</h2><section>',
+                      '<p>固定生效时不续期的假设。第 7 回合中，御先消回合并获得转化。'
+                      '东辉随后使用的大雨在模拟中无效。是否允许这次使用再次触发星火，会影响下回合。</p>',
+                      f'<p>若允许，第 8 回合红字为 {on_use["red"]}，原因是{escape(on_use["reason"])}，'
+                      f'戎最后剩 {on_use["final"]}。若不允许，红字为 {on_valid["red"]}，'
+                      f'原因是{escape(on_valid["reason"])}，戎最后剩 {on_valid["final"]}。</p>',
+                      f'<aside>以 {wave["resist"]}% 抗性为例。对剩余伤害向下取整或先截断减免量，'
+                      f'狂浪分别扣 {wave["floor_final"]}、{wave["subtract_floor"]}，'
+                      f'沉默分别扣 {silence["floor_final"]}、{silence["subtract_floor"]}。'
+                      '一处体力相符仍不足以验证双方结算。</aside></section>'])
+    return ''.join(parts)
+
+
 def render(report, labels):
     base = f'https://www.bilibili.com/video/{escape(report["bvid"])}/?t='
     page = ['<!doctype html><html lang="zh-CN"><meta charset="utf-8">',
@@ -116,6 +177,7 @@ def render(report, labels):
         if (stop := continuous['stop']) and stop['turn'] == i+1:
             page.append(f'<p><em>连续模拟在本回合停止，{escape(stop["reason"])}。随机清空的槽位可能不同。</em></p>')
         page.extend([ledger('校准模拟明细', a, labels), ledger('连续模拟明细', c, labels), '</article></details>'])
+    page.append(timing_table(report))
     page.append('<h2>独立验算 · 保留待核</h2><section><p>以下数值只供判断假设能否解释端点，没有写进引擎。</p>')
     for h in report['hypotheses']['conditional_hp']:
         if len(h['matches']) == 4:

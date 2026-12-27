@@ -7,7 +7,7 @@ from .peak_terms import SOULS
 from .terms import references
 from . import (ancient, armor, basic, blade, captain, chaos, constellation, dragon,
                forest, guardian, ice, machines, monica, mystic, radiance, rong, sand,
-               serpent, star, thunder, tide, trial_effects, warriors, wuwei)
+               serpent, star, thunder, tide, trial_effects, trial_souls, warriors, wuwei)
 
 
 KITS = {3056: machines, 4797: machines, 3291: star, 3311: radiance, 4676: mystic,
@@ -29,6 +29,20 @@ def soul_handler(u, phase):
         return getattr(SOUL_HANDLERS[u.soul_eid], phase, None)
 
 
+_TRIAL_SOUL_PHASES = {'enter': 'enter', 'start': 'start', 'battle_end': 'finish', 'after_turn': 'after_turn'}
+
+
+def trial_soul_handler(b, u, phase):
+    """Lifecycle hooks take the other front. opponent_used takes the original Cast."""
+    if b.rules_version >= 5 and u.trial_only and u.hp and u is b.front(u.side):
+        if phase == 'opponent_used':
+            return trial_souls.get_hook(b, u, phase)
+        if phase == 'end':
+            return trial_souls.get_hook(b, u, 'turn_end')
+        if name := _TRIAL_SOUL_PHASES.get(phase):
+            return getattr(trial_souls, name, None)
+
+
 def _trial_handler(b, u, phase):
     """Rule 3 extensions belong to the active trial owner, never to its slot."""
     if b.rules_version >= 3 and u.trial_only and u.hp and u is b.front(u.side):
@@ -45,6 +59,58 @@ def turn_end(b, u):
     handler = _trial_handler(b, u, 'turn_end')
     if handler:
         handler(b, u, b.enemy(u))
+
+
+def after_turn(b, u):
+    """Glossary 329. The preceding soul may have removed its own user."""
+    if b.rules_version >= 5:
+        handler = _trial_handler(b, u, 'after_turn')
+        if handler:
+            handler(b, u, b.enemy(u))
+
+
+def action_end(b, u):
+    """Glossary 426. Each action has its own boundary, including a switch."""
+    if b.rules_version >= 5:
+        handler = _trial_handler(b, u, 'action_end')
+        if handler:
+            handler(b, u, b.enemy(u))
+
+
+def leave(b, u, *, reason):
+    """Departure cleanup alone accepts a dead trial owner."""
+    if b.rules_version >= 5 and u.trial_only and u is b.front(u.side):
+        handler = getattr(trial_effects, 'leave', None)
+        if handler:
+            handler(b, u, b.enemy(u), reason=reason)
+
+
+def on_attack(b, c):
+    """Glossary 466. A landed attack triggers the recipient once, even at zero loss."""
+    if b.rules_version >= 5 and c.target.trial_only and b._current_attack(c, c.user, c.target):
+        handler = _trial_handler(b, c.target, 'on_attack')
+        if handler:
+            handler(b, c)
+
+
+def before_damage(b, c):
+    """1959. Only a reviewed hit clause can modify this attack after the last veto."""
+    if b.rules_version < 5 or not c.user.trial_only or not c.allows(1959):
+        return
+    handler = _trial_handler(b, c.user, 'before_damage')
+    if not handler or not trial_effects.has(c.id, 1959, rules_version=b.rules_version):
+        return
+    rows = references()['skills'].get(str(c.id), ())
+    if not any(eid == 1959 and args in ([100, 8], [100, 15]) for eid, args in rows):
+        return
+    if not b._current_attack(c, c.user, c.target) or not c.target.hp:
+        return
+    # Glossary 8. Clear the old sleep before 36696 can inflict a new one.
+    b.cleanse(c.target, ['睡眠'])
+    value = handler(b, c)
+    if type(value) is not int or value not in (1, 2):
+        raise ValueError('1959 伤害倍率应为 1 或 2')
+    return value
 
 
 def trial_attack_has(c, eid, *, rules_version):
@@ -90,6 +156,11 @@ def move_hook(b, phase, c, *args):
             handler = _trial_handler(b, u, phase)
             if handler:
                 handler(b, c, *args)
+        # Suppression of a move's hit clauses does not suppress a soulmark.
+        # Deferred uses may still need to restore state after displacing a foe.
+        if (phase in ('used', 'verdict') and not c.bonus and u.entries == c.user_entry
+                and (hook := trial_souls.get_hook(b, u, phase))):
+            hook(b, c, *args)
         return
     if u.uid in WARRIOR_HITS:
         if phase == 'verdict':

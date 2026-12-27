@@ -2,6 +2,7 @@
 import unittest
 from unittest.mock import patch
 from pvp import Battle, trial_effects
+from pvp.advice import fork
 from pvp.catalog import data, DEFAULT, skill
 from pvp.session import describe, summary
 from pvp.state import Cast
@@ -26,7 +27,8 @@ class TemporaryStages(unittest.TestCase):
         c = Cast(u, v, u.skills[38451], True, crit=crit, checked_crit=True, power=150)
         with patch.object(trial_effects, 'has', side_effect=lambda sid, eid, **kw: eid in (1874, 1767)):
             b.strike(c)
-        return b.ledger.report(b)['events'][0]['formula']
+        # 2117 can modify HP on entry, before the tested attack.
+        return next(e['formula'] for e in b.ledger.report(b)['events'] if e['kind'] == '攻击')
 
     def test_stage_projection_preserves_the_defenders_stat_substitution(self):
         # 卫岳 uses the lower of its attacks. 300 at +2 becomes 150 for
@@ -57,6 +59,8 @@ class IgnoreDefenseBoost(unittest.TestCase):
     # Supply only 195. The registry must still verify the move and rule version.
     def setUp(self):
         self.enterContext(patch.object(trial_effects, 'has', side_effect=lambda sid, eid, **kw: eid == 195))
+        # A forced critical via 2176 would clear stages through another rule.
+        self.enterContext(patch('pvp.trial_souls.enter'))
 
     @staticmethod
     def pair(uid, version=5):
@@ -99,6 +103,71 @@ class IgnoreDefenseBoost(unittest.TestCase):
         self.assertTrue(b.execute(u, 13178, True).crit)
         self.assertEqual(b.ledger.report(b)['events'][0]['formula']['defense'], 451)
         self.assertEqual((v.stages['def'], v.stages['spd'], v.stages['spe']), (2, 0, 1))
+
+
+class ElementOverride(unittest.TestCase):
+    """2255 changes the current unit, never its move table or the roster."""
+
+    def test_current_element_controls_effectiveness_and_stab_until_departure(self):
+        b = Battle([3586], [dict(uid=2724, panel={'hp': 10000}), 3022],
+                   experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        original = b.snapshot()
+        self.assertTrue(b.override_element(v, '龙'))
+        self.assertFalse(b.override_element(v, '龙'))
+        self.assertEqual((v.element, v.skills[12011].element), ('龙', '暗影'))
+        self.assertEqual(original['teams'][1][0]['element'], '暗影')
+        self.assertEqual(data(experimental=True)[2724]['element'], '暗影')
+        v.give('先制', 2)
+        b.purge(v)
+        child = fork(b, 1)
+        self.assertTrue(child.expel(child.front(1)))
+        self.assertEqual((child.teams[1][0].element, v.element), ('暗影', '龙'))
+        for src, dst, mid in ((u, v, 31894), (v, u, 12011)):
+            b.strike(Cast(src, dst, src.skills[mid], True, checked_crit=True, power=50))
+        self.assertTrue(b.expel(v))
+        b.switch(1, 0)
+        self.assertEqual(v.element, '暗影')
+        for src, dst, mid in ((u, v, 31894), (v, u, 12011)):
+            b.strike(Cast(src, dst, src.skills[mid], True, checked_crit=True, power=50))
+        hits = [e['formula'] for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
+        self.assertEqual([hits[i]['factor'] for i in (0, 2)], [4, .75])
+        self.assertEqual([hits[i]['stab'] for i in (1, 3)], [False, True])
+
+    def test_an_independent_soul_transformation_supersedes_a_temporary_element(self):
+        b = Battle([4712], [3311, 2724], experimental=True)
+        u, v = b.front(0), b.front(1)
+        self.assertTrue(b.override_element(v, '龙'))
+        b.ko(u, v)
+        self.assertEqual(v.element, '神灵')
+        self.assertTrue(b.expel(v))
+        self.assertEqual(v.element, '神灵')
+
+    def test_repeated_overrides_restore_the_dual_element_even_after_reserve_takeover(self):
+        b = Battle([4712], [4950, 2724], experimental=True)
+        u, v = b.front(0), b.front(1)
+        self.assertTrue(b.override_element(v, '火'))
+        self.assertTrue(b.override_element(v, '龙'))
+        b.ko(u, v)
+        b.resolve_ko()
+        self.assertEqual((v.lead, v.element), ('御', '龙'))
+        b.switch(1, 1)
+        self.assertEqual(v.element, '次元战斗')
+
+    def test_override_rejects_old_rules_invalid_types_and_inactive_targets(self):
+        for version in range(1, 5):
+            old = Battle([4712], [2724], experimental=True, rules_version=version)
+            self.assertFalse(old.override_element(old.front(1), '龙'))
+        b = Battle([4712], [2724, 3586], experimental=True)
+        v, bench = b.teams[1]
+        before = b.snapshot(), b.rng.getstate()
+        for bad in ('龙系', '火龙', '不存在', None, 15):
+            self.assertFalse(b.override_element(v, bad))
+        for wrong in (old.front(1), bench):
+            self.assertFalse(b.override_element(wrong, '龙'))
+        self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+        v.hp = 0
+        self.assertFalse(b.override_element(v, '龙'))
 
 
 class NextAttackDefense(unittest.TestCase):

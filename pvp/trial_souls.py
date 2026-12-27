@@ -1,6 +1,7 @@
 """Versioned trial soulmark branches. No standard soul dispatch."""
 from dataclasses import dataclass, replace
 
+from . import soul_group_a, soul_group_b, soul_group_c, soul_group_d
 from .catalog import effectiveness
 from .soul_terms import _verified
 from .state import CURRENT_RULES
@@ -81,6 +82,53 @@ _V5 = {
 }
 
 
+_GROUPS = (soul_group_a, soul_group_b, soul_group_c, soul_group_d)
+_BY_SOUL = {}
+for _group in _GROUPS:
+    for _soul, _row in _group.MARKS.items():
+        if _soul in _V5:
+            raise ValueError(f'试验魂印 {_soul} 重复注册')
+        _V5[_soul] = Partial(*_row)
+        _BY_SOUL[_soul] = _group
+
+
+def get_hook(b, u, phase, allow_dead=False):
+    """Resolve a partial soul for the active trial slot, never by EID alone."""
+    if (b.rules_version < 5 or not u.trial_only or not b.experimental
+            or u is not b.front(u.side) or (not u.hp and not allow_dead)):
+        return None
+    group = _BY_SOUL.get(u.soul)
+    if group is None:
+        return None
+    mark = _V5[u.soul]
+    if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
+        return None
+    hook = getattr(group, phase, None)
+    if hook:
+        _verified(u.soul, mark.eid, mark.expected)
+    return hook
+
+
+def enter(b, u, v):
+    if hook := get_hook(b, u, 'enter'):
+        hook(b, u, v)
+
+
+def start(b, u, v):
+    if hook := get_hook(b, u, 'start'):
+        hook(b, u, v)
+
+
+def finish(b, u, v):
+    if hook := get_hook(b, u, 'finish'):
+        hook(b, u, v)
+
+
+def after_turn(b, u, v):
+    if hook := get_hook(b, u, 'after_turn'):
+        hook(b, u, v)
+
+
 def partial_for(rules_version):
     if rules_version >= 5:
         return _V5
@@ -115,6 +163,8 @@ def _mishuli_decay(u):
 
 def priority_bonus(b, u, mid):
     """Pure query. Priority is also requested when displaying available moves."""
+    if hook := get_hook(b, u, 'priority_bonus'):
+        return hook(b, u, mid) if mid in u.skills else 0
     if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677, 4808, 3740, 3512) or mid not in u.skills:
         return 0
     mark = _mark(b, u)
@@ -141,6 +191,10 @@ def priority_bonus(b, u, mid):
 def prepare(b, c):
     """Apply standing soul bonuses before move-specific power modifiers."""
     u = c.user
+    if hook := get_hook(b, u, 'prepare'):
+        if b._current_attack(c, u, c.target) and c.target.hp:
+            hook(b, c)
+        return
     if u.uid not in (4605, 4732, 4358, 4648, 4515) or not c.move.attack or c.invalid or c.missed:
         return
     mark = _mark(b, u)
@@ -181,6 +235,10 @@ def after_attack(b, c):
     """Model positive attack damage only. Zero-damage cases await live review."""
     u, v = c.user, c.target
     if not c.move.attack or c.invalid or c.missed or c.damage <= 0:
+        return
+    if hook := get_hook(b, u, 'after_attack'):
+        if b._current_attack(c, u, v):
+            hook(b, c)
         return
     mark = _mark(b, u)
     if not mark or u.uid not in (3425, 3577, 3739, 4732, 4808, 4258, 4649, 4163):

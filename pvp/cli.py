@@ -127,6 +127,7 @@ def main(argv=None):
     parser.add_argument('--tie-break', choices=('host', 'random'), help='先制与速度均相同，默认随机先手')
     parser.add_argument('--turn-end-order', choices=('initiative', 'host'), help='回合结束时默认被挑战方（房主）优先')
     parser.add_argument('--setup', type=Path, help='自定义配招及面板 JSON')
+    parser.add_argument('--items', action='store_true', help='练习用药，双方各带全能、修、龙、雷诺一份')
     parser.add_argument('--save', type=Path, help='保存可核验 JSON 回放，不覆盖已有文件')
     parser.add_argument('--trace', action='store_true', help='展开逐击扣血、护盾、回血和效果判定')
     args = parser.parse_args(argv)
@@ -170,6 +171,11 @@ def main(argv=None):
         config = json.loads(args.setup.read_text(encoding='utf-8-sig')) if args.setup else {}
         if not isinstance(config, dict):
             raise ValueError('配置文件需要一个 JSON 对象。')
+        if args.items:
+            if 'inventory' in config:
+                parser.error('配置已指定库存，请不要同时传 --items。')
+            from .items import practice_inventory
+            config['inventory'] = practice_inventory()
         if args.experimental:
             config.setdefault('experimental', True)
         check_setup(config, experimental=args.experimental)

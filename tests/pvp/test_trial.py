@@ -18,19 +18,19 @@ class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report()
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
-        for row in ('默认配招 | 898 / 1682 | 961 / 1682 | +63',
-                    '默认第五技能 | 160 / 352 | 184 / 352 | +24',
-                    '全部可选招式 | 2022 / 3380 | 2163 / 3380 | +141',
-                    '部分接入魂印 | 11 | 19 | +8',
+        for row in ('默认配招 | 898 / 1682 | 1170 / 1682 | +272',
+                    '默认第五技能 | 160 / 352 | 227 / 352 | +67',
+                    '全部可选招式 | 2022 / 3380 | 2627 / 3380 | +605',
+                    '部分接入魂印 | 11 | 122 | +111',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
             self.assertIn(f'| {row} |', report)
         for uid, sid in ((3437, 31117), (4717, 37752)):
             self.assertTrue(missing(uid, sid, rules_version=4))
             self.assertFalse(missing(uid, sid, rules_version=5))
-        self.assertIn('164', missing(4258, 27680, rules_version=5))
-        self.assertIn('1959', missing(4942, 38524, rules_version=5))
-        self.assertIn('1959', missing(4329, 36696, rules_version=5))
+        for uid, sid, eid in ((4258, 27680, '164'), (4942, 38524, '1959'), (4329, 36696, '1959')):
+            self.assertIn(eid, missing(uid, sid, rules_version=4))
+            self.assertNotIn(eid, missing(uid, sid, rules_version=5))
 
     def test_rules_five_additions_stay_with_trial_learnsets(self):
         moves = {m['id'] for uid, pet in data(experimental=True).items() if uid not in DEFAULT
@@ -46,7 +46,7 @@ class TrialReport(unittest.TestCase):
                         self.assertTrue(new)
                         changed.append((sid, eid))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (141, 128, 42))
+                         (605, 472, 365))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report()
@@ -609,7 +609,17 @@ class TrialPool(unittest.TestCase):
             b = Battle([dict(uid=3437, soul=s)], [4586], experimental=True, audit=True)
             self.assertEqual((b.front(0).soul, b.front(0).soul_eid), (s, 1035))
             self.assertTrue(any(f'魂印 {s}' in line for line in b.opening))
-            self.assertFalse(any('hook' in item for item in b.timeline))
+            self.assertEqual([(x['soul'], x['hook']) for x in b.timeline
+                              if x.get('side') == 0 and 'hook' in x], [(s, 'enter'), (s, 'start')])
+            u, v = b.front(0), b.front(1)
+            move = next(m for m in u.skills.values() if m.attack)
+            cast = Cast(u, v, move, True, power=move.power)
+            self.assertEqual(u.temp['增伤'], 0)
+            trial_souls.prepare(b, cast)
+            self.assertEqual(u.temp['增伤'], .5 if s == 752 else .6)
+            from pvp.registry import move_hook
+            move_hook(b, 'used', cast)
+            self.assertEqual(u.temp['增伤'], 0)
 
     def test_explicit_skips_are_visible_in_trace_and_query(self):
         b = Battle([4586], [2724], experimental=True, audit=True)

@@ -1,0 +1,120 @@
+"""Rule-5 trial soulmarks for 萨瑞卡、混沌魔尊、混沌·哈肯萨."""
+from .catalog import parts
+from .state import CONTROL, WEAK
+
+
+_SARIKA = '回合开始自身双防和速度 +1、对手双防和速度 -1'
+MARKS = {
+    928: (3637, 1217, (1, 1, 350, 350, 50, 1), _SARIKA,
+          '受击高于 350 回满、低于 350 反击'),
+    1474: (3637, 1217, (1, 1, 340, 340, 50, 1), _SARIKA,
+           '受击高于 340 回满、低于 340 反击'),
+    968: (3683, 1263, (100, 1, 100, 1, 280, 100, 1, 1),
+          '首登随机控制，返场或攻击伤害高于 280 随机异常，正伤低于 280 下回合攻击先制 +1 且必暴',
+          '完整随机异常池及零攻击伤害响应'),
+    999: (3724, 1299, (18, 3, 1, 1),
+          '战斗阶段结束体力落后则回 1/3 并按实回附伤，领先则下回合先制 +1',
+          '攻击技能使用时附加战斗回合数 ×18 固伤'),
+    1756: (3724, 2141, (1, 0),
+           '首登按龙系积黯龙余恨增伤，回合初更新堕龙残怨，战斗阶段结束按体力及总层数回血附伤和加先制',
+           '攻击技能使用时堕龙残怨固伤、第五击败联动'),
+}
+
+# As in skill 36134. Keep the sequence stable across hash seeds. The exact
+# server distribution and the inclusion of other ailments are unknown.
+_AILMENTS = (*CONTROL, *sorted(WEAK))
+_STATS = ('def', 'spd', 'spe')
+
+
+def _record(b, u, name, triggered=True, **details):
+    if b.ledger is not None:
+        _, eid, args, _, _ = MARKS[u.soul]
+        b.ledger.rule(b, u, '试验·魂印·'+name, bool(triggered),
+                      soul=u.soul, eid=eid, args=list(args), **details)
+
+
+def _random_ailment(b, u, v, rate, *, controls=False):
+    if v.hp:
+        name = b.rng.choice(CONTROL if controls else _AILMENTS)
+        applied = b.inflict(u, v, name, chance=rate/100)
+        _record(b, u, '混沌魔尊随机异常', applied, ailment=name)
+
+
+def enter(b, u, v):
+    if u.soul == 968:
+        args = MARKS[968][2]
+        first = u.entries == 1
+        _random_ailment(b, u, v, args[0] if first else args[2], controls=first)
+    elif u.soul == 1756 and u.entries == 1:
+        # Soul 1756 has opaque [1, 0]. Use its text and glossaries 230/231.
+        # The backpack includes fallen slots. Pet 3809 is outside this pool.
+        team = b.teams[1-u.side]
+        dragons = sum('龙' in parts(p.element) for p in team)
+        step = 20 if any(p.uid == 3809 for p in team) else 10
+        u.memory['黯龙余恨'] = min(50, dragons*step)
+        _record(b, u, '黯龙余恨', dragons, layers=u.memory['黯龙余恨'])
+
+
+def start(b, u, v):
+    if u.soul in (928, 1474):
+        up, down = MARKS[u.soul][2][:2]
+        raised = b.change(u, up, _STATS)
+        lowered = v.hp and b.change(v, -down, _STATS)
+        _record(b, u, '双防与速度', raised or lowered)
+    elif u.soul == 1756:
+        u.memory['堕龙残怨'] = min(b.turn, 50-u.memory['黯龙余恨'])
+        _record(b, u, '堕龙残怨', u.memory['堕龙残怨'], layers=u.memory['堕龙残怨'])
+
+
+def priority_bonus(b, u, mid):
+    if mid in u.skills:
+        if u.soul == 968 and u.skills[mid].attack:
+            return u.value('魔尊强攻')
+        if u.soul in (999, 1756):
+            return u.value('哈肯萨先制')
+    return 0
+
+
+def prepare(b, c):
+    if not c.move.attack or c.invalid or c.missed:
+        return
+    u = c.user
+    if u.soul == 968 and u.value('魔尊强攻'):
+        c.crit = True
+        _record(b, u, '魔尊强攻必暴')
+    elif u.soul == 1756 and u.memory['黯龙余恨'] and not u.temp['黯龙增伤']:
+        # Ordinary boost, shared by all attack segments. Apply once per turn.
+        u.temp['黯龙增伤'] = u.memory['黯龙余恨']*2
+        u.temp['增伤'] += u.temp['黯龙增伤']/100
+        _record(b, u, '黯龙增伤', percent=u.temp['黯龙增伤'])
+
+
+def after_attack(b, c):
+    u, v = c.user, c.target
+    if u.soul != 968 or c.invalid or c.missed or not c.move.attack or c.damage <= 0:
+        return
+    threshold, chance, bonus = MARKS[968][2][4:7]
+    if c.damage > threshold:
+        _random_ailment(b, u, v, chance)
+    elif c.damage < threshold:
+        u.give('魔尊强攻', 1, bonus, later=True, removable=False)
+        _record(b, u, '下回合攻击先制与必暴', attack_damage=c.damage)
+
+
+def finish(b, u, v):
+    if u.soul not in (999, 1756):
+        return
+    strong = u.soul == 1756 and u.memory['黯龙余恨'] + u.memory['堕龙残怨'] > 30
+    # Both comparisons use the original HP. The enhanced heal may cross the
+    # threshold or defeat the foe and must not itself earn the priority bonus.
+    ahead = v.hp > 0 and u.hp > v.hp
+    if strong or u.hp < v.hp:
+        divisor = MARKS[999][2][1] if u.soul == 999 else 3
+        recovered = b.heal(u, u.maxhp//divisor, skill=False)
+        if recovered and v.hp:
+            b.damage(u, v, recovered, '百分比')
+        _record(b, u, '哈肯萨回血与附伤', recovered, recovered=recovered)
+    if ahead and u.hp:
+        bonus = 2 if strong else 1
+        u.give('哈肯萨先制', 1, bonus, later=True, removable=False)
+        _record(b, u, '哈肯萨下回合先制', bonus=bonus)

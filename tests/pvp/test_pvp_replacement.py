@@ -12,6 +12,118 @@ def sacrifice():
                  [dict(uid=4510, panel={'hp': 1600}), 3432, 3586], seed=42)
 
 
+class TrialBoundaries(unittest.TestCase):
+    """Action and departure boundaries for trial field effects (glossary 426)."""
+
+    def setUp(self):
+        self.ends = []
+        self.exits = []
+
+        def ended(b, u, v):
+            self.assertIs(u, b.front(u.side))
+            self.assertIs(v, b.enemy(u))
+            self.assertTrue(u.hp)
+            self.ends.append((u.uid, v.uid, b.phase))
+
+        def left(b, u, v, *, reason):
+            self.assertIs(u, b.front(u.side))
+            self.assertIs(v, b.enemy(u))
+            self.exits.append((u.uid, v.uid, reason, u.value('先制')))
+
+        self.enterContext(patch.multiple(trial_effects, create=True, action_end=ended, leave=left))
+
+    def test_switches_finish_departures_before_both_arrivals_and_only_new_owners_act(self):
+        b = Battle([4861, 2724], [3577, 3022], experimental=True)
+        b.front(0).give('先制', 1, 3)
+        b.front(1).give('先制', 1, 2)
+        b.step('switch:1', 'switch:1')
+        self.assertEqual(self.exits, [(3577, 4861, '主动', 2), (4861, 3577, '主动', 3)])
+        self.assertEqual(self.ends, [(3022, 2724, '行动结束'), (2724, 3022, '行动结束')])
+        self.assertFalse(b.teams[0][0].value('先制'))
+
+    def test_expulsion_is_distinct_and_stale_owners_do_not_receive_action_end(self):
+        b = Battle([4861, 3577], [3586], experimental=True)
+        old = b.front(0)
+        old.give('先制', 1, 4)
+        self.assertTrue(b.expel(old))
+        b.action_end(old)
+        self.assertEqual(self.exits, [(4861, 3586, '驱逐', 4)])
+        self.assertEqual(self.ends, [])
+        b.action_end(b.front(0))
+        self.assertEqual(self.ends, [(3577, 3586, b.phase)])
+
+    def test_action_end_rechecks_survival_and_active_owner_after_field_rules(self):
+        for active in (True, False):
+            b = Battle([4861, 2724], [3586], experimental=True)
+            u = b.front(0)
+            action = (lambda game, actor: game.sacrifice(actor)) if active else (
+                lambda game, actor: game.switch(actor.side, 1))
+            with patch('pvp.field_rules.action_end', side_effect=action):
+                b.action_end(u)
+        self.assertEqual(self.ends, [])
+
+    def test_first_action_end_damage_interrupts_and_manual_replacement_never_ticks_again(self):
+        b = Battle([4861], [dict(uid=2724, panel={'hp': 399}), 3577, 3022],
+                   experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.give('先制', 1, 10)
+        actions = []
+
+        def twice(game, actor, foe):
+            actions.append((actor, foe, game.phase))
+            for _ in range(2):
+                game.damage(actor, foe, 200, '真实')
+
+        with patch.object(trial_effects, 'action_end', twice):
+            b.step(29242, 23977)
+            self.assertEqual(b.pending, (1,))
+            self.assertEqual([e['net_loss'] for e in b.ledger.report(b)['events']], [200, 199])
+            self.assertEqual(self.exits, [(2724, 4861, '阵亡', 0)])
+            b.step('wait', 'switch:1')
+        self.assertEqual(actions, [(u, v, '行动结束')])
+        self.assertEqual(len(self.exits), 1)
+        self.assertEqual((b.turn, b.front(1).uid), (2, 3577))
+
+    def test_ko_cleanup_occurs_once_with_or_without_a_replacement_even_if_last_wish_blocked(self):
+        for reserve in ([], [2724]):
+            b = Battle([4861, *reserve], [3586], experimental=True)
+            u = b.front(0)
+            u.temp['不触发遗愿'] = 1
+            b.ko(b.front(1), u)
+            b.resolve_ko()
+            b.resolve_ko()
+            self.assertEqual(b.done, not reserve)
+        self.assertEqual(self.exits, [(4861, 3586, '阵亡', 0)]*2)
+
+    def test_sacrifice_and_new_entry_death_have_separate_reasons(self):
+        b = Battle([4861, 2724, 3577], [3586], experimental=True)
+        b.sacrifice(b.front(0))
+        b.resolve_ko()
+        self.assertEqual(self.exits, [(4861, 3586, '献祭', 0)])
+        enter = b.enter
+
+        def lethal(unit):
+            enter(unit)
+            if unit.uid == 2724:
+                b.ko(b.enemy(unit), unit)
+
+        with patch.object(b, 'enter', lethal):
+            b.step('switch:1', 'wait')
+        self.assertEqual(self.exits[1:], [(2724, 3586, '阵亡', 0)])
+        self.assertEqual((b.front(0).uid, self.ends), (3577, []))
+
+    def test_no_hooks_on_standard_or_historical_owners_and_missing_module_is_safe(self):
+        for version in range(1, 6):
+            b = Battle([4861 if version < 5 else 3586, 3022], [3311], experimental=True,
+                       rules_version=version)
+            b.action_end(b.front(0))
+            b.switch(0, 1)
+        self.assertEqual((self.ends, self.exits), ([], []))
+        with patch.multiple(trial_effects, leave=None, action_end=None):
+            b.action_end(b.front(0))
+            self.assertTrue(b.expel(b.front(0)))
+
+
 class Displacement(unittest.TestCase):
     def test_invalid_expel_never_chooses_a_replacement_or_spends_randomness(self):
         # Glossaries 189 and 402. Only the living front can be displaced.
@@ -55,7 +167,9 @@ class Displacement(unittest.TestCase):
                 self.assertEqual((new.pp[36571], b.front(0).hp), (pp, hp-80))
 
     def test_forced_return_cannot_restore_pre_exit_choice_or_verdict(self):
-        b = Battle([4532, 4502], [4532, 4502], experimental=True, limit=1)
+        # Survive the extra fixed hit from 1745 before attempting expulsion.
+        lead = dict(uid=4532, panel={'hp': 3500})
+        b = Battle([lead, 4502], [lead, 4502], experimental=True, limit=1)
         left, right = b.front(0), b.front(1)
         left.give('先制', 1, 10)
         left.give('必中', 1)
@@ -413,6 +527,241 @@ class KnockoutEntryEffects(unittest.TestCase):
         self.assertEqual((u.hp, b.turn, spare.entries), (55, 2, 0))
         self.assertNotIn(self.drain, b.party[1])
         self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
+
+
+class SacrificeGrants(unittest.TestCase):
+    """574 follows the side, 754 the entrant, 753 the opposing side."""
+
+    @staticmethod
+    def battle(*, manual=False, version=5, lead=4502, actor=None):
+        left = [lead, actor or dict(uid=2724, panel={'hp': 7000, 'spe': 1})]
+        if manual:
+            left.append(4866)
+        return Battle(left, [dict(uid=2724, panel={'hp': 9000, 'spe': 800}), 3022],
+                      experimental=True, rules_version=version, audit=True)
+
+    @staticmethod
+    def bind(b, c):
+        # Only bind the clause under test. The catalogue is maintained separately.
+        if c.user.side:
+            return
+        eid, args = {28297: (574, ()), 25861: (753, (5,)), 23976: (754, (2,))}[c.id]
+        b.sacrifice_with_effect(c.user, eid, *args)
+
+    def test_unknown_or_malformed_grants_never_sacrifice_or_overwrite_team_state(self):
+        b = self.battle()
+        u, spare = b.teams[0]
+        foreign = self.battle().front(0)
+        before = b.snapshot(), b.rng.getstate(), b.ledger.report(b)
+        for args in [(575,), (574, 1), (753,), (753, 0), (753, 5.0), (754, True), (754, 1, 1)]:
+            self.assertFalse(b.sacrifice_with_effect(u, *args))
+        for target in (spare, foreign):
+            self.assertFalse(b.sacrifice_with_effect(target, 574))
+        self.assertEqual((b.snapshot(), b.rng.getstate(), b.ledger.report(b)), before)
+        self.assertTrue(b.sacrifice_with_effect(u, 574))
+        self.assertFalse(b.sacrifice_with_effect(u, 753, 5))
+        self.assertEqual((u.hp, u.temp['主动退场']), (0, 1))
+        self.assertFalse(any(row['residual'] for row in b.ledger.report(b)['net']))
+
+    def test_old_rules_neither_award_nor_consume_these_marks(self):
+        for version in range(1, 5):
+            b = self.battle(version=version)
+            u, v = b.front(0), b.front(1)
+            for args in [(574,), (753, 5), (754, 2)]:
+                self.assertFalse(b.sacrifice_with_effect(u, *args))
+            b.party[0].update(下招必先必中=1, 下次命中必暴=1, 后继必先必暴必中=2, 全队封属截止=5)
+            saved = b.party[0].copy()
+            b.switch(0, 1)
+            u = b.front(0)
+            self.assertFalse(u.value('必先') or u.value('必中') or u.value('必暴'))
+            self.assertEqual(b._order_actions((12011, 17226)), (1, 0))
+            self.assertFalse(b.execute(u, 23977, False).invalid)
+            v.temp['闪避'] = 1
+            self.assertTrue(b.execute(u, 12011, False).missed)
+            self.assertEqual(b.party[0], saved)
+
+    def test_574_auto_replacement_uses_both_guarantees_once_without_inflating_priority(self):
+        b = self.battle()
+        old, new = b.teams[0]
+        v = b.front(1)
+        with patch.object(trial_effects, 'hit', self.bind):
+            b.step(28297, 23977)
+        self.assertEqual((b.turn, old.hp, new.entries, v.pp[23977]), (2, 0, 1, 5))
+        self.assertTrue(old.out)
+        entry, = [e for e in b.ledger.report(b)['events'] if e['kind'] == '主动退场']
+        self.assertEqual((entry['skill'], entry['loss']), (28297, old.maxhp))
+        before = b.snapshot(), b.rng.getstate()
+        self.assertEqual(b._priorities((12011, 17226)), (0, 2))
+        self.assertEqual(b._order_actions((12011, 17226)), (0, 1))
+        self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+        v.temp['闪避'] = 1
+        b.step(12011, 17226)
+        hit = next(e for e in b.ledger.report(b)['events'] if e['skill'] == 12011)
+        self.assertTrue(hit['crit'] and hit['loss'])
+        self.assertNotIn('accuracy', hit['formula'])
+        self.assertEqual(b.initiative, (0, 1))
+        self.assertNotIn('下招必先必中', b.party[0])
+        self.assertNotIn('下次命中必暴', b.party[0])
+        self.assertEqual(b._order_actions((12011, 17226)), (1, 0))
+
+    def test_574_wait_switch_and_control_keep_next_use_but_status_spends_it(self):
+        b = self.battle(manual=True)
+        self.assertTrue(b.sacrifice_with_effect(b.front(0), 574))
+        b.resolve_ko()
+        self.assertEqual(b.pending, (0,))
+        b.step('switch:2', 'wait')
+        b.step('switch:1', 'switch:1')
+        u, v = b.front(0), b.front(1)
+        u.status['睡眠'] = u.turn+1
+        self.assertIsNone(b.execute(u, 23977, True))
+        self.assertTrue(b.party[0]['下招必先必中'])
+        b.cleanse(u)
+        b.execute(u, 23977, True)
+        self.assertNotIn('下招必先必中', b.party[0])
+        v.temp['闪避'] = 1
+        self.assertTrue(b.execute(u, 12011, True).missed)
+        self.assertIn('下次命中必暴', b.party[0])
+        u.charges['技能无效'] = 1
+        self.assertTrue(b.execute(u, 12011, True).invalid)
+        self.assertIn('下次命中必暴', b.party[0])
+        u.give('必中', 1)
+        v.give('免攻击', 1)
+        c = b.execute(u, 12011, True)
+        self.assertTrue(c.crit and not c.invalid and not c.damage)
+        self.assertNotIn('下次命中必暴', b.party[0])
+
+    def test_574_failed_use_spends_sure_hit_but_keeps_crit_until_a_landed_attack(self):
+        b = self.battle()
+        b.sacrifice_with_effect(b.front(0), 574)
+        b.resolve_ko()
+        u, v = b.front(0), b.front(1)
+        v.charges['免攻'] = 1
+        self.assertTrue(b.execute(u, 12011, True).invalid)
+        self.assertNotIn('下招必先必中', b.party[0])
+        self.assertIn('下次命中必暴', b.party[0])
+        u.give('必中', 1)
+        v.charges['抵暴'] = 1
+        self.assertTrue(b.execute(u, 12011, True).invalid)
+        self.assertIn('下次命中必暴', b.party[0])
+        u.charges['命中失效'] = 1
+        c = b.execute(u, 12011, True)
+        self.assertTrue(c.hit_muted and c.crit and c.damage)
+        self.assertNotIn('下次命中必暴', b.party[0])
+
+    def test_574_guarantees_crit_for_every_segment_of_one_skill(self):
+        actor = dict(uid=4712, moves=[15247, 28934, 28936, 37743])
+        b = self.battle(actor=actor)
+        b.sacrifice_with_effect(b.front(0), 574)
+        b.resolve_ko()
+        c = b.execute(b.front(0), 15247, True)
+        hits = [e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
+        self.assertGreaterEqual(c.hits, 4)
+        self.assertEqual([e['crit'] for e in hits], [True]*c.hits)
+        self.assertNotIn('下次命中必暴', b.party[0])
+
+    def test_both_forced_first_use_normal_tie_break_and_no_attack_when_pp_gone(self):
+        b = self.battle()
+        b.sacrifice_with_effect(b.front(0), 574)
+        b.resolve_ko()
+        u, v = b.front(0), b.front(1)
+        v.give('必先', 1)
+        self.assertEqual(b._order_actions((12011, 17226)), (1, 0))
+        u.base['spe'] = v.base['spe']
+        b.tie_break = 'host'
+        self.assertEqual(b._order_actions((12011, 12011)), (0, 1))
+        u.pp[12011] = 0
+        self.assertIsNone(b.execute(u, 12011, True))
+        self.assertTrue(b.party[0]['下招必先必中'] and b.party[0]['下次命中必暴'])
+
+    def test_574_combines_with_critical_accuracy_without_an_extra_crit_draw(self):
+        b = self.battle()
+        b.sacrifice_with_effect(b.front(0), 574)
+        b.resolve_ko()
+        u = b.front(0)
+        u.charges['暴击强制命中'] = 1
+        c = b.execute(u, 12011, True)
+        self.assertTrue(c.crit and c.bypass)
+        self.assertEqual(u.charges['暴击强制命中'], 0)
+        hit = next(e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击')
+        self.assertTrue({'accuracy', 'crit'}.isdisjoint(hit['formula']))
+
+    def test_753_applies_to_five_playable_turns_including_after_purge_and_switch(self):
+        for goes_first in (False, True):
+            b = self.battle(lead=3512)
+            u, v = b.front(0), b.front(1)
+            (u if goes_first else v).give('先制', 1, 10)
+            with patch.object(trial_effects, 'hit', self.bind):
+                b.step(25861, 23977)
+            self.assertEqual((b.turn, v.pp[23977]), (2, 5 if goes_first else 4))
+            self.assertEqual(b.party[1]['全队封属截止'], 6)
+            self.assertFalse(b.execute(v, 12011, False).invalid)
+            for turn in range(2, 8):
+                if turn == 4:
+                    b.switch(1, 1)
+                v = b.front(1)
+                b.purge(v)
+                sid = 23977 if v.uid == 2724 else 24707
+                self.assertEqual(b.execute(v, sid, False).invalid, turn < 7)
+                if turn < 7:
+                    b.turn += 1
+                    b.start()
+            self.assertNotIn('全队封属截止', b.party[1])
+
+    def test_753_guaranteed_status_invalidation_skips_an_optional_seal_roll(self):
+        b = self.battle(lead=3512)
+        b.sacrifice_with_effect(b.front(0), 753, 5)
+        b.resolve_ko()
+        b.turn += 1
+        b.start()
+        v = b.front(1)
+        v.give('概率封属', 1, .5)
+        before = b.rng.getstate()
+        self.assertTrue(b.execute(v, 23977, False).invalid)
+        self.assertEqual(b.rng.getstate(), before)
+
+    def test_754_manual_entry_counts_two_turns_not_the_replacement_decision(self):
+        b = self.battle(lead=2724, actor=dict(uid=3022, panel={'hp': 8000, 'spe': 1}), manual=True)
+        b.front(0).give('先制', 1, 10)
+        with patch.object(trial_effects, 'hit', self.bind):
+            b.step(23976, 23977)
+        self.assertEqual((b.pending, b.turn), ((0,), 1))
+        self.assertTrue(b.party[0]['后继必先必暴必中'])
+        b.step('switch:1', 'wait')
+        self.assertNotIn('后继必先必暴必中', b.party[0])
+        u, v = b.front(0), b.front(1)
+        for turn in (2, 3):
+            self.assertEqual(b.turn, turn)
+            self.assertTrue(all(u.value(k) for k in ('必先', '必中', '必暴')))
+            v.temp['闪避'] = 1
+            b.step(19229, 23977)
+            self.assertEqual(b.initiative, (0, 1))
+            self.assertTrue(next(e['crit'] for e in b.ledger.report(b)['events'] if e['kind'] == '攻击'))
+        self.assertEqual(b.turn, 4)
+        self.assertFalse(any(u.value(k) for k in ('必先', '必中', '必暴')))
+        self.assertEqual(b._order_actions((19229, 23977)), (1, 0))
+
+    def test_754_is_lost_on_purge_or_departure_and_does_not_pass_to_another_entrant(self):
+        for purge in (True, False):
+            b = self.battle(manual=True)
+            self.assertTrue(b.sacrifice_with_effect(b.front(0), 754, 2))
+            b.resolve_ko()
+            b.step('switch:1', 'wait')
+            u = b.front(0)
+            self.assertTrue(u.value('必先'))
+            if purge:
+                self.assertTrue(b.purge(u))
+            else:
+                b.switch(0, 2)
+                self.assertFalse(b.front(0).value('必先'))
+                b.switch(0, 1)
+            self.assertFalse(any(u.value(k) for k in ('必先', '必中', '必暴')))
+
+    def test_a_last_standing_sacrifice_does_not_invent_a_teammate(self):
+        b = Battle([4502], [2724], experimental=True)
+        with patch.object(trial_effects, 'hit', self.bind):
+            b.step(28297, 23977)
+        self.assertEqual((b.done, b.winner, b.pending, b.choices(0)), (True, 1, (), []))
+        self.assertFalse(b.sacrifice_with_effect(b.front(1), 754, 2))
 
 
 class Replacement(unittest.TestCase):

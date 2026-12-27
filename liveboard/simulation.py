@@ -65,7 +65,8 @@ def _member(u):
             tags.append(f'{name} 待生效')
         elif effect.value:
             tags.append(f'{name} {effect.stop-u.turn}回合')
-    tags.extend(f'{k} ×{v}' for k, v in u.charges.items() if v and k != '已破先制')
+    tags.extend((f'{k} {v}%' if k == '下次忽略双防' else f'{k} ×{v}')
+                for k, v in u.charges.items() if v and k != '已破先制')
     return Member(u.uid, u.name, u.element, u.lead, u.hp, u.maxhp, tuple(tags))
 
 
