@@ -142,6 +142,39 @@ class Estimates:
             self.apply(row)
 
 
+def bar_change(before, row, side):
+    """A net change for display only. An uncertain percentage never supplies a point value."""
+    if not before or row['turn']-before['turn'] not in (0,1):
+        return None
+    a,b = before[side],row[side]
+    if (not b.get('slot') or a.get('slot') != b['slot'] or a.get('name') != b.get('name')
+            or any(p.get('source') not in (None,'ocr','manual') or p.get('percent_conflict')
+                   for p in (a,b))):
+        return None
+    if a.get('max') and b.get('max') and a['max'] != b['max']:
+        return None
+    if all(type(p.get('hp')) is int and p.get('max') and 0 <= p['hp'] <= p['max'] for p in (a,b)):
+        delta = b['hp'] - a['hp']
+        if delta and a['hp']:
+            return ('gain' if delta > 0 else 'loss'),abs(delta)
+        return None
+    if not a.get('pct') or b.get('pct') is None or a['pct'] == b['pct']:
+        return None
+    gain = a['pct'] < b['pct']
+    low,high = (a,b) if gain else (b,a)
+    # Different precisions can report the same HP, e.g. 75% and 75.4%.
+    for mode in ('round','floor'):
+        x = _span(low['pct'],low.get('digits'),mode)
+        y = _span(high['pct'],high.get('digits'),mode)
+        if not x or not y or x[1]*y[2] > y[0]*x[2]:
+            return None
+    if gain:
+        return 'gain',None
+    drop = row.get('enemy_drop',{}) if side == 'enemy' else {}
+    amount = drop.get('loss') if drop.get('state') == 'accepted' else None
+    return 'loss',amount
+
+
 def drop_between(before, row):
     if not before or row['turn']-before['turn'] not in (0,1):
         return None

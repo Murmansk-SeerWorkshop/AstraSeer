@@ -509,6 +509,78 @@ class NativeHUD(unittest.TestCase):
                 self.assertTrue(got.get('damage_ambiguous'))
                 self.assertFalse(got.get('damage'))
 
+    @unittest.skipUnless(sys.platform=='win32','Windows OCR only')
+    def test_green_plus_and_damage_on_both_sides_share_the_hud_read(self):
+        frame = self.decorated()
+        banner(frame,'me','神灵涤荡')
+        popup(frame,'+125','#69ff00',y=385)
+        popup(frame,'-250','#f34432',y=441)
+        popup(frame,'+300','#43ef16',x=340)
+        for size in ((1680,945),(1280,720),(960,540),(800,450)):
+            with self.subTest(size=size), patch.object(self.ocr,'_recognize',wraps=self.ocr._recognize) as worker:
+                image = frame.resize(size)
+                data,_ = self.ocr.read(image)
+                self.assertCountEqual(data.get('heals',[]),
+                                      [dict(side='enemy',amount=125),dict(side='me',amount=300)])
+                self.assertEqual(data.get('popups'),[dict(side='enemy',kind='red',amount=250)])
+                self.assertTrue(data.get('damage_ambiguous'))
+                self.assertNotIn('damage',data)
+                self.assertEqual([s['pp'] for s in data['skills'][1:]], [5,2,3,4])
+                self.assertEqual(data['banners'][0]['name'],'神灵涤荡')
+                self.assertEqual(self.ocr.read(image)[0]['heals'],data['heals'])
+                worker.assert_called_once()
+
+    def test_green_heal_cannot_be_a_damage_or_change_enemy_loss_on_the_other_side(self):
+        def word(text,x,y):
+            return dict(text=text,x=x/1120,y=y/760,w=.05,h=.04)
+        popup(self.frame,'+125','#69ff00',x=340)
+        with patch.object(self.ocr,'_recognize',return_value=[word('125',710,212)]):
+            data,_ = self.ocr.read(self.frame)
+        self.assertEqual(data.get('heals'), [dict(side='me',amount=125)])
+        self.assertFalse(data.get('popups'))
+        self.assertNotIn('damage',data)
+        popup(self.frame)
+        with patch.object(self.ocr,'_recognize',return_value=[word('250',710,212),word('125',460,330)]):
+            data,_ = self.ocr.read(self.frame)
+        self.assertEqual(data.get('heals'), [dict(side='me',amount=125)])
+        self.assertEqual(data.get('damage'),250)
+        self.assertEqual(data['popups'],[dict(side='enemy',kind='red',amount=250)])
+
+    def test_green_plus_requires_complete_cross_and_clear_separate_line(self):
+        for text,color in [('-125','#69ff00'),('125','#69ff00'),('4125','#69ff00'),
+                           ('x125','#69ff00'),('+125','#f34432'),('+125','#ffffff'),
+                           ('+125','#fa63ca'),('+125','#1ccfff')]:
+            frame = self.frame.copy()
+            popup(frame,text,color)
+            with self.subTest(text=text,color=color):
+                readings = fastocr._regions(frame,True)[3]
+                self.assertFalse(readings)
+        for offset in (0,12,25):
+            frame = self.frame.copy()
+            popup(frame,'+125','#69ff00')
+            popup(frame,'-250','#f34432',y=441+offset)
+            readings = fastocr._regions(frame,True)[3]
+            self.assertFalse(any(kind == 'heal' for _,kind,_,_ in readings),offset)
+        # Drawing the plus last can leave the crossing number without a
+        # readable sign, so checking only the detected lines is insufficient.
+        for text,color,x in (('-250','#f34432',1220),('-250','#ffffff',1220),('+250','#69ff00',1264)):
+            frame = self.frame.copy()
+            popup(frame,text,color,x=x,y=433)
+            popup(frame,'+125','#69ff00')
+            readings = fastocr._regions(frame,True)[3]
+            self.assertFalse(any(kind == 'heal' for _,kind,_,_ in readings),color)
+
+    def test_negative_or_malformed_ocr_cannot_override_a_green_plus(self):
+        popup(self.frame,'+125','#69ff00')
+        for raw in ('125','+125','-125','25','1250','0','12/5','123456'):
+            with patch.object(self.ocr,'_recognize',return_value=[
+                    dict(text=raw,x=.72,y=.27,w=.1,h=.055)]):
+                data,_ = self.ocr.read(self.frame,force=True)
+            self.assertEqual(data.get('heals',[]),
+                             [dict(side='enemy',amount=125)] if raw in ('125','+125') else [])
+            self.assertFalse(data.get('popups'))
+            self.assertNotIn('damage',data)
+
     def test_isolated_white_and_captioned_outlined_damage(self):
         for value,prefix,white in [('185',False,True),('250',False,False),('305',True,False)]:
             frame = self.frame.copy()

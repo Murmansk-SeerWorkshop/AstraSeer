@@ -690,26 +690,11 @@ class Board(QWidget):
         self.log.clear()
         self.log.setVisible(bool(last))
         self.empty.setVisible(not last)
-        turns, damage, banners = {}, {}, {}
-        for row in self.session.rows:
-            lines = turns.setdefault(row['turn'],{'me':[],'enemy':[]})
-            for side,value in row['events'].items():
-                if value and value not in lines[side]:
-                    lines[side].append(value)
-            if row.get('damage_events'):
-                damage.setdefault(row['turn'], []).extend(row['damage_events'])
-            if row.get('skill_events'):
-                banners.setdefault(row['turn'], []).extend(row['skill_events'])
+        turns = self.session.turns()
         self.count.setText(f'{len(turns)} 回合')
         for turn in list(turns)[-100:][::-1]:
-            both = ['  ·  '.join(turns[turn][s]) for s in ('me','enemy')]
             item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole,(turn,*both))
-            item.setToolTip(f"第 {turn} 回合\n我方  {both[0] or '—'}\n对方  {both[1] or '—'}")
-            if turn in banners:
-                Events.add_skills(item, banners[turn])
-            if turn in damage:
-                Events.add_damage(item, damage[turn])
+            Events.populate(item, turn, turns[turn])
             self.log.addItem(item)
 
     def mark_state(self):
@@ -858,8 +843,9 @@ class Board(QWidget):
             '右侧三条指示名称、血条和技能次数的读取情况。用「标记状态」手动确认本回合双方受控或免控。\n\n'
             '出手记录只看双方技能横幅，按观察顺序显示。近似匹配标为「待核」，悬停可查看精灵名和识别原文。'
             '技能次数变化不会生成出手记录。\n\n'
-            '回合记录按受伤方汇总红伤、粉伤和真实伤害（白字），悬停可查看每一段。'
-            '飘字合计可能受护盾、回血等影响，请按实际净扣血核对。\n\n'
+            '每回合我方和对方各占一行。红、粉、白色负数分别表示红伤、粉伤和真实伤害。'
+            '绿色正数表示回复，只有百分比回升时显示绿色「回复」。灰色负数是未分色的净扣血，↓ 表示仅观察到下降。'
+            '悬停可看每段数值。飘字合计可能与实际净扣血不同。\n\n'
             '对方默认显示百分比。单次扣血飘字连续确认后，结合前后百分比估算体力，≈ 表示估值。'
             '悬停头像查看范围。漏读、混合伤害或记录冲突时，点「核对扣血」补录或撤销。'
             '请保持名称、回合、血条和技能栏完整可见。\n\n'

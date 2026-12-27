@@ -116,7 +116,7 @@ class Desktop(unittest.TestCase):
         recent = v.log.item(0)
         tip = recent.toolTip()
         self.assertIn('免控', tip)
-        self.assertIn('真实伤害 45', tip)
+        self.assertIn(f'color:{self.d.WHITE}">-45<', tip)
         self.assertIn('对方  镇世神岳·玄武  帕诺·七星阵列', tip)
         self.assertIn('待核', tip)
         self.assertIn('原文「帕诺·七星阵例」', tip)
@@ -124,7 +124,7 @@ class Desktop(unittest.TestCase):
         self.assertLess(tip.index(theirs['name']), tip.index(ours['name']))
         self.assertEqual(recent.data(self.d.Events.SKILL_ROLE), [theirs, ours, ours])
         self.assertIsNone(v.log.item(1).data(self.d.Events.SKILL_ROLE))
-        self.assertGreater(v.log.sizeHintForRow(0), v.log.sizeHintForRow(1) + 3 * 20)
+        self.assertEqual(v.log.sizeHintForRow(0), v.log.sizeHintForRow(1))
 
     def test_narrow_rail_keeps_skill_side_full_name_and_review_marker_visible(self):
         from PySide6.QtGui import QImage, QPainter
@@ -134,9 +134,9 @@ class Desktop(unittest.TestCase):
         event = dict(side='enemy', name='帕诺·七星阵列', source='matched')
         try:
             with patch.object(painter, 'drawText') as draw:
-                self.view.log.itemDelegate()._skill_line(painter, width, 0, event)
+                self.view.log.itemDelegate()._side_line(painter, width, 0, 'enemy','',[event],{}, {})
                 self.assertEqual([call.args[-1] for call in draw.call_args_list],
-                                 ['对方出手', '帕诺·七星阵列', '待核'])
+                                 ['对方', '帕诺·七星阵列', '待核'])
                 for call in draw.call_args_list:
                     self.assertLessEqual(call.args[0].right(), width)
         finally:
@@ -171,12 +171,12 @@ class Desktop(unittest.TestCase):
         self.assertEqual(v.log.count(), 2)
         recent = v.log.item(0)
         self.assertIn('免控', recent.toolTip())
-        self.assertIn('受伤', recent.data(self.d.Qt.ItemDataRole.UserRole)[1])
-        self.assertIn('我方受伤  红伤 125 + 125 = 250', recent.toolTip())
-        self.assertIn('粉伤 131', recent.toolTip())
-        self.assertIn('真实伤害 83', recent.toolTip())
-        self.assertIn('对方受伤  粉伤 125 + 125 = 250', recent.toolTip())
-        self.assertIn('真实伤害 99', recent.toolTip())
+        self.assertNotIn('受伤', recent.data(self.d.Qt.ItemDataRole.UserRole)[1])
+        self.assertNotRegex(recent.toolTip(),'受伤|粉伤|红伤|真实伤害')
+        self.assertEqual(recent.toolTip().count('-125  -125 = -250'), 2)
+        for kind,amount in [('pink',131),('true',83),('true',99)]:
+            self.assertIn(f'color:{self.d.Events.DAMAGE[kind]}">-{amount}<',recent.toolTip())
+        self.assertNotIn('-50<',recent.toolTip())
         self.assertIn('净扣血', recent.toolTip())
         self.assertFalse(v.loss_btn.isEnabled())
         role = self.d.Events.DAMAGE_ROLE
@@ -187,30 +187,107 @@ class Desktop(unittest.TestCase):
         for width, height in [(900, 570), (1920, 1080)]:
             v.resize(width, height)
             self.app.processEvents()
-            self.assertGreater(v.log.sizeHintForRow(0), v.log.sizeHintForRow(1))
+            self.assertEqual(v.log.sizeHintForRow(0), v.log.sizeHintForRow(1))
             self.assertEqual(v.log.horizontalScrollBar().maximum(), 0)
 
-    def test_narrow_rail_keeps_all_three_damage_labels_and_digits_visible(self):
+    def test_narrow_rail_keeps_four_signed_amounts_on_one_line_with_skill(self):
         from PySide6.QtGui import QImage, QPainter
         width = 243  # 276 px rail minus padding and scrollbar
-        image = QImage(width, 22, QImage.Format.Format_RGB32)
+        image = QImage(width, 25, QImage.Format.Format_RGB32)
         painter = QPainter(image)
         labels = []
 
         def capture(rect, flags, label):
-            labels.append(label)
+            labels.append((label,painter.pen().color().name()))
             bounds = painter.worldTransform().mapRect(rect)
             self.assertGreaterEqual(bounds.left(), 0)
             self.assertLessEqual(bounds.right(), width)
-            self.assertGreaterEqual(rect.width(), painter.fontMetrics().horizontalAdvance(label))
+            self.assertEqual(bounds.top(),0)
+            if label.startswith(('-','+')):
+                self.assertGreaterEqual(rect.width(), painter.fontMetrics().horizontalAdvance(label))
 
         try:
             with patch.object(painter, 'drawText', side_effect=capture):
-                self.view.log.itemDelegate()._damage_line(painter, width, 0, '我方', self.d.GOLD,
-                                                          {'red':99777, 'pink':99999, 'true':112344})
+                self.view.log.itemDelegate()._side_line(painter,width,0,'me','',
+                    [dict(name='静默',source='ocr')],{'red':99777,'pink':99999,'true':112344},
+                    {'gain':'+1200'})
         finally:
             painter.end()
-        self.assertEqual(labels, ['我方受伤', '红伤 99777', '粉伤 99999', '真实伤害 112344'])
+        self.assertEqual(labels[0][0],'我方')
+        self.assertEqual(labels[-4:],[('-99777','#ff6b70'),('-99999','#ff9cde'),
+                                      ('-112344',self.d.WHITE),('+1200',self.d.Events.GREEN)])
+
+    def test_signed_totals_and_recovery_share_two_rows_with_banners(self):
+        from tests.liveboard.test_health import shot
+        v = self.view
+        def pair(turn,hp,pct,**observations):
+            data = shot(pct,turn)
+            data['me'].update(hp=hp,pct=hp/8)
+            data.update(observations)
+            for _ in range(2):
+                v.session.push(data,(None,None))
+
+        pair(1,800,100)
+        pair(2,200,75,popups=[dict(side='me',kind='red',amount=600)])
+        self.assertTrue(v.session.set_loss(v.session.last,250))
+        pair(2,275,80,banners=[dict(side='enemy',name='静默',owner='天奔流·东辉',
+                                   raw_name='静默',source='ocr')])
+        self.assertIn('estimate',v.session.last['enemy'])
+        pair(2,300,80)
+        v._render()
+        item = v.log.item(0)
+        self.assertEqual(item.data(self.d.Events.CHANGE_ROLE),
+                         {'me':{'gain':'+100'},'enemy':{'loss':'-250','gain':'回复'}})
+        self.assertIn('>+75  +25 = +100<',item.toolTip())
+        self.assertIn(f'color:{self.d.Events.GREEN}">回复<',item.toolTip())
+        self.assertIn('>-600<',item.toolTip())
+        self.assertIn('静默',item.toolTip())
+        self.assertEqual(v.log.sizeHintForRow(0),v.log.sizeHintForRow(1))
+
+        # A delayed green number supersedes the percentage cue. Do not add
+        # measured gains to the corresponding popup a second time.
+        pair(2,300,80,heals=[dict(side='enemy',amount=50),dict(side='me',amount=100)])
+        v._render()
+        item = v.log.item(0)
+        self.assertEqual(item.data(self.d.Events.CHANGE_ROLE),
+                         {'me':{'gain':'+100'},'enemy':{'loss':'-250','gain':'+50'}})
+        self.assertNotIn('回复',item.toolTip())
+        self.assertNotIn('+200',item.toolTip())
+
+    def test_turn_paints_one_baseline_per_side_and_keeps_unknown_recovery_green(self):
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        from tests.liveboard.test_health import shot
+        v = self.view
+        v.session.push(shot(75,1),(None,None),'image')
+        move = dict(side='me',name='钺·破夜黎明',owner='帝皇之戎',source='ocr',raw_name='钺·破夜黎明')
+        row = dict(shot(80,2),banners=[move],popups=[dict(side='me',kind='red',amount=600)],
+                   heals=[dict(side='me',amount=120)])
+        v.session.push(row,(None,None),'image')
+        v.session.mark_state('enemy','immune')
+        v._render()
+        canvas = QImage(312,58,QImage.Format.Format_RGB32)
+        option = QStyleOptionViewItem()
+        option.rect = canvas.rect()
+        painter = QPainter(canvas)
+        painted = {}
+        def capture(rect, flags, label):
+            bounds = painter.worldTransform().mapRect(rect)
+            painted[label] = (bounds.center().y(),painter.pen().color().name())
+        try:
+            with patch.object(painter,'drawText',side_effect=capture):
+                v.log.itemDelegate().paint(painter,option,v.log.model().index(0,0))
+        finally:
+            painter.end()
+        self.assertEqual(len({y for y,_ in painted.values()}),2)
+        ours,enemy = painted['我方'][0],painted['对方'][0]
+        self.assertLess(ours,enemy)
+        self.assertEqual(painted['钺·破夜黎明'][0],ours)
+        self.assertEqual(painted['-600'],(ours,self.d.Events.DAMAGE['red']))
+        self.assertEqual(painted['+120'],(ours,self.d.Events.GREEN))
+        self.assertEqual(painted['免控'][0],enemy)
+        self.assertEqual(painted['回复'],(enemy,self.d.Events.GREEN))
+        self.assertNotRegex(' '.join(painted),'受伤|红伤|粉伤|真实伤害')
 
     def test_percent_conflict_and_weak_drop_do_not_claim_an_estimate(self):
         from concurrent.futures import Future
