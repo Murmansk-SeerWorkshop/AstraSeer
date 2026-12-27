@@ -175,7 +175,8 @@ class TrialAttackSouls(unittest.TestCase):
     @staticmethod
     def attack(uid, mid, damage, soul=None, **flags):
         b = Battle([dict(uid=uid, soul=soul, panel={'hp': 1800})],
-                   [dict(uid=2724, panel={'hp': 1200})], experimental=True, audit=True)
+                   [dict(uid=2724, panel={'hp': 1200})], experimental=True, audit=True,
+                   rules_version=4 if uid in (3577, 3739) else CURRENT_RULES)
         u, v = b.front(0), b.front(1)
         u.hp = 500
         return b, Cast(u, v, u.skills[mid], True, damage=damage, **flags)
@@ -771,6 +772,39 @@ class TrialV5Souls(unittest.TestCase):
                     trial_souls.after_attack(b, c)
                     self.assertFalse(c.crit)
                     self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
+
+    def test_momo_priority_uses_actual_move_type_without_replacing_the_equipped_slot(self):
+        for uid, soul, mid, original, converted in ((4677, 1879, 37513, 1, 0), (4808, 1999, 29127, 1, 3)):
+            b, u, v = TrialV5Souls.battle(uid, soul)
+            u.give('米修莉属性回气', 1)
+            slot = u.skills[mid]
+            self.assertEqual(trial_souls.priority_bonus(b, u, mid), original)
+            with patch.object(b, 'effective_move', create=True, return_value=trial_effects.momo_move()) as query:
+                self.assertEqual(trial_souls.priority_bonus(b, u, mid), converted)
+                query.assert_called_once_with(u, mid)
+                self.assertIs(u.skills[mid], slot)
+                b.rules_version = 4
+                self.assertEqual(trial_souls.priority_bonus(b, u, mid), original if uid == 4677 else 0)
+                query.assert_called_once_with(u, mid)
+
+    def test_momo_honors_souls_on_the_actual_attack_and_requires_a_real_source_slot(self):
+        for case in ('转换', '无来源', '错槽', '错招', '额外', '旧版'):
+            b, u, v = TrialV5Souls.battle(3740, 1014, 4 if case == '旧版' else 5)
+            source = next(mid for mid, move in u.skills.items() if not move.attack)
+            move = u.skills[32669] if case == '错招' else trial_effects.momo_move()
+            c = Cast(u, v, move, True, bonus=case == '额外')
+            if case != '无来源':
+                c.original_id = -1 if case == '错槽' else source
+            trial_souls.original_use(b, u, v, c)
+            self.assertEqual(u.charges['沧岚在场增伤'], 25 if case == '转换' else 0)
+            self.assertEqual(trial_souls.original_damage_bonus(b, u, v, c), .25 if case == '转换' else 0)
+        b, u, v = TrialV5Souls.battle(3577, 881)
+        c = Cast(u, v, trial_effects.momo_move(), True)
+        c.original_id = 26032
+        trial_souls.after_attack(b, c)
+        trial_souls.original_action_end(b, u, v)
+        self.assertEqual(v.hp, 2000)
+        self.assertEqual(u.skills[26032].attack, False)
 
     def test_1999_attack_bonus_decays_per_stay_and_restarts_after_switch(self):
         b, u, v = self.battle(4808, 1999)
@@ -1396,6 +1430,122 @@ class TrialEmperorV5(unittest.TestCase):
                 u.hp = 0
             self.assertIsNone(trial_souls.original_lethal_damage(b, u, v, '攻击', 900, None))
             self.assertEqual(v.hp, 3000)
+
+
+class TrialLightV5(unittest.TestCase):
+    @staticmethod
+    def battle(version=5):
+        return TrialV5Souls.battle(3577, 881, version)
+
+    def test_light_weakening_immunity_is_specific_and_query_only(self):
+        for case in ('正式', '场下', '错映射', '旧版'):
+            b, u, v = self.battle(4 if case == '旧版' else 5)
+            if case == '场下':
+                b.switch(0, 1)
+            if case == '错映射':
+                u.soul_eid = 0
+            before = b.snapshot(), b.rng.getstate(), list(b.log)
+            for kind in ('弱化', '攻击', '属性', '异常', '弱化'):
+                self.assertEqual(trial_souls.original_immune(b, u, v, kind), case == '正式' and kind == '弱化')
+            self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
+
+    def test_light_blessing_grants_one_hp_for_each_lethal_packet_that_turn_only(self):
+        for kind in ('攻击', '固定', '百分比', '真实', '属性'):
+            with self.subTest(kind=kind):
+                b, u, v = self.battle()
+                self.assertIsNone(trial_souls.original_lethal_damage(b, u, v, kind, 699, None))
+                self.assertEqual(trial_souls.original_lethal_damage(b, u, v, kind, 700, None), 699)
+                u.hp = 1
+                self.assertEqual(trial_souls.original_lethal_damage(b, u, v, kind, 1234, None), 0)
+                u.status.update(疲惫=3, 流血=4)
+                self.assertFalse(u.charges['圣光祝福增伤'])
+                trial_souls.original_finish(b, u, v)
+                self.assertEqual((u.status, u.charges['圣光祝福增伤']), ({}, 3))
+                u.status['害怕'] = 3
+                trial_souls.original_finish(b, u, v)
+                self.assertIn('害怕', u.status)
+                self.assertEqual(trial_souls.original_lethal_damage(b, u, v, kind, 11, None), 0)
+                b.turn += 1
+                self.assertIsNone(trial_souls.original_lethal_damage(b, u, v, kind, 11, None))
+                b.switch(0, 1)
+                b.switch(0, 0)
+                self.assertIsNone(trial_souls.original_lethal_damage(b, u, v, kind, 11, None))
+
+    def test_interrupted_battle_does_not_settle_last_turn_blessing(self):
+        b, u, v = self.battle()
+        trial_souls.original_lethal_damage(b, u, v, '攻击', 700, None)
+        b.turn += 1
+        u.turn = b.turn
+        u.reset_turn()
+        u.status['烧伤'] = 5
+        trial_souls.original_finish(b, u, v)
+        self.assertEqual((u.status['烧伤'], u.charges['圣光祝福增伤']), (5, 0))
+
+    def test_three_attack_uses_spend_once_each_including_miss_and_multiple_segments(self):
+        b, u, v = self.battle()
+        trial_souls.original_lethal_damage(b, u, v, '固定', 711, None)
+        trial_souls.original_finish(b, u, v)
+        for mid, bonus in ((31846, True), (26032, False)):
+            c = Cast(u, v, u.skills[mid], True, bonus=bonus)
+            trial_souls.after_attack(b, c)
+            self.assertFalse(trial_souls.original_damage_bonus(b, u, v, c))
+            self.assertEqual(u.charges['圣光祝福增伤'], 3)
+        for i in range(4):
+            c = Cast(u, v, u.skills[31846], True, hits=4, damage=280, hit_muted=True, missed=i == 1)
+            before = b.snapshot(), b.rng.getstate(), list(b.log)
+            for _ in range(4):
+                self.assertEqual(trial_souls.original_damage_bonus(b, u, v, c), 1.5 if i in (0, 2) else 0)
+            self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
+            trial_souls.after_attack(b, c)
+            trial_souls.after_attack(b, c)
+            self.assertEqual(u.charges['圣光祝福增伤'], max(0, 2-i))
+            trial_souls.original_action_end(b, u, v)
+
+    def test_attack_end_defers_threshold_and_zero_damage_includes_failed_attacks(self):
+        for damage, flags in ((0, {}), (0, {'invalid': True}), (0, {'missed': True}),
+                              (279, {}), (280, {}), (281, {'hit_muted': True})):
+            with self.subTest(damage=damage, flags=flags):
+                b, u, v = self.battle()
+                v.resist['百分比'] = 25
+                c = Cast(u, v, u.skills[31846], True, damage=damage, **flags)
+                trial_effects.used(b, c)
+                self.assertEqual((u.hp, v.hp), (700, 3000))
+                self.assertNotIn('必暴', u.effects)
+                self.assertNotIn('封属', v.effects)
+                for _ in range(2):
+                    trial_souls.original_action_end(b, u, v)
+                self.assertEqual((u.hp, v.hp), (700+750*(damage < 280), 3000-750*(damage != 280)))
+                self.assertFalse(v.value('封属') or u.value('必暴'))
+                u.turn = v.turn = 2
+                self.assertEqual((bool(v.value('封属')), bool(u.value('必暴'))), (damage > 280, damage < 280))
+
+    def test_attack_end_requires_same_entries_and_a_real_ordinary_attack(self):
+        for case in ('未用', '属性', '额外', '离场', '对手返场', '错映射'):
+            b, u, v = self.battle()
+            mid = 26032 if case == '属性' else 31846
+            c = Cast(u, v, u.skills[mid], True, damage=170, bonus=case == '额外')
+            if case != '未用':
+                trial_souls.after_attack(b, c)
+            if case == '错映射':
+                u.soul_eid = 0
+            if case == '离场':
+                u.entries += 1
+            if case == '对手返场':
+                v.entries += 1
+            trial_souls.original_action_end(b, u, v)
+            self.assertEqual((u.hp, v.hp), (700, 3000))
+            self.assertNotIn('必暴', u.effects)
+
+    def test_marodis_zero_attack_grants_next_critical_but_not_when_unable_to_act(self):
+        for case in ('零伤', '未中', '无效', '属性', '额外', '未动', '旧版'):
+            b, u, v = TrialV5Souls.battle(3739, 1017, 4 if case == '旧版' else 5)
+            mid = 26426 if case == '属性' else 32664
+            c = Cast(u, v, u.skills[mid], True, invalid=case == '无效', missed=case == '未中', bonus=case == '额外')
+            if case != '未动':
+                trial_souls.after_attack(b, c)
+            self.assertFalse(u.value('必暴'))
+            u.turn += 1
+            self.assertEqual(bool(u.value('必暴')), case in ('零伤', '未中', '无效'))
 
 
 class TrialRebirthV5(unittest.TestCase):
