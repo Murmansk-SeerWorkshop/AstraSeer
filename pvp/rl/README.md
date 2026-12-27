@@ -58,3 +58,25 @@ row = encode_report({
 | 仅我方 | `hp`、`max`、`panel`、`resist`、`shield`、`cover`、`reserve_hp`、`skills`。技能从 1 开始编号，允许稀疏槽位，顶层 `skills` 是 `me.skills` 的简写。绝不按默认技能或最大 PP 补齐缺失读数。 |
 | 动作 | `mask` 是 14 位零一或布尔列表。`inventory` 按药剂编号给出本方数量，数字字符串键也可。只有库存明确为正才可勾选药物。旧十位掩码要求四项库存明确为零。缺少合法目标或掩码不完整时清空建议。 |
 | 时序 | `replacement`、`wait` 是布尔值。上步双方公开出招时传 `first` 为 me 或 enemy，仅在基础先制相同的情况下记录出手顺序。一次补位也是一次决策。 |
+
+## 按战报更新结局估计
+
+仅在有同版可信的本地模型时使用。加载和预测需要 NumPy 与 PyTorch。每一局的每一侧独立保存 GRU 状态，更换局或观察侧时重置为 `None`。画面重复时不重复推进，纠错时从更正处以前的状态重算，避免把未来信息写回早先的预测。
+
+```python
+from pvp.rl.inference import Predictor
+
+predictor = Predictor.from_checkpoint(".cache/run/policy.pt", device="cpu")
+state = None
+for report in reports_in_decision_order:
+    result = predictor.predict(report, state)
+    state = result.state
+    print(result.win, result.draw, result.loss, result.calibrated)
+    if result.probabilities is not None:
+        print(result.probabilities)
+```
+
+- 策略网络共享精灵、技能编码，用 256 维单向 GRU 保存同一侧的历史。掩码后输出 14 个动作概率，禁用槽概率为零。全空或不完整的动作表返回 `probabilities=None`。
+- `value` 估计折扣后的训练回报。另一个分类头以完整对局的胜、平、负为监督目标，`outcome_logits` 按负、平、胜排列，概率属性分别为 `loss`、`draw`、`win`。平局单列。随机初始权重只用于测试，`predictor.trained` 为假时不应展示为胜率。
+- `from_checkpoint(..., calibration="…/calibration.json")` 只接受当前版本和同一模型文件在验证集上得到的温度。每局总权重相同，避免长局压过短局。记录三分类负对数似然、Brier 分数、胜率的 Brier 与十组校准误差。`calibrated=True` 仅表示套用了离线验证温度。模拟规则、对手与战报完整程度改变时，这些概率仍需重新评估。
+- 模型加载校验分组、标准数据、赛季、规则实现、输入版本和动作词表。只读取可信的本地权重，使用 `torch.load(..., weights_only=True)`。权重、运行目录和私人战报均留在仓库忽略的 `.cache/`。
