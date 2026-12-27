@@ -54,8 +54,36 @@ _V4 = {
                   '合并双攻、物理攻击吸取、星启、异常免疫与星盘'),
 }
 
+_CANG = '有护盾时所有技能先制 +1'
+_AFTER_PENDING = '攻击后结算顺序暂定，零攻击伤害时的响应及'
+_V5 = {
+    **_V4,
+    1999: Partial(4808, 2425, (1, 0),
+                  '本次在场首回合攻击先制 +3，攻击后吸取对手最大体力的 50%，每回合分别减 1 和 10 个百分点，最多减 3 次',
+                  _AFTER_PENDING+'递减回血、消回合与流血、回合初体力比较、入魅与必中'),
+    1014: Partial(3740, 1316, (400, 1, 250, 1, 25, 25, 100, 1), _CANG,
+                  '登场加盾、攻击递增伤害与战斗阶段结束效果'),
+    1932: Partial(3740, 2343, (1, 1, 1), _CANG,
+                  '登场加盾、护盾限伤、永恒之水、蚀砚之泪、免耗 PP 与战斗阶段结束效果'),
+    821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1), '首次登场前两回合所有技能先制 +2',
+                 '免异常、保命与反伤、被击败后保护下只精灵'),
+    1727: Partial(4515, 2116, (1, 0), '北冥之刃和北冥狂刃共有的攻击必暴',
+                  '武器升级、附加真伤及强击、无罔、威破形态'),
+    1482: Partial(4258, 1845, (80, 300, 1, 1, 1, 1),
+                  '归零强袭按攻击伤害的 80% 分别附加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻',
+                  _AFTER_PENDING+'归零诡雷、归零屏障'),
+    1849: Partial(4649, 2237, (3, 3, 3, 3),
+                  '物攻后恢复自身最大体力的 1/3，特攻后附加自身最大体力 1/3 的百分比伤害',
+                  _AFTER_PENDING+'星火之灼、双攻取较高值'),
+    1690: Partial(4163, 2077, (1, 100, 3, 30, 70, 70, 1, 1),
+                  '攻击后按自身能力提升总段数每级附加 30 点固定伤害',
+                  _AFTER_PENDING+'登场双防、解除异常、消强反制、护盾吸取与石化及未触发强化'),
+}
+
 
 def partial_for(rules_version):
+    if rules_version >= 5:
+        return _V5
     if rules_version >= 4:
         return _V4
     if rules_version >= 3:
@@ -79,9 +107,15 @@ def _teammates(b, u):
     return sum(p is not u and p.hp > 0 and not p.memory['消逝'] for p in b.teams[u.side])
 
 
+def _mishuli_decay(u):
+    # Soul 1999 gives the values in its text, not in the opaque [1, 0].
+    # stay includes this turn and resets upon leaving the field.
+    return min(3, max(0, u.stay - 1))
+
+
 def priority_bonus(b, u, mid):
     """Pure query. Priority is also requested when displaying available moves."""
-    if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677) or mid not in u.skills:
+    if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677, 4808, 3740, 3512) or mid not in u.skills:
         return 0
     mark = _mark(b, u)
     if not mark:
@@ -94,6 +128,12 @@ def priority_bonus(b, u, mid):
     if u.uid == 4677:
         # 1879 describes +1 explicitly, its [1, 0] is not a parameter schema.
         return int(u.skills[mid].attack and u.skills[mid].special)
+    if u.uid == 4808:
+        return 3 - _mishuli_decay(u) if u.skills[mid].attack else 0
+    if u.uid == 3740:
+        return int(u.shield > 0)
+    if u.uid == 3512:
+        return args[2] if u.entries == 1 and u.stay <= args[1] else 0
     turns, step = args[2:4]
     return b.turn//turns * step
 
@@ -101,7 +141,7 @@ def priority_bonus(b, u, mid):
 def prepare(b, c):
     """Apply standing soul bonuses before move-specific power modifiers."""
     u = c.user
-    if u.uid not in (4605, 4732, 4358, 4648) or not c.move.attack or c.invalid or c.missed:
+    if u.uid not in (4605, 4732, 4358, 4648, 4515) or not c.move.attack or c.invalid or c.missed:
         return
     mark = _mark(b, u)
     if not mark:
@@ -126,7 +166,8 @@ def prepare(b, c):
             return
         c.multiplier *= factor
         label = f'天敌增伤 ×{factor:g}'
-    elif u.uid == 4648:
+    elif u.uid in (4648, 4515):
+        # Both weapons of 4515 guarantee critical strikes (glossaries 217 and 218).
         # Set the cast flag only. The engine still resolves critical immunity.
         c.crit = True
         label = '攻击必定致命一击'
@@ -142,7 +183,7 @@ def after_attack(b, c):
     if not c.move.attack or c.invalid or c.missed or c.damage <= 0:
         return
     mark = _mark(b, u)
-    if not mark or u.uid not in (3425, 3577, 3739, 4732):
+    if not mark or u.uid not in (3425, 3577, 3739, 4732, 4808, 4258, 4649, 4163):
         return
     args = _verified(u.soul, mark.eid, mark.expected)
     if u.uid == 3425:
@@ -183,6 +224,34 @@ def after_attack(b, c):
             return
         b.heal(u, c.damage*ratio//100, skill=False)
         label = f'按攻击伤害的 {ratio}% 回血'
+    elif u.uid == 4808:
+        ratio = 50 - 10*_mishuli_decay(u)
+        b.drain(u, v, v.maxhp*ratio//100, skill=False)
+        label = f'吸取对手最大体力的 {ratio}%'
+    elif u.uid == 4258:
+        # Glossary 138 bases both effects on the attack, not on the extra damage dealt.
+        ratio, threshold = args[:2]
+        amount = c.damage*ratio//100
+        b.damage(u, v, amount, '百分比')
+        b.heal(u, amount, skill=False)
+        label = '归零强袭'
+        if c.damage != threshold:
+            seal = '封属' if c.damage < threshold else '封攻'
+            v.give(seal, 1, later=True)
+            label += '与下回合' + seal
+    elif u.uid == 4649:
+        if c.move.special:
+            b.damage(u, v, u.maxhp//args[3], '百分比')
+            label = '特殊攻击附伤'
+        else:
+            b.heal(u, u.maxhp//args[2], skill=False)
+            label = '物理攻击回血'
+    elif u.uid == 4163:
+        levels = sum(n for n in u.stages.values() if n > 0)
+        if not levels:
+            return
+        b.damage(u, v, levels*args[3], '固定')
+        label = '能力提升附加固定伤害'
     else:
         return
     b.note(u, f'试验 · 魂印 {u.soul} 部分接入 · {label}')
