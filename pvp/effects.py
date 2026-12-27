@@ -52,6 +52,20 @@ class Effects:
         self.note(u, f'下只出战精灵前 {count} 次技能先制 +{priority}，攻击伤害 ×{multiplier}')
         return True
 
+    def grant_next_crit(self, u, count):
+        """1204 and 1690. The attack that grants this cannot spend it."""
+        return u.trial_only and self._grant_attack_charge(u, '个人下次必暴', count)
+
+    def grant_successor_first_move(self, u):
+        """1812. The choice belongs to the next entrant, including a standard ally."""
+        if (self.rules_version < 5 or self.done or self.pending or not u.trial_only or u.hp
+                or u is not self.front(u.side) or not u.temp['主动退场'] or u.reserve
+                or not self.choices(u.side) or self.party[u.side].get('后继首招必先必中')):
+            return False
+        self.party[u.side]['后继首招必先必中'] = 1
+        self.note(u, '下只出战精灵首次使用技能必先必中')
+        return True
+
     def grant_attack_reflect(self, u, count):
         """816. Count incoming attack skills, not individual damage segments."""
         return self._grant_attack_charge(u, '免伤反真', count)
@@ -726,6 +740,10 @@ class Effects:
                 if self.experimental and (rate := trial.invoke(self, dst, 'extra_attack_reduction', cast)):
                     amount = int(amount*(1-min(ceiling, rate)*(1-ignore)))
                 amount = passives.remaining_reductions(self, dst, amount, ignore, ceiling, extra_half)
+                if dst.trial_only and not silent and amount and self._current_attack(cast, src, dst):
+                    adjusted = registry.trial_event(self, dst, 'before_guard', kind, amount, cast)
+                    if adjusted is not None:
+                        amount = adjusted
                 if (not src.value('穿限') and not passives.ignores_caps(cast)
                         and not registry.trial_attack_has(cast, 697, rules_version=self.rules_version)):
                     if src.value('输出上限'):

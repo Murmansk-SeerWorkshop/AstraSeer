@@ -1,9 +1,10 @@
 """Exercise multi-stage and shared clauses through real casts and rule-5 replays."""
 import unittest
 
-from pvp import trial_extra_a, trial_extra_g
+from pvp import trial_effects, trial_extra_a, trial_extra_g
 from pvp.catalog import loadout
 from pvp.session import Match
+from pvp.state import Cast
 from tests.pvp.test_trial_extra_a import fixture
 from tests.pvp.test_trial_session import record
 
@@ -33,6 +34,11 @@ def _rules(game, eid):
             if any(t['effect_id'] == eid for t in r.get('seerapi', ()))]
 
 
+def _formula(trace, sid):
+    event, = (e for e in trace['events'] if e['kind'] == '攻击' and e['skill'] == sid)
+    return event['formula']
+
+
 class JointG(unittest.TestCase):
     def check_replay(self, game):
         replay = Match.replay(record(game), experimental=True)
@@ -40,6 +46,107 @@ class JointG(unittest.TestCase):
         self.assertEqual(game.battle.rng.getstate(), replay.battle.rng.getstate())
         for step in game.steps:
             self.assertTrue(all(n['residual'] == 0 for n in step['trace']['net']))
+
+    @unittest.skipUnless('before_damage' in trial_effects.EXTRA_EVENTS, '需要伤害前分派接口')
+    def test_2240_burn_removed_before_reusing_the_attack_roll(self):
+        for side in (0, 1):
+            for uid, sid, power in ((4717, 37751, 225), (4258, 38515, 224)):
+                with self.subTest(side=side, sid=sid):
+                    actor, target = [_lead(uid, 8000, 20)], [_lead(4649, 8000, 500, (10007,))]
+                    left, right = (target, actor) if side else (actor, target)
+                    game = Match(left, right, experimental=True, rules_version=5, seed=2)
+                    _play(game, side, sid, 10007)
+                    trace = game.steps[-1]['trace']
+                    self.assertNotIn('烧伤', game.battle.front(side).status)
+                    self.assertEqual(_formula(trace, sid)['power'], power)
+                    self.assertEqual([r['triggered'] for r in _rules(game, 2240)], [True])
+                    # The initial hit check, critical and formula RNG must be
+                    # unchanged when the condition is absent in the old rules.
+                    old = Match(left, right, experimental=True, rules_version=4, seed=2)
+                    _play(old, side, sid, 10007)
+                    self.assertFalse(_rules(old, 2240))
+                    self.assertEqual(_formula(trace, sid)['roll'],
+                                     _formula(old.steps[-1]['trace'], sid)['roll'])
+                    self.check_replay(game)
+                    self.check_replay(old)
+
+    @unittest.skipUnless('before_damage' in trial_effects.EXTRA_EVENTS, '需要伤害前分派接口')
+    def test_2336_counts_units_once_before_17226_can_reduce_damage(self):
+        for side in (0, 1):
+            game = _match(3532, 2724, side=side, hp=8000, foe_hp=8000)
+            _play(game, side, 25916, 17226)
+            u = game.battle.front(side)
+            self.assertTrue(u.value('随招恢复') and u.value('随招吸取'))
+            self.assertTrue(game.battle.enemy(u).value('受伤减半'))
+            _play(game, side, 38064, 17226)
+            trace = game.steps[-1]['trace']
+            self.assertEqual(_formula(trace, 38064)['multiplier'], 3)
+            self.assertEqual([r['triggered'] for r in _rules(game, 2336)], [True])
+            self.assertFalse(u.value('随招恢复') or u.value('随招吸取'))
+            self.check_replay(game)
+
+    @unittest.skipUnless('before_damage' in trial_effects.EXTRA_EVENTS, '需要伤害前分派接口')
+    def test_last_veto_preserves_burn_and_timed_effects(self):
+        for uid, sid in ((4717, 37751), (4258, 38515), (3532, 38064)):
+            for veto in ('抵暴', '技能无效', '命中失效'):
+                with self.subTest(sid=sid, veto=veto):
+                    b, source = fixture(uid, sid)
+                    u, v = source.user, source.target
+                    u.status['烧伤'] = 2
+                    u.give('先制', 1)
+                    u.give('必中', 1)
+                    v.give('免异常', 1)
+                    if veto == '抵暴':
+                        u.give('必暴', 1)
+                        v.charges['抵暴'] = 1
+                    else:
+                        u.charges[veto] = 1
+                    c = b.execute(u, sid, True)
+                    self.assertEqual((c.invalid, c.hit_muted), (veto != '命中失效', veto == '命中失效'))
+                    self.assertTrue(u.value('先制') and v.value('免异常'))
+                    self.assertIn('烧伤', u.status)
+
+    @unittest.skipUnless(hasattr(Cast, 'ignored_positive_defense'), '需要正防御等级反馈')
+    def test_1952_actual_formula_ignores_only_the_relevant_positive_stage(self):
+        for stage, guard in ((-2, ''), (0, ''), (1, ''), (1, '免异常'),
+                             (1, '命中失效'), (1, '技能无效'), (1, '抵暴')):
+            with self.subTest(stage=stage, guard=guard):
+                b, source = fixture(4599, 37087)
+                u, v = source.user, source.target
+                u.give('必中', 1)
+                v.stages.update(spd=stage, atk=4)
+                if guard in ('命中失效', '技能无效'):
+                    u.charges[guard] = 1
+                elif guard:
+                    v.charges[guard] = 1
+                    if guard == '抵暴':
+                        u.give('必暴', 1)
+                c = b.execute(u, source.id, True)
+                self.assertEqual(c.invalid, guard in ('技能无效', '抵暴'))
+                self.assertEqual('沉默' in v.status, stage > 0 and not guard)
+                if not c.invalid:
+                    ignored = stage > 0 and guard != '命中失效'
+                    self.assertEqual(c.ignored_positive_defense, ignored)
+                    self.assertEqual(v.stages['spd'], stage)
+                    formula = _formula(b.ledger.report(b), source.id)
+                    self.assertEqual(formula['defense'], v.stat('spd', ignore_boost=ignored))
+
+    @unittest.skipUnless(hasattr(Cast, 'ignored_positive_defense'), '需要正防御等级反馈')
+    def test_1952_keeps_the_positive_stage_but_uses_unboosted_defense(self):
+        for side in (0, 1):
+            actor, target = [_lead(4599, 8000, 20)], [_lead(3406, 8000, 500, (25580,))]
+            left, right = (target, actor) if side else (actor, target)
+            game = Match(left, right, experimental=True, rules_version=5, seed=1)
+            v = game.battle.front(1-side)
+            before = v.stat('spd')
+            _play(game, side, 37087, 25580)
+            trace = game.steps[-1]['trace']
+            self.assertEqual(_formula(trace, 37087)['defense'], before)
+            self.assertEqual(v.stages['spd'], 1)
+            self.assertTrue(_rules(game, 1952)[-1]['triggered'])
+            self.assertTrue(any(e['kind'] == '百分比' and e['loss'] == 1000
+                                and e['phase'] == '回合结束后' for e in trace['events']))
+            self.check_replay(game)
 
     def test_random_statuses_never_draw_or_award_fallback_for_a_failed_cast(self):
         for group, uid, sid, eid, args in (

@@ -76,6 +76,8 @@ def enter(b, u):
     # Consume each queued effect once, on the actual entrant. An independent
     # reflection timer avoids overwriting a longer (or removable) skill.
     side = b.party[u.side]
+    if side.pop('后继首招必先必中', 0):
+        u.charges['首招必先必中'] = 1
     if turns := side.pop('后继余晖', 0):
         u.give('余晖弹控', turns, removable=False)
         b.note(u, f'余晖 · {turns} 回合反弹异常')

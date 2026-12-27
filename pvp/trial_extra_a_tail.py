@@ -6,6 +6,7 @@ from .trial_extra_i_common import active, arm
 CLAUSES = {
     1134: ('iconHit', 'hit', {30814: (1,), 33471: (1,)}),
     1731: ('iconHit', ('hit', 'after_turn'), {28341: (3, 300, 1)}),
+    1812: ('iconHit', 'hit', {35914: ()}),
 }
 _MAPLE = '枫下祈愿已结算'
 
@@ -21,6 +22,15 @@ def hit(b, c, eid, args):
     if eid == 1731:
         # Glossaries 313 and 329. Even a slower cast can benefit this turn.
         return arm(b, u, c.id, eid, args[0])
+    if eid == 1812 and u.hp and not u.reserve and not b.done and not b.pending:
+        grant = getattr(b, 'grant_successor_first_move', None)
+        if not grant:
+            return False  # Never charge the full cost without the grant API.
+        # The cost applies even with no successor. Like 707, the engine
+        # checks the retired front and binds the grant to the next entrant.
+        b.sacrifice(u)
+        grant(u)
+        return True
     return False
 
 

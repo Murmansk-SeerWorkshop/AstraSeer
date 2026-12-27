@@ -3,12 +3,12 @@
 The caller validates the learnset, slot and tag and records one result per
 occurrence. Each entry binds the exact skill, effect and arguments together.
 """
-from . import (trial_extra_a_early, trial_extra_a_high, trial_extra_a_later,
-               trial_extra_a_middle, trial_extra_a_react, trial_extra_a_tail)
+from . import (trial_extra_a_crit, trial_extra_a_early, trial_extra_a_high,
+               trial_extra_a_later, trial_extra_a_middle, trial_extra_a_react, trial_extra_a_tail)
 
 
 _MODULES = (trial_extra_a_early, trial_extra_a_middle, trial_extra_a_later,
-            trial_extra_a_high, trial_extra_a_react, trial_extra_a_tail)
+            trial_extra_a_high, trial_extra_a_react, trial_extra_a_tail, trial_extra_a_crit)
 # 525 has separate implementations for 24319 (guaranteed) and 38104 (65%).
 _HANDLERS = {(sid, eid): module for module in _MODULES
              for eid, (_, _, bindings) in module.CLAUSES.items() for sid in bindings}
@@ -100,8 +100,16 @@ def damage_bonus(b, u, v, sid, eid, args, c):
     return run(b, u, v, sid, eid, args, c)
 
 
-def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
-    run = _handler(b, u, sid, eid, args, 'incoming_damage')
+def _damage(b, u, v, sid, eid, args, phase, kind, amount, c):
+    run = _handler(b, u, sid, eid, args, phase)
     if not run or b.enemy(u) is not v:
         return amount
     return run(b, u, v, sid, eid, args, kind, amount, c)
+
+
+def before_guard(b, u, v, sid, eid, args, kind, amount, c):
+    return _damage(b, u, v, sid, eid, args, 'before_guard', kind, amount, c)
+
+
+def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
+    return _damage(b, u, v, sid, eid, args, 'incoming_damage', kind, amount, c)

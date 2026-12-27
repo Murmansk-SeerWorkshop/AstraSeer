@@ -677,11 +677,12 @@ EXTRAS = (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
           trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
           trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l, trial_extra_timing)
 EXTRA_EVENTS = frozenset({
+    'before_damage', 'before_guard',
     'enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end', 'defeated',
     'enemy_entry', 'used', 'missed', 'after_attack', 'on_attack', 'opponent_use', 'opponent_used',
     'damage_bonus', 'incoming_damage', 'shield_broken', 'boosts_cleared', 'purged', 'status_immunity',
 })
-_HIT_PHASES = frozenset({'hit', 'prepare', 'verdict'})
+_HIT_PHASES = frozenset({'hit', 'prepare', 'verdict', 'before_damage'})
 _EXTRA_PHASES = {
     'iconHit': _HIT_PHASES | EXTRA_EVENTS | {'priority'},
     'iconInherent': {'priority', 'invalid', 'prepare', 'used', 'missed', 'damage_bonus', 'enter'},
@@ -722,7 +723,7 @@ def _extra(sid, index, eid, args, tag, rules_version):
     if tag == 'iconHit' and (_HIT_PHASES.isdisjoint(phases)
                              or ('priority' in phases and 'hit' not in phases)):
         return None
-    if 'prepare' in phases or 'verdict' in phases:
+    if {'prepare', 'verdict', 'before_damage'}.intersection(phases):
         panel = trial_table()['skills'].get(str(sid))
         category = panel[1] if panel else combat()['skills'][str(sid)][0]
         if category not in (1, 2):

@@ -41,6 +41,8 @@ CORE_TESTS = (
     "tests.pvp.test_pvp_peak_c",
     "tests.pvp.test_trial",
     "tests.pvp.test_trial_effects",
+    "tests.pvp.test_trial_extra_a_crit",
+    "tests.pvp.test_trial_extra_g_damage",
     "tests.pvp.test_trial_extra_a_react",
     "tests.pvp.test_trial_extra_a_tail",
     "tests.pvp.test_trial_extra_b_clock",

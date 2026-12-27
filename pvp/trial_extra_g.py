@@ -3,10 +3,12 @@
 The dispatcher checks the trial learnset, preserves slot order and records
 the result. A listener's equipped source alone is never its activation.
 """
-from . import trial_extra_g_early, trial_extra_g_high, trial_extra_g_later, trial_extra_g_middle
+from . import (trial_extra_g_damage, trial_extra_g_early, trial_extra_g_high,
+               trial_extra_g_later, trial_extra_g_middle)
 
 
-_MODULES = (trial_extra_g_early, trial_extra_g_middle, trial_extra_g_later, trial_extra_g_high)
+_MODULES = (trial_extra_g_early, trial_extra_g_middle, trial_extra_g_later,
+            trial_extra_g_high, trial_extra_g_damage)
 _HANDLERS = {eid: module for module in _MODULES for eid in module.CLAUSES}
 TAGS = {eid: module.CLAUSES[eid][0] for eid, module in _HANDLERS.items()}
 
@@ -74,6 +76,10 @@ def _listen(b, u, v, sid, eid, args, phase, *payload):
 
 def start(b, u, v, sid, eid, args):
     return _listen(b, u, v, sid, eid, args, 'start')
+
+
+def before_damage(b, u, v, sid, eid, args, c):
+    return _listen(b, u, v, sid, eid, args, 'before_damage', c)
 
 
 def purged(b, u, v, sid, eid, args, removed):

@@ -105,6 +105,9 @@ def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
               or (registry.trial_attack_has(c, 2327, rules_version=rules_version) and c.allows(2327))
               or registry.trial_attack_has(c, 195, rules_version=rules_version)
               or registry.trial_attack_has(c, 494, rules_version=rules_version))
+    if rules_version >= 5 and u.trial_only and c.ignore_positive_defense:
+        c.ignored_positive_defense = v.stages[defense] > 0
+        ignore = ignore or c.ignored_positive_defense
     defense_stat = v.stat(defense, ignore_boost=ignore, map_stage=defense_stage)
     if c.id == 38393 and v.stages[defense] > 0:
         defense_stat = scaled(v.base[defense], -v.stages[defense])

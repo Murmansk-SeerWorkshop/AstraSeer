@@ -238,6 +238,10 @@ class Cast:
     next_attack_bonus: int | None = None  # 2383, percentage points committed on a landed attack.
     hit_multiplier: int | None = None  # Hit clauses resolved once after all invalidation checks.
     segment: int = 0  # Zero-based index in a multi-hit attack.
+    personal_crit: bool = False  # A single landed attack, including all of its segments.
+    ignore_positive_defense: bool = False
+    ignored_positive_defense: bool = False
+    before_multiplier: float = 1  # A hit-time factor inherited by later segments.
     interrupted: bool = False  # A pre-impact effect removed a participant.
     user_entry: int = field(init=False)
     target_entry: int = field(init=False)

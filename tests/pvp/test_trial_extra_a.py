@@ -52,19 +52,20 @@ class ClauseContract(unittest.TestCase):
                     self.assertIsNone(extra.compile_clause(sid, eid, (float(args[0]), *args[1:])))
                 bindings.add((sid, eid))
                 stages.update(phases)
-        self.assertEqual(stages, dict(hit=67, prepare=4, priority=2, verdict=4, start=1,
-                                     incoming_damage=3, opponent_use=3, on_attack=1,
-                                     used=1, after_turn=1, leave=1, damage_bonus=1))
+        self.assertEqual(stages, dict(hit=70, prepare=4, priority=2, verdict=4, start=2,
+                                     before_guard=2, incoming_damage=1, opponent_use=3, on_attack=1,
+                                     used=2, after_turn=1, leave=2, damage_bonus=1))
         self.assertEqual({eid for _, eid in bindings}, set(extra.TAGS))
         self.assertEqual((len(bindings), len(extra.TAGS), len({sid for sid, _ in bindings})),
-                         (77, 59, 74))
+                         (80, 62, 77))
 
     def test_malformed_values_wrong_skill_or_swapped_variants_do_not_compile(self):
         for sid, eid, args in ((37201, 1419, (True, 2)), (37201., 1419, (1, 2)),
                                (37201, 1419., (1, 2)), (37201, 1419, None),
                                (37378, 6, (4,)), (10038, 6, (2,)), (29196, 2371, (100, 37, 1)),
                                (28091, 1419, (1, 2)), (38104, 525, (2, 100)),
-                               (37740, 62, (7,)), (35914, 1812, ())):
+                               (37740, 62, (7,)), (35914, 1812, (1,)),
+                               (35072, 1204, (1,)), (38209, 1690, (1,))):
             self.assertIsNone(extra.compile_clause(sid, eid, args), (sid, eid, args))
 
     def test_legacy_rules_and_standard_owner_even_in_trial_battles_are_untouched(self):

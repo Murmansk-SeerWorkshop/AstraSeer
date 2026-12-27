@@ -341,7 +341,8 @@ class Battle(Effects):
         if self.rules_version >= 5:
             # 574/754 change the order only. Preserve actual numerical
             # priority for moves whose power or hit count depends on it.
-            forced = [s for s in skills if self.front(s).value('必先') or self.party[s].get('下招必先必中')]
+            forced = [s for s in skills if self.front(s).value('必先') or self.party[s].get('下招必先必中')
+                      or self.front(s).charges['首招必先必中']]
             if len(forced) == 1:
                 return forced[0], 1-forced[0]
         if priorities is None:
@@ -436,6 +437,25 @@ class Battle(Effects):
             return
         if not self._before_impact(c):
             return
+        # 2240/2336 may change power or an independent factor after the
+        # last veto. Reuse the roll and projected stats. Re-entering stats()
+        # would spend one-use penetration twice.
+        if u.trial_only and self.rules_version >= 5 and not c.bonus and not c.segment:
+            previous = c.power, c.multiplier
+            registry.trial_event(self, u, 'before_damage', c)
+            if not registry._active_pair(self, c):
+                c.interrupted, c.raw = True, 0
+                return
+            if previous != (c.power, c.multiplier):
+                if previous[1]:
+                    c.before_multiplier = c.multiplier / previous[1]
+                power = c.power // 2 if '烧伤' in u.status else c.power
+                raw = base_damage(power, attack, defense_stat, mul, roll)
+                c.raw = max(c.floor, u.value('最低伤害'), int(raw * c.multiplier))
+                if '沸涌' in v.status:
+                    c.raw = max(c.raw, v.maxhp*(5 if c.crit else 3)//10)
+                if self.ledger is not None:
+                    c._formula.update(power=power, base=raw, multiplier=c.multiplier)
         if c.next_attack_bonus is None and next_bonus is not None:
             c.next_attack_bonus = next_bonus
             if next_bonus:
@@ -524,7 +544,10 @@ class Battle(Effects):
         # move. Its second grant requires a landed attack, possibly much later.
         team_grants = self.rules_version >= 5 and u is self.front(u.side)
         next_sure = team_grants and self.party[u.side].pop('下招必先必中', False)
-        next_crit = bool(team_grants and m.attack and self.party[u.side].get('下次命中必暴'))
+        if team_grants and u.spend('首招必先必中'):
+            next_sure = True
+        personal = bool(team_grants and m.attack and u.charges['个人下次必暴'])
+        next_crit = personal or bool(team_grants and m.attack and self.party[u.side].get('下次命中必暴'))
         if not registry.soul_use(self, c):
             c.invalid = True
             return c
@@ -627,14 +650,17 @@ class Battle(Effects):
             else:
                 self._before_impact(c)
             self.strike(c)
-            if next_crit and not c.invalid:
+            if next_crit and self._current_attack(c, u, v):
                 self.party[u.side].pop('下次命中必暴', None)
+                if personal:
+                    c.personal_crit = u.spend('个人下次必暴')
             for index in range(1, c.hits):
                 if c.invalid or c.interrupted or not u.hp or not v.hp:
                     break
                 segment = Cast(u, v, m, first, power=c.power, segment=index,
                                crit=next_crit, damage_guard=c.damage_guard,
-                               multiplier=inherited, ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
+                               multiplier=inherited*c.before_multiplier, ignore_defense=c.ignore_defense,
+                               ignore_positive_defense=c.ignore_positive_defense, reflect_guard=c.reflect_guard,
                                immunity_guard=c.immunity_guard, half_guards=c.half_guards,
                                next_attack_bonus=c.next_attack_bonus, ignored_shield=c.ignored_shield,
                                ignore_shield=self.rules_version >= 5 and u.trial_only and c.ignore_shield,
@@ -643,6 +669,7 @@ class Battle(Effects):
                                hit_muted=c.hit_muted, bypass=c.bypass)
                 self.strike(segment)
                 c.damage_guard |= segment.damage_guard
+                c.ignored_positive_defense |= segment.ignored_positive_defense
                 c.reflect_guard |= segment.reflect_guard
                 c.immunity_guard |= segment.immunity_guard
                 c.half_guards = segment.half_guards

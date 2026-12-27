@@ -9,7 +9,7 @@ from math import isfinite
 from . import trial_souls
 
 _DEPARTING = frozenset(('leave', 'defeated'))
-_OWN_CAST = frozenset(('used', 'after_attack', 'missed', 'damage_bonus'))
+_OWN_CAST = frozenset(('used', 'after_attack', 'missed', 'damage_bonus', 'before_damage'))
 _ENEMY_CAST = frozenset(('opponent_use', 'opponent_used', 'on_attack'))
 # Only these new soul interfaces share the secondary skill event payload.
 # Used, opponent_used, after_attack and all primary clocks already have hooks.
@@ -21,6 +21,7 @@ _NAMES = {
     'after_turn': '回合结束后', 'leave': '离场', 'action_end': '行动结束', 'defeated': '阵亡',
     'enemy_entry': '对手登场', 'used': '出招后', 'missed': '未命中', 'after_attack': '造成攻击伤害后',
     'on_attack': '受到攻击', 'opponent_use': '对手用招时', 'opponent_used': '对手用招后',
+    'before_damage': '伤害计算前', 'before_guard': '抵挡前减伤',
     'damage_bonus': '攻击增伤', 'incoming_damage': '受到伤害时', 'shield_broken': '护盾或护罩消失',
     'boosts_cleared': '强化被消除', 'purged': '回合效果被消除', 'status_immunity': '免疫异常',
 }
@@ -41,9 +42,11 @@ def _valid(b, u, v, phase, args):
             return False
         if phase == 'missed':
             return c.missed and not c.invalid
+        if phase == 'before_damage':
+            return b._current_attack(c, u, v) and not c.segment and c.id in u.skills
         if phase in ('after_attack', 'on_attack', 'damage_bonus'):
             return b._current_attack(c, user, target) and (phase != 'after_attack' or c.damage > 0)
-    elif phase == 'incoming_damage':
+    elif phase in ('incoming_damage', 'before_guard'):
         kind, amount, c = args
         return (kind in ('攻击', '固定', '百分比', '属性') and type(amount) is int and amount > 0
                 and (not c or not c.bonus))
@@ -77,7 +80,7 @@ def dispatch(b, u, phase, *payload):
     if not _valid(b, u, v, phase, payload):
         return
     entry, enemy_entry = u.entries, v.entries
-    incoming, additive = phase == 'incoming_damage', phase == 'damage_bonus'
+    incoming, additive = phase in ('incoming_damage', 'before_guard'), phase == 'damage_bonus'
     amount = payload[1] if incoming else 0
     called = False
     stack = getattr(b, '_trial_stack', ())

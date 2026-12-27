@@ -67,16 +67,16 @@ class PreviousAttack(unittest.TestCase):
             b.step(29371, 23977)
             self.assertEqual((u.shield, u.cover), (remaining + expected, expected))
 
-    def test_first_segment_hits_hp_then_later_segments_hit_shield(self):
-        # 4800 has one shield-piercing attack on entry. 38100 rolls multiple segments.
+    def test_all_piercing_segments_count_as_a_previous_attack(self):
+        # Soul 2009 ignores shield absorption for the entire attack (38100).
         foe = dict(uid=4800, moves=[38100, 29149, 29150, 38087, 38088], panel={'hp': 5000})
         b, u, v = duel(foe=foe)
         u.shield = 4000
         b.step(38422, 38100)
         packets = [e for e in b.ledger.report(b)['events'] if e['skill'] == 38100 and e['kind'] == '攻击']
         self.assertGreater(len(packets), 1)
-        self.assertGreater(packets[0]['loss'], 0)
-        self.assertTrue(all(not e['loss'] and e['shield'] for e in packets[1:]))
+        self.assertTrue(all(e['loss'] and not e['shield'] for e in packets))
+        self.assertEqual(u.shield, 4000)
         b.step(29371, 29149)
         self.assertEqual(u.cover, 0)
 

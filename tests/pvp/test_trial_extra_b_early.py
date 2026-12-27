@@ -110,7 +110,8 @@ class EarlyClauses(unittest.TestCase):
                 self.assertEqual(u.value('抵减'), 0 if delay else amount)
                 u.turn += delay
                 self.assertEqual(b.damage(v, u, 300, '攻击'), 300-amount)
-                self.assertEqual(b.damage(v, u, 50, '固定'), 0)
+                self.assertEqual(b.damage(v, u, 50, '固定'), 50)
+                self.assertEqual(b.damage(v, u, 50, '百分比'), 50)
                 self.assertEqual(b.damage(v, u, 50, '真实'), 50)
                 u.turn += turns-1
                 self.assertEqual(u.value('抵减'), amount)

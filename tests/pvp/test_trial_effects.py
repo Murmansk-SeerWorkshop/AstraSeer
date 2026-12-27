@@ -2334,7 +2334,8 @@ class TrialExtraDispatchV5(unittest.TestCase):
     def test_complete_event_sets_compile_once_without_activating_callbacks(self):
         from unittest.mock import Mock
         b, c = TrialTimedEffectsV5.cast(4126, 34594)
-        events = ('enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end',
+        events = ('before_guard', 'before_damage',
+                  'enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end',
                   'defeated', 'enemy_entry', 'used', 'missed', 'after_attack', 'on_attack',
                   'opponent_use', 'opponent_used', 'damage_bonus', 'incoming_damage',
                   'shield_broken', 'boosts_cleared', 'purged', 'status_immunity')
