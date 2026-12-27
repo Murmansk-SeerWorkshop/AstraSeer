@@ -27,7 +27,8 @@ def _ratio(n, total):
 def _needs(entities, moves):
     active = int(entities[:6, 0].argmax())
     row, skills = entities[active], moves[active]
-    pp = skills[:, MOVE.index('pp_known')] * (skills[:, MOVE.index('remaining')] < 1)
+    pp = ((skills[:, MOVE.index('pp_known')] > 0) & (skills[:, MOVE.index('capacity')] > 0)
+          & (skills[:, MOVE.index('remaining')] < 1))
     return dict(hp=row[ENTITY.index('hp_known')] and row[ENTITY.index('hp_fraction')] < 1,
                 pp=pp.any(), control=row[ENTITY.index('control')],
                 ailment=row[ENTITY.index('ailments')],

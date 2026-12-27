@@ -75,6 +75,7 @@ def require_policy(path, device, diagnostic):
 def human_agreement(path, net, split, device):
     """Score only voluntary decisions. No update, selection or temperature fitting here."""
     import torch
+    from .action_stats import ActionCounts
     from .actions import ACTION_COUNT
     from .demonstrations import human_assignments, read_corpus
     from .optimize import imitation_batch
@@ -87,6 +88,7 @@ def human_agreement(path, net, split, device):
     if not games:
         raise ValueError(f'人工示范没有 {split} 整局')
     count = correct = top3 = forced = 0
+    targets, predictions = ActionCounts(), ActionCounts()
     loss = 0.
     with torch.inference_mode():
         for g in games:
@@ -97,6 +99,9 @@ def human_agreement(path, net, split, device):
             if not active.any():
                 continue
             pred, target = logits[active], labels[active]
+            legal = x[..., -ACTION_COUNT:][active].cpu().numpy()
+            targets.add(legal, target.cpu().numpy())
+            predictions.add(legal, pred.argmax(-1).cpu().numpy())
             loss += float(torch.nn.functional.cross_entropy(pred, target, reduction='sum'))
             correct += int((pred.argmax(-1) == target).sum())
             top3 += int((pred.topk(3).indices == target[:, None]).any(1).sum())
@@ -104,7 +109,8 @@ def human_agreement(path, net, split, device):
     if not count:
         raise ValueError('没有可评测的自主决策')
     return dict(corpus_sha256=checksum, games=len(games), decisions=count, forced=forced,
-                cross_entropy=loss/count, top1=correct/count, top3=top3/count)
+                cross_entropy=loss/count, top1=correct/count, top3=top3/count,
+                targets=targets.report(), predictions=predictions.report())
 
 
 def arguments(argv):
@@ -140,6 +146,7 @@ def arguments(argv):
 
 def main(argv=None):
     a = arguments(argv)
+    from .action_stats import ActionCounts
     from .rollout import play
     from .vector import Vector
 
@@ -168,11 +175,12 @@ def main(argv=None):
                 raise ValueError('评估期间对手权重发生变化，请固定对手后再试')
             start = perf_counter()
             scores = []
+            tally = ActionCounts()
             forecasts = {view: [] for view in temps}
             for pos in range(0, len(plan), 2*a.batch):
                 outcomes, samples = play(group, net, plan[pos:pos+2*a.batch], rival,
                                          split=a.split, inventory=a.inventory, season=season,
-                                         collect_predictions=True)
+                                         collect_predictions=True, action_stats=tally)
                 scores.extend(outcomes.tolist())
                 for view in temps:
                     forecasts[view].extend(samples[view])
@@ -180,7 +188,7 @@ def main(argv=None):
                         records[view].extend(samples[view])
             summary = summarize(scores)
             metrics = summary.copy()
-            metrics.update(seconds=round(perf_counter()-start, 2), outcomes=scores)
+            metrics.update(seconds=round(perf_counter()-start, 2), outcomes=scores, **tally.report())
             metrics['forecast'] = {view: summarize_episodes(episodes, temperature=temps[view])
                                    for view, episodes in forecasts.items()}
             report['results'][label] = metrics

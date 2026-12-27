@@ -2,6 +2,7 @@
 import numpy as np
 import torch
 
+from .action_stats import ActionCounts
 from .actions import commands
 from .baselines import choose, reply_rng
 from .diagnose import Openings
@@ -79,8 +80,9 @@ def simulation(learner, hp, workers):
     if not learner.history.entries:
         # An actual run would take its first snapshot *after* the pending imitation epochs.
         learner.history.add(learner.policy, 0)
+    tally = ActionCounts()
     with _RecordingVector(workers) as group:
-        opponent, _, _, data, elapsed = sample_iteration(learner, group, hp)
+        opponent, _, _, data, elapsed = sample_iteration(learner, group, hp, action_stats=tally)
     net = learner.policy.train()
     batch = ppo_batch(data, hp['device'])
     kl, losses = [], []
@@ -110,6 +112,11 @@ def simulation(learner, hp, workers):
                       seconds=round(elapsed, 6), steps_per_second=round(n/elapsed, 2))
     result = dict(profile.report(), games=hp['episodes'], opponent=opponent, bars=bars.report(),
                   replayed_steps=replayed, forward=forward)
+    counts = tally.report()
+    if (counts['action_counts'] != [s['selected'] for s in result['slots']]
+            or counts['legal_counts'] != [s['legal'] for s in result['slots']]
+            or counts['item_activations'] != {k: r['used'] for k, r in result['items'].items()}):
+        raise ValueError('训练端动作统计、扣药数量与独立重算不一致')
     return result, sampling, throughput
 
 

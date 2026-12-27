@@ -2,7 +2,7 @@
 import numpy as np
 import torch
 
-from .actions import DEFAULT_INVENTORY
+from .actions import ACTION_COUNT, DEFAULT_INVENTORY
 from .baselines import BASELINES
 from .model import bar_only
 
@@ -18,7 +18,7 @@ def _act(model, rows, state, sample):
 
 @torch.inference_mode()
 def play(group, net, plan, opponent, *, split, sample=False,
-         inventory=DEFAULT_INVENTORY, season=None, collect_predictions=False):
+         inventory=DEFAULT_INVENTORY, season=None, collect_predictions=False, action_stats=None):
     """One trainee per column, with a fresh GRU state for each side of each game."""
     if type(sample) is not bool or sample and split != 'train':
         raise ValueError('训练轨迹只允许使用训练分组')
@@ -43,6 +43,8 @@ def play(group, net, plan, opponent, *, split, sample=False,
         else:
             reply = np.zeros_like(action)
         after, reward, done, scores = group.step(np.stack((action, reply), axis=1))
+        if action_stats is not None:
+            action_stats.add(rows[on, 0, -ACTION_COUNT:], action[on], consumed=group.last_consumed[on])
         if sample:
             for dest, item in zip(record.values(), (rows[:, 0], action, logp, value, reward, on),
                                   strict=True):

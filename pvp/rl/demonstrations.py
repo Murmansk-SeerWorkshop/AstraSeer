@@ -11,7 +11,7 @@ from unicodedata import normalize
 from training import SPLITS, Sampler
 from ..session import Match
 from ..state import CURRENT_RULES
-from .actions import commands
+from .actions import ITEM_IDS, commands
 from .artifacts import canonical, digest, fingerprint, unique_fields, write_json
 from .env import _ObservedBattle, member
 from .observation import report_view
@@ -293,14 +293,17 @@ def audit(path):
     for split in SPLITS:
         selected = [g for g in games if g.split == split]
         commands_used = Counter()
+        items = dict.fromkeys(map(str, ITEM_IDS), 0)
         for g in selected:
             for s in g.sides:
                 for step in g.steps:
                     action = step[('left', 'right')[s]]
                     commands_used['skill' if isinstance(action, int) else action.split(':')[0]] += 1
+                    if isinstance(action, str) and action.startswith('item:'):
+                        items[action[5:]] += 1
         summary[split] = dict(games=len(selected), sources=len({identifier(g.source_id) for g in selected}),
                               perspectives=sum(len(g.sides) for g in selected),
-                              commands=dict(commands_used))
+                              commands=dict(commands_used), item_selections=items)
     return dict(corpus_sha256=checksum, fingerprint=fingerprint(), groups=summary)
 
 

@@ -51,7 +51,9 @@ def balanced(row):
     skills = moves[active]
     attacks = skills[:, MOVE.index('attack')] > 0
     usable = attacks & mask[:5].astype(bool)
-    depleted = attacks & (skills[:, MOVE.index('remaining')] < .2)
+    depleted = (attacks & (skills[:, MOVE.index('pp_known')] > 0)
+                & (skills[:, MOVE.index('capacity')] > 0)
+                & (skills[:, MOVE.index('remaining')] < .2))
     if me[ENTITY.index('control')] and mask[_ITEM[300749]]:
         return _ITEM[300749]
     if mask[_ITEM[300750]] and (me[19:25].min() <= -.5 or (not usable.any() and depleted.any())):
