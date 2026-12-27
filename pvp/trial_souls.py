@@ -1,7 +1,8 @@
 """Versioned trial soulmark branches. No standard soul dispatch."""
 from dataclasses import dataclass, replace
 
-from . import soul_group_a, soul_group_b, soul_group_c, soul_group_d
+from . import (soul_group_a, soul_group_a_special, soul_group_b, soul_group_c,
+               soul_group_d, soul_group_d_special)
 from .catalog import effectiveness
 from .soul_terms import _verified
 from .state import CURRENT_RULES
@@ -82,7 +83,8 @@ _V5 = {
 }
 
 
-_GROUPS = (soul_group_a, soul_group_b, soul_group_c, soul_group_d)
+_GROUPS = (soul_group_a, soul_group_a_special, soul_group_b, soul_group_c,
+           soul_group_d, soul_group_d_special)
 _BY_SOUL = {}
 for _group in _GROUPS:
     for _soul, _row in _group.MARKS.items():

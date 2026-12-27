@@ -77,8 +77,8 @@ class SoulGroupD(unittest.TestCase):
         self.assertEqual(u.charges['免攻'], 1)
 
     def test_2475_needs_per_damage_inputs_not_turn_or_cast_totals(self):
-        # Verify the unregistered pair and reproduce the missing information.
-        # Same loss, same last hit and different required response counts.
+        # Same loss and same last hit. The two new handlers receive an event
+        # for every positive packet, including the second copy of the same hit.
         for soul, args in ((2052, (0, 1, 1)), (2101, (1, 1, 1))):
             self.assertNotIn(soul, group.MARKS)
             self.assertEqual(_verified(soul, 2475, args), args)
@@ -91,5 +91,7 @@ class SoulGroupD(unittest.TestCase):
                 self.assertEqual(u.soul_eid, 2475)
                 for amount in hits:
                     b.damage(v, u, amount, '固定')
-                results.append((b.snapshot(), dict(u.temp), dict(v.temp)))
+                self.assertEqual(u.temp['埃斯宾诺受伤次数'], len(hits))
+                self.assertEqual(u.temp['受到伤害'], 90)
+                results.append((b.snapshot(), dict(v.temp)))
             self.assertEqual(*results)

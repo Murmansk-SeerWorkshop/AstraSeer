@@ -200,7 +200,8 @@ class LethalAttack(unittest.TestCase):
         c = cast(u, v)
         souls.prepare(b, c)
         c.damage = b.damage(u, v, 100, '攻击', cast=c)
-        b.damage(u, v, 10, '固定')
+        # 2475 halves this separate hit at equal PP totals.
+        self.assertEqual(b.damage(u, v, 20, '固定'), 10)
         self.assertEqual(v.hp, 0)
         souls.after_attack(b, c)
         self.assertFalse(u.charges['免攻'])
