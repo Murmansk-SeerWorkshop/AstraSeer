@@ -88,7 +88,7 @@ class Unit:
         return Body(role, self.maxhp, {s.id: s.pp for s in self.skills.values()})
 
     def reset_field(self):
-        for key in ('临时系别', '后继技能先制', '后继攻击倍率'):
+        for key in ('临时系别', '后继技能先制', '后继攻击倍率', '上次入魅'):
             self.marks.pop(key, None)
         self.stages = dict.fromkeys(STAGES, 0)
         self.effects = {}
@@ -238,6 +238,7 @@ class Cast:
     next_attack_bonus: int | None = None  # 2383, percentage points committed on a landed attack.
     hit_multiplier: int | None = None  # Hit clauses resolved once after all invalidation checks.
     segment: int = 0  # Zero-based index in a multi-hit attack.
+    original_id: int | None = None  # 297 redirects the move but keeps its original PP slot.
     user_entry: int = field(init=False)
     target_entry: int = field(init=False)
 

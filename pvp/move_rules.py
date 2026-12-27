@@ -11,8 +11,9 @@ IF_WEAKENED = with_effect(881)
 PIERCE = with_effect(699) | with_effect(2331) | {17589}
 
 
-def priority_bonus(b, u, mid):
-    m = u.skills[mid]
+def priority_bonus(b, u, mid, *, move=None):
+    m = move or u.skills[mid]
+    mid = m.id
     value = 0
     if u.charges['曙天']:
         value += constellation.DAWN_PRIORITY
@@ -27,7 +28,7 @@ def priority_bonus(b, u, mid):
         value += 3
     if (mid == 36613 and u.charges['拥君之盾']) or (mid == 36614 and u.charges['绝缘之罩']):
         value += 1
-    if u.uid == 3524 and ancient.same(u, mid):
+    if u.uid == 3524 and ancient.same(u, m):
         value += ancient.PRIORITY if u.soul == 832 else 1
     if mid == 29351:
         value += blade.pp_gap(u, b.enemy(u))
@@ -48,9 +49,11 @@ def priority_bonus(b, u, mid):
     return value
 
 
-def opposed_priority(value, action, v, other):
-    if action == 38633 and v.skills[other].attack:
+def opposed_priority(value, action, v, other, *, replacement=None):
+    if action == 38633 and (replacement or v.skills[other]).attack:
         value += 1
+    if replacement:
+        other = replacement.id
     if other == 38552 and not v.charges['已破先制']:
         value = min(0, value)
     if v.value('觉醒') or (other == 38634 and v.element == '神灵'):
