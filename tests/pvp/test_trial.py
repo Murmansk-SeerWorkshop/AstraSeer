@@ -1398,6 +1398,91 @@ class TrialEmperorV5(unittest.TestCase):
             self.assertEqual(v.hp, 3000)
 
 
+class TrialRebirthV5(unittest.TestCase):
+    def test_rebirth_once_per_battle_uses_full_hp_and_does_not_reset_pp_or_status(self):
+        b, u, v = TrialV5Souls.battle(3739, 1017)
+        u.hp = 0
+        u.pp[32664] = 0
+        u.status['烧伤'] = 5
+        u.give('禁疗', 3)
+        v.stages.update(atk=2, acc=-3)
+        v.give('减伤', 2)
+        v.give('免异常', 3, removable=False)
+        with patch.object(b, 'chance', return_value=True) as roll:
+            trial_souls.original_survive_damage(b, u, v, '攻击', 700, None)
+            self.assertEqual((u.hp, u.pp[32664], u.status), (1501, 0, {'烧伤': 5}))
+            self.assertEqual((v.stages['atk'], v.stages['acc']), (0, -3))
+            self.assertFalse(v.value('减伤') or v.value('封属'))
+            self.assertTrue(v.value('免异常'))
+            b.switch(0, 1)
+            b.switch(0, 0)
+            u.hp = 0
+            trial_souls.original_survive_damage(b, u, v, '固定', 700, None)
+            roll.assert_called_once_with(.5)
+            self.assertEqual(u.hp, 0)
+            self.assertFalse(v.value('封属'))
+
+    def test_failed_rebirth_blocks_three_available_attribute_turns_without_dispelling(self):
+        for case in ('未动', '本招', '行动开始', '使用技能', '已动'):
+            with self.subTest(case=case):
+                b, u, v = TrialV5Souls.battle(3739, 1017)
+                u.hp = 0
+                v.stages['atk'] = 2
+                v.give('减伤', 6)
+                v.acted = case == '已动'
+                v.temp[case] = 1
+                c = Cast(v, u, next(iter(v.skills.values())), False) if case == '本招' else None
+                with patch.object(b, 'chance', return_value=False) as roll:
+                    trial_souls.original_survive_damage(b, u, v, '固定', 700, c)
+                    trial_souls.original_survive_damage(b, u, v, '固定', 700, c)
+                    roll.assert_called_once_with(.5)
+                self.assertEqual((u.hp, v.stages['atk'], v.value('减伤')), (0, 2, 1))
+                first = 1 if case == '未动' else 2
+                for turn in range(1, 6):
+                    v.turn = turn
+                    self.assertEqual(bool(v.value('封属')), first <= turn < first+3)
+
+    def test_rebirth_mark_precedes_reentrant_purge_and_respects_both_locks(self):
+        b, u, v = TrialV5Souls.battle(3739, 1017)
+        u.hp = 0
+        v.stages['atk'] = 1
+        v.give('锁强化', 1)
+        v.give('锁回合', 1)
+        with patch.object(b, 'chance', return_value=True):
+            trial_souls.original_survive_damage(b, u, v, '归零', 700, None)
+        self.assertEqual((u.hp, v.stages['atk'], v.value('锁回合')), (1501, 1, 1))
+        b, u, v = TrialV5Souls.battle(3739, 1017)
+        u.hp = 0
+        def reaction(_):
+            u.hp = 0
+            trial_souls.original_survive_damage(b, u, v, '真实', 1501, None)
+        with patch.object(b, 'chance', return_value=True) as roll, patch.object(b, 'purge', reaction):
+            trial_souls.original_survive_damage(b, u, v, '攻击', 700, None)
+            roll.assert_called_once_with(.5)
+            self.assertEqual(u.hp, 0)
+
+    def test_only_own_live_battle_death_can_roll_and_a_dead_enemy_is_not_affected(self):
+        for case in ('旧版', '献祭', '消逝', '不触发遗愿', '仍有体力', '错映射', '场下', '零损失', '错目标', '对手已死'):
+            with self.subTest(case=case):
+                b, u, v = TrialV5Souls.battle(3739, 1017, 4 if case == '旧版' else 5)
+                if case == '场下':
+                    b.switch(0, 1)
+                if case == '错映射':
+                    u.soul_eid = 0
+                if case != '仍有体力':
+                    u.hp = 0
+                u.temp['主动退场'] = int(case == '献祭')
+                u.temp['不触发遗愿'] = int(case == '不触发遗愿')
+                u.memory['消逝'] = int(case == '消逝')
+                if case == '对手已死':
+                    v.hp = 0
+                loss = 0 if case == '零损失' else 700
+                with patch.object(b, 'chance', return_value=False) as roll:
+                    trial_souls.original_survive_damage(b, u, u if case == '错目标' else v, '真实', loss, None)
+                    self.assertEqual(roll.call_count, int(case == '对手已死'))
+                self.assertNotIn('封属', v.effects)
+
+
 class TrialSoulReactionsV5(unittest.TestCase):
     def test_jetro_uses_bearer_vs_attacker_types_and_only_reduces_attack_damage(self):
         for soul in (1583, 1905):
@@ -1753,6 +1838,20 @@ class TrialBladesV5(unittest.TestCase):
             self.assertEqual((v.hp, v.shield, v.cover), (hp, 500, 600))
         items = [e for e in b.ledger.report(b)['events'] if e['kind'] == '真实']
         self.assertEqual([e['raw'] for e in items], [247]*3)
+
+    def test_blade_snapshot_uses_current_turn_attack_loss_including_zero_and_ignores_other_damage(self):
+        for mid in (36655, 28334):
+            for loss in (0, 870):
+                with self.subTest(mid=mid, loss=loss):
+                    b, u, v = self.battle()
+                    c = Cast(u, v, u.skills[mid], False, raw=530, damage=247)
+                    u.temp['造成攻击伤害'] = loss
+                    u.temp['造成伤害'] = 3500
+                    v.hp = 0
+                    trial_souls.original_verdict(b, c, True)
+                    self.assertEqual(u.memory['北冥狂刃伤害'], loss)
+                    u.temp['造成攻击伤害'] += 10
+                    self.assertEqual(u.memory['北冥狂刃伤害'], loss)
 
     def test_renewal_uses_prior_damage_then_replaces_even_with_zero_actual_damage(self):
         b, u, v = self.battle()

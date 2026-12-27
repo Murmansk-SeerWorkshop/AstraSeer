@@ -64,6 +64,8 @@ _V5 = {
                  missing='与其他无效效果的优先级和切换保留待核'),
     1030: replace(_V4[1030], active=_V4[1030].active+'。50% 使对手属性技能无效，未触发则下次必定无效，携带 37198 时必定无效',
                   missing='与其他无效效果的优先级和切换保留待核'),
+    1017: replace(_V4[1017], active=_V4[1017].active+'。首次死亡时 50% 重生并消除对手强化和回合效果，未重生则令对手属性技能无效三回合',
+                  missing='苍茫树海、重生血量和封属起算时点待核'),
     1930: replace(_V4[1930], active=_V4[1930].active+'。每只其他存活队友使攻击承伤额外减少 5%。开局 7 片神羽，回合结束按片数回血，结束后可为低血队友增加体力，耗尽后攻击令对手睡眠',
                   missing='皮皮一系不在池内，额外减伤叠加、神羽支援时点和零伤触发待核'),
     1810: replace(_V4[1810], active=_V4[1810].active+'。回合开始无弱化时，比对手血低则当回合固定和百分比承伤减 60%，血高则此类输出加 30%',
@@ -86,8 +88,8 @@ _V5 = {
     821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1),
                  '首次登场前两回合免疫异常、全技能先制 +2、保留 1 点体力并反弹致死攻击，阵亡后继两回合攻击和固定减伤 50%',
                  '致死分段、反弹数值与后继减伤叠加顺序待核'),
-    1727: Partial(4515, 2116, (1, 0), '攻击必暴，击败后升级北冥狂刃三回合，攻击后附加上次击败时的攻击伤害为真伤。强击增加暴伤，无罔提高克制下限，威破响应主动切换',
-                  '下场计时、上次击败当回合伤害统计和切入异常持续时间待核'),
+    1727: Partial(4515, 2116, (1, 0), '攻击必暴，击败后升级北冥狂刃三回合，攻击后附加上次击败回合实际造成的攻击伤害为真伤。强击增加暴伤，无罔提高克制下限，威破响应主动切换',
+                  '下场计时、同回合多个击败与切入异常持续时间待核'),
     1482: Partial(4258, 1845, (80, 300, 1, 1, 1, 1),
                   '归零强袭按攻击伤害的 80% 分别附加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻',
                   _AFTER_PENDING+'归零诡雷、归零屏障'),
@@ -405,7 +407,7 @@ def original_verdict(b, c, ko):
     if not ko or v.hp or v.reserve or v.temp['主动退场']:
         return
     u.memory['北冥狂刃截止'] = b.turn+3
-    u.memory['北冥狂刃伤害'] = c.damage if c.move.attack else 0
+    u.memory['北冥狂刃伤害'] = u.temp.get('造成攻击伤害', c.damage if c.move.attack else 0)
     _record(b, u, '击败后升级北冥狂刃', attack_damage=u.memory['北冥狂刃伤害'])
 
 
@@ -432,6 +434,31 @@ def original_defeated(b, u, v):
     args = _verified(u.soul, mark.eid, mark.expected)
     b.party[u.side]['后继攻击固定减伤'] = args[4]
     _record(b, u, '后继攻击与固定减伤', turns=args[4], percent=args[5])
+
+
+def original_survive_damage(b, u, v, kind, loss, c):
+    """M1017 is a death roll, after HP loss and before final defeat."""
+    mark = _V5[1017]
+    if (b.rules_version < 5 or not u.trial_only or u.hp or u.reserve or loss <= 0
+            or u is not b.front(u.side) or v is not b.enemy(u) or u.temp['主动退场']
+            or u.temp['不触发遗愿'] or u.memory['消逝'] or u.memory['玛洛迪斯重生判定']
+            or (u.uid, u.soul, u.soul_eid) != (mark.owner, 1017, mark.eid)):
+        return
+    args = _verified(u.soul, mark.eid, mark.expected)
+    # Spend the one roll before dispels can trigger another lethal packet.
+    u.memory['玛洛迪斯重生判定'] = 1
+    if b.chance(args[0]/100):
+        # As in 3311, rebirth itself restores all HP. No PP or status clause.
+        b.set_hp(u, u.maxhp, '复活', reason='玛洛迪斯重生')
+        _record(b, u, '玛洛迪斯重生')
+        if v.hp:
+            b.clear_stages(v)
+            b.purge(v)
+        return
+    if v.hp:
+        later = bool(v.acted or v.temp['行动开始'] or v.temp['使用技能'] or (c and c.user is v))
+        v.give('封属', args[2], later=later)
+        _record(b, u, '玛洛迪斯未重生，令对手属性技能无效', turns=args[2], later=later)
 
 
 def original_lethal_damage(b, u, v, kind, amount, c):
