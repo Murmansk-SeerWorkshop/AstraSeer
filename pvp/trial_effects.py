@@ -4,6 +4,7 @@ The snapshot is data, not an implementation of the server. Each row needs an
 explicit handler, timing and validated arguments. Keep the original row order
 and duplicate IDs. Unsupported clauses have no gameplay or RNG side effects.
 """
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -11,7 +12,7 @@ from . import primitives as fx, skill_terms as shared, trial_souls
 from .catalog import DEFAULT, STAGES, effectiveness, parts
 from .peak_terms import stage_change
 from .state import CURRENT_RULES
-from .terms import references, status_name, trial_table, trigger_tag
+from .terms import combat, references, status_name, trial_table, trigger_tag
 
 
 # Supported ordinary effects at v2026.12.27-1620. Reuse the same handlers,
@@ -589,6 +590,52 @@ def _effect(sid, eid, a):
             return fx.clear().then(fx.pp(99))
 
 
+# The release integrator explicitly registers reviewed modules. Never discover
+# handlers from the file system or trust an EID alone as evidence of coverage.
+EXTRAS = ()
+_EXTRA_PHASES = {'iconHit': ('hit', 'prepare', 'verdict'),
+                 'iconInherent': ('priority', 'invalid', 'prepare'),
+                 'unmarked': ('hit',)}
+
+
+@dataclass(frozen=True)
+class _Extra:
+    eid: int
+    args: tuple
+    callback: Callable
+
+    def run(self, b, c, label, *tail):
+        if c.user.trial_only and c.id in c.user.skills:
+            result = self.callback(b, c, self.eid, self.args, *tail)
+            _record(b, c, label, self.eid, self.args, result)
+
+
+def _extra(sid, index, eid, args, tag, rules_version):
+    """A provider certifies the entire (skill, effect, arguments) or returns None."""
+    if tag not in _EXTRA_PHASES or (sid, eid) == (37742, 883):
+        return None
+    owners = [m for m in EXTRAS if isinstance(getattr(m, 'TAGS', None), dict) and eid in m.TAGS]
+    if len(owners) != 1 or owners[0].TAGS[eid] != tag:
+        return None
+    if _plan(sid, rules_version, native_only=True).flags[index]:
+        return None
+    compile_clause = getattr(owners[0], 'compile_clause', None)
+    if not callable(compile_clause):
+        return None
+    phase = compile_clause(sid, eid, args)
+    if not isinstance(phase, str) or phase not in _EXTRA_PHASES[tag]:
+        return None
+    if phase in ('prepare', 'verdict'):
+        panel = trial_table()['skills'].get(str(sid))
+        category = panel[1] if panel else combat()['skills'][str(sid)][0]
+        if category not in (1, 2):
+            return None
+    callback = getattr(owners[0], phase, None)
+    if callable(callback):
+        return phase, _Extra(eid, args, callback)
+    return None
+
+
 @dataclass(frozen=True)
 class _Plan:
     flags: tuple
@@ -600,6 +647,7 @@ class _Plan:
     verdict: tuple = ()
     per_turn: tuple = ()
     on_purge: tuple = ()
+    priority: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -630,7 +678,7 @@ def _trial_moves():
 
 
 @lru_cache(None)
-def _plan(sid, rules_version=CURRENT_RULES):
+def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     refs = references()
     rows = refs['skills'].get(str(sid), [])
     flags = [False] * len(rows)
@@ -638,7 +686,7 @@ def _plan(sid, rules_version=CURRENT_RULES):
         return _Plan(tuple(flags), frozenset(), (), (), ())
     rules5 = rules_version >= 5 and sid in _trial_moves()
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
-    verdicts, per_turn = [], []
+    verdicts, per_turn, priority = [], [], []
     on_purge = ()
     stage_rows, indices = [], set()
 
@@ -671,6 +719,17 @@ def _plan(sid, rules_version=CURRENT_RULES):
             tag = trigger_tag(eid)
         except KeyError:
             tag = None
+        if rules5 and EXTRAS and not native_only:
+            extra = _extra(sid, i, eid, a, tag, rules_version)
+            if extra is not None:
+                flush()
+                phase, handler = extra
+                {'prepare': prep, 'hit': hits, 'invalid': invalid,
+                 'priority': priority, 'verdict': verdicts}[phase].append(handler)
+                if tag == 'iconInherent':
+                    inherent.add(eid)
+                flags[i] = True
+                continue
         if tag != expected:
             flush()
             continue
@@ -760,7 +819,7 @@ def _plan(sid, rules_version=CURRENT_RULES):
         flags[i] = True
     flush()
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
-                 tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge)
+                 tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority))
 
 
 def covered(sid, *, rules_version=CURRENT_RULES):
@@ -792,7 +851,8 @@ def priority_bonus(b, u, mid):
             or b.front(u.side) is not u or mid not in u.skills):
         return 0
     v = b.enemy(u)
-    inherent = _plan(mid, b.rules_version).inherent
+    plan = _plan(mid, b.rules_version)
+    inherent = plan.inherent
     bonus = trial_souls.priority_bonus(b, u, mid)
     if 2302 in inherent:
         bonus += sum(pp < 3 for pp in v.pp.values())
@@ -820,6 +880,10 @@ def priority_bonus(b, u, mid):
         bonus += 1
     if 2349 in inherent and v.down:
         bonus += 3
+    for extra in plan.priority:
+        amount = extra.callback(b, u, mid, extra.eid, extra.args)
+        if type(amount) is int:
+            bonus += amount
     return bonus
 
 
@@ -847,7 +911,12 @@ def verdict(b, c, ko):
             or ((c.invalid or c.missed) and not c.bypass)):
         return
     restricted = u.temp['试验判定攻效受限'] == c.id
-    for eid, args in _plan(c.id, b.rules_version).verdict:
+    for entry in _plan(c.id, b.rules_version).verdict:
+        if isinstance(entry, _Extra):
+            if c.allows(entry.eid):
+                entry.run(b, c, '试验·击败判定', ko)
+            continue
+        eid, args = entry
         if not c.allows(eid):
             continue
         result = False
@@ -960,7 +1029,12 @@ def prepare(b, c):
     u, v = c.user, c.target
     if b.rules_version >= 3:
         trial_souls.prepare(b, c)
-    for eid, a in _plan(c.id, b.rules_version).prepare:
+    for entry in _plan(c.id, b.rules_version).prepare:
+        if isinstance(entry, _Extra):
+            if c.allows(entry.eid):
+                entry.run(b, c, '试验·攻击准备')
+            continue
+        eid, a = entry
         if c.hit_muted and not c.bypass and eid not in (31, 1395):
             continue
         before = (c.power, c.hits, c.multiplier, c.floor, c.ignore_shield, c.crit)
@@ -1214,12 +1288,15 @@ def hit(b, c):
     if (c.invalid or c.missed or c.hit_muted) and not c.bypass:
         return
     plan = _plan(c.id, b.rules_version)
-    if b.rules_version >= 4 and any(eid in (1040, 2351) for eid, _ in plan.verdict):
+    if b.rules_version >= 4 and any(isinstance(row, tuple) and row[0] in (1040, 2351)
+                                   for row in plan.verdict):
         # The engine resets 限制攻效 after use. 迷梦 may also change before
         # the verdict, so remember this cast's restriction, not the later one.
         c.user.temp['试验判定攻效受限'] = c.id if c.user.temp['限制攻效'] else 0
     for effect in plan.hits:
-        if isinstance(effect, fx.Effect):
+        if isinstance(effect, _Extra):
+            effect.run(b, c, '试验·命中')
+        elif isinstance(effect, fx.Effect):
             fx.run(b, c.user, c.target, '试验·命中', (effect,))
         else:
             eid, a = effect
@@ -1298,7 +1375,11 @@ def used(b, c):
     if not u.hp:
         return
     if c.invalid:
-        for eid, args in _plan(c.id, b.rules_version).invalid:
+        for entry in _plan(c.id, b.rules_version).invalid:
+            if isinstance(entry, _Extra):
+                entry.run(b, c, '试验·技能无效')
+                continue
+            eid, args = entry
             _record(b, c, '试验·技能无效', eid, args, _on_invalid(b, c, eid, args))
     if b.rules_version >= 2:
         trial_souls.after_attack(b, c)

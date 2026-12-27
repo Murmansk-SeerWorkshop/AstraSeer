@@ -2108,3 +2108,153 @@ class TrialEngineClausesV5(unittest.TestCase):
                 self.assertEqual(incoming.hp, 600 if version == 5 else 1200)
                 self.assertEqual(incoming.maxhp, 600 if version == 5 and sid == 30791 else 1200)
                 self.assertEqual(u.hp-before, 600 if version == 5 and sid == 37295 else 0)
+
+
+class TrialExtraDispatchV5(unittest.TestCase):
+    """Install only synthetic providers. A source ID here confers no real coverage."""
+
+    def setUp(self):
+        from pvp.trial import missing
+        modules = patch.object(trial, 'EXTRAS', ())
+        modules.start()
+        self.addCleanup(modules.stop)
+        for cache in (trial._plan, missing):
+            cache.cache_clear()
+            self.addCleanup(cache.cache_clear)
+
+    @staticmethod
+    def provider(sid, eid, phase, callback, **overrides):
+        from types import SimpleNamespace
+        from pvp.terms import trigger_tag
+        args, = (tuple(a) for code, a in references()['skills'][str(sid)] if code == eid)
+        expected = sid, eid, args
+        attrs = dict(TAGS={eid: trigger_tag(eid)},
+                     compile_clause=lambda *row: phase if row == expected else None)
+        if isinstance(phase, str):
+            attrs[phase] = callback
+        return SimpleNamespace(**{**attrs, **overrides})
+
+    @staticmethod
+    def install(*providers):
+        trial.EXTRAS = providers
+        trial._plan.cache_clear()
+
+    def test_hit_runs_in_source_order_with_ledger_and_without_older_versions(self):
+        from pvp.trial import missing
+        calls = []
+
+        def callback(b, c, eid, args):
+            calls.append((c.id, eid, args, bool(c.user.value('锁强化'))))
+            return False
+
+        self.install(self.provider(27723, 1727, 'hit', callback))
+        for version in (1, 2, 3, 4, 5):
+            b, c = TrialTimedEffectsV5.cast(4275, 27723, version)
+            self.assertEqual('1727' in missing(4275, c.id, rules_version=version), version < 5)
+            for flag in ('hit_muted', 'invalid', 'missed'):
+                trial.hit(b, replace(c, **{flag: True}))
+            self.assertFalse(calls)
+            trial.hit(b, c)
+            self.assertEqual(len(calls), int(version == 5))
+        self.assertEqual(calls, [(27723, 1727, (80, 30, 1, 100), False)])
+        self.assertTrue(c.user.value('锁强化'))
+        rows = [r for r in b.ledger.report(b)['rules'] if r.get('seerapi')]
+        self.assertEqual([r['seerapi'][0]['effect_id'] for r in rows], [191, 1727, 1683, 1684])
+        self.assertFalse(rows[1]['triggered'])
+        trial.hit(b, replace(c, hit_muted=True, bypass=True))
+        self.assertEqual(len(calls), 2)
+        b, c = fixture(27723)
+        b.rules_version = 5
+        trial.hit(b, c)
+        self.assertEqual(len(calls), 2)
+
+    def test_priority_invalid_prepare_and_verdict_use_separate_phases(self):
+        from unittest.mock import Mock
+        priority, invalid, prepare, verdict = (Mock(return_value=v) for v in (1, True, True, False))
+        self.install(self.provider(34592, 1080, 'priority', priority),
+                     self.provider(37218, 2126, 'invalid', invalid),
+                     self.provider(34594, 985, 'prepare', prepare),
+                     self.provider(34592, 1131, 'verdict', verdict))
+        for version in (1, 2, 3, 4, 5):
+            b, c = TrialTimedEffectsV5.cast(4125, 34592, version)
+            self.assertEqual(trial.priority_bonus(b, c.user, c.id), int(version == 5))
+            self.assertEqual(priority.call_count, int(version == 5))
+            if version == 5:
+                priority.assert_called_once_with(b, c.user, c.id, 1080, ())
+            for flag in ('hit_muted', 'invalid', 'missed'):
+                trial.verdict(b, replace(c, **{flag: True}), False)
+            verdict.assert_not_called()
+            trial.verdict(b, c, True)
+            self.assertEqual(verdict.call_count, int(version == 5))
+            if version == 5:
+                verdict.assert_called_once_with(b, c, 1131, (100, 300, 200, 400), True)
+            b, c = TrialTimedEffectsV5.cast(4622, 37218, version)
+            trial.used(b, c)
+            trial.used(b, replace(c, missed=True))
+            invalid.assert_not_called()
+            trial.used(b, replace(c, invalid=True))
+            self.assertEqual(invalid.call_count, int(version == 5))
+            b, c = TrialTimedEffectsV5.cast(4126, 34594, version)
+            trial.prepare(b, replace(c, hit_muted=True))
+            prepare.assert_not_called()
+            trial.prepare(b, c)
+            self.assertEqual(prepare.call_count, int(version == 5))
+            if version == 5:
+                prepare.assert_called_once_with(b, c, 985, (2,))
+
+    def test_rejects_missing_callbacks_unreviewed_phases_tags_and_ambiguous_owners(self):
+        def callback(*_):
+            self.fail('an incomplete or ambiguous handler must never dispatch')
+
+        valid = self.provider(34594, 985, 'hit', callback)
+        for modules in ((valid, valid), (self.provider(34594, 985, 'hit', None),),
+                        (self.provider(34594, 985, 'hit', callback, TAGS=None),),
+                        (self.provider(34594, 985, 'hit', callback, TAGS={985: 'iconInherent'}),),
+                        (self.provider(34594, 985, 'priority', callback),),
+                        (self.provider(34594, 985, 'invalid', callback),),
+                        (self.provider(34594, 985, 'unsupported', callback),),
+                        (self.provider(34594, 985, ('hit', 'prepare'), callback),),
+                        (self.provider(34594, 985, 'hit', callback, compile_clause=None),)):
+            self.install(*modules)
+            self.assertEqual(trial.covered(34594, rules_version=5), (True, False, True))
+        for phase in ('prepare', 'verdict'):
+            self.install(self.provider(27723, 1727, phase, callback))
+            self.assertFalse(trial.covered(27723, rules_version=5)[1])
+        self.install(self.provider(34594, 1568, 'hit', callback))
+        b, c = TrialTimedEffectsV5.cast(4126, 34594)
+        trial.prepare(b, c)
+        trial.hit(b, c)
+        self.assertTrue(c.ignore_shield)
+
+    def test_inherent_preparation_still_runs_when_only_hit_effects_are_muted(self):
+        from unittest.mock import Mock
+        callback = Mock(return_value=True)
+        self.install(self.provider(35377, 1639, 'prepare', callback))
+        b, c = TrialTimedEffectsV5.cast(4275, 35377)
+        c.hit_muted = True
+        trial.prepare(b, c)
+        callback.assert_called_once_with(b, c, 1639, ())
+        self.assertTrue(trial.has(35377, 1639, rules_version=5))
+        self.assertFalse(trial.has(35377, 1639, rules_version=4))
+
+    def test_refuses_bad_source_integers_conflicts_and_the_ignored_hp_clause(self):
+        valid = self.provider(34594, 985, 'hit', lambda *_: True)
+        self.install(valid)
+        for row in ([985, [2.0]], [985.0, [2]], [985, [False]], [985, [1]], [985, []],
+                    [985, (2,)], [985, [2], []]):
+            with self.subTest(row=row), patch.dict(references()['skills'], {'34594': [row]}):
+                trial._plan.cache_clear()
+                self.assertEqual(trial.covered(34594, rules_version=5), (False,))
+        with patch.dict(references()['conflicts'], {'34594': True}):
+            trial._plan.cache_clear()
+            self.assertFalse(any(trial.covered(34594, rules_version=5)))
+        self.install(self.provider(31273, 777, 'hit', lambda *_: True))
+        with patch.dict(references()['skills'], {'31273': [[777, [True]]]}):
+            self.assertEqual(trial.covered(31273, rules_version=5), (False,))
+        self.install(valid)
+        valid.compile_clause = lambda *_: 'hit'
+        with patch.dict(references()['skills'], {'36141': [[985, [2]]]}):
+            self.assertEqual(trial.covered(36141, rules_version=5), (False,))
+        self.install(self.provider(37742, 883, 'hit', lambda *_: True))
+        index = references()['skills']['37742'].index([883, [20, 100]])
+        self.assertFalse(trial.covered(37742, rules_version=5)[index])
