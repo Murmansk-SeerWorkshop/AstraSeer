@@ -269,6 +269,131 @@ class AttackReflect(unittest.TestCase):
             self.assertEqual((v.charges['免伤反真'], u.hp), (1, u.maxhp))
 
 
+class AttackImmunity(unittest.TestCase):
+    """972 blocks incoming attack damage without invalidating the skill."""
+
+    def test_972_spends_once_per_skill_preserves_hit_and_never_reflects(self):
+        b, u, v = AttackReflect.pair()
+        self.assertTrue(b.grant_attack_immunity(v, 2))
+        v.charges['抵减'] = 1000
+        v.give('承伤上限', 1, 10)
+        c = b.execute(u, 36147, True)
+        report = b.ledger.report(b)
+        hits = [e for e in report['events'] if e['kind'] == '攻击']
+        self.assertEqual((c.invalid, c.damage, c.hits), (False, 0, 14))
+        self.assertEqual([e.get('prevented', 0) for e in hits], [0] + [10]*13)
+        self.assertEqual((u.hp, v.hp, v.charges['免攻击']), (u.maxhp, v.maxhp-40, 1))
+        self.assertFalse(any(e['kind'] == '真实' for e in report['events']))
+        self.assertFalse(any(e['residual'] for e in report['net']))
+        self.assertEqual(b.execute(u, 36147, True).damage, 0)
+        self.assertGreater(b.execute(u, 36147, True).damage, 0)
+
+    def test_972_after_prior_immunity_before_conversion_shield_and_reflection(self):
+        b, u, v = AttackReflect.pair(4125)
+        b.grant_attack_immunity(v, 1)
+        b.grant_attack_reflect(v, 1)
+        v.charges['攻击转化'] = 1
+        v.shield = 300
+        v.give('免攻', 1)
+        v.give('免攻击', 1)
+        with patch.object(b, 'resolve_hit') as hit:
+            self.assertEqual(b.execute(u, 38247, True).damage, 0)
+            self.assertEqual(v.charges['免攻击'], 1)
+            v.effects.pop('免攻击')
+            c = b.execute(u, 38247, True)
+        self.assertTrue(c.pierce and not c.invalid)
+        self.assertEqual((c.damage, v.shield, v.charges['攻击转化']), (0, 300, 1))
+        self.assertEqual((hit.call_count, v.charges['免攻击'], v.charges['免伤反真']), (2, 0, 1))
+
+    def test_no_972_charge_for_misses_invalid_skills_bonus_or_extra_damage(self):
+        b, u, v = AttackReflect.pair(3541)
+        self.assertTrue(b.grant_attack_immunity(v, 1))
+        v.temp['闪避'] = 1
+        self.assertTrue(b.execute(u, 31661, True).missed)
+        u.charges['技能无效'] = 1
+        self.assertTrue(b.execute(u, 31663, True).invalid)
+        self.assertFalse(b.execute(u, 29016, True).move.attack)
+        for kind in ('攻击', '固定', '百分比', '真实'):
+            self.assertEqual(b.damage(u, v, 20, kind), 20)
+        extra = Cast(u, v, u.skills[31663], True, bonus=True)
+        self.assertEqual(b.damage(u, v, 20, '攻击', cast=extra), 20)
+        v.give('抵减', 1, 9000)
+        self.assertEqual(b.execute(u, 31663, True).damage, 0)
+        self.assertEqual(v.charges['免攻击'], 1)
+
+    def test_972_refresh_purge_departure_and_old_rules(self):
+        for version in range(1, 5):
+            b, u, v = AttackReflect.pair(version=version)
+            self.assertFalse(b.grant_attack_immunity(v, 1))
+            v.charges['免攻击'] = 1
+            self.assertGreater(b.execute(u, 36147, True).damage, 0)
+            self.assertEqual(v.charges['免攻击'], 1)
+        b, u, v = AttackReflect.pair()
+        for bad in (True, -1, 0, 1.5, '1'):
+            self.assertFalse(b.grant_attack_immunity(v, bad))
+        self.assertFalse(b.grant_attack_immunity(b.teams[1][1], 1))
+        self.assertEqual([b.grant_attack_immunity(v, n) for n in (1, 1, 2, 1)],
+                         [True, False, True, False])
+        v.give('免攻击', 2)
+        self.assertTrue(b.purge(v))
+        self.assertEqual(v.charges['免攻击'], 2)
+        b.switch(1, 1)
+        self.assertFalse(v.charges['免攻击'])
+
+
+class TimedAttackConversion(unittest.TestCase):
+    """128 is a timed conversion of direct attack damage, distinct from 1314."""
+
+    def test_128_only_live_on_rule_five_and_after_the_requested_start(self):
+        for version in range(1, 6):
+            b = Battle([2724], [dict(uid=2987, panel={'hp': 3000})], rules_version=version,
+                       experimental=True, audit=True)
+            u, v = b.front(0), b.front(1)
+            b.set_hp(v, 1500, '消耗')
+            v.give('攻击转化', 1, later=True)
+            self.assertEqual(b.damage(u, v, 100, '攻击'), 100)
+            b.turn = 2
+            b.start()
+            self.assertEqual(b.damage(u, v, 100, '攻击'), 0 if version == 5 else 100)
+            self.assertEqual(v.hp, 1500 if version == 5 else 1300)
+            b.turn = 3
+            b.start()
+            self.assertEqual(b.damage(u, v, 100, '攻击'), 100)
+            self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
+
+    def test_128_converts_after_limit_before_shields_and_spares_one_shot_conversions(self):
+        b = battle(3056)
+        u, v = b.front(0), b.front(1)
+        b.set_hp(v, 1000, '消耗')
+        v.shield = 50
+        v.charges.update(转化=1, 攻击转化=1)
+        v.give('攻击转化', 1)
+        v.give('承伤上限', 1, 90)
+        for _ in range(2):
+            self.assertEqual(b.damage(u, v, 150, '攻击'), 0)
+        self.assertEqual((v.hp, v.shield, v.charges['转化'], v.charges['攻击转化']), (1180, 50, 1, 1))
+        self.assertTrue(b.purge(v))
+        for _ in range(2):
+            self.assertEqual(b.damage(u, v, 150, '攻击'), 0)
+        self.assertEqual((v.hp, v.shield, v.charges['转化'], v.charges['攻击转化']), (1480, 50, 0, 0))
+        self.assertEqual(b.damage(u, v, 150, '攻击'), 100)
+        report = b.ledger.report(b)
+        self.assertEqual([e['raw'] for e in report['events'] if e['kind'] == '恢复'], [90, 90, 150, 150])
+        self.assertFalse(any(e['residual'] for e in report['net']))
+
+    def test_128_does_not_convert_fixed_percent_or_true_damage_or_bypass_antihealing(self):
+        b = battle(3056)
+        u, v = b.front(0), b.front(1)
+        v.give('攻击转化', 1)
+        for kind in ('固定', '百分比', '真实'):
+            self.assertEqual(b.damage(u, v, 100, kind), 100)
+        v.give('禁疗', 1)
+        self.assertEqual(b.damage(u, v, 200, '攻击'), 0)
+        self.assertEqual(v.hp, v.maxhp-300)
+        hit, heal = b.ledger.report(b)['events'][-2:]
+        self.assertEqual((hit['reason'], heal['reason']), ('转化为恢复', '禁疗'))
+
+
 class HealingReduction(unittest.TestCase):
     """761 reduces recovery on the recipient, including non-skill recovery."""
 
