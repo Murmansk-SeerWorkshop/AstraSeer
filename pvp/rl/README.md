@@ -96,3 +96,50 @@ python -X utf8 -B -m pvp.rl.demonstrations .cache/human/games.jsonl --output .ca
 - `group_ids` 由左右两队各自按队伍位置排列的组号列表组成。每个队员字典必须与 `member(sampler.build(uid, group_id))` 完全一致。
 - `steps` 中每一项的 `left`、`right` 是技能编号整数、`"switch:1"` 这样的换人命令、`"item:300749"` 这样的药剂命令或 `"wait"`。补位单列一步，可附 `turn` 和 `decision` 供重算校对。`sides` 取 `[0]`、`[1]` 或 `[0, 1]`，只列确由人操作的侧。
 - Python 接口 `validate_game(row)` 和 `read_games(path)` 分别返回已检查的 `Game` 与列表，失败抛出 `ValueError`。访问 `game.episodes` 时，在读取本步命令之前生成相应阵营的观测。每一侧是独立的时序样本，属于同一局。每个样本的 `arrays()` 给出输入序列、动作槽序列和终局标签，模型只能读取第一项。
+
+## 检查安装和运行准备
+
+推荐 CPython 3.12。独立抽样、数据审计和人工示范校验支持 Python 3.10+ 标准库。训练环境单独安装依赖，源码单测会按可用依赖选择测试。
+
+```sh
+python -m pip install -r pvp/rl/requirements.txt
+python -X utf8 -B -m pvp.rl.selfcheck
+python -X utf8 -B -m pvp.rl.selfcheck --torch
+python -X utf8 -B -m pvp.rl.train .cache/run --updates 100 --dry-run
+python -X utf8 -B -m unittest tests.pvp.test_rl_env tests.pvp.test_rl_learning tests.pvp.test_rl_pipeline -q
+```
+
+- 首条自检核对配置分组和来源，输出当前赛季是否在日期范围内、特征版本及依赖可用性。历史赛季仍可按固定快照复现。加 `--torch` 后，用 4 条手写决策检查前向、合法掩码、临时权重加载和随机流恢复，参数不更新。Apple Silicon 可试 `--torch --device mps`。
+- 单独运行 `python -X utf8 -B -m pvp.rl.selfcheck --optimizer-smoke` 会用同样的合成输入做**一次**小批量优化并核对保存恢复。临时文件退出时清除，无模型交付。该项与正式训练分开。
+- `--dry-run` 验证参数、输入文件、规则和检查点兼容性，仅打印计划，不写运行目录。正式命令必须显式给定目标累计 `--updates`。如需先验证人工示范文件，可在同一条命令附加 `--demonstrations .cache/human/games.jsonl`。
+
+## 训练流程与断点
+
+**以下命令会更新权重。** 仅在规则及数据获准用于训练后执行。当前规则仍有实战差异。示例给出流程，不代表超参数已经调优或结果达到实战要求。
+
+```sh
+# 有符合协议的人工示范时，先进行 3 轮行为克隆，再接续自博弈
+python -X utf8 -B -m pvp.rl.train .cache/run --updates 0 --demonstrations .cache/human/games.jsonl --imitate 3
+python -X utf8 -B -m pvp.rl.train .cache/run --resume --updates 100 --workers 4
+
+# 没有完整人工对局时，可在另一个空目录以单侧基线和自博弈开始
+python -X utf8 -B -m pvp.rl.train .cache/selfplay --updates 100 --workers 4 --episodes 32 --batch 8 --seed 47
+```
+
+1. `--demonstrations` 先验收整份文件，优化只读其中的 `train`。每批按整局抽取，仅监督人工操作者明确选择的命令。每一侧的历史从零开始。可直接配合正的 `--updates` 连续执行行为克隆和 PPO。模仿中途续跑要重新指定完全相同的文件。
+2. 自博弈按完整 6 对 6 对局取样。每次更新按 5%、10%、20%、20%、45% 选择随机合法动作、最高伤害、兼顾解控与恢复、当前模型和历史模型。固定对手只使用同样的单侧信息。前两个基线很弱，三者都不是实战水平标尺。
+3. 历史池默认最多 8 份冻结快照，每 5 次 PPO 更新加入一次，超出容量移除最早的一份。PFSP 按当前学习方对该快照的得分取样，一胜得 1，平局得 0.5，加一平滑后得分率为 `p=(1+得分)/(2+局数)`。抽取权重为 `max(0.05,(1-p)²)`。当前模型和历史对手的 GRU 记忆始终独立。
+4. 每个批次按整局打乱，时间顺序不动。每列截止真实终局，之后的填充不参与损失。终局回报为胜 +1、平 0、负 −1。按双方累计可见血条缺口之差的 0.15 倍构造势函数，补偿项为 `0.997 × 下一状态势值 − 当前势值`，终局势值归零。GAE 的 λ 为 0.96。等待和唯一可选动作不参与出招损失，保留价值与结局监督。
+5. 默认对同一批轨迹做 3 轮 PPO，裁剪比例 0.2、熵系数 0.012、学习率 0.0004、梯度范数上限 0.5。近似 KL 超过 0.03 提前停止当前更新剩余的小批次。结局分类按每局等权，额外用双方前排名称、体力及回合数的简化输入辅助训练。该分支权重由 `--sparse-weight` 控制，不参与出招选择。
+6. 默认单进程 CPU。多进程用 spawn，仅子进程模拟规则，网络和优化器均留在主进程。默认 CPU 为复现基准。可显式选 `--device mps` 或 `--device cuda`，依赖对应硬件和可用算子。设备或运行库变化后不能假定逐位一致。
+
+| 文件 | 用途 |
+| --- | --- |
+| `config.json` | 固定规则、赛季、程序与来源指纹、超参数和运行库版本。 |
+| `metrics.jsonl` | 每轮记录胜平负、双方换边后学习方的得分、各槽使用数、采样吞吐、PPO 损失、熵、KL、价值误差、分类误差、梯度范数和历史池权重。训练得分受采样对手分布影响。 |
+| `state.pt` | 完整断点，含模型、优化器、历史池、随机状态、轮次和指标文件已提交部分的长度与摘要。默认每次 PPO 更新及每轮模仿原子保存。可调 `--save-every`。异常中止后从最近已完成的断点恢复，后续未提交指标另存，不接在新日志中重复计数。 |
+| `policy.pt` | 仅推理用的权重和来源元数据。用 `--initial` 可在新目录只载入兼容的已训练权重，重新开始优化器、对手池和计数。 |
+
+`--resume` 继承原超参数，可调整工作进程数、保存间隔和目标累计轮数。数据、模型、程序或已提交的指标前缀不匹配时拒绝恢复。每个目录同时只允许一个写入进程。
+
+快速试运行应显式使用 `--purpose quick`，它会把权重标成试验用途。检查点以 `provenance.purpose` 区分 training、quick、smoke 和 untrained。只有 training 且具有正的更新或模仿轮数才设置 `Predictor.trained=True`。这项标记只说明训练流程，不能证明效果已验收。

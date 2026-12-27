@@ -131,3 +131,122 @@ class Demonstrations(unittest.TestCase):
         row['setup']['inventory'][0][300749] = 0
         with self.assertRaises(ValueError):
             validate_game(row)
+
+
+@unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
+class Imitation(unittest.TestCase):
+    def test_supervised_dry_loss_uses_all_chosen_human_sides_and_rejects_other_splits(self):
+        from unittest.mock import patch
+        import torch
+        from pvp.rl.model import Policy
+        from pvp.rl.optimize import imitate_epoch
+        torch.set_num_threads(1)
+        net = Policy()
+        train = validate_game(synthetic_game())
+        with patch('pvp.rl.optimize._update', return_value=torch.tensor(0.)) as step:
+            stats = imitate_epoch(net, None, [train], batch=1, device='cpu')
+            self.assertEqual(stats['actor_steps'], len(train.steps)*2)
+            self.assertGreater(stats['cross_entropy'], 0.)
+            for split in ('validation', 'test'):
+                other = validate_game(synthetic_game(split))
+                with self.assertRaises(ValueError):
+                    imitate_epoch(net, None, [train, other], batch=1, device='cpu')
+            self.assertEqual(step.call_count, 1)
+
+
+class Runtime(unittest.TestCase):
+    def test_committed_metrics_are_verified_and_uncommitted_tail_is_preserved(self):
+        from contextlib import redirect_stdout
+        import io
+        from pvp.rl.runtime import Metrics, run_lock
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            path = Path(folder)
+            with run_lock(path, False):
+                log = Metrics(path)
+                log.emit(event='init', value=1)
+                prefix = log.prefix()
+                log.emit(event='pending', value=2)
+                original = log.path.read_bytes()
+            Metrics(path, prefix, dry_run=True)
+            self.assertEqual(log.path.read_bytes(), original)
+            restored = Metrics(path, prefix)
+            tail, = path.glob('metrics.uncommitted-*.jsonl')
+            self.assertEqual(restored.path.read_bytes() + tail.read_bytes(), original)
+            with self.assertRaises(ValueError):
+                with run_lock(path, False):
+                    self.fail('非空目录不允许覆盖')
+            log.path.write_bytes(b'X' + log.path.read_bytes()[1:])
+            with self.assertRaisesRegex(ValueError, '指标记录'):
+                Metrics(path, prefix)
+
+    def test_plain_data_selfcheck_does_not_require_torch(self):
+        from pvp.rl.selfcheck import audit_data
+        data = audit_data(47)
+        self.assertTrue(data['ready'])
+        self.assertEqual(data['manifest']['actions'], ACTION_COUNT)
+        self.assertEqual(data['manifest']['rules'], CURRENT_RULES)
+        self.assertEqual(sum(v['groups'] for v in data['groups'].values()), 53)
+
+
+@unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
+class Checkpoints(unittest.TestCase):
+    def test_dry_run_verifies_sources_and_never_writes_or_learns(self):
+        from contextlib import redirect_stdout
+        import io
+        from unittest.mock import patch
+        from pvp.rl.train import main
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            path = Path(tmp)/'absent'
+            corpus = Path(tmp)/'data.jsonl'
+            write_games(corpus, [synthetic_game('train'), synthetic_game('validation')])
+            with patch('pvp.rl.optimize._update', side_effect=AssertionError('dry run')):
+                result = main([str(path), '--dry-run', '--updates', '0',
+                               '--demonstrations', str(corpus), '--purpose', 'quick'])
+            self.assertEqual(result['updates'], 0)
+            self.assertEqual(result['config']['provenance']['human_games'], 1)
+            self.assertFalse(path.exists())
+            with self.assertRaises(ValueError):
+                main([str(path), '--dry-run', '--updates', '1', '--lr', 'nan'])
+
+    def test_checkpoint_resumes_rng_and_rejects_reconfigured_run(self):
+        from contextlib import redirect_stdout
+        import io
+        import torch
+        from pvp.rl.runtime import Learner, Metrics, config, configure, read_state
+        from pvp.rl.train import DEFAULTS, main
+        hp = dict(DEFAULTS, seed=13, episodes=2)
+        configure('cpu', 1, hp['seed'])
+        settings = config(hp, dict(purpose='quick'))
+        before = Learner(settings)
+        before.history.record(0, [1, 0, -1])
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            folder = Path(tmp)
+            log = Metrics(folder)
+            log.emit(event='test')
+            before.save(folder, log)
+            sample = before.rng.getrandbits(64), torch.rand(4)
+            state = read_state(folder/'state.pt')
+            after = Learner(settings, state=state)
+            self.assertEqual(after.rng.getrandbits(64), sample[0])
+            self.assertTrue(torch.equal(torch.rand(4), sample[1]))
+            self.assertEqual(before.history.table(), after.history.table())
+            args = [tmp, '--resume', '--dry-run', '--updates', '1']
+            self.assertEqual(main(args)['config'], settings)
+            for flag, value in (('--lr', '.7'), ('--seed', '5'), ('--purpose', 'training')):
+                with self.assertRaises(ValueError):
+                    main(args + [flag, value])
+
+    def test_smoke_or_quick_checkpoint_never_becomes_a_trained_model(self):
+        from pvp.rl.inference import Predictor
+        from pvp.rl.model import Policy, export
+        from pvp.rl.train import main
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'fixture.pt'
+            net = Policy()
+            for purpose in ('quick', 'smoke', 'untrained'):
+                export(path, net, updates=1, provenance=dict(purpose=purpose), overwrite=True)
+                predictor = Predictor.from_checkpoint(path)
+                self.assertEqual(predictor.purpose, purpose)
+                self.assertFalse(predictor.trained)
+                with self.assertRaises(ValueError):
+                    main([tmp, '--dry-run', '--updates', '1', '--initial', str(path)])

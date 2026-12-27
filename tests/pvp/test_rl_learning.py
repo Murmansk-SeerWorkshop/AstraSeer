@@ -190,3 +190,195 @@ class Calibration(unittest.TestCase):
         self.assertLess(out['after']['nll'], out['before']['nll'])
         with self.assertRaises(ValueError):
             summarize_episodes(examples[:1], fit=True)
+
+
+@unittest.skipUnless(NUMPY, '可选的 NumPy 观测环境')
+class Opponents(unittest.TestCase):
+    def test_damage_and_balanced_play_legal_actions_and_can_manage_items(self):
+        import numpy as np
+        from pvp.rl.baselines import damage, balanced, choose
+        env = Arena(4, inventory='practice')
+        row, _ = env.reset([4950, 4946, 3524], [3711, 4500])
+        self.assertIn(damage(row), range(5))
+        self.assertTrue(env.battle.front(0).skills[env.commands(0)[damage(row)]].attack)
+        active = env.battle.front(0)
+        active.status['石化'] = 5
+        self.assertEqual(balanced(env.observe(0)), 11)
+        active.status.clear()
+        active.stages['atk'] = -4
+        self.assertEqual(balanced(env.observe(0)), 12)
+        active.stages['atk'] = 0
+        active.hp = 5
+        self.assertEqual(balanced(env.observe(0)), 13)
+        active.hp = 0
+        active.reserve = None
+        env.battle.resolve_ko()
+        for view in env.views():
+            for opponent in ('damage', 'random', 'balanced'):
+                i = choose(opponent, view, Random(1))
+                self.assertIn(i, np.flatnonzero(view[-ACTION_COUNT:]))
+        self.assertEqual(damage(env.observe(1)), 0)
+
+    def test_vector_validation_disallows_state_oracle_and_non_integer_actions(self):
+        import numpy as np
+        from pvp.rl.vector import Vector
+        with Vector(1) as vector:
+            for label, split in (('advice', 'train'), ('random', 'all'), ('damage', 'holdout')):
+                with self.assertRaises(ValueError):
+                    vector.start([(1, 0)], opponent=label, split=split)
+            x = vector.start([(1, 0)], opponent='network', split='validation', inventory='none')
+            legal = x[..., -ACTION_COUNT:].argmax(-1)
+            for bad in ([[True, 0]], legal + .25, legal - ACTION_COUNT, np.full((1, 2), 13),
+                        legal.astype(bool), legal.reshape(-1)):
+                with self.assertRaises(ValueError):
+                    vector.step(bad)
+            after = vector.step(legal)
+            self.assertEqual(len(after[0]), 1)
+
+
+@unittest.skipUnless(NUMPY, '可选的 NumPy 观测环境')
+class Workers(unittest.TestCase):
+    def test_local_matches_spawned_workers_including_stopped_columns(self):
+        import numpy as np
+        from pvp.rl.vector import Vector
+        plan = [(90100, 0), (90100, 1), (90101, 0)]
+        with Vector(1) as local, Vector(2) as workers:
+            x = local.start(plan, opponent='damage', split='validation')
+            y = workers.start(plan, opponent='damage', split='validation')
+            self.assertTrue(np.array_equal(x, y))
+            self.assertTrue(np.array_equal(x[0, 0], x[1, 1]))
+            ended = np.zeros(len(plan), dtype=bool)
+            for _ in range(128):
+                actions = x[..., -ACTION_COUNT:].argmax(-1)
+                results = local.step(actions)
+                for left, right in zip(results, workers.step(actions), strict=True):
+                    self.assertTrue(np.array_equal(left, right))
+                x, reward, done, score = results
+                self.assertTrue((reward[ended] == 0).all())
+                self.assertTrue(done[ended].all())
+                ended = done
+                if ended.all():
+                    break
+            self.assertTrue(ended.all())
+            self.assertTrue(set(score).issubset({-1, 0, 1}))
+            with self.assertRaises(RuntimeError):
+                local.step(actions)
+            # A smaller following batch must never pick up a previous worker's history.
+            for obj in (local, workers):
+                obs = obj.start([(1, 0)], opponent='random', split='train')
+                self.assertEqual(obs.shape[:2], (1, 2))
+        self.assertFalse(workers.processes)
+        self.assertFalse(workers.pipes)
+
+
+@unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
+class Rollout(unittest.TestCase):
+    def test_recurrent_rollout_reconstructs_frozen_probabilities_and_outcomes(self):
+        import torch
+        from pvp.rl.vector import Vector
+        from pvp.rl.model import Policy
+        from pvp.rl.rollout import play
+        torch.set_num_threads(1)
+        torch.manual_seed(14)
+        net = Policy()
+        with Vector(1) as group:
+            stats, data = play(group, net, [(530, 0), (531, 1)], net, split='train', sample=True)
+            with self.assertRaises(ValueError):
+                play(group, net, [(530, 0)], net, split='validation', sample=True)
+        self.assertEqual(len(stats), 2)
+        self.assertTrue(all(abs(int(x)) <= 1 for x in stats))
+        self.assertEqual(data['outcome'].tolist(), stats.tolist())
+        keep = torch.from_numpy(data['valid'])
+        self.assertTrue((keep.sum(0) > 1).all())
+        self.assertFalse((keep[1:] & ~keep[:-1]).any())
+        with torch.no_grad():
+            logits, values, _ = net(torch.from_numpy(data['rows']))
+            act = torch.from_numpy(data['action'])
+            logp = logits.log_softmax(-1).gather(2, act[..., None])[..., 0]
+            torch.testing.assert_close(logp[keep], torch.from_numpy(data['logp'])[keep],
+                                       atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(values[keep], torch.from_numpy(data['value'])[keep],
+                                       atol=1e-5, rtol=1e-5)
+
+
+@unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
+class Optimization(unittest.TestCase):
+    def test_returns_stop_at_each_real_terminal(self):
+        import torch
+        from pvp.rl.optimize import advantages
+        rewards = torch.tensor([[0., 1.], [1., 0.], [0., 0.]])
+        valid = torch.tensor([[True, True], [True, False], [False, False]])
+        values = torch.tensor([[.2, .3], [.1, 99.], [33., 55.]])
+        adv, ret = advantages(rewards, values, valid, gamma=.9, lam=1.)
+        torch.testing.assert_close(ret, torch.tensor([[.9, 1.], [1., 0.], [0., 0.]]))
+        torch.testing.assert_close(adv, torch.tensor([[.7, .7], [.9, 0.], [0., 0.]]))
+        valid[-1, 1] = True
+        with self.assertRaises(ValueError):
+            advantages(rewards, values, valid)
+
+    def test_history_bias_capacity_and_frozen_snapshots(self):
+        import torch
+        from pvp.rl.optimize import History
+        pool = History(capacity=2)
+        net = torch.nn.Linear(2, 1)
+        pool.add(net, 0)
+        before = net.weight.detach().clone()
+        with torch.no_grad():
+            net.weight.add_(1)
+        pool.add(net, 1)
+        torch.testing.assert_close(pool.entries[0]['weights']['weight'], before)
+        pool.record(0, [1, 1, 0, 1])
+        pool.record(1, [-1, -1, 0, -1])
+        rng = Random(1)
+        self.assertGreater(sum(pool.choose(rng) == 1 for _ in range(100)), 70)
+        pool.add(net, 2)
+        self.assertEqual([s['update'] for s in pool.entries], [1, 2])
+        with self.assertRaises(ValueError):
+            pool.record(0, [2])
+
+    def test_sparse_outcome_input_matches_public_bars_only(self):
+        import torch
+        from pvp.rl.optimize import bar_only
+        from pvp.rl.reports import encode_report
+        env = Arena(14, inventory='practice')
+        x = env.reset([4950, 4946], [4500, 3056])[0]
+        report = env.report(0)
+        me = report['me']
+        enemy = report['enemy']
+        minimal = dict(turn=1, me={k: me[k] for k in ('uid', 'hp', 'max')},
+                       enemy={k: enemy[k] for k in ('uid', 'pct')})
+        y = bar_only(torch.from_numpy(x)[None, None])
+        torch.testing.assert_close(y[0, 0], torch.from_numpy(encode_report(minimal)))
+
+    def test_dry_loss_excludes_forced_moves_and_masks_out_padding(self):
+        from unittest.mock import patch
+        import numpy as np
+        import torch
+        from pvp.rl.optimize import ppo
+        from pvp.rl.model import Policy
+        torch.set_num_threads(1)
+        model = Policy()
+        x = np.stack([Arena(7).reset(), Arena(8).reset()])
+        x[0, 1, -ACTION_COUNT:] = [1] + [0]*(ACTION_COUNT-1)
+        with torch.no_grad():
+            logits, values, _ = model(torch.from_numpy(x))
+            act = logits.argmax(-1)
+            logp = logits.log_softmax(-1).gather(2, act[..., None]).squeeze(-1)
+        samples = dict(rows=x, action=act.numpy(), logp=logp.numpy(), value=values.numpy(),
+                       split='train', outcome=np.array([1, -1], dtype=np.int8),
+                       valid=np.array([[1, 1], [1, 0]], dtype=bool),
+                       reward=np.array([[.1, -1.], [1., 0.]], dtype=np.float32))
+        with patch('pvp.rl.optimize._update', return_value=torch.tensor(0.)) as step:
+            out = ppo(model, None, samples, epochs=1, batch=2, device='cpu')
+            self.assertEqual(step.call_count, 1)
+            self.assertEqual(out['actor_steps'], 2)
+            self.assertEqual(out['forced_steps'], 1)
+            self.assertLess(abs(out['kl']), 1e-5)
+            self.assertTrue(np.isfinite(out['loss']))
+            for split in ('validation', 'test'):
+                with self.assertRaises(ValueError):
+                    ppo(model, None, {**samples, 'split': split}, epochs=1, batch=2, device='cpu')
+            samples['action'][0, 1] = 13
+            with self.assertRaises(ValueError):
+                ppo(model, None, samples, epochs=1, batch=2, device='cpu')
+            self.assertEqual(step.call_count, 1)

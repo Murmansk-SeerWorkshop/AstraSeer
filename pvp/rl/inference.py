@@ -48,10 +48,13 @@ class Predictor:
     """Pass state explicitly to make crossing players, games or branches opt-in."""
 
     def __init__(self, net, *, temperature=None):
+        from .model import trained
+
         self.net = net.eval()
         self.device = next(net.parameters()).device
         metadata = getattr(net, 'metadata', {})
-        self.trained = bool(metadata.get('updates') or metadata.get('imitation_epochs'))
+        self.purpose = metadata.get('provenance', {}).get('purpose', 'untrained')
+        self.trained = trained(net)
         if temperature is not None and not .1 <= temperature <= 10.:
             raise ValueError('校准温度不合法')
         self.temperature = temperature
