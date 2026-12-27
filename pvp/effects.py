@@ -1,9 +1,7 @@
 """Shared state transitions. Keep ability stages, ailments, counters and timed effects separate."""
 from .catalog import STAGES, NAMES
-from .peak_terms import params
-from .terms import status_name
-from .state import ATTACHED, CONTROL, RESTRICT, WEAK
-from . import ancient, armor, chaos, conditions, constellation, dragon, guardian, ice, machines, monica, radiance, sand, serpent, thunder, tide, warriors
+from .state import CONTROL, WEAK
+from . import conditions, passives
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
 
@@ -17,8 +15,7 @@ class Effects:
         return probability >= 1 or (roll is not None and roll < probability)
 
     def bench_safe(self, u):
-        return u is not self.front(u.side) and (monica.protects(self, u) or any(
-            p.uid == 4500 for team in self.teams for p in team))
+        return u is not self.front(u.side) and passives.protects_bench(self, u)
 
     def pp(self, u, change, ids=None):
         if change < 0 and self.bench_safe(u):
@@ -27,13 +24,7 @@ class Effects:
         for sid in (ids if ids is not None else u.pp):
             new = min(u.skills[sid].pp, max(0, u.pp[sid] + change))
             if u.pp[sid] and not new and change <= -99:
-                armor.mark(self, u.side, armor.GOLD)
-                if armor.active(self, u.side, armor.GOLD):
-                    new = min(5, u.pp[sid])
-            if (u.pp[sid] and not new and change <= -99 and u.memory['琼华之庇']):
-                u.memory['琼华之庇'] -= 1
-                new = 1
-                self.enemy(u).give('失先', 2, removable=False)
+                new = passives.on_pp_clear(self, u, sid)
             delta += new - u.pp[sid]
             if self.ledger is not None:
                 self.ledger.pp(self, u, sid, u.pp[sid], new, '效果')
@@ -50,16 +41,13 @@ class Effects:
             del u.effects[k]
         if keys:
             self.note(u, '消除回合效果 ' + '、'.join(keys))
-            if '大雨' in keys:
-                tide.rain_purged(self, u)
-            if '沙尘反制' in keys:
-                self.enemy(u).charges['命中失效'] = params(27923, 1786)[1]
+            passives.on_purge(self, u, keys)
         return bool(keys)
 
     def change(self, u, n, keys=STAGES):
         if n < 0 and self.enemy(u).temp['限制攻效']:
             return False
-        if n < 0 and (dragon.absorb(self, u, '弱化') or self.immune(u, '弱化')):
+        if n < 0 and (passives.absorb(self, u, '弱化') or self.immune(u, '弱化')):
             self.note(u, '免疫能力下降')
             return False
         changed = {}
@@ -67,14 +55,12 @@ class Effects:
             value = max(-6, min(6, u.stages[key] + n))
             if u.value('禁止强化'):
                 value = min(0, value)
-            if self.enemy(u).uid == 3414 and self.enemy(u).hp:
-                value = min(self.enemy(u).stages[key], value)
+            value = passives.limit_stage(self, u, key, value)
             if value != u.stages[key]:
                 changed[key] = value - u.stages[key]
                 u.stages[key] = value
         if changed:
-            if u.uid == 3414:
-                chaos.equalize(self, u)
+            passives.on_stage_change(self, u)
             label = ('全属性' if len(changed) == 6 else '、'.join(STAGE_NAME[k] for k in changed))
             self.note(u, f'{label} {n:+d}')
         return bool(changed)
@@ -88,11 +74,8 @@ class Effects:
             u.stages[key] = 0
         if gone:
             self.note(u, '清除强化' if positive else '解除弱化')
-            if positive and u.value('失强封属'):
-                self.enemy(u).give('封属', 1, later=self.enemy(u).acted)
-            if positive and u.value('失强吸取'):
-                divisor = params(26131, 1109)[1] if u.uid == 3613 else 3
-                self.drain(u, self.enemy(u), self.enemy(u).maxhp//divisor)
+            if positive:
+                passives.on_boosts_cleared(self, u)
         return gone
 
     def steal(self, u, v, times=1):
@@ -110,7 +93,8 @@ class Effects:
         return down
 
     def reverse_up(self, v, times=1):
-        if not v.up or self.enemy(v).temp['限制攻效'] or dragon.absorb(self, v, '弱化') or self.immune(v, '弱化'):
+        if (not v.up or self.enemy(v).temp['限制攻效']
+                or passives.absorb(self, v, '弱化') or self.immune(v, '弱化')):
             return {}
         turned = {k: n for k, n in v.stages.items() if n > 0}
         for key, n in turned.items():
@@ -155,22 +139,7 @@ class Effects:
         return changed
 
     def immune(self, u, kind):
-        if (kind in ('异常','弱化') and u.temp['芳馨免疫']) or (kind=='异常' and u.memory['芳馨截止'] > self.turn):
-            return True
-        if dragon.available(u, kind):
-            return True
-        if kind in ('固定', '百分比') and (u.value('弹粉') or armor.active(self, u.side, '五行免粉')):
-            return True
-        if kind in ('固定', '百分比', '弱化', '异常'):
-            if self.party[u.side].get('辛之印记', 0) >= self.turn:
-                return True
-            if (u.uid == 3788 and 0 < u.memory['辛阵亡回合'] < self.turn and kind != '异常'):
-                return True
-        if u.uid == 3586 and kind == '异常':
-            return True
-        if u.uid == 3291 and kind in ('百分比', '固定', '弱化'):
-            return True
-        if kind in ('异常', '弱化') and self.star_aid(u) and u.slot == 0 and self.party[u.side].get('星皇之佑', 0):
+        if passives.grants_immunity(self, u, kind):
             return True
         if u.value('觉醒') and kind in ('异常', '弱化'):
             return True
@@ -179,13 +148,7 @@ class Effects:
         return bool(u.value('免'+kind))
 
     def star_aid(self, u):
-        party = self.party[u.side]
-        if not party.get('额外星皇') and not any(
-                p.uid == 3291 and not p.memory['消逝'] for p in self.teams[u.side]):
-            return False
-        if party.get('隔绝', 0) >= self.turn and u.uid != 3291:
-            return False
-        return bool(u.reserve) or not any(self.front(s).reserve for s in (0, 1))
+        return passives.star_aid(self, u)
 
     def inflict(self, src, dst, status, turns=1, chance=1, *, reflected=False, later=False):
         if not dst.hp:
@@ -194,19 +157,14 @@ class Effects:
             if src.temp['限制攻效'] or self.party[src.side].get('圣语空心', 0) >= self.turn:
                 return False
             src.attempts.append((status, turns))
-            thunder.observe(self, src, chance)
-            if chance <= .5:
-                armor.mark(self, src.side, armor.WOOD)
-                if armor.active(self, src.side, armor.WOOD):
-                    return False
+            if passives.blocks_status_attempt(self, src, chance):
+                return False
         if not self.chance(chance):
             return False
-        if dragon.absorb(self, dst, '异常'):
+        if passives.absorb(self, dst, '异常'):
             return False
         if src is not dst:
-            if (dst.uid == 3432 and status not in RESTRICT
-                    and self.party[src.side].get('没夜之月', 0) >= self.turn):
-                self.note(src, '没夜之月阻止附加' + status)
+            if passives.blocks_incoming_status(self, src, dst, status):
                 return False
             if dst.value('弹控') or dst.spend('反弹异常'):
                 self.note(dst, '免疫并反弹' + status)
@@ -215,20 +173,14 @@ class Effects:
                 return False
             blocked = (self.immune(dst, '异常') or (status in CONTROL and '凝滞' in dst.status)
                        or (status in WEAK and dst.value('免弱化异常')) or dst.spend('免异常'))
-            if (status == '臣服' and dst.charges['拥君之盾']) or (status == '麻痹' and dst.charges['绝缘之罩']):
-                blocked = True
-            if not blocked and dst.memory.pop('重生免异常', 0):
-                blocked = True
-            if dst.uid == 3711 and self.chance(monica.layers(dst)*.25):
-                blocked = True
+            blocked = passives.status_protection(self, dst, status, blocked)
             if not blocked and self.party[dst.side].get('免异常次数'):
                 self.party[dst.side]['免异常次数'] -= 1
                 blocked = True
-            if blocked or self.chance(armor.resistance(self, dst, status) / 100):
+            if blocked or self.chance(passives.status_resistance(self, dst, status) / 100):
                 self.note(dst, '免疫' + status)
                 return False
-        if constellation.replace(self, dst, status):
-            status, turns = '星赐', 3
+        status, turns = passives.incoming_status(self, dst, status, turns)
         # An action already completed cannot be retroactively blocked.
         extend = (later or (dst.acted and (status in CONTROL or status == '臣服'))
                   or (status in conditions.PERIODIC and self.enemy(dst).temp['行动开始']))
@@ -245,19 +197,12 @@ class Effects:
         """Check a specified support target before dispatching the effect."""
         if src is self.front(src.side) or self.party[dst.side].get('隔绝', 0) >= self.turn:
             return False
-        armor.mark(self, src.side, armor.WATER)
-        if src.side == dst.side and armor.active(self, src.side, armor.WATER):
-            return False
-        if dst.marks.get('讨') and src.side == dst.side:
-            src.marks['连诛'] = src.marks.get('连诛', 0) + 1
-            self.note(src, '受到连诛')
-        return True
+        return passives.on_support(self, src, dst)
 
     def set_hp(self, u, value, kind, *, src=None, reason=''):
         """An explicit HP assignment bypasses shields, anti-heal and hit effects."""
         before = u.hp
-        if value < before and u is not self.front(u.side) and not self.legacy_replay and monica.protects(self, u):
-            self.note(u, '宁界之律阻止场下体力减少')
+        if value < before and passives.prevents_bench_loss(self, u, '减少'):
             return
         u.hp = value
         if self.ledger is not None:
@@ -293,22 +238,15 @@ class Effects:
             if event:
                 event['reason'] = '体力为零' if not u.hp else '禁疗'
             return 0
-        if u.marks.get('连诛') and self.enemy(u).uid == 4950 and u is self.front(u.side):
+        if reason := passives.heal_block(self, u):
             if event:
-                event['reason'] = '连诛'
+                event['reason'] = reason
             return 0
         if '星赎' in u.status:
             n *= 1.3
         if self.enemy(u).value('抑疗') or self.enemy(u).value('减疗'):
             n *= .5
-        rival = self.enemy(u)
-        released = self.party[1-u.side]
-        if min(released.get('继承拥君', 0), released.get('继承绝缘', 0)) >= self.turn:
-            if event:
-                event['reason'] = '继承拥君及绝缘'
-            return 0
-        if rival.uid == 4510 and rival.hp:
-            n *= .5
+        n = passives.adjust_healing(self, u, n)
         before = u.hp
         if event:
             event['adjusted'] = max(0, int(n))
@@ -325,69 +263,18 @@ class Effects:
     def clear_shield(self, u):
         value, u.shield = u.shield, 0
         if value:
-            warriors.shield_broken(self, u)
+            passives.shield_broken(self, u)
             self.note(u, f'护盾消失 {value}')
         return value
 
     def on_attacked(self, src, dst, n):
-        if dst.hp and dst.value('地岩装甲'):
-            self.clear_stages(src)
-        if dst.hp and (dst.value('繁荫') or dst.value('生命长河')):
-            if dst.value('生命长河'):
-                _, code, turns = params(26130, 1077)
-                if not self.inflict(dst, src, status_name(code), later=True):
-                    src.give('封属' if self.legacy_replay else '属性命中失效', turns, later=True)
-            else:
-                _, chance, code = params(28646, 663)
-                self.inflict(dst, src, status_name(code), chance=chance/100, later=True)
-        if dst.hp and dst.value('六芒'):
-            self.pp(src, -99, self.rng.sample(list(src.pp), 2))
-        if dst.hp and dst.value('受击疲惫'):
-            self.inflict(dst, src, '疲惫', chance=dst.value('受击疲惫'), later=True)
-        if dst.hp and dst.value('霸威'):
-            self.change(dst, dst.value('霸威'))
-        if dst.hp and dst.value('虚妄幻境'):
-            _, chance, code, drop = params(26274, 1322)
-            if not self.inflict(dst, src, status_name(code), chance=chance/100, later=True):
-                self.change(src, -drop)
-        if dst.hp and dst.value('鸣天'):
-            _, chance, code = params(29455, 1200)
-            if not self.inflict(dst, src, status_name(code), chance=chance/100, later=True):
-                self.purge(src)
-        if dst.uid == 3586 and dst.hp:
-            if n < warriors.HIT_THRESHOLD:
-                self.change(dst, 1, self.rng.sample(STAGES, warriors.STAGE_COUNT))
-                self.pp(src, -99, self.rng.sample(list(src.pp), 1))
-            elif n > warriors.HIT_THRESHOLD:
-                self.change(src, -1, self.rng.sample(STAGES, warriors.STAGE_COUNT))
-                dst.give('减伤', 1, warriors.REDUCTION/100, later=True, removable=False)
+        passives.on_attacked(self, src, dst, n)
 
     def blessing(self, u):
-        if not u.hp and u.temp.pop('无圣显',0):
-            self.set_hp(u, u.maxhp, '复活', reason='无圣显')
-            self.cleanse(u)
-            self.clear_stages(u,False)
-            self.note(u,'无圣显恢复全部体力')
-            return
-        if u.uid == 3311:
-            radiance.revive(self, u)
-            return
-        if u.uid != 3586 or u.hp:
-            return
-        if u.temp['圣战祝福']:
-            self.set_hp(u, u.maxhp//warriors.REVIVE_DIVISOR, '保命', reason='圣战祝福')
-        elif not u.memory['已祝福']:
-            u.temp['圣战祝福'] = u.memory['已祝福'] = 1
-            self.set_hp(u, u.maxhp//warriors.REVIVE_DIVISOR, '保命', reason='圣战祝福')
-            self.note(u, '圣战祝福，保留半血')
-            v = self.enemy(u)
-            self.damage(u, v, u.hp, '百分比')
-            self.clear_stages(v)
-            self.purge(v)
+        passives.blessing(self, u)
 
     def ko(self, src, dst):
-        if dst is not self.front(dst.side) and not self.legacy_replay and monica.protects(self, dst):
-            self.note(dst, '宁界之律阻止场下体力归零')
+        if passives.prevents_bench_loss(self, dst, '归零'):
             return
         if dst.hp:
             if self.ledger is not None:
@@ -414,10 +301,7 @@ class Effects:
             if event:
                 event['reason'] = '伤害为零' if not amount else '体力为零'
             return 0
-        if src.uid == 3311 and src.element == '神灵' and kind in ('固定', '百分比'):
-            if event:
-                event.update(kind='真实', reason=f'神灵将{kind}转为真实')
-            kind = '真实'
+        kind = passives.damage_kind(src, kind, event)
         if self.party[src.side].get('圣语空心', 0) >= self.turn:
             if event:
                 event['reason'] = '圣语空心'
@@ -432,7 +316,7 @@ class Effects:
                     event['reason'] = '臣服'
                 self.note(src, f'臣服使{kind}伤害归零')
                 return 0
-            if dragon.absorb(self, dst, kind):
+            if passives.absorb(self, dst, kind):
                 if event:
                     event['reason'] = '龙鳞吸收'
                 return 0
@@ -461,11 +345,10 @@ class Effects:
             if dst.temp['心盾']:
                 amount //= 2
             if kind in ('固定', '百分比'):
-                bonus = .25*bool(src.charges['绝缘之罩']) + .5*(self.party[src.side].get('继承绝缘', 0) >= self.turn)
-                amount = int(amount*(1+bonus+src.value('帝录粉伤')+src.value('千铭粉伤')+.1*src.memory['灵茉之芯']))
+                amount = passives.extra_damage(self, src, amount)
                 if '星哲' in src.status:
                     amount = amount*13//10
-                resist = dst.resist[kind] + (warriors.RESIST if dst.uid == 3586 else 0)
+                resist = dst.resist[kind] + passives.extra_resistance(dst)
                 amount = amount * max(0, 100-resist) // 100
                 if dst.value('减粉'):
                     amount = int(amount*(1-dst.value('减粉')))
@@ -480,32 +363,20 @@ class Effects:
                     event.update(adjusted=amount, cover=absorb)
                 dst.cover -= absorb
                 amount -= absorb
-                if absorb and not dst.cover and dst.spend('琼林'):
-                    self.pp(dst, params(37193, 2122)[1])
+                if absorb and not dst.cover:
+                    passives.cover_broken(self, dst)
             elif kind == '攻击':
                 ignore = cast.ignore_reduction if cast else 0
                 ceiling = .3 if src.temp['减伤上限'] else 1
-                ordinary = dst.value('减伤') + dst.temp['魔君减伤']
-                # Glossaries 87, 487 and 488 plus helper 177. Only 琼华之庇
-                # says extra reduction, so it gets its own multiplier.
-                law = .08*monica.layers(dst) if dst.uid == 3711 else 0
-                if not self.legacy_replay:
-                    ordinary += law
-                if dst.uid == 3673 and cast and cast.first:
-                    ordinary += serpent.REDUCTION/100
+                ordinary, extra = passives.attack_reductions(self, dst, cast)
                 reduction = min(ceiling, ordinary) * (1-ignore)
                 if cast and not cast.move.special and dst.value('免物攻伤害'):
                     reduction = min(ceiling, 1) * (1-ignore)
                 amount = int(amount*(1-reduction))
-                if dst.uid == 3711 or dst.memory['琼华之庇']:
-                    rate = (law if self.legacy_replay else 0) + .04*monica.shelter(dst)
-                    amount = int(amount*(1-min(ceiling, rate)*(1-ignore)))
-                if dst.spend('减半'):
-                    rate = ancient.REDUCTION/100 if dst.soul == 832 else .5
-                    amount = int(amount*(1-min(ceiling, rate)*(1-ignore)))
-                if dst.uid == 3432:
-                    amount = ice.reduce(self, dst, amount, ignore, ceiling)
-                if not src.value('穿限') and not (cast and cast.id in (32340, 17589)):
+                if extra:
+                    amount = int(amount*(1-min(ceiling, extra)*(1-ignore)))
+                amount = passives.remaining_reductions(self, dst, amount, ignore, ceiling)
+                if not src.value('穿限') and not passives.ignores_caps(cast):
                     if src.value('输出上限'):
                         amount = min(amount, src.value('输出上限'))
                     if dst.temp['芳馨上限']:
@@ -522,20 +393,15 @@ class Effects:
                         return 0
                     if dst.value('承伤上限'):
                         amount = min(amount, dst.value('承伤上限'))
-                    if dst.uid == 4354:
-                        amount = sand.cap(self,dst,src,amount,cast)
-                if not silent and amount and not src.value('穿限') and not (cast and cast.id == 32340) and dst.spend('天锻'):
-                    _, limit, rate = params(29455, 1834)
-                    if amount > limit:
-                        excess = (amount-limit)*rate//100
-                        amount = limit
-                        self.damage(dst, src, excess, '百分比', reflected=not self.legacy_replay, reason='天锻反伤')
+                    amount = passives.attack_cap(self, src, dst, amount, cast)
+                if not silent and amount:
+                    amount = passives.reflect_excess(self, src, dst, amount, cast)
                 if guard:
                     if event:
                         event.update(adjusted=0, reason='免疫攻击')
                     self.note(dst, '免疫攻击伤害')
                     return 0
-                if cast and (cast.damage_guard or (dst.uid == 3414 and chaos.guard(self, dst, cast))):
+                if cast and passives.blocks_damage(self, dst, cast):
                     if event:
                         event.update(adjusted=0, reason='魔君抵挡')
                     return 0
@@ -558,14 +424,8 @@ class Effects:
                     if absorb:
                         self.note(dst, f'护盾抵挡 {absorb}')
                         if not dst.shield:
-                            warriors.shield_broken(self, dst)
-            if dst.uid == 3788:
-                if event:
-                    event['share_before'] = dst.memory['辛']
-                    unshared = amount
-                amount = guardian.share(self, dst, amount)
-                if event:
-                    event.update(shared=unshared-amount, share_after=dst.memory['辛'])
+                            passives.shield_broken(self, dst)
+            amount = passives.share_damage(self, dst, amount, event)
         elif dst is not self.front(dst.side):
             amount = min(amount, dst.hp - 1)
         if event:
@@ -586,22 +446,10 @@ class Effects:
             dst.temp['受到伤害'] += loss
             self.note(dst, f'{kind}伤害 -{loss}，剩余 {dst.hp}/{dst.maxhp}')
             if not silent:
-                if not dst.hp and machines.trait(self, dst, '顽强'):
-                    self.set_hp(dst, 2 if dst.traits['顽强'] >= 3 else 1, '保命', reason='顽强')
-                if dst.hp*8 <= dst.maxhp and machines.trait(self, dst, '回神'):
-                    self.set_hp(dst, dst.maxhp, '保命', reason='回神')
-                self.blessing(dst)
-                machines.lethal(self, dst)
+                passives.survive_damage(self, dst)
             elif not dst.hp:
                 dst.temp['不触发遗愿'] = 1
             if kind == '真实' and '砥砺' in dst.status and not dst.attempts:
                 self.heal(dst, loss*8//10, skill=False)
-            if kind == '攻击' and src.uid == 3432 and src.hp:
-                ice.lifesteal(self, src, loss)
-            if kind == '攻击' and src.value('觉醒'):
-                self.heal(src, loss, skill=False)
-            if src.lead == '御' and src.reserve and src is not dst:
-                src.memory['钺蓄势'] += loss
-            if not silent and kind == '攻击' and dst.lead == '御' and dst.hp and src is not dst:
-                self.damage(dst, src, loss, '真实', reason='御反伤')
+            passives.after_loss(self, src, dst, loss, kind, silent)
         return loss

@@ -1,0 +1,160 @@
+"""Special modifiers applied at specific points of the direct-damage formula."""
+from . import ancient, armor, machines, monica, registry, rong, serpent, trial_effects, warriors
+from .catalog import best_type, effectiveness, same_type, scaled
+from .peak_terms import params, with_effect
+from .skill_terms import DAMAGE, special_args
+
+NO_WEAK = with_effect(760)
+TYPE_BONUS = with_effect(1616)
+
+
+def crit_rate(c):
+    u, m = c.user, c.move
+    rate = m.crit + u.value('暴击率')
+    if c.id == 30381:
+        rate += min(1, .2*u.uses[c.id])
+    if c.id == 32045 and c.allows(696):
+        base, step, cap = params(32045, 696)
+        rate += min(cap, base + step*max(0, u.uses[c.id]-1))/100
+    if c.id == 32907 and not u.memory['辛']:
+        rate = .25
+    return rate
+
+
+def power_and_type(b, c):
+    u, v, m = c.user, c.target, c.move
+    if c.id in (32336, 31570) and c.allows(795):
+        step, cap = DAMAGE[c.id][795]
+        c.multiplier *= 1 + min(cap, step*u.uses[c.id])/100
+    if u.spend('翻倍'):
+        c.multiplier *= 1 + params(32911, 1256)[3]/100 if u.uid == 3788 else 2
+    if c.id == 32909 and c.allows(1328):
+        start, times, increment, cap = special_args(c.id, 1328)
+        probability = min(cap, start + increment*max(0, u.uses[c.id]-1))/100
+        if b.chance(probability):
+            c.multiplier *= times
+    if c.id == 32912 and not u.memory['辛'] and c.allows(1437):
+        c.multiplier *= 1.5
+    registry.move_hook(b, 'power', c)
+    element = '神灵' if c.id in (38634, 38635) and u.element == '神灵' else m.element
+    c.factor = effectiveness(element, v.element)
+    c.factor = monica.factor(b, c, c.factor)
+    if c.id in NO_WEAK or (u.trial_only and trial_effects.has(c.id, 760)):
+        c.factor = max(1, c.factor)
+    c.multiplier *= 1+.08*monica.shelter(u)
+    if c.id in (32519, 38319):
+        if c.id == 32519:
+            if u.up and c.allows(842):
+                c.multiplier *= 1 + DAMAGE[c.id][842][0]/100
+        elif c.allows(2425):
+            start, group, threshold, step = DAMAGE[c.id][2425]
+            count = sum(n <= threshold for p in (u, v) for n in p.pp.values())
+            c.multiplier *= 1 + (start+step*(count//group))/100
+    if c.id == 38536 and c.allows(882):
+        c.power += params(38536, 882)[0]*u.up
+    if c.id == 38019 and c.allows(882):
+        c.power += params(38019, 882)[0]*u.up
+    if c.id == 38538:
+        if u.memory['雷辰'] and c.allows(2573):
+            c.power += 160
+    if c.id in (31091, 38553):
+        if c.id == 38553 and c.allows(2590):
+            base, step = DAMAGE[c.id][2590]
+            c.multiplier *= 1 + (base+step*u.memory['弥沦之镜'])/100
+        elif c.id == 31091 and v.status and c.allows(1048):
+            c.multiplier *= 1 + DAMAGE[c.id][1048][0]/100
+    if u.spend('择系'):
+        c.factor = best_type((m.element, u.marks['择系']), v.element)
+    if v.uid == 3586:
+        c.factor = min(c.factor, warriors.TYPE_CAP)
+    stab = (same_type(u.element, element) or (m.id in TYPE_BONUS and c.factor > 1)
+            or (u.uid == 4500 and m.element == '龙'))
+    return stab
+
+
+def stats(c, offense, defense):
+    u, v = c.user, c.target
+    attack = max(u.stat('atk'), u.stat('spa')) if c.id == 37920 else u.stat(offense)
+    if c.id == 38484 and u.stages[offense] < 0:
+        attack = scaled(u.base[offense], -u.stages[offense])
+    defense_stat = v.stat(defense, ignore_boost=c.crit or (c.id == 38074 and c.allows(2327))
+                          or u.value('无视强化'))
+    if c.id == 38393 and v.stages[defense] > 0:
+        defense_stat = scaled(v.base[defense], -v.stages[defense])
+    if u.spend('破防'):
+        defense_stat = max(1, defense_stat*(100-machines.PIERCE)//100)
+    return attack, defense_stat
+
+
+def damage_bonus(b, c, increase):
+    """Accumulate ordinary increases in order. Apply independent factors to the cast."""
+    u, v, m = c.user, c.target, c.move
+    increase += .5 if u.lead == '钺' else 0
+    if c.crit and not b.legacy_replay:
+        increase += u.value('暴击增伤')
+    if u.uid == 4354 and u.temp['旧尘'] and not b.legacy_replay:
+        increase += .8  # glossary 166, ordinary boost unlike 497
+    increase += .5*bool(u.charges['拥君之盾']) + (b.party[u.side].get('继承拥君', 0) >= b.turn)
+    # Client helper 174. Ordinary boosts add, extra boosts multiply.
+    increase += (ancient.PER_FALLEN/100 if u.soul == 832 else .1)*u.charges['古龙增伤']+u.value('帝录增伤')
+    if u.uid == 3673 and c.first:
+        increase += serpent.BONUS/100
+    if c.id == 38485 and c.allows(2531):
+        increase += DAMAGE[c.id][2531][0]*armor.count(b)/100
+    if c.id in (36632, 36635) and c.allows(1985):
+        scales = u.memory['红色龙鳞'] or u.value('白色龙鳞')
+        increase += DAMAGE[c.id][1985][0]*(2 if scales else 1)/100
+    if c.id == 32519 and not u.up and c.allows(1152):
+        increase += DAMAGE[c.id][1152][0]/100
+    if u.uid == 4766:
+        increase += warriors.GAIA_BOOST*(2 if u.marks['武道'] == '天' else 1)/100
+    if c.id == 37511 and c.allows(2214):
+        remaining = sum(1 for sid in v.pp if v.pp[sid] and v.skills[sid].attack)
+        if remaining < v.memory['蚩庸之锁']:
+            increase += params(37511, 2214)[0]/100
+    if c.id == 38118 and c.allows(2352):
+        increase += params(38118, 2352)[0]*(2 if v.status else 1)/100
+    if c.id == 38019 and c.allows(1808) and any(e.removable for e in v.effects.values()):
+        increase += params(38019, 1808)[0]/100
+    if c.id == 37910 and c.allows(567) and effectiveness(v.element, u.element) > 1:
+        c.multiplier *= 2
+    if c.id == 31894 and u.up and c.allows(842):
+        c.multiplier *= 1 + DAMAGE[c.id][842][0]/100
+    if c.id == 38119:
+        if c.allows(2353) and not u.shield:
+            c.cost = min(u.maxhp*params(38119, 2353)[0]//100, u.hp-1)
+        if c.allows(2350):
+            c.floor = (u.maxhp-u.hp+c.cost)*params(38119, 2350)[0]*(1 if v.down else 2)//100
+    if m.id == 38567 and u.lead == '钺' and c.first and c.allows(2588):
+        increase += rong.first_bonus(u.entries)
+    if m.id in (36142, 36143) and not u.up and c.allows(1152):
+        increase += special_args(m.id, 1152)[0]/100
+    return increase
+
+
+def before_damage(b, c):
+    u, v, m = c.user, c.target, c.move
+    if (m.id == 38567 and u.lead == '御') or (m.id == 38020 and u.charges['算力限制']):
+        # Absolute prohibition on direct attack damage, including any floor.
+        c.raw = 0
+    c.ignore_shield = c.ignore_shield or bool(u.reserve) or (c.id in (37911, 38075) and c.allows(1568))
+    if not c.bonus and v.uid == 4766 and not c.pierce:
+        warriors.guard(b, c)
+        if c.invalid:
+            if b.ledger is not None:
+                b.ledger.blocked(b, c, '武道抵挡')
+            return False
+    return True
+
+
+def pierce_reduction(b, c):
+    u = c.user
+    if u.spend('穿伤'):
+        c.ignore_reduction = special_args(29467, 2586)[1]/100
+    elif armor.active(b, u.side, armor.ROCK):
+        c.ignore_reduction = .5
+
+
+def crit_blocked(b, v):
+    if v.uid == 3524:
+        b.purge(v)

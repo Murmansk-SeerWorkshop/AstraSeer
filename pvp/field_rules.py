@@ -1,0 +1,140 @@
+"""Team and field effects at the boundaries of a turn or a switch."""
+from . import ancient, armor, constellation, forest, mystic, star, thunder, warriors
+from .peak_terms import params
+
+
+def initialize_team(b, side):
+    if any(p.uid == 3291 for p in b.teams[side]):
+        b.party[side]['星皇之佑'] = star.PROTECTION_TURNS
+
+
+def entered(b, u):
+    if n := b.party[u.side].pop('后继首招无效', 0):
+        u.charges['首招附加失效'] = n
+    if b.party[u.side].pop('后继满血', False):
+        b.heal(u, u.maxhp)
+    if b.party[u.side].pop('后继满气', False):
+        b.pp(u, 99)
+    u.shield += b.party[u.side].pop('后继护盾', 0)
+    u.cover += b.party[u.side].pop('后继护罩', 0)
+    forest.renew(b, u)
+    if n := b.party[u.side].pop('后继封属', 0):
+        b.enemy(u).give('封属', n, later=b.enemy(u).acted)
+    for _ in range(b.party[u.side].pop('后继回气', 0)):
+        used = [s for s in u.pp if u.pp[s] < u.skills[s].pp]
+        if used:
+            b.pp(u, 1, [b.rng.choice(used)])
+    if u.uid == 4766:
+        u.marks.update(武道='血', 逆转=False)
+        u.memory['衍化次数'] = u.memory['抵挡'] = 0
+    if u.lead == '钺' and u.reserve:
+        b.cleanse(u)
+        b.cleanse(b.enemy(u))
+        u.give('固有免控', 2, removable=False)
+        u.give('登场先制', 2, 2, removable=False)
+
+
+def expire_blessing(b, u):
+    if 0 < u.memory['芳馨截止'] <= b.turn:
+        del u.memory['芳馨截止']
+        b.limit_hp(u, u.maxhp-500, reason='芳馨之祝到期')
+
+
+def before_start(b, u):
+    side = u.side
+    moon = b.party[side].get('没夜之月', 0)
+    if moon >= b.turn:
+        b.inflict(u, u, '魇昧', min(5, moon-b.turn+1))
+    elif moon:
+        del b.party[side]['没夜之月']
+        b.cleanse(u, ['魇昧'])
+
+
+def can_switch(u, v):
+    return not any(x.uid == 3311 and x.element == '神灵' for x in (u, v))
+
+
+def unlocked(u, mid):
+    return mid != 28328 or u.memory['第五解封']
+
+
+def free_pp(u, mid):
+    return (mid == 38568 or u.uid == 4661 or u.value('觉醒') or u.memory['宁界之律']
+            or (u.uid == 3311 and u.element == '神灵'))
+
+
+def transfer(old, entering, replacement):
+    prayer = old.marks.pop('星祈', 0)
+    if entering or replacement:
+        prayer = 0
+    stacks = old.memory.pop('荒古之慑', 0)
+    return prayer, stacks
+
+
+def switched(b, u, transfer, entering, replacement):
+    side = u.side
+    prayer, stacks = transfer
+    if prayer:
+        b.heal(u, prayer)
+    if n := b.party[side].pop('龙神惩戒', 0):
+        b.limit_hp(u, u.maxhp*(10-n)//10, reason='龙神惩戒')
+    if stacks:
+        b.damage(b.enemy(u), u, max(90*stacks, u.maxhp*9//100), '固定')
+    if b.party[side].pop('继任臣服', False):
+        b.inflict(b.enemy(u), u, armor.NEXT_STATUS, later=not replacement)
+    elif not entering and not replacement and armor.active(b, side, '切换臣服'):
+        b.inflict(b.enemy(u), u, armor.SWITCH_STATUS, chance=armor.SWITCH_CHANCE, later=True)
+
+
+def finish_conditions(b, side):
+    for p in b.teams[side]:
+        if p.memory['蚩庸之锁'] and b.front(1-side).uid != 4676:
+            p.memory['蚩庸之锁'] -= 1
+
+
+def action_end(b, u):
+    if b.enemy(u).temp.pop('初选', 0):
+        ancient.gain(b, b.enemy(u))
+    if u.hp and b.star_aid(u):
+        star_user = next((p for p in b.teams[u.side] if p.uid == 3291), None)
+        # The summoned emperor provides the passive, without a bench body.
+        if star_user is None or star_user is u or b.bench_target(star_user, u):
+            b.heal(u, u.maxhp*(2 if u.reserve else 1)//star.GIFT_DIVISOR, skill=False)
+
+
+def battle_end(b, u):
+    if u.uid == 4766:
+        b.heal(u, u.maxhp*(2 if u.marks['武道'] == '血' else 1)//warriors.GAIA_HEAL, skill=False)
+
+
+def turn_end(b, u):
+    side = u.side
+    if u.value('圣甲气魄'):
+        b.damage(u, b.enemy(u), u.value('圣甲气魄'), '固定')
+    if u.value('心朽'):
+        b.change(b.enemy(u), mystic.DECAY_AMOUNT, mystic.DECAY_KEYS)
+    if u.value('龙寤'):
+        b.damage(u, b.enemy(u), params(38075, 793)[2], '固定')
+    if u.value('反馈'):
+        for key, n in b.clear_stages(u, False).items():
+            b.change(b.enemy(u), -n, (key,))
+    if not u.reserve and b.party[side].get('星皇之佑'):
+        b.party[side]['星皇之佑'] -= 1
+
+
+def after_turn(b, side):
+    if not b.legacy_replay:
+        # glossary_entry/568. Consume pending 辰律 even if 雷伊 is on the bench.
+        thunder.team_phase(b, side)
+
+
+def team_phase(b, side):
+    thunder.team_phase(b, side)
+    if b.party[side].get('星执者'):
+        constellation.spend(b, b.front(side), recovery=True)
+
+
+def defeated_at(b, u):
+    side = u.side
+    if b.party[side].get('星执者') and u.uid != 4643:
+        b.party[side]['星执者'] += 300

@@ -2,10 +2,12 @@
 import json
 import unittest
 from random import Random
+from unittest.mock import patch
 
-from pvp import Battle, basic, rong, star, tide, warriors
-from pvp.catalog import data
-from pvp.engine import KITS
+from pvp import Battle, basic, registry, rong, star, tide, trial_effects, warriors
+from pvp.catalog import DEFAULT, data
+from pvp.engine import KITS, SOUL_HANDLERS
+from pvp.peak_terms import SOULS
 from pvp.state import Cast
 
 
@@ -16,6 +18,38 @@ def rules(b):
 def cast(b, sid):
     u, v = b.front(0), b.front(1)
     return Cast(u, v, u.skills[sid], True)
+
+
+class Registry(unittest.TestCase):
+    def test_standard_owners_and_verified_eids_keep_old_imports(self):
+        self.assertIs(KITS, registry.KITS)
+        self.assertIs(SOUL_HANDLERS, registry.SOUL_HANDLERS)
+        self.assertTrue(KITS.keys().isdisjoint(registry.WARRIOR_HITS))
+        self.assertEqual(KITS.keys() | registry.WARRIOR_HITS.keys(), set(DEFAULT))
+        self.assertEqual(set(SOUL_HANDLERS), {eid for _, eid, _ in SOULS.values()})
+        for uid, eid, _ in SOULS.values():
+            self.assertIs(SOUL_HANDLERS[eid], KITS.get(uid))
+
+    def test_only_explicit_false_delegates_to_shared_move(self):
+        b = Battle([4422], [3586])
+        c = cast(b, 36141)
+        with patch.object(tide, 'hit', side_effect=[None, False]), patch.object(basic, 'hit') as shared:
+            b.resolve_hit(c)
+            shared.assert_not_called()
+            b.resolve_hit(c)
+            shared.assert_called_once_with(b, c)
+
+    def test_mixed_roster_dispatches_per_owner_even_if_eids_overlap(self):
+        b = Battle([4422], [4586], experimental=True, audit=True)
+        u, trial = b.front(0), b.front(1)
+        self.assertIs(registry.soul_handler(u, 'enter'), tide.enter)
+        with patch.dict(SOUL_HANDLERS, {trial.soul_eid: tide}):
+            self.assertIsNone(registry.soul_handler(trial, 'enter'))
+        c = Cast(trial, u, next(iter(trial.skills.values())), True)
+        with patch.object(trial_effects, 'hit', return_value=False) as hit, patch.object(basic, 'hit') as shared:
+            b.resolve_hit(c)
+            hit.assert_called_once_with(b, c)
+            shared.assert_not_called()
 
 
 class EffectTables(unittest.TestCase):
