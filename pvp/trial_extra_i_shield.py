@@ -82,6 +82,9 @@ def shield_broken(b, u, v, sid, eid, args, kind):
     # Spend before nested damage, status and PP callbacks can re-enter.
     if not u.spend(key(sid, eid)):
         return False
+    # 373. A disabled shield can disappear, but cannot deliver an effect.
+    if kind == '盾' and b.shield_disabled(u):
+        return False
     later = acted(v) or bool(v.temp['行动开始'])
     if eid == 1351:
         v.charges['封攻'] = max(v.charges['封攻'], args[1])

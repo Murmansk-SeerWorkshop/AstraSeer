@@ -72,7 +72,7 @@ def hit(b, c, eid, args):
         u.memory['宇宙胎动增伤'] += (before - u.maxhp) // args[1] * args[2]
     elif eid == 2318:
         # The consumed shield explicitly counts as broken (111, 373).
-        spent = b.clear_shield(u)
+        spent = b.consume_shield(u, broken=True)
         if not spent:
             return False
         b.damage(u, v, spent + spent // 400 * 40, '百分比')

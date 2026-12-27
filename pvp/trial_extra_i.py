@@ -139,7 +139,7 @@ def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
         return amount
     if eid in _HANDLERS:
         return _HANDLERS[eid].incoming_damage(b, u, v, sid, eid, args, kind, amount, c)
-    if kind != '攻击':
+    if kind != '攻击' or b.attack_immunity_disabled(u):
         return amount
     if eid == 1784 and not c.crit and attack_charge(u, v, key(sid, eid), c):
         return 0

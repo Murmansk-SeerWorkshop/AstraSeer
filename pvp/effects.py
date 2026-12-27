@@ -260,6 +260,8 @@ class Effects:
         return changed
 
     def immune(self, u, kind):
+        if kind == '攻击' and self.attack_immunity_disabled(u):
+            return False
         if passives.grants_immunity(self, u, kind) or trial.invoke(self, u, 'immune', kind):
             return True
         if u.value('觉醒') and kind in ('异常', '弱化'):
@@ -465,17 +467,55 @@ class Effects:
         self.heal(u, loss, skill=skill)
         return loss
 
-    def _barrier_broken(self, u, kind):
-        if kind == '盾':
-            passives.shield_broken(self, u)
-        else:
-            passives.cover_broken(self, u)
-        registry.trial_event(self, u, 'shield_broken', kind)
+    def shield_disabled(self, u):
+        """Glossaries 284 and 371–373. Suspend shield effects, keep its points."""
+        return self.rules_version >= 5 and self.experimental and u.memory['蚀砚之泪'] >= 3
+
+    def effective_shield(self, u):
+        return 0 if self.shield_disabled(u) else u.shield
+
+    def attack_immunity_disabled(self, u):
+        """The fourth tear excludes immunity and conversion, not ordinary reduction."""
+        return self.rules_version >= 5 and self.experimental and u.memory['蚀砚之泪'] >= 4
+
+    def shield_cause(self, u):
+        """Only the current disappearance listener can observe this shield's cause."""
+        context = getattr(self, '_shield_event', None)
+        if context and context[0] is u and context[1] == u.entries:
+            return context[2]
+        return ''
+
+    def _barrier_broken(self, u, kind, cause='击破'):
+        # 'shield_broken' covers both disappearance and explicit breaks. Keep
+        # cleanup callbacks active even when their attached effects are disabled.
+        previous = getattr(self, '_shield_event', None)
+        self._shield_event = (u, u.entries, cause if kind == '盾' else '')
+        try:
+            if kind == '盾':
+                passives.shield_broken(self, u)
+            else:
+                passives.cover_broken(self, u)
+            registry.trial_event(self, u, 'shield_broken', kind)
+        finally:
+            if previous is None:
+                del self._shield_event
+            else:
+                self._shield_event = previous
+
+    def consume_shield(self, u, *, broken=False):
+        """1281/2263 spend the balance. Only 2318 also counts it as broken."""
+        if self.rules_version < 5 or not self.experimental or u is not self.front(u.side) or not u.hp:
+            return 0
+        value, u.shield = u.shield, 0
+        if value:
+            self._barrier_broken(u, '盾', '击破' if broken else '消耗')
+            self.note(u, f'消耗护盾 {value}' + ('，视为击破' if broken else ''))
+        return value
 
     def clear_shield(self, u):
         value, u.shield = u.shield, 0
         if value:
-            self._barrier_broken(u, '盾')
+            self._barrier_broken(u, '盾', '消除')
             self.note(u, f'护盾消失 {value}')
         return value
 
@@ -564,7 +604,8 @@ class Effects:
                     event['reason'] = '臣服'
                 self.note(src, f'臣服使{kind}伤害归零')
                 return 0
-            if passives.absorb(self, dst, kind):
+            exposed = kind == '攻击' and self.attack_immunity_disabled(dst)
+            if not exposed and passives.absorb(self, dst, kind):
                 if event:
                     event['reason'] = '龙鳞吸收'
                 return 0
@@ -578,7 +619,7 @@ class Effects:
                     return 0
             # Client helper 179 groups damage immunity with damage blocking,
             # after ordinary reductions and caps, before conversion or shield.
-            guard = kind == '攻击' and not self.legacy_replay and dst.value('免攻击')
+            guard = kind == '攻击' and not exposed and not self.legacy_replay and dst.value('免攻击')
             if not guard and self.immune(dst, kind):
                 if event:
                     event['reason'] = '免疫' + kind
@@ -659,13 +700,13 @@ class Effects:
                         amount = min(amount, src.value('输出上限'))
                     if dst.temp['芳馨上限']:
                         amount = min(amount, dst.temp['芳馨上限'])
-                    if amount < dst.value('免小伤'):
+                    if not exposed and amount < dst.value('免小伤'):
                         if event:
                             event['reason'] = '免小伤'
                         return 0
                     if dst.value('帝录限伤'):
                         amount = min(amount, dst.value('帝录限伤'))
-                    if dst.value('免大伤') and amount > dst.value('免大伤'):
+                    if not exposed and dst.value('免大伤') and amount > dst.value('免大伤'):
                         if event:
                             event['reason'] = '免大伤'
                         return 0
@@ -681,11 +722,11 @@ class Effects:
                     if not silent:
                         trial.invoke(self, dst, 'damage_immunity', kind, amount)
                     return 0
-                if cast and passives.blocks_damage(self, dst, cast):
+                if not exposed and cast and passives.blocks_damage(self, dst, cast):
                     if event:
                         event.update(adjusted=0, reason='魔君抵挡')
                     return 0
-                if self._charged_guard(src, dst, cast, amount, event):
+                if not exposed and self._charged_guard(src, dst, cast, amount, event):
                     return 0
                 amount = registry.incoming_damage(self, dst, kind, amount, cast)
                 if event:
@@ -695,15 +736,15 @@ class Effects:
             # 128 is timed and applies only to direct attack damage. Keep
             # one-use conversions (including 1314) until a later hit needs one.
             timed = self.rules_version >= 5 and kind == '攻击' and dst.value('攻击转化')
-            if amount > 0 and (dst.value('转化') or timed or dst.spend('转化')
-                               or (kind == '攻击' and dst.spend('攻击转化'))):
+            if not exposed and amount > 0 and (dst.value('转化') or timed or dst.spend('转化')
+                                               or (kind == '攻击' and dst.spend('攻击转化'))):
                 if event:
                     event['reason'] = '转化为恢复'
                 self.heal(dst, amount)
                 return 0
             if kind == '攻击':
                 if not (cast and cast.ignore_shield):
-                    absorb = min(amount, dst.shield)
+                    absorb = min(amount, self.effective_shield(dst))
                     if event:
                         event['shield'] = absorb
                     dst.shield -= absorb

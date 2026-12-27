@@ -465,7 +465,7 @@ class SoulEvents(unittest.TestCase):
                 self.assertIn(u, b.teams[u.side])
             else:
                 self.assertIs(b.front(u.side), u)
-            self.assertEqual(allow_dead, phase in ('defeated', 'opponent_action_end'))
+            self.assertEqual(allow_dead, phase in ('defeated_at', 'defeated', 'opponent_action_end'))
             return self.hooks.get((u.soul, phase))
 
         self.enterContext(patch.object(trial_souls, 'get_hook', resolve, create=True))
