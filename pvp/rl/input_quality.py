@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 
 from .actions import ACTION_COUNT, ITEM_IDS, ITEM_START, SKILL_SLOTS
-from .demonstrations import _unique, read_games
+from .artifacts import unique_fields
+from .demonstrations import read_games
 from .inference import _validate
 from .observation import ENTITY, GLOBAL, MOVE, unpack
 from .reports import encode_report
@@ -81,7 +82,7 @@ def visible_inputs(path):
         for i, line in enumerate(stream, 1):
             if line.strip():
                 try:
-                    inputs.add(encode_report(json.loads(line, object_pairs_hook=_unique)))
+                    inputs.add(encode_report(json.loads(line, object_pairs_hook=unique_fields)))
                 except (TypeError, ValueError, KeyError, OverflowError) as error:
                     raise ValueError(f'可见战报第 {i} 行，{error}') from error
     return inputs.report()

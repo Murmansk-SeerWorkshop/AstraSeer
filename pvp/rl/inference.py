@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from ..catalog import DEFAULT
 from .actions import ACTION_COUNT, ITEM_IDS, ITEM_START
-from .calibration import load_temperature
+from .calibration import load_temperatures
 from .observation import GLOBAL, MOVE, WIDTH, unpack
 from .reports import encode_report
 
@@ -54,6 +54,8 @@ class Predictor:
         self.device = next(net.parameters()).device
         metadata = getattr(net, 'metadata', {})
         self.purpose = metadata.get('provenance', {}).get('purpose', 'untrained')
+        self.checkpoint_sha256 = getattr(net, 'checkpoint_sha256', None)
+        self.calibration_sha256 = None
         self.trained = trained(net)
         if view not in ('full', 'bars'):
             raise ValueError('预测视角应为 full 或 bars')
@@ -67,8 +69,12 @@ class Predictor:
         from .model import load_policy
 
         net = load_policy(path, device=device)
-        temperature = load_temperature(calibration, path, view=view) if calibration is not None else None
-        return cls(net, temperature=temperature, view=view)
+        if calibration is None:
+            return cls(net, view=view)
+        temperatures, checksum = load_temperatures(calibration, net, (view,))
+        result = cls(net, temperature=temperatures[view], view=view)
+        result.calibration_sha256 = checksum
+        return result
 
     def predict(self, row, state=None):
         """Predict the next decision only. Keep one state for one side of one game."""

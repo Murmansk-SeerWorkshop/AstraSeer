@@ -428,6 +428,26 @@ class Desktop(unittest.TestCase):
         self.assertEqual(panel.result.team[0], 4950)
         self.assertIsNone(self.view.target)
 
+    @unittest.skipIf(getattr(sys, 'frozen', False), 'Source-only odds viewer')
+    def test_odds_panel_follows_active_board_only_when_open(self):
+        board = self.view
+        board.open_odds()
+        panel = board.odds_view
+        self.addCleanup(panel.close)
+        self.assertTrue(panel.isWindow() and panel.isVisible())
+        self.assertIs(panel._live, board.session.rows)
+        with patch.object(panel, 'follow', wraps=panel.follow) as called:
+            board._render()
+            called.assert_called_once_with(board.session.rows)
+            panel.close()
+            board._render()
+            called.assert_called_once()
+        self.assertIsNone(panel._live)
+        board.open_odds()
+        self.assertIs(board.odds_view, panel)
+        self.assertIs(panel._live, board.session.rows)
+        self.assertIsNone(board.target)
+
     def test_text_arena_is_offline_and_playable(self):
         self.view.open_pvp()
         game = self.view.arena_view

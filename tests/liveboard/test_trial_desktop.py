@@ -160,7 +160,9 @@ class TrialDesktop(unittest.TestCase):
         self.assertEqual(len(cfg.slots), 5)
         self.assertEqual(cfg.soul_note.text(), soul_note(3437, cfg.soul.currentData()))
         self.assertTrue(cfg.soul_note.text())
-        self.assertTrue(any(note.text() for note in cfg.move_notes))
+        # The default 3437 loadout now has handlers for every ordinary clause.
+        # The immutable conflict fixture below exercises a genuinely missing row.
+        self.assertFalse(any(note.text() for note in cfg.move_notes))
         for select, note in zip(cfg.slots, cfg.move_notes):
             self.assertEqual(note.text(), skill_note(3437, select.currentData()))
             for i in range(select.count()):
@@ -197,6 +199,18 @@ class TrialDesktop(unittest.TestCase):
         self.assertTrue(all(select.findData(38236) < 0 for select in palette.slots))
         game.advance.click()
         self.assertEqual(len(game.match.steps), 1)
+
+    def test_unresolved_883_appears_only_when_equipped(self):
+        from pvp.trial import skill_detail, skill_note
+        cfg = self.dialog(self.ui.Loadout, 4712, None, experimental=True)
+        slot = next(i for i, q in enumerate(cfg.slots) if q.findData(37742) >= 0)
+        select, note = cfg.slots[slot], cfg.move_notes[slot]
+        original = select.currentIndex()
+        select.setCurrentIndex(select.findData(37742))
+        self.assertIn('883', note.text())
+        self.assertIn(skill_detail(4712, 37742), select.toolTip())
+        select.setCurrentIndex(original)
+        self.assertEqual(note.text(), skill_note(4712, select.currentData()))
 
     def test_all_trial_loadout_editors_round_trip_each_available_soul(self):
         ui = self.ui

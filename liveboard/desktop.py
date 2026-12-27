@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import ctypes
 from ctypes import wintypes
+from importlib import import_module
 import json
 import math
 import os
@@ -218,6 +219,8 @@ class Board(QWidget):
         options.addSeparator()
         options.addAction('导入对战截图', self.open_image)
         options.addAction('BP 建议', self.open_draft)
+        if not getattr(sys, 'frozen', False):
+            options.addAction('战报胜率与回放', self.open_odds)
         options.addAction('巅峰文字模拟器', self.open_pvp)
         options.addAction('圣皇实战对照', self.open_reference)
         options.addAction('离线练习与训练', lambda: self.launch('--menu'))
@@ -677,6 +680,8 @@ class Board(QWidget):
 
     def _render(self):
         last = self.session.last
+        if getattr(self, 'odds_view', None) and self.odds_view.isVisible():
+            self.odds_view.follow(self.session.rows)
         if getattr(self, 'ref_view', None) and self.ref_view.isVisible():
             from .reference import current
             self.ref_view.refresh(current(last))
@@ -827,6 +832,17 @@ class Board(QWidget):
         self.draft_view.raise_()
         self.draft_view.activateWindow()
 
+    def open_odds(self):
+        # The frozen Windows app deliberately excludes the source-only RL stack.
+        if getattr(sys, 'frozen', False):
+            return
+        if not getattr(self, 'odds_view', None):
+            self.odds_view = import_module('.odds_panel', __package__).OddsPanel(self)
+        self.odds_view.showNormal()
+        self.odds_view.follow(self.session.rows)
+        self.odds_view.raise_()
+        self.odds_view.activateWindow()
+
     def open_pvp(self):
         from .text_arena import Arena
         if not getattr(self, 'arena_view', None):
@@ -867,6 +883,8 @@ class Board(QWidget):
 
     def closeEvent(self, event):
         self.closing = True
+        if getattr(self, 'odds_view', None):
+            self.odds_view.close()
         self.tick.stop()
         self.discovery.stop()
         self.disconnect_game()

@@ -27,6 +27,19 @@ def digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
+def read_snapshot(path):
+    """Digest the same immutable bytes that the caller will parse."""
+    raw = Path(path).read_bytes()
+    return raw, hashlib.sha256(raw).hexdigest()
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('JSON 含重复字段')
+    return result
+
+
 def file_hash(path):
     h = hashlib.sha256()
     with Path(path).open('rb') as f:

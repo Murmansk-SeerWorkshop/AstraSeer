@@ -172,6 +172,36 @@ class Network(unittest.TestCase):
                 Predictor.from_checkpoint(other, calibration=params)
 
 
+    def test_replaced_file_cannot_relabel_a_loaded_model_or_temperature(self):
+        from unittest.mock import patch
+        from pvp.rl.artifacts import file_hash, write_json
+        from pvp.rl.calibration import calibration_record
+        from pvp.rl.inference import Predictor
+        from pvp.rl.model import export, load_policy
+        examples = [([[1., 0., 2.]], -1), ([[0., 1., 2.]], 1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, ca, cb = [Path(tmp)/f for f in ('a.pt', 'b.pt', 'a.json', 'b.json')]
+            for model, params, idx in ((a, ca, 0), (b, cb, 1)):
+                export(model, self.net, updates=idx)
+                write_json(params, calibration_record(model, examples, split='validation', seed=1,
+                                                      against='damage', inventory='none'))
+            original, expected = a.read_bytes(), file_hash(a)
+
+            def swap(path, *, device):
+                net = load_policy(path, device=device)
+                a.write_bytes(b.read_bytes())
+                return net
+
+            with patch('pvp.rl.model.load_policy', side_effect=swap):
+                with self.assertRaisesRegex(ValueError, '校准'):
+                    Predictor.from_checkpoint(a, calibration=cb)
+                a.write_bytes(original)
+                predictor = Predictor.from_checkpoint(a, calibration=ca)
+            self.assertNotEqual(expected, file_hash(a))
+            self.assertEqual(expected, predictor.checkpoint_sha256)
+            self.assertEqual(file_hash(ca), predictor.calibration_sha256)
+
+
 @unittest.skipUnless(NUMPY, '可选的 NumPy 观测环境')
 class Calibration(unittest.TestCase):
     def test_each_episode_counts_once_despite_different_lengths(self):

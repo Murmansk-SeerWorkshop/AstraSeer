@@ -1,9 +1,8 @@
 """Temperature scaling on complete validation games, with equal weight per game."""
 import json
 from math import isfinite
-from pathlib import Path
 
-from .artifacts import CLASSES, file_hash, fingerprint
+from .artifacts import CLASSES, file_hash, fingerprint, read_snapshot, unique_fields
 
 FORMAT = 'seer-calibration/1'
 
@@ -98,12 +97,22 @@ def summarize_episodes(episodes, *, temperature=1., fit=False):
                 after=metrics(rows, labels, weights, temperature=temperature))
 
 
+def _binding(model):
+    version = fingerprint()
+    if hasattr(model, 'checkpoint_sha256'):
+        if model.metadata['fingerprint'] != version:
+            raise ValueError('模型加载后规则发生改变，不能继续校准')
+        return model.checkpoint_sha256, version
+    return file_hash(model), version
+
+
 def calibration_record(model, episodes, *, split, seed, against, inventory, bars=None):
     if split != 'validation':
         raise ValueError('仅允许用 validation 的成对整局校准')
     if len(episodes) < 2 or len(episodes) % 2:
         raise ValueError('校准需要完整的换边对局')
-    result = dict(format=FORMAT, model_sha256=file_hash(model), fingerprint=fingerprint(),
+    checksum, version = _binding(model)
+    result = dict(format=FORMAT, model_sha256=checksum, fingerprint=version,
                   source='simulation', split=split, classes=list(CLASSES), seed=seed,
                   against=against, inventory=inventory, **summarize_episodes(episodes, fit=True))
     if bars is not None:
@@ -113,16 +122,26 @@ def calibration_record(model, episodes, *, split, seed, against, inventory, bars
     return result
 
 
-def load_temperature(path, model, *, view='full'):
-    data = json.loads(Path(path).read_text(encoding='utf8'))
+def load_temperatures(path, model, views):
+    """Both views and the audit digest come from the same calibration snapshot."""
+    raw, calibration_sha256 = read_snapshot(path)
+    data = json.loads(raw.decode('utf8'), object_pairs_hook=unique_fields)
+    checksum, version = _binding(model)
     if (not isinstance(data, dict) or data.get('format') != FORMAT
             or data.get('source') != 'simulation' or data.get('split') != 'validation'
             or data.get('classes') != list(CLASSES)
-            or data.get('model_sha256') != file_hash(model) or data.get('fingerprint') != fingerprint()):
+            or data.get('model_sha256') != checksum or data.get('fingerprint') != version):
         raise ValueError('校准文件与模型、规则或验证分组不匹配')
-    if view not in ('full', 'bars') or view == 'bars' and not isinstance(data.get('bars'), dict):
-        raise ValueError('校准文件缺少相应视角')
-    temperature = (data if view == 'full' else data['bars']).get('temperature')
-    if type(temperature) not in (int, float) or not isfinite(temperature) or not .1 <= temperature <= 10:
-        raise ValueError('校准温度不合法')
-    return float(temperature)
+    result = {}
+    for view in views:
+        if view not in ('full', 'bars') or view == 'bars' and not isinstance(data.get('bars'), dict):
+            raise ValueError('校准文件缺少相应视角')
+        t = (data if view == 'full' else data['bars']).get('temperature')
+        if type(t) not in (int, float) or not isfinite(t) or not .1 <= t <= 10:
+            raise ValueError('校准温度不合法')
+        result[view] = float(t)
+    return result, calibration_sha256
+
+
+def load_temperature(path, model, *, view='full'):
+    return load_temperatures(path, model, (view,))[0][view]

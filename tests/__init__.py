@@ -114,6 +114,10 @@ DESKTOP_TESTS = (
 SOURCE_ONLY_TESTS = (
     "tests.liveboard.test_battle_report_replay",
     "tests.liveboard.test_live_odds",
+    "tests.liveboard.test_odds_panel",
+    "tests.liveboard.test_odds_panel_chart",
+    "tests.liveboard.test_odds_panel_input",
+    "tests.liveboard.test_odds_panel_worker",
     "tests.pvp.test_draft_cli",
     "tests.pvp.test_exercise_roster",
     "tests.pvp.test_field_audit",

@@ -6,7 +6,7 @@ from time import perf_counter
 
 from .actions import ACTION_COUNT, DEFAULT_INVENTORY, INVENTORY_MODES, ITEM_START
 from .artifacts import canonical, file_hash, write_json
-from .demonstrations import read_games
+from .demonstrations import read_corpus
 from .runtime import Learner, Metrics, config, configure, read_state, run_lock
 
 DEFAULTS = dict(seed=47, threads=1, episodes=32, batch=8, epochs=3, imitate=0, lr=.0004,
@@ -70,8 +70,8 @@ def _sources(a, hp, state):
     if a.demonstrations:
         if not hp['imitate']:
             raise ValueError('提供人工示范时需指定正的模仿轮数')
-        meta['demonstrations_sha256'] = file_hash(a.demonstrations)
-        games = [g for g in read_games(a.demonstrations) if g.split == 'train']
+        corpus, meta['demonstrations_sha256'] = read_corpus(a.demonstrations)
+        games = [g for g in corpus if g.split == 'train']
         if not games:
             raise ValueError('示范文件没有可用于训练的完整人工对局')
         meta['human_games'] = len(games)

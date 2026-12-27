@@ -62,6 +62,18 @@ class Demonstrations(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_game(duplicate)
 
+    def test_corpus_digest_is_of_original_bytes_including_bom_and_crlf(self):
+        from pvp.rl.artifacts import file_hash
+        from pvp.rl.demonstrations import read_corpus
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'games.jsonl'
+            text = json.dumps(synthetic_game(), ensure_ascii=False) + '\r\n\r\n'
+            path.write_bytes(text.encode('utf-8-sig'))
+            games, checksum = read_corpus(path)
+            self.assertEqual(len(games), 1)
+            self.assertEqual(checksum, file_hash(path))
+            self.assertEqual(checksum, audit(path)['corpus_sha256'])
+
     def test_roundtrip_both_views_and_use_only_confirmed_sides(self):
         row = synthetic_game()
         checked = validate_game(row)
@@ -275,6 +287,25 @@ class Runtime(unittest.TestCase):
 
 @unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
 class Checkpoints(unittest.TestCase):
+    def test_restore_refuses_damaged_policy_or_history_before_any_rollout(self):
+        from contextlib import redirect_stdout
+        import io
+        from pvp.rl.runtime import Learner, Metrics, config, configure, read_state
+        from pvp.rl.train import DEFAULTS
+        configure('cpu', 1, DEFAULTS['seed'])
+        settings = config(DEFAULTS, dict(purpose='quick'))
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            metrics = Metrics(root)
+            metrics.emit(event='test')
+            Learner(settings).save(root, metrics)
+            for section in ('model', 'history'):
+                state = read_state(root/'state.pt')
+                weights = state['model'] if section == 'model' else state['history'][0]['weights']
+                weights['species.weight'][0, 0] = float('nan')
+                with self.subTest(section=section), self.assertRaisesRegex(ValueError, '权重'):
+                    Learner(settings, state=state)
+
     def test_dry_run_verifies_sources_and_never_writes_or_learns(self):
         from contextlib import redirect_stdout
         import io

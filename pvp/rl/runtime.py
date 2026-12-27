@@ -109,9 +109,9 @@ class Metrics:
 
 
 def read_state(path):
-    import torch
+    from .model import load_tensors
 
-    state = torch.load(path, map_location='cpu', weights_only=True)
+    state = load_tensors(path)
     required = {'config', 'updates', 'steps', 'imitation_epochs', 'model', 'optimizer',
                 'rng', 'torch_rng', 'device_rng', 'history', 'metrics'}
     if (not isinstance(state, dict) or state.get('format') != STATE_FORMAT
@@ -126,7 +126,7 @@ def read_state(path):
 class Learner:
     def __init__(self, settings, *, initial=None, state=None):
         import torch
-        from .model import Policy, load_policy, trained
+        from .model import Policy, load_policy, restore_weights, trained
         from .optimize import History
 
         self.config = settings
@@ -135,6 +135,8 @@ class Learner:
         self.rng = Random(hp['seed'])
         self.policy = (load_policy(initial, device=self.device) if initial
                        else Policy().to(self.device))
+        if initial and settings['provenance'].get('initial_sha256') != self.policy.checkpoint_sha256:
+            raise ValueError('初始策略在读取期间发生变化，请使用同一份固定权重')
         if initial and settings['provenance']['purpose'] == 'training' and not trained(self.policy):
             raise ValueError('不能用快速实验或未训练的权重作为正式训练起点')
         self.opponent = Policy().to(self.device)
@@ -149,7 +151,7 @@ class Learner:
             raise ValueError('超参数、程序、运行环境或数据版本与检查点不符')
         self.updates, self.steps = state['updates'], state['steps']
         self.imitation_epochs = state['imitation_epochs']
-        self.policy.load_state_dict(state['model'])
+        restore_weights(self.policy, state['model'])
         self.optim.load_state_dict(state['optimizer'])
         self.history.entries = state['history']
         complete = self.imitation_epochs == hp['imitate']
@@ -161,7 +163,7 @@ class Learner:
             if (not last < snapshot['update'] <= self.updates
                     or not 0 <= snapshot['points'] <= snapshot['games']):
                 raise ValueError('历史对手池进度或战绩损坏')
-            self.opponent.load_state_dict(snapshot['weights'])
+            restore_weights(self.opponent, snapshot['weights'])
             last = snapshot['update']
         self.rng.setstate(state['rng'])
         torch.set_rng_state(state['torch_rng'])
