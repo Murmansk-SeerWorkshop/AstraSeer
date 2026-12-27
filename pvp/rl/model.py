@@ -1,8 +1,10 @@
 """Shared entity/skill encoder, recurrent actor-critic and a separate W/D/L head."""
+from functools import lru_cache
+
 import torch
 from torch import nn
 
-from ..catalog import DEFAULT, profile
+from ..catalog import DEFAULT, effectiveness, profile
 from .actions import ACTION_COUNT, ITEM_IDS
 from .artifacts import CLASSES, atomic_writer, fingerprint
 from .observation import ENTITY, GLOBAL, MOVE, WIDTH, unpack
@@ -26,10 +28,19 @@ def bench_indices(active):
     return slots + (slots >= active.unsqueeze(-1)).long()
 
 
-def _embed(ids, index, table):
+def _lookup(ids, index):
     # 0 = unobserved/padding. Unknown IDs do not alias a known character.
     valid = (ids > 0) & (ids < len(index))
-    return table(index[ids.masked_fill(~valid, 0).long()])
+    return index[ids.masked_fill(~valid, 0).long()]
+
+
+@lru_cache(None)
+def _bar_chart(device):
+    """Only a species ID is available in this view. Ignore in-battle form changes."""
+    elements = [profile(uid)['element'] for uid in sorted(DEFAULT)]
+    chart = [[0.] * (len(elements)+1)]
+    chart.extend([0., *(effectiveness(a, b)/2 for b in elements)] for a in elements)
+    return _index(DEFAULT, 1024).to(device), torch.tensor(chart, dtype=torch.float32, device=device)
 
 
 def bar_only(x):
@@ -37,15 +48,25 @@ def bar_only(x):
     ids, units, _, _, context, _ = unpack(x)
     slim = torch.zeros_like(x, memory_format=torch.contiguous_format)
     names, seen, _, _, info, _ = unpack(slim)
-    front = units[..., ENTITY.index('active')]
-    names.copy_(ids * front)
-    for name in ('active', 'alive', 'hp_fraction', 'hp_known', 'type_out', 'type_in'):
-        k = ENTITY.index(name)
-        seen[..., k].copy_(units[..., k] * front)
-    seen[..., :6, 3:5].copy_(units[..., :6, 3:5] * front[..., :6, None])
+    # As in encode_report({me, enemy, turn}), put the two fronts in slots 0 and 6.
+    for slot in (0, 6):
+        team = slice(slot, slot+6)
+        active = units[..., team, ENTITY.index('active')]
+        names[..., slot] = (ids[..., team] * active).sum(-1)
+        visible = (units[..., team, :] * active.unsqueeze(-1)).sum(-2)
+        for key in ('active', 'alive', 'hp_fraction', 'hp_known'):
+            i = ENTITY.index(key)
+            seen[..., slot, i] = visible[..., i]
+        if slot == 0:
+            seen[..., slot, 3:5] = visible[..., 3:5]
+    index, chart = _bar_chart(x.device)
+    me, enemy = _lookup(names[..., ::6], index).unbind(-1)
+    for slot, source, target in ((0, me, enemy), (6, enemy, me)):
+        seen[..., slot, ENTITY.index('type_out')] = chart[source, target]
+        seen[..., slot, ENTITY.index('type_in')] = chart[target, source]
     info[..., 0].copy_(context[..., 0])
     info[..., GLOBAL.index('own_alive')] = seen[..., :6, 1].sum(-1)/6
-    info[..., GLOBAL.index('foes_seen')] = front[..., 6:].sum(-1)/6
+    info[..., GLOBAL.index('foes_seen')] = seen[..., 6, 0]/6
     info[..., GLOBAL.index('foes_ko')] = (seen[..., 6:, 15] - seen[..., 6:, 1]).sum(-1)/6
     return slim
 
@@ -85,8 +106,8 @@ class Policy(nn.Module):
         ids, rows, mids, moves, context, legal = unpack(x.flatten(0, 1))
         if not allow_empty and not legal.bool().any(-1).all():
             raise ValueError('终局没有可预测动作')
-        pet = _embed(ids, self.pet_index, self.species)
-        skill = _embed(mids, self.move_index, self.skills)
+        pet = self.species(_lookup(ids, self.pet_index))
+        skill = self.skills(_lookup(mids, self.move_index))
         codes = self.skill(torch.cat((skill, moves), -1)) * (mids != 0).unsqueeze(-1)
         units = self.entity(torch.cat((rows, pet, codes.sum(2)/5), -1))
         units = units * (ids != 0).unsqueeze(-1)

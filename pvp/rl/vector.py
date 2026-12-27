@@ -13,12 +13,6 @@ from .env import Arena
 GAMMA = .997
 
 
-def _potential(e, seat):
-    # Use last visible bars only. No reserves, unseen max HP or off-field updates.
-    lost = [sum(1-r.hp/1000 for r in seen.values()) for seen in e.battle.public.seen]
-    return .15*(lost[1-seat] - lost[seat])
-
-
 class _Games:
     def start(self, plan, opponent, split, inventory, season):
         self.opponent = opponent
@@ -39,7 +33,7 @@ class _Games:
         for i, (env, side, rng) in enumerate(self.games):
             if self.done[i]:
                 continue
-            before = _potential(env, side)
+            before = env.battle.public.potential(side)
             action, reply = map(int, actions[i])
             other = self.rows[i, 1]
             if self.opponent != 'network':
@@ -54,7 +48,7 @@ class _Games:
                 self.rows[i, :, -ACTION_COUNT] = 1
             else:
                 self.rows[i] = views[side], views[1-side]
-                reward[i] = GAMMA * _potential(env, side) - before
+                reward[i] = GAMMA * env.battle.public.potential(side) - before
         return self.rows, reward, self.done, self.scores
 
 

@@ -246,7 +246,7 @@ class Workers(unittest.TestCase):
             x = local.start(plan, opponent='damage', split='validation')
             y = workers.start(plan, opponent='damage', split='validation')
             self.assertTrue(np.array_equal(x, y))
-            self.assertTrue(np.array_equal(x[0, 0], x[1, 1]))
+            self.assertTrue(np.array_equal(x[0], x[1, ::-1]))
             ended = np.zeros(len(plan), dtype=bool)
             for _ in range(128):
                 actions = x[..., -ACTION_COUNT:].argmax(-1)
@@ -273,6 +273,28 @@ class Workers(unittest.TestCase):
 
 @unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
 class Rollout(unittest.TestCase):
+    def test_swapped_same_policy_matches_independent_seats(self):
+        import numpy as np
+        import torch
+        from pvp.rl.vector import Vector
+        from pvp.rl.model import Policy
+        from pvp.rl.rollout import play
+        torch.set_num_threads(1)
+        torch.manual_seed(147)
+        net = Policy()
+        plan = [(77, 0), (77, 1)]
+        options = dict(split='validation', inventory='practice', collect_predictions=True)
+        with Vector(1) as group:
+            scores, records = play(group, net, plan, net, **options)
+            self.assertEqual(scores[0], -scores[1])
+            for seat in (0, 1):
+                alone, single = play(group, net, [plan[seat]], net, **options)
+                self.assertEqual(alone[0], scores[seat])
+                for view in ('bars', 'full'):
+                    batch, solo = records[view][seat], single[view][0]
+                    self.assertEqual(batch[1], solo[1])
+                    np.testing.assert_allclose(batch[0], solo[0], atol=1e-5, rtol=1e-5)
+
     def test_recurrent_rollout_reconstructs_frozen_probabilities_and_outcomes(self):
         import torch
         from pvp.rl.vector import Vector
@@ -349,6 +371,27 @@ class Optimization(unittest.TestCase):
                        enemy={k: enemy[k] for k in ('uid', 'pct')})
         y = bar_only(torch.from_numpy(x)[None, None])
         torch.testing.assert_close(y[0, 0], torch.from_numpy(encode_report(minimal)))
+
+    def test_sparse_reports_drop_positions_and_unreported_form_changes(self):
+        import torch
+        from pvp.rl.model import bar_only
+        from pvp.rl.reports import encode_report
+        minimal = dict(turn=7, me=dict(uid=4950, hp=447, max=946),
+                       enemy=dict(uid=3311, pct=62.5))
+        target = torch.from_numpy(encode_report(minimal))
+        for own_slot, their_slot, change in ((0, 0, True), (1, 1, False), (1, 0, True)):
+            report = dict(minimal, me=dict(minimal['me'], position=own_slot),
+                          enemy=dict(minimal['enemy'], position=their_slot),
+                          bench=[dict(uid=4946)], enemy_bench=[dict(uid=4500)])
+            if change:
+                report['enemy']['element'] = '神灵'
+            with self.subTest(own=own_slot, their=their_slot, change=change):
+                x = torch.from_numpy(encode_report(report))
+                rows = torch.stack((x, target, x * 0)).view(1, 3, -1)
+                out = bar_only(rows)
+                torch.testing.assert_close(out[0, 0], target)
+                torch.testing.assert_close(out[0, 1], target)
+                self.assertFalse(out[0, 2].any())
 
     def test_dry_loss_excludes_forced_moves_and_masks_out_padding(self):
         from unittest.mock import patch

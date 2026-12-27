@@ -37,6 +37,31 @@ def write_games(path, games):
 
 
 class Demonstrations(unittest.TestCase):
+    def test_legacy_games_replay_but_stamped_versions_must_match(self):
+        from pvp.rl.artifacts import fingerprint
+        row = synthetic_game()
+        stamp = fingerprint()
+        self.assertEqual(validate_game(dict(row, fingerprint=stamp)), validate_game(row))
+        for version in ('0'*64, None, True):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, '指纹'):
+                validate_game(dict(row, fingerprint=version))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'games.jsonl'
+            write_games(path, [dict(row, fingerprint=stamp)])
+            self.assertEqual(read_games(path)[0], validate_game(row))
+            write_games(path, [dict(row, fingerprint='0'*64)])
+            with self.assertRaisesRegex(ValueError, '指纹'):
+                read_games(path)
+
+    def test_negative_seed_cannot_repackage_a_duplicate_game(self):
+        # Python's Random(-n) uses the same stream as Random(n).
+        row = synthetic_game(seed=2)
+        duplicate = deepcopy(row)
+        duplicate['game_id'] = 'renamed'
+        duplicate['setup']['seed'] = -2
+        with self.assertRaises(ValueError):
+            validate_game(duplicate)
+
     def test_roundtrip_both_views_and_use_only_confirmed_sides(self):
         row = synthetic_game()
         checked = validate_game(row)
@@ -135,6 +160,34 @@ class Demonstrations(unittest.TestCase):
 
 @unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
 class Imitation(unittest.TestCase):
+    def test_imitation_and_ppo_value_targets_use_same_public_reward(self):
+        from unittest.mock import patch
+        import torch
+        from pvp.rl.env import _ObservedBattle
+        from pvp.rl.model import Policy
+        from pvp.rl.optimize import imitate_epoch
+        from pvp.rl.vector import GAMMA
+        torch.set_num_threads(1)
+        game = validate_game(synthetic_game())
+        battle = _ObservedBattle(**game.setup)
+        values = []
+        for idx, step in enumerate(game.steps):
+            # Each fixture team has one visible front so these are all public bars.
+            left, right = (next(iter(team.values())).hp for team in battle.public.seen)
+            before = .15 * (left - right)/1000
+            score = 0 if game.winner is None else 1 if game.winner == 0 else -1
+            values.append(score * GAMMA ** (len(game.steps) - 1 - idx) - before)
+            battle.public.begin()
+            battle.step(step['left'], step['right'])
+            battle.refresh()
+        net = Policy()
+        with torch.no_grad():
+            for parameter in net.value.parameters():
+                parameter.zero_()
+        with patch('pvp.rl.optimize._update', return_value=torch.tensor(0.)):
+            report = imitate_epoch(net, None, [game], batch=1, device='cpu')
+        self.assertAlmostEqual(report['value_mse'], sum(v*v for v in values)/len(values), places=5)
+
     def test_supervised_dry_loss_uses_all_chosen_human_sides_and_rejects_other_splits(self):
         from unittest.mock import patch
         import torch
@@ -155,6 +208,28 @@ class Imitation(unittest.TestCase):
 
 
 class Runtime(unittest.TestCase):
+    def test_two_sources_cannot_share_a_playable_holdout_build(self):
+        from unittest.mock import patch
+        from pvp.rl.artifacts import manifest
+        with patch('pvp.rl.env.member', return_value=dict(uid=4950, panel={})):
+            with self.assertRaisesRegex(ValueError, '两个分组'):
+                manifest()
+
+    def test_standard_manifest_ignores_only_trial_resolvers(self):
+        from unittest.mock import patch
+        from pvp.rl.artifacts import PACKAGE, fingerprint
+        files = list(PACKAGE.parent.glob('*.py'))
+        original = fingerprint()
+        with TemporaryDirectory() as tmp:
+            additions = [Path(tmp)/name for name in ('trial_extra_h.py', 'soul_group_z.py',
+                                                     'new_shared_mechanic.py')]
+            for path in additions:
+                path.write_text('temporary fixture', encoding='utf8')
+            with patch.object(Path, 'glob', return_value=[*files, *additions[:2]]):
+                self.assertEqual(original, fingerprint())
+            with patch.object(Path, 'glob', return_value=[*files, *additions]):
+                self.assertNotEqual(original, fingerprint())
+
     def test_committed_metrics_are_verified_and_uncommitted_tail_is_preserved(self):
         from contextlib import redirect_stdout
         import io

@@ -28,6 +28,7 @@ class Episode:
     actions: tuple
     reports: tuple
     score: int
+    potentials: tuple
 
     def arrays(self):
         """One sequence per perspective. The terminal outcome is only a label."""
@@ -63,11 +64,13 @@ class Game:
         battle = _ObservedBattle(**deepcopy(self.setup))
         reports = {s: [] for s in self.sides}
         targets = {s: [] for s in self.sides}
+        potentials = {s: [] for s in self.sides}
         for step in self.steps:
             actions = step['left'], step['right']
             for s in self.sides:
                 slots = commands(battle, s)
                 reports[s].append(report_view(battle, s, slots))
+                potentials[s].append(battle.public.potential(s))
                 targets[s].append(slots.index(actions[s]))
             battle.public.begin()
             battle.step(*actions)
@@ -75,7 +78,8 @@ class Game:
         if not battle.done or battle.winner != self.winner:
             raise ValueError('示范的单侧重算与已核终局不一致')
         return tuple(Episode(s, tuple(targets[s]), tuple(reports[s]),
-                             0 if self.winner is None else (1 if self.winner == s else -1))
+                             0 if self.winner is None else (1 if self.winner == s else -1),
+                             tuple(potentials[s]))
                      for s in self.sides)
 
 
@@ -84,7 +88,8 @@ def _validate_setup(setup, groups, split):
             or setup.keys() - _SETUP - _DEFAULTS.keys() - {'inventory'}
             or any(canonical(setup.get(k, v)) != canonical(v) for k, v in _DEFAULTS.items())
             or type(setup['rules_version']) is not int or setup['rules_version'] != CURRENT_RULES
-            or type(setup['seed']) is not int or type(setup['host']) is not int
+            or type(setup['seed']) is not int or not 0 <= setup['seed'] < 2**64
+            or type(setup['host']) is not int
             or setup['host'] not in (0, 1)):
         raise ValueError('示范需包含当前规则下的标准对局设置')
     if 'inventory' in setup and (CURRENT_RULES < 5 or not isinstance(setup['inventory'], list)
@@ -108,9 +113,12 @@ def _validate_setup(setup, groups, split):
                 raise ValueError(f'{key} 面板、抗性或技能与首选原始配置不符')
 
 
-def _validate_game(row):
-    if not isinstance(row, dict) or not _REQUIRED <= row.keys() or row.keys() - _REQUIRED - {'winner'}:
+def _validate_game(row, expected):
+    if (not isinstance(row, dict) or not _REQUIRED <= row.keys()
+            or row.keys() - _REQUIRED - {'winner', 'fingerprint'}):
         raise ValueError('示范字段缺失或含未识别的数据')
+    if 'fingerprint' in row and row['fingerprint'] != (expected or fingerprint()):
+        raise ValueError('示范指纹与本地规则、数据、赛季或模型输入不符，请复核原始操作')
     if (row['confirmed'] is not True or row['pool'] != 'standard'
             or row['split'] not in SPLITS or type(row['rules_version']) is not int
             or row['rules_version'] != CURRENT_RULES):
@@ -153,12 +161,16 @@ def _validate_game(row):
                 deepcopy(match.setup), deepcopy(row['group_ids']), tuple(deepcopy(steps)), winner)
 
 
-def validate_game(row):
-    """Return a checked game or raise ValueError, without NumPy or PyTorch."""
+def _checked(row, expected):
     try:
-        return _validate_game(row)
+        return _validate_game(row, expected)
     except (TypeError, KeyError, IndexError, OverflowError) as error:
         raise ValueError(f'无效的整局记录，{error}') from error
+
+
+def validate_game(row):
+    """Return a checked game or raise ValueError, without NumPy or PyTorch."""
+    return _checked(row, None)
 
 
 def _unique(pairs):
@@ -171,12 +183,13 @@ def _unique(pairs):
 def read_games(path):
     """Validate the entire corpus jointly before any split is consumed."""
     games, ids, keys, sources = [], set(), set(), {}
+    expected = fingerprint()
     with Path(path).open(encoding='utf-8-sig') as stream:
         for i, line in enumerate(stream, start=1):
             if not line.strip():
                 continue
             try:
-                game = validate_game(json.loads(line, object_pairs_hook=_unique))
+                game = _checked(json.loads(line, object_pairs_hook=_unique), expected)
                 key = game.replay_key
                 if game.game_id in ids or key in keys:
                     raise ValueError('同一局或同一编号重复录入')

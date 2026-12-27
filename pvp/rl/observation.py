@@ -90,6 +90,11 @@ class Public:
         self.immune, self.applied, self.failed = [0, 0], [0, 0], [0, 0]
         self.loss = [0., 0.]
 
+    def potential(self, side):
+        """Reward shaping uses only the bars seen on the field, frozen on departure."""
+        lost = [sum(1-row.hp/1000 for row in team.values()) for team in self.seen]
+        return .15 * (lost[1-side] - lost[side])
+
     def front(self, u):
         self.active[u.side] = u.uid
         roster = self.seen[u.side]
