@@ -3,6 +3,7 @@ import json
 import unittest
 
 from liveboard.session import Session
+from liveboard.reader import read_pet
 
 
 def frame(turn=3, name='帝皇之戎', hp=400, skill='技能甲', pp=5):
@@ -11,6 +12,13 @@ def frame(turn=3, name='帝皇之戎', hp=400, skill='技能甲', pp=5):
                 enemy=dict(name='对手', pct=100., digits=1),
                 skills=[dict(slot=5, name=skill, raw_name=skill, pp=pp,
                              max_pp=5 if pp is not None else None, priority=2, power=120)])
+
+
+def hud(turn, raw, hp=1425, cap=1425):
+    row = frame(turn, hp=hp)
+    row['me'].update(read_pet(raw), max=cap, pct=round(hp*100/cap, 3))
+    row['enemy'].update(read_pet('Lv.100无极圣武'), pct=73.9)
+    return row
 
 
 class TestSession(unittest.TestCase):
@@ -150,9 +158,129 @@ class TestSession(unittest.TestCase):
         self.assertIn('帝皇之戎',self.s.teams['me'])
         self.assertNotIn('帝皇之戎',self.s.teams['enemy'])
 
+    def test_noisy_hud_leaves_room_for_every_real_switch(self):
+        observations = [
+            (1,'圣光格劳瑞',0,1009), (2,'Lv.100无极圣武'),
+            (2,'L100无圣武'), (2,'fr无圣武'), (2,'羌圣武'), (2,'无'),
+            (3,'无极圣武',0), (4,'帝皇之戎',900,1177),
+            (14,'100万霆神律雷伊',900,1040), (16,'Lvh00万霆神律·雷伊',500,1040),
+            (16,'0万霆神律雷伊',500,1040), (17,'万霆神律雷伊区',0,1040),
+            (18,'不灭战魂·盖亚',0,1129), (18,'L归00圣光莫妮卡',600,1078),
+            (19,'圣光莫妮卡',522,1078)]
+        for args in observations:
+            for _ in range(2):
+                self.s.push(hud(*args),self.pics)
+        self.assertEqual([p and p['name'] for p in self.s.slots['me']],
+                         ['圣光格劳瑞','无极圣武','帝皇之戎','万霆神律·雷伊','不灭战魂·盖亚','圣光莫妮卡'])
+        self.assertEqual(len(self.s.teams['me']),6)
+        self.assertEqual(self.s.slots['me'][1]['hp'],0)
+        self.assertEqual((self.s.last['me']['slot'], self.s.last['me']['hp']),(6,522))
+        self.assertEqual(list(self.s.teams['enemy']), ['无极圣武'])
+        self.assertEqual(self.s.slots['enemy'][0]['pct'],73.9)
+        switches = [r['events']['me'] for r in self.s.rows if r['events']['me'].startswith('换上')]
+        self.assertEqual(switches, ['换上 无极圣武','换上 帝皇之戎','换上 万霆神律·雷伊',
+                                   '换上 不灭战魂·盖亚','换上 圣光莫妮卡'])
+        self.assertFalse(any('换上' in r['summary'] for r in self.s.rows if r['me'].get('slot') is None))
+
+    def test_weak_then_strong_read_upgrades_the_first_slot(self):
+        for second in ('无极圣牛','无极圣'):
+            with self.subTest(second=second):
+                self.s.clear()
+                for i,raw in enumerate(('无极圣五',second,'无极圣武'),1):
+                    self.confirm(hud(i,raw))
+                self.assertEqual([r['me']['slot'] for r in self.s.rows],[1,1,1])
+                self.assertEqual(list(self.s.teams['me']),['无极圣武'])
+                self.assertEqual(self.s.rows[0]['me']['raw_name'],'无极圣五')
+                self.assertFalse(any('换上' in r['summary'] for r in self.s.rows))
+
+    def test_ambiguous_text_does_not_take_a_slot_or_change_health(self):
+        self.confirm(hud(1,'无极圣武',0))
+        self.confirm(hud(2,'羌圣武'))
+        self.assertEqual(self.s.slots['me'][0]['hp'],0)
+        self.assertIsNone(self.s.last['me']['slot'])
+        self.assertEqual(self.s.last['me']['raw_name'],'羌圣武')
+        self.confirm(hud(3,'无极圣武',0))
+        self.assertNotIn('出战', self.s.last['events']['me'])
+        self.assertNotIn('换上', self.s.last['events']['me'])
+        self.assertNotIn('换上', self.s.last['summary'])
+        self.confirm(hud(4,'无'))
+        self.s.correct('me','无极圣武')
+        self.assertEqual(self.s.last['me']['source'],'manual')
+        self.assertEqual(list(self.s.teams['me']),['无极圣武'])
+
+    def test_same_hp_cap_and_similar_verified_names_are_not_identity(self):
+        for turn,raw in enumerate(('迹','帝皇之御','帝皇之戎','圣光灵神','圣光灵神SP','极渊DS-001','迹'),1):
+            self.confirm(hud(turn,raw))
+        self.assertEqual([r['me']['slot'] for r in self.s.rows], [1,2,3,4,5,6,1])
+
+    def test_a_long_name_with_a_typo_does_not_summon_the_short_form(self):
+        for name,typo,other in [('圣光灵神SP','圣光灵神5P','圣光灵神'),
+                                ('星光·艾欧丽娅','星先·艾欧丽娅','艾欧丽娅')]:
+            with self.subTest(name=name):
+                self.s.clear()
+                for turn,raw in enumerate((name,typo,name,other),1):
+                    self.confirm(hud(turn,raw))
+                self.assertEqual([r['me']['slot'] for r in self.s.rows],[1,1,1,2])
+
+    def test_corrupt_level_then_missing_hp_does_not_admit_another_alias(self):
+        self.confirm(hud(1,'妩100无极圣五'))
+        self.confirm(hud(2,'无极圣武'))
+        gap = hud(3,'无极圣武')
+        gap['me'].update(hp=None,max=None,pct=None)
+        self.confirm(gap)
+        self.confirm(hud(4,'无级圣五'))
+        self.assertEqual(list(self.s.teams['me']),['无极圣武'])
+        self.assertIsNone(self.s.slots['me'][0]['max'])
+        self.assertIsNone(self.s.slots['me'][0]['hp'])
+        self.assertEqual(self.s.rows[0]['me']['raw_name'],'妩100无极圣五')
+
+    def test_first_read_with_two_bad_glyphs_then_clear_name(self):
+        for wrong,real in [('无级圣五','无极圣武'),('Lv.100羌圣武','无极圣武'),
+                           ('万霆种律电伊','万霆神律·雷伊'),('圣光莫呢咔','圣光莫妮卡')]:
+            with self.subTest(raw=wrong):
+                self.s.clear()
+                self.confirm(hud(1,wrong))
+                self.confirm(hud(1,real))
+                self.assertEqual(list(self.s.teams['me']),[real])
+                self.assertEqual(self.s.rows[0]['me']['raw_name'],wrong)
+                self.assertNotIn('换上',self.s.last['events']['me'])
+
+    def test_unrelated_unlisted_pet_is_not_merged_on_identical_bars(self):
+        for unlisted,known in [('新的对手','无极圣武'),('雷伊','圣霆雷伊'),('莫妮卡','圣光莫妮卡')]:
+            with self.subTest(name=unlisted):
+                self.s.clear()
+                self.confirm(hud(1,'Lv.100'+unlisted))
+                self.confirm(hud(1,known))
+                self.assertEqual(list(self.s.teams['me']),[unlisted,known])
+
+    def test_clear_level_allows_a_short_unlisted_pet_with_a_new_cap(self):
+        self.confirm(hud(1,'Lv.100雷伊',755,1024))
+        self.assertEqual(self.s.last['me']['slot'],1)
+        self.assertEqual(self.s.last['me']['source'],'unverified')
+        self.confirm(hud(2,'Lv.100无极圣武'))
+        self.assertEqual(self.s.last['me']['slot'],2)
+
+    def test_marking_status_after_ocr_gap_does_not_recreate_switch(self):
+        self.confirm(hud(1,'无极圣武'))
+        self.confirm(hud(2,'无'))
+        self.confirm(hud(2,'无极圣武',840))
+        self.assertTrue(self.s.mark_state('me','immune'))
+        self.assertEqual(self.s.last['events']['me'],'免控')
+        self.assertNotIn('我方体力',self.s.last['summary'])
+
+    def test_manual_confirmation_of_unresolved_pet_keeps_its_picture(self):
+        self.confirm(hud(1,'无'))
+        self.assertEqual(self.s.teams['me'],{})
+        self.s.correct('me','无极圣武')
+        self.assertIs(self.s.teams['me']['无极圣武'],self.pics[0])
+        self.assertEqual(self.s.last['me']['slot'],1)
+        self.assertNotIn('slot_pending', self.s.last['me'])
+        json.dumps(self.s.rows,allow_nan=False)
+
     def test_video_caption_is_not_a_pet_and_corrupt_level_prefix_is_retained_as_raw(self):
         from liveboard.reader import read_pet
         self.assertIsNone(read_pet('历0号史上首个ai百星圣皇')['name'])
+        self.assertIsNone(read_pet('直播无极圣武')['name'])
         foe = read_pet('妩100艾夏拉')
         self.assertEqual(foe['name'],'艾夏拉')
         self.assertEqual(foe['source'],'matched')

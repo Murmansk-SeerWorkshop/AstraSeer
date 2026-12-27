@@ -1,6 +1,7 @@
 """Stable live observations and a picture-free battle log for the desktop app."""
 from copy import deepcopy
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from .reader import plain_name, roster, spelling
 from .health import DamageWindow, Estimates, drop_between, _valid_loss
 
@@ -35,6 +36,23 @@ def _near(a, b):
     return any(a[:i]+a[i+1:] == b for i in range(len(a)))
 
 
+def _compatible(a, b):
+    """A different known cap vetoes a fuzzy match. A shared cap never proves one."""
+    return not (a.get('max') and b.get('max') and a['max'] != b['max'])
+
+
+def _same_bar_correction(old, new):
+    """Extra tolerance only when a clean name immediately follows a weak one."""
+    if (new.get('source') != 'ocr' or not new.get('max') or new.get('hp') is None
+            or old.get('max') != new['max'] or old.get('hp') != new['hp']):
+        return False
+    a, b = _key(old['name']), _key(new['name'])
+    if min(len(a),len(b)) < 3 or a in b or b in a:
+        return False  # 雷伊 and 圣霆雷伊 can both be present.
+    shared = sum(m.size for m in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+    return shared >= 2 and max(len(a),len(b)) - shared <= 2
+
+
 def _events(before, now):
     """Short, separate observations for the rail. Keep raw numbers in the log."""
     out = {}
@@ -42,8 +60,8 @@ def _events(before, now):
         pet = now[side]
         old = before[side] if before else {}
         name = pet.get('name')
-        if not name:
-            out[side] = '名称待读取'
+        if not pet.get('slot'):
+            out[side] = ''
         elif not old.get('name') or old.get('name') != name:
             out[side] = ('换上 ' if old.get('name') else '出战 ') + name
         elif pet.get('pct') == 0:
@@ -111,7 +129,7 @@ def _summary(before, now):
     events = []
     for side, label in [('me', '我方'), ('enemy', '对方')]:
         a, b = before[side], now[side]
-        if not (a.get('name') and b.get('name')):
+        if not (a.get('name') and b.get('slot')):
             continue
         if a['name'] != b['name']:
             events.append(label + '换上' + b['name'])
@@ -123,7 +141,7 @@ def _summary(before, now):
             events.append(f"我方体力 {b[key] - a[key]:+g}")
         if side == 'enemy':
             events.append(f"对方体力 {b[key] - a[key]:+g} 个百分点")
-    if now['me'].get('name') and before['me'].get('name') == now['me']['name']:
+    if now['me'].get('slot') and before['me'].get('name') == now['me']['name']:
         previous = _skills(before)
         for slot, (name, (pp, cap)) in _skills(now).items():
             if name and pp is not None and slot in previous:
@@ -150,11 +168,26 @@ class Session:
         self.estimates = Estimates()
         self.damage = DamageWindow()
         self.names = {}
+        self._pending_pic = None
         self.interrupt()
 
     def interrupt(self):
         self._previous = None
         self.damage.reset()
+
+    def _describe(self, index):
+        row = self.rows[index]
+        before = self.rows[index-1].copy() if index else None
+        # Compare names across an OCR gap, never HP, PP or status.
+        if before:
+            for side in self.teams:
+                if row[side].get('slot') and not before[side].get('slot'):
+                    last = next((self.rows[i][side]['name'] for i in range(index-2,-1,-1)
+                                 if self.rows[i][side].get('slot')),None)
+                    before[side] = {'name': last}
+                    if side == 'me':
+                        before['skills'] = []
+        row.update(summary=_summary(before, row), events=_events(before, row))
 
     def _apply_name(self, side, pet):
         key = pet.get('original_name', pet.get('name'))
@@ -172,9 +205,12 @@ class Session:
             return
         uid = pet.get('id')
         known = [p for p in self.slots[side] if p]
-        same = [p for p in known if (uid and p.get('id') == uid) or _key(p['name']) == k]
+        same = [p for p in known if uid and p.get('id') == uid]
+        if not same:
+            same = [p for p in known if _key(p['name']) == k and
+                    not (uid and p.get('id') and uid != p['id'])]
         if not same and pet.get('source') in ('unverified','matched'):
-            same = [p for p in known if _near(k,_key(p['name'])) and
+            same = [p for p in known if _compatible(p, pet) and _near(k,_key(p['name'])) and
                     not (uid and p.get('id') and uid != p['id'])]
         if len(same) == 1:
             prior = same[0]
@@ -194,8 +230,7 @@ class Session:
         pic = photos.pop(old,None)
         if pic is not None or new not in photos:
             photos[new] = pic
-        before = None
-        for row in self.rows:
+        for i,row in enumerate(self.rows):
             p = row[side]
             if p.get('name') == old:
                 p.setdefault('original_name',old)
@@ -203,13 +238,25 @@ class Session:
                     self.names[side,p['original_name']] = new
                 p.update(name=new, id=ref.get('id'), element=ref.get('element'), source=source)
             if p.get('name') == new:
+                p.pop('slot_pending', None)
                 p['slot'] = index + 1
                 slots[index] = p
-            row['summary'] = _summary(before,row)
-            row['events'] = _events(before,row)
-            before = row
+            self._describe(i)
         if side == 'enemy':
             self.estimates.rebuild(self.rows)
+
+    def _doubtful_new_member(self, pet):
+        # A cached frame can repeat broken OCR indefinitely. Permit clear
+        # out-of-book names, but keep fragments available for manual review.
+        key = _key(pet['name'])
+        level = spelling(pet.get('raw_name') or '').startswith('lv100')
+        if len(key) < (2 if level else 4) or any(c.isascii() for c in key):
+            return True
+        # The latest frame may have lost its bar. Use earlier caps only to
+        # flag a collision, never to fill a missing value or assign identity.
+        cap = pet.get('max')
+        return not cap or any(r['me'].get('slot') and r['me'].get('max') == cap
+                              for r in reversed(self.rows))
 
     def _place(self, side, pet, pic):
         slots = self.slots[side]
@@ -217,13 +264,18 @@ class Session:
         pet['slot'] = None
         if not name:
             return
-        if name not in self.teams[side] and pet.get('id') and pet.get('source') in ('ocr','manual'):
-            possible = [p for p in slots if p and not p.get('id') and p.get('source') == 'unverified'
-                        and (_key(name) == _key(p['name']) or _near(_key(name),_key(p['name'])))]
+        if name not in self.teams[side] and pet.get('id') and pet.get('source') in ('ocr','manual','matched'):
+            possible = [p for p in slots if p and not p.get('id') and p.get('source') in ('unverified','matched')
+                        and _compatible(p, pet)
+                        and (_key(name) == _key(p['name']) or _near(_key(name),_key(p['name']))
+                             or (side == 'me' and p is self.last[side] and _same_bar_correction(p, pet)))]
             if len(possible) == 1:
                 self._rename(side,possible[0]['name'],name,pet,'matched')
         pos = next((i for i,p in enumerate(slots) if p and p['name'] == name), None)
         if pos is None:
+            if side == 'me' and pet.get('source') == 'unverified' and self._doubtful_new_member(pet):
+                pet['slot_pending'] = True
+                return
             if None not in slots:
                 return
             pos = slots.index(None)
@@ -240,9 +292,13 @@ class Session:
         if not current or not current.get('name'):
             return
         old = current['name']
+        pending = current.get('slot_pending')
         self.names[side, current.get('original_name', old)] = name
         self.names[side,old] = name
         self._rename(side,old,name,roster().get(name,{}),'manual')
+        if pending and current.get('slot') and self._pending_pic is not None:
+            self.teams[side][name] = self._pending_pic
+            self._pending_pic = None
         self.interrupt()
 
     @staticmethod
@@ -266,7 +322,7 @@ class Session:
         if not pet.get('slot') or pet.get('pct') == 0:
             return False
         self._mark(self.last,side,value)
-        self.last['events'] = _events(self.rows[-2] if len(self.rows)>1 else None,self.last)
+        self._describe(len(self.rows)-1)
         return True
 
     def set_loss(self, row, value):
@@ -306,6 +362,8 @@ class Session:
         if same_core:
             for side,pic in zip(('me','enemy'),pics):
                 name = data[side].get('name')
+                if self.last[side].get('slot_pending') and pic is not None:
+                    self._pending_pic = pic
                 if name in self.teams[side] and pic is not None:
                     self.teams[side][name] = pic
             if self.damage.associate(self.last, False):
@@ -332,12 +390,13 @@ class Session:
         for skill in row['skills']:
             fields.extend((skill.get('name'), skill.get('pp')))
         row.update(observed=sum(value is not None for value in fields), source=source,
-                   at=datetime.now(timezone.utc).isoformat(timespec='milliseconds'),
-                   summary=_summary(self.last, row), events=_events(self.last,row))
+                   at=datetime.now(timezone.utc).isoformat(timespec='milliseconds'))
+        self._pending_pic = pics[0] if row['me'].get('slot_pending') else None
         drop = drop_between(self.last,row)
         if drop:
             row['enemy_drop'] = drop
         self.damage.associate(row,True)
         self.estimates.apply(row)
         self.rows.append(row)
+        self._describe(len(self.rows)-1)
         return 'added'

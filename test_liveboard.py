@@ -27,6 +27,16 @@ def fixture():
 
 
 class ScreenRead(unittest.TestCase):
+    def test_damaged_level_prefix_is_removed_only_for_pet_matching(self):
+        for raw, expected in [('L100无圣武','无极圣武'), ('fr无圣武','无极圣武'),
+                              ('Lvh00万霆神律·雷伊','万霆神律·雷伊'),
+                              ('L归00圣光莫妮卡','圣光莫妮卡'), ('0万霆神律雷伊','万霆神律·雷伊')]:
+            with self.subTest(raw=raw):
+                pet = reader.read_pet(raw)
+                self.assertEqual((pet['name'],pet['source'],pet['raw_name']),(expected,'matched',raw))
+        self.assertEqual(reader.read_pet('Lv.100极渊DS-001')['name'],'极渊DS-001')
+        self.assertEqual(reader.read_pet('SP新的对手')['name'],'SP新的对手')
+
     def test_montage(self):
         got = reader.decode(list(reversed(fixture())))
         self.assertTrue(got['usable'])

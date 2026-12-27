@@ -49,8 +49,8 @@ def match(text, names, is_skill=False):
         if min(len(target), len(key)) < 3:
             continue
         score = SequenceMatcher(None, key, target, autojunk=False).ratio()
-        if not is_skill and len(target) >= 4 and target in key and len(key) - len(target) <= 2:
-            score = max(score, .94)
+        # A shorter name can be a separate pet (圣光灵神 / 圣光灵神SP).
+        # Keep the ambiguity check even when the shorter text is contained.
         ranked.append((score, candidate))
     ranked.sort(reverse=True)
     if not ranked:
@@ -109,16 +109,19 @@ def read_turn(text):
 
 def read_pet(raw):
     observed = plain_name(raw)
+    if re.search(r'(?i)首个|史上|直播|bilibili',observed):
+        observed = ''
     book = roster()
     name = match(observed, book)
     if not name:
-        # A damaged Lv.100 prefix may leave a stray character or two.
-        suffix = re.fullmatch(r'(?:.{0,2}1)?[0Oo口]{2}[·一-]?(.+)',observed)
-        if suffix and suffix[1] in book:
-            name = suffix[1]
+        # The HUD level can survive plain_name as Lvh00, L归00 or just
+        # letters. Retry against the book only, retaining the original text
+        # and the lower confidence even if the remaining name is exact.
+        suffix = re.fullmatch(r'(?i)(?:.{0,3}[0o口]{2}|[a-z0-9]{1,5})[·一-]?([\u3400-\u9fff].*)', observed)
+        if suffix:
+            name = match(suffix[1], book)
     known = book.get(name, {})
-    if (not re.search(r'[\u3400-\u9fff]', observed) or len(observed) > 12
-            or re.search(r'(?i)首个|史上|直播|bilibili',observed)):
+    if not re.search(r'[\u3400-\u9fff]', observed) or len(observed) > 12:
         observed = ''
     return {'name': name or observed or None, 'id': known.get('id'),
             'element': known.get('element'), 'raw_name': raw or None,

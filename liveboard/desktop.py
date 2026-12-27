@@ -622,6 +622,8 @@ class Board(QWidget):
             uncertain = any(item.get('source') not in ('ocr','manual') for item in [row['me'],row['enemy']])
             if row['enemy'].get('estimate_state') == 'conflict':
                 self.status('扣血记录有冲突，请核对扣血',GOLD)
+            elif row['me'].get('slot_pending'):
+                self.status('暂未入队，可在「更多 → 校对我方名称」确认',GOLD)
             elif any(p.get('name') and not p.get('slot') for p in (row['me'],row['enemy'])):
                 self.status('阵容已满，请校对名称或开始新一局',GOLD)
             elif uncertain:

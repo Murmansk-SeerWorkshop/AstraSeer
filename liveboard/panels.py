@@ -347,6 +347,8 @@ class Score(QWidget):
             name = pet.get('name')
             if not name:
                 status = '等待识别'
+            elif pet.get('slot_pending'):
+                status = '待校对'
             elif not pet.get('slot'):
                 status = '阵容已满'
             elif pet.get('pct') == 0:
