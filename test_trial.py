@@ -1,6 +1,7 @@
 """Coverage and isolation of the opt-in 120-pet catalogue."""
 import json
 import unittest
+from unittest.mock import patch
 
 from pvp import Battle
 from pvp.advice import rank
@@ -10,6 +11,36 @@ from pvp.state import Unit
 from pvp.terms import ROOT, combat, explain, references, trigger_tag, trial_table
 from pvp.trial import missing, skill_detail, skill_note, soul_note
 from pvp.trial_effects import covered
+from tools import audit_trial
+
+
+class TrialReport(unittest.TestCase):
+    def test_coverage_includes_separate_default_fifth_subset(self):
+        lines = audit_trial.report().splitlines()
+        self.assertIn('## 默认配招高频缺失词条', lines)
+        trial = {uid: p for uid, p in data(experimental=True).items() if uid not in DEFAULT}
+        defaults = [m for uid in trial for m in loadout(uid, experimental=True)]
+        groups = {
+            '默认配招': {m.id for m in defaults},
+            '默认第五技能': {m.id for m in defaults if m.fifth},
+            '全部可选招式': {m['id'] for p in trial.values() for m in p['skills']},
+        }
+        for label, ids in groups.items():
+            total = sum(len(references()['skills'][str(sid)]) for sid in ids)
+            done = sum(sum(covered(sid)) for sid in ids)
+            row = f'| {label} | {len(ids)} | {done} / {total} | {total-done} | {done/total:.2%} |'
+            self.assertIn(row, lines)
+
+    def test_frequent_missing_counts_rows_once_per_skill_and_all_owners(self):
+        rows = {'1': [[20, []], [20, []], [10, []], [30, []], [30, []], [30, []]],
+                '2': [[20, []], [20, []], [10, []], [10, []], [10, []], [30, []], [40, []]],
+                '3': [[40, []]] * 4}
+        flags = {1: (False,) * 6, 2: (False,) * 5 + (True, False), 3: (False,) * 4}
+        owners = {1: {1, 2}, 2: {1}, 3: {3}}
+        with patch.object(audit_trial, 'references', return_value={'skills': rows}), \
+             patch.object(audit_trial, 'covered', side_effect=flags.__getitem__):
+            ranked = audit_trial.frequent_missing(owners, {2})
+        self.assertEqual(ranked, [(40, 5, 1, 2), (10, 4, 3, 2), (20, 4, 2, 2)])
 
 
 class TrialPool(unittest.TestCase):

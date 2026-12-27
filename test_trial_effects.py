@@ -17,6 +17,103 @@ def fixture(sid, **options):
 
 
 class TrialClauses(unittest.TestCase):
+    def test_recurring_clauses_require_a_landed_setup_and_known_shape(self):
+        for sid, eid in ((29016, 717), (38421, 1892), (37513, 1674),
+                         (27020, 1531), (27925, 1695), (29502, 924)):
+            with self.subTest(sid=sid):
+                b, c = fixture(sid, hit_muted=True)
+                c.user.hp = 500
+                trial.hit(b, c)
+                c.user.turn += 1
+                c.hit_muted = False
+                trial.used(b, c)
+                self.assertEqual((c.user.hp, c.target.hp), (500, 1200))
+                self.assertIn(eid, [code for code, _ in trial._plan(sid).pulses])
+        self.assertNotIn(1531, [code for code, _ in trial._plan(29188).pulses])
+        self.assertIsNone(trial._effect(29016, 717, (3, 0, 2)))
+        self.assertIsNone(trial._effect(27020, 1531, (3, 300, -1)))
+
+    def test_717_only_doubles_recovery_and_refreshes_without_stacking(self):
+        b = Battle([dict(uid=3541, panel={'hp': 1800})],
+                   [dict(uid=2724, panel={'hp': 1200})], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.hp = 899
+        v.cover = 100
+        b.execute(u, 29016, True)
+        self.assertEqual((u.hp, v.hp), (1499, 900))
+        u.hp = 900
+        u.turn += 1
+        c = b.execute(u, 29016, True)
+        self.assertEqual((u.hp, v.hp), (1300, 500))
+        u.turn += 2
+        u.give('禁疗', 1)
+        trial.used(b, c)
+        self.assertEqual((u.hp, v.hp), (1300, 100))
+        u.turn += 1
+        trial.used(b, c)
+        self.assertEqual((u.hp, v.hp), (1300, 100))
+
+    def test_1892_doubles_fixed_drain_but_never_the_true_damage_fallback(self):
+        b, c = fixture(36657)  # 霍光第五
+        c.user.hp = 599
+        trial.hit(b, c)
+        trial.used(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (1099, 700))
+        c.user.hp = 600
+        c.target.cover = 249
+        trial.used(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (601, 699))
+        b, c = fixture(38421)
+        c.user.hp = 400
+        c.target.give('免固定', 1)
+        trial.hit(b, c)
+        trial.used(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (400, 940))
+        self.assertEqual(b.ledger.report(b)['rules'][-1]['seerapi'],
+                         [{'effect_id': 1892, 'args': [4, 300, 2, 260]}])
+
+    def test_1674_and_1531_use_actual_damage_for_fallback_and_only_drain_heals(self):
+        for sid, amount, fallback, gain in ((37513, 400, 300, 400), (27020, 300, 300, 0)):
+            with self.subTest(sid=sid):
+                b, c = fixture(sid)
+                u, v = c.user, c.target
+                u.hp = 400
+                v.cover = amount
+                trial.hit(b, c)
+                trial.used(b, c)
+                self.assertEqual((u.hp, v.hp, v.cover), (400, 1200-fallback, 0))
+                trial.used(b, c)
+                self.assertEqual((u.hp, v.hp), (400+gain, 1200-fallback-amount))
+                b.purge(u)
+                trial.used(b, c)
+                self.assertEqual((u.hp, v.hp), (400+gain, 1200-fallback-amount))
+
+    def test_1695_selects_damage_divisor_at_recovery_time(self):
+        b, c = fixture(29026)
+        c.user.hp = 1199
+        trial.hit(b, c)
+        trial.used(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (1200, 800))
+        trial.used(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (1200, 500))
+
+    def test_924_requires_a_landed_attack_during_the_next_turns(self):
+        b, c = fixture(29502)
+        c.user.hp = 200
+        trial.hit(b, c)
+        trial.used(b, c)
+        self.assertEqual(c.target.hp, 1200)
+        c.user.turn += 1
+        for other in (replace(c, move=replace(c.move, attack=False)), replace(c, missed=True),
+                      replace(c, invalid=True), replace(c, hit_muted=True)):
+            trial.used(b, other)
+        self.assertEqual(c.target.hp, 1200)
+        trial.used(b, c)
+        self.assertEqual((c.user.hp, c.target.hp), (600, 800))
+        c.user.turn += 2
+        trial.used(b, c)
+        self.assertEqual(c.target.hp, 800)
+
     def test_empty_unknown_hidden_and_conflict_are_distinct(self):
         self.assertEqual(trial.covered(10127), ())
         self.assertEqual(trial.covered(-1), ())

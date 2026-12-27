@@ -27,9 +27,11 @@ _PAIRED = {77: ('用招回复', fx.NOW, False), 125: ('承伤上限', fx.ON_ACTI
            408: ('抵减', fx.ON_ACTION, False), 440: ('耗竭', fx.ON_ACTION, True),
            619: ('降先制', fx.NEXT, True), 843: ('先制', fx.NEXT, False)}
 _BOOSTS = {885, 893, 911, 946, 962, 993, 1001, 1014, 1326}
-_PULSES = {57: '随招恢复', 532: '随招恢复附伤', 597: '随招吸取', 677: '随招吸强',
-           707: '低血恢复', 1065: '低血恢复附伤', 1647: '随招吸取或真伤'}
-_PULSE_ARITY = {57: 2, 532: 2, 597: 2, 677: 1, 707: 3, 1065: 3, 1647: 4}
+_PULSES = {57: ('随招恢复', 2), 532: ('随招恢复附伤', 2), 597: ('随招吸取', 2),
+           677: ('随招吸强', 1), 707: ('低血恢复', 3), 717: ('吸取低血加疗', 3),
+           924: ('攻击吸取', 2), 1065: ('低血恢复附伤', 3), 1531: ('随招固伤或真伤', 3),
+           1647: ('随招吸取或真伤', 4), 1674: ('随招吸取未伤追加', 3),
+           1695: ('随招满血改附伤', 3), 1892: ('随招定额吸取', 4)}
 
 
 @fx.primitive('反转自身弱化')
@@ -167,10 +169,19 @@ def _effect(sid, eid, a):
     if eid in _PAIRED and len(a) == 2 and min(a) > 0:
         key, start, foe = _PAIRED[eid]
         return fx.give(key, *a, start=start, foe=foe)
-    if eid in _PULSES and len(a) == _PULSE_ARITY[eid] and min(a) > 0:
+    if eid in _PULSES:
+        key, arity = _PULSES[eid]
+        if len(a) != arity:
+            return None
+        # 1531 mode 1 (29188) has a different, unverified HP basis.
+        if eid == 1531:
+            if a[2] != 0 or min(a[:2]) <= 0:
+                return None
+        elif min(a) <= 0:
+            return None
         # Record the source skill on the removable marker. used() reads its
         # own validated parameters, never the opponent's or another loadout's.
-        return fx.give(_PULSES[eid], a[0], sid)
+        return fx.give(key, a[0], sid, start=fx.NEXT if eid == 924 else fx.NOW)
     if eid in _BOOSTS and len(a) == (2 if eid in (993, 1014) else 1) and 1 <= a[0] <= 6:
         if eid == 993:
             status_name(a[1])
@@ -490,7 +501,7 @@ def used(b, c):
     u, v = c.user, c.target
     if not u.hp:
         return
-    for eid, key in _PULSES.items():
+    for eid, (key, _) in _PULSES.items():
         sid = u.value(key)
         if not sid:
             continue
@@ -499,8 +510,32 @@ def used(b, c):
             continue
         if eid == 677:
             result = b.steal(u, v)
-        elif eid == 597:
+        elif eid == 924 and (not c.move.attack or ((c.invalid or c.missed or c.hit_muted) and not c.bypass)):
+            result = False
+        elif eid in (597, 924):
             result = b.drain(u, v, v.maxhp//args[1])
+        elif eid == 717:
+            # As in 卫岳's 流水无情, only recovery doubles, after mitigation.
+            low = u.hp*args[2] < u.maxhp
+            result = b.damage(u, v, v.maxhp//args[1], '百分比')
+            b.heal(u, result*(2 if low else 1))
+        elif eid in (1531, 1674, 1892):
+            # "未受到" checks the result of this damage, including full cover.
+            # Unlike 1647 it is not an immunity check. True damage never heals.
+            if eid == 1531:
+                result = b.damage(u, v, args[1], '固定')
+                fallback = args[1]
+            elif eid == 1674:
+                result = b.drain(u, v, v.maxhp//args[1])
+                fallback = args[2]
+            else:
+                n = args[1]*(2 if u.hp*args[2] < u.maxhp else 1)
+                result = b.drain(u, v, n, '固定')
+                fallback = args[3]
+            if not result and u.hp and v.hp:
+                result = b.damage(u, v, fallback, '真实')
+        elif eid == 1695 and u.hp == u.maxhp:
+            result = b.damage(u, v, u.maxhp//args[2], '百分比')
         elif eid == 1647:
             if b.immune(v, '百分比'):
                 result = b.damage(u, v, args[3], '真实')
@@ -511,6 +546,6 @@ def used(b, c):
             double = eid in (707, 1065) and u.hp*args[2] < u.maxhp
             n = u.maxhp*(2 if double else 1)//args[1]
             result = b.heal(u, n)
-            if eid in (532, 1065):
+            if eid in (532, 1065, 1695):
                 result += b.damage(u, v, n, '百分比')
         _record(b, c, '试验·'+key, eid, args, result)
