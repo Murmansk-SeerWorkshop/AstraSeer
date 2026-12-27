@@ -78,6 +78,30 @@ class TrialDesktop(unittest.TestCase):
         self.addCleanup(dialog.close)
         return dialog
 
+    def test_inventory_dialog_preserves_sides_and_undo_restores_item(self):
+        ui = self.ui
+        game = self.dialog(ui.Arena)
+        cfg = self.dialog(ui.Formation, game.match.setup, game)
+        dlg = self.dialog(ui.Supplies, cfg.inventory, cfg)
+        dlg.set_all(0)
+        dlg.counts[0][300749].setValue(1)
+        dlg.counts[1][300750].setValue(2)
+        cfg.inventory = dlg.settings()
+        cfg.update_supplies()
+        self.assertIn('1 / 2', cfg.supply_button.text())
+        game.rebuild(**cfg.settings())
+        for q, cmd in zip(game.move, ('item:300749', 'item:300750')):
+            q.setCurrentIndex(q.findData(cmd))
+            self.assertEqual(q.currentData(), cmd)
+        game.step()
+        self.assertEqual(game.match.steps[0]['commands'], ['item:300749', 'item:300750'])
+        self.assertEqual(game.move[0].findData('item:300749'), -1)
+        game.back()
+        self.assertGreaterEqual(game.move[0].findData('item:300749'), 0)
+        dlg.set_all(0)
+        cfg.inventory = dlg.settings()
+        self.assertNotIn('inventory', cfg.settings())
+
     def test_pool_switch_filters_by_name_and_id_and_restores_trial_slots(self):
         ui = self.ui
         setup = ui.Match(left=[dict(uid=4950, panel={'hp': 876})], right=[3788]).setup

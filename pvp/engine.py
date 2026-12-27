@@ -6,7 +6,7 @@ from .effects import Effects
 from .ledger import Ledger
 from .trace import TracedRandom
 from .settlement import count_survivors
-from . import attack_rules, conditions, field_rules, move_rules, passives, registry
+from . import attack_rules, conditions, field_rules, items, move_rules, passives, registry
 from .registry import KITS, SOUL_HANDLERS  # Re-export for existing callers.
 
 
@@ -17,7 +17,7 @@ class Battle(Effects):
 
     def __init__(self, left, right, seed=1, *, host=0, limit=50,
                  tie_break='random', turn_end_order='host', audit=False, legacy_replay=False,
-                 experimental=False, rules_version=CURRENT_RULES):
+                 experimental=False, rules_version=CURRENT_RULES, inventory=None):
         if type(experimental) is not bool or (experimental and legacy_replay):
             raise ValueError('试验模式开关须为布尔值且不可用于旧版回放。')
         if type(rules_version) is not int or not 1 <= rules_version <= CURRENT_RULES:
@@ -42,6 +42,7 @@ class Battle(Effects):
         self.log = []
         self.teams = []
         self.party = [{}, {}]
+        items.initialize(self, inventory)
         self.previous_fixed = self.this_fixed = 0
         for side, rows in enumerate((left, right)):
             if not 1 <= len(rows) <= 6:
@@ -166,6 +167,7 @@ class Battle(Effects):
         if (not u.value('禁换') and not {'瘫痪', '凝滞'}.intersection(u.status)
                 and field_rules.can_switch(u, self.enemy(u))):
             options.extend('switch:'+str(i) for i in self.choices(side))
+        options.extend(items.available(self, side))
         return options or ['wait']
 
     @staticmethod
@@ -700,6 +702,16 @@ class Battle(Effects):
             elif cmd.startswith('switch:') and self.front(s).hp:
                 swaps.append((s, int(cmd[7:])))
         self._switch_group(swaps)
+
+        # Practice timing pending a discriminating field observation. A potion
+        # is a non-skill decision. The opposing move retains first-strike rights.
+        if any(cmd in items.COMMANDS for cmd in commands):
+            self._phase('使用药剂')
+            for side in self.initiative:
+                user = selected[side]
+                if (commands[side] in items.COMMANDS and user.hp
+                        and user is self.front(side) and self.enemy(user).hp):
+                    items.use(self, user, commands[side])
 
         casts = {}
         interrupted = False

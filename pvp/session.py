@@ -6,6 +6,7 @@ from .engine import Battle, CURRENT_RULES
 from .catalog import data, NAMES
 from .trace import capture, verify
 from .terms import source_versions
+from . import items
 
 LEGACY = 'seer-pvp-offline/1'
 FORMAT = 'seer-pvp-offline/2'
@@ -55,6 +56,8 @@ def summary(u):
 
 
 def describe(b, side, action):
+    if action in items.COMMANDS:
+        return items.describe(b, side, action)
     if action == 'wait':
         return '等待对方补位' if b.pending else '跳过本回合'
     if isinstance(action, str):
@@ -137,13 +140,15 @@ def check_setup(setup, *, experimental):
 class Match:
     def __init__(self, left=LEFT, right=RIGHT, seed=1, host=0, limit=50,
                  tie_break='random', turn_end_order='host', legacy_replay=False, *, experimental=False,
-                 rules_version=CURRENT_RULES):
+                 rules_version=CURRENT_RULES, inventory=None):
         if type(seed) is not int:
             raise ValueError('种子需要整数。')
         self.setup = deepcopy(dict(left=list(left), right=list(right), seed=seed, host=host, limit=limit,
                                    tie_break=tie_break, turn_end_order=turn_end_order))
         if legacy_replay:
             self.setup['legacy_replay'] = True
+        if inventory is not None:
+            self.setup['inventory'] = items.normalize(inventory)
         if experimental:
             self.setup['experimental'] = True
         check_setup(self.setup, experimental=experimental)
