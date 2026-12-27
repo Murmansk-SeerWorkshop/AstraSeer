@@ -331,3 +331,143 @@ class SuccessorDefense(unittest.TestCase):
         self.assertFalse(old.value('后继攻击固定减伤') or v.value('后继攻击固定减伤'))
         b.switch(1, 1)
         self.assertEqual(b.damage(u, v, 100, '固定'), 100)
+
+
+class ShieldPiercing(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_effects, 'events', return_value=None, create=True))
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.enterContext(patch.object(trial_effects, 'has', side_effect=lambda sid, eid, **kw: eid == 2382))
+        self.prepare = self.enterContext(patch.object(trial_effects, 'prepare'))
+        self.enterContext(patch.object(trial_effects, 'hit'))
+
+    @staticmethod
+    def battle(version=5):
+        b = Battle([4853], [dict(uid=3056, panel={'hp': 30000})], experimental=True,
+                   rules_version=version, audit=True, seed=4)
+        return b, b.front(0), b.front(1)
+
+    def test_2382_is_inherent_but_needs_the_correct_source_and_exposed_target(self):
+        for version, exposed in ((4, 1), (5, 0), (5, 1)):
+            b, u, v = self.battle(version)
+            v.memory['曝'] = exposed
+            v.give('闪避攻击', 1)
+            u.charges['命中失效'] = 1
+            c = b.execute(u, 38171, True)
+            self.assertTrue(c.hit_muted)
+            self.assertEqual(not c.missed, version == 5 and exposed > 0)
+        b, v, u = pair(3541)
+        v.memory['曝'] = 1
+        v.give('闪避攻击', 1)
+        self.assertTrue(b.execute(u, 31661, True).missed)
+
+    def test_2383_counts_only_the_portion_an_effective_shield_would_have_absorbed(self):
+        for shield, tears, amount, expected in ((350, 2, 500, 250), (100, 0, 500, 100),
+                                               (0, 0, 500, 0), (400, 3, 500, 0)):
+            b, u, v = self.battle()
+            v.shield = shield
+            v.memory['蚀砚之泪'] = tears
+            v.give('减伤', 1, .5)
+            c = Cast(u, v, u.skills[38173], True, ignore_shield=True)
+            self.assertEqual(b.damage(u, v, amount, '攻击', cast=c), 250)
+            self.assertEqual((v.shield, c.ignored_shield), (shield, expected))
+            event = b.ledger.report(b)['events'][-1]
+            self.assertEqual((event['shield'], event.get('ignored_shield', 0)), (0, expected))
+            self.assertFalse(any(entry['residual'] for entry in b.ledger.report(b)['net']))
+
+    def test_2383_never_credits_disabled_damage_and_never_counts_the_same_shield_twice(self):
+        b, u, v = self.battle()
+        c = Cast(u, v, u.skills[38173], True, ignore_shield=True)
+        v.shield = 420
+        v.give('攻击转化', 1)
+        self.assertEqual(b.damage(u, v, 400, '攻击', cast=c), 0)
+        self.assertFalse(c.ignored_shield)
+        del v.effects['攻击转化']
+        self.assertEqual(b.damage(u, v, 120, '攻击', cast=c), 120)
+        self.assertEqual(c.ignored_shield, 120)
+        self.assertEqual(b.damage(u, v, 350, '攻击', cast=c), 350)
+        self.assertEqual((c.ignored_shield, v.shield), (420, 420))
+
+    def test_2383_is_retained_on_miss_invalidation_and_attributes_then_adds_to_every_segment(self):
+        b, u, v = self.battle()
+        u.charges['下次攻击增伤'] = 75
+        u.give('增伤', 2, .25)
+        v.give('闪避攻击', 1)
+        self.assertTrue(b.execute(u, 38171, True).missed)
+        self.assertFalse(b.execute(u, 29215, False).invalid)
+        u.give('必暴', 1)
+        v.charges['抵暴'] = 1
+        self.assertTrue(b.execute(u, 38173, True).invalid)
+        self.assertEqual(u.charges['下次攻击增伤'], 75)
+        v.shield = 200
+
+        def prepare(game, c):
+            c.hits, c.ignore_shield = 3, True
+
+        self.prepare.side_effect = prepare
+        start = len(b.ledger.report(b)['events'])
+        c = b.execute(u, 38173, True)
+        events = [e for e in b.ledger.report(b)['events'][start:] if e['kind'] == '攻击']
+        self.assertEqual([e['formula']['multiplier'] for e in events], [2, 2, 2])
+        self.assertEqual((c.ignored_shield, v.shield), (200, 200))
+        self.assertEqual(sum(e.get('ignored_shield', 0) for e in events), 200)
+        self.assertFalse(u.charges['下次攻击增伤'])
+        self.assertEqual(b.execute(u, 38173, True).multiplier, 1.25)
+
+    def test_bonus_and_old_attacks_do_not_collect_or_consume_a_new_charge(self):
+        for version, bonus in ((4, False), (5, True)):
+            b, u, v = self.battle(version)
+            v.shield = 420
+            u.charges['下次攻击增伤'] = 75
+            c = Cast(u, v, u.skills[38173], True, ignore_shield=True, power=160, bonus=bonus)
+            b.strike(c)
+            self.assertEqual((u.charges['下次攻击增伤'], c.multiplier, c.ignored_shield), (75, 1, 0))
+
+
+class SuccessorResistance(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_effects, 'events', return_value=None, create=True))
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+
+    def test_2379_affects_critical_fixed_and_percentage_only_without_modifying_base_resistance(self):
+        for uid, base in ((3586, 15), (3541, 0)):
+            b = Battle([4853, 3056, dict(uid=uid, panel={'hp': 30000}, resist={'暴击': 10, '固定': 5})],
+                       [4586], experimental=True, audit=True, seed=7)
+            old, u = b.front(0), b.front(1)
+            old.charges['阵亡后继增伤抗'] = 15
+            b.ko(u, old)
+            b.resolve_ko()
+            b.step('switch:2', 'wait')
+            v = b.front(0)
+            self.assertEqual(v.charges['后继伤害抗性'], 15)
+            self.assertFalse(b.teams[0][1].charges['后继伤害抗性'])
+            self.assertFalse(old.charges['阵亡后继增伤抗'])
+            self.assertEqual(b.damage(u, v, 100, '固定'), 80-base)
+            self.assertEqual(b.damage(u, v, 100, '百分比'), 85-base)
+            self.assertEqual(b.damage(u, v, 100, '真实'), 100)
+            self.assertEqual(b.damage(u, v, 100, '攻击'), 100)
+            regular = Cast(u, v, u.skills[36998], True, checked_crit=True, power=85)
+            critical = Cast(u, v, u.skills[36998], True, crit=True, checked_crit=True, power=85)
+            b.strike(regular)
+            b.strike(critical)
+            self.assertAlmostEqual(critical._formula['coefficient'],
+                                   regular._formula['coefficient']*2*(75-base)/100)
+            self.assertEqual(dict(v.resist), {'暴击': 10, '固定': 5})
+            b.switch(0, 1)
+            b.switch(0, 2)
+            self.assertEqual(b.damage(u, v, 100, '固定'), 95-base)
+
+    def test_2379_is_not_a_switch_inheritance_or_a_sacrifice(self):
+        for why in ('主动', '献祭', '消逝', '不触发遗愿', '旧版'):
+            b = Battle([4853, 3056], [3586], experimental=True, rules_version=4 if why == '旧版' else 5)
+            u = b.front(0)
+            u.charges['阵亡后继增伤抗'] = 15
+            if why == '主动':
+                b.switch(0, 1)
+            else:
+                u.temp['主动退场'] = int(why == '献祭')
+                u.temp['不触发遗愿'] = int(why == '不触发遗愿')
+                u.memory['消逝'] = int(why == '消逝')
+                b.ko(b.front(1), u)
+                b.resolve_ko()
+            self.assertFalse(b.front(0).charges['后继伤害抗性'])

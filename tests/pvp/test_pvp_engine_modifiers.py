@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, registry, trial_effects, trial_souls
+from pvp import Battle, attack_rules, registry, trial_effects, trial_souls
 from pvp.state import Cast
 
 
@@ -602,3 +602,120 @@ class EquippedChants(unittest.TestCase):
                 u.hp = 0
             b.purge(u)
         self.purged.assert_not_called()
+
+
+class TimedTeamSeal(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.enterContext(patch.object(trial_effects, 'events', return_value=None, create=True))
+
+    def test_2012_and_2013_only_seal_the_marked_turn_and_type_for_the_entire_side(self):
+        for key, attack in (('攻击失效回合', True), ('属性失效回合', False)):
+            b = Battle([3586, 3056], [dict(uid=2724, panel={'hp': 30000})], experimental=True)
+            b.party[0][key] = b.turn+1
+            with patch.object(b, 'resolve_hit'):
+                u = b.front(0)
+                self.assertFalse(b.execute(u, 31894 if attack else 26056, True).invalid)
+                b.turn += 1
+                b.start()
+                for slot, atk, attr in ((0, 31894, 26056), (1, 19366, 24779)):
+                    if slot:
+                        b.switch(0, slot)
+                    u = b.front(0)
+                    move = atk if attack else attr
+                    old = u.pp[move]
+                    for _ in range(2):
+                        c = b.execute(u, move, True)
+                        self.assertTrue(c.invalid)
+                        self.assertFalse(c.missed)
+                    self.assertEqual(u.pp[move], old-2)
+                    self.assertFalse(b.execute(u, attr if attack else atk, False).invalid)
+                b.turn += 1
+                b.start()
+                self.assertNotIn(key, b.party[0])
+                self.assertFalse(b.execute(u, move, True).invalid)
+
+    def test_the_mark_can_expire_without_an_attempt_and_never_replaces_a_one_use_seal(self):
+        for trial, version in ((True, 5), (False, 5), (True, 4)):
+            b, u, _ = pair(trial=trial, version=version)
+            b.party[0].update(攻击失效回合=b.turn, 属性失效回合=b.turn, 下一属性无效=True)
+            with patch.object(b, 'resolve_hit'):
+                self.assertEqual(b.execute(u, 31894, True).invalid, trial and version == 5)
+                b.turn += 1
+                b.start()
+                self.assertTrue(b.execute(u, 26056, True).invalid)
+                self.assertFalse(b.execute(u, 26056, True).invalid)
+
+
+class DamagePercentages(unittest.TestCase):
+    def test_1810_adds_to_existing_fixed_and_percentage_reduction_before_caps_and_cover(self):
+        for version in (4, 5):
+            b, u, v = pair(version=version)
+            with patch.object(trial_souls, 'get_hook', return_value=None, create=True), \
+                    patch.object(trial_effects, 'events', return_value=None, create=True):
+                v.give('固定百分比承伤降低', 1, 60, removable=False)
+                v.give('减粉', 1, .2)
+                v.give('粉伤上限', 1, 500)
+                for kind in ('固定', '百分比'):
+                    v.cover = 65
+                    self.assertEqual(b.damage(u, v, 1000, kind), 135 if version == 5 else 435)
+                self.assertEqual(b.damage(u, v, 1000, '真实'), 1000)
+                self.assertEqual(b.damage(u, v, 1000, '攻击'), 1000)
+                v.give('减粉', 1, .5)
+                self.assertEqual(b.damage(u, v, 1000, '固定'), 0 if version == 5 else 500)
+                v.turn += 1
+                self.assertEqual(b.damage(u, v, 1000, '固定'), 1000)
+
+
+class TrialFormulas(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.enterContext(patch.object(trial_effects, 'events', return_value=None, create=True))
+        self.enterContext(patch.object(trial_effects, 'has', side_effect=lambda mid, eid, **kw: eid == 2327))
+
+    def test_220_sets_the_type_minimum_after_type_selection_and_before_an_opponents_cap(self):
+        for target, base in ((3056, .5), (4946, 4)):
+            b = Battle([4515], [target], experimental=True)
+            u, v = b.front(0), b.front(1)
+            for form, until, minimum in ((1, 0, 1), (1, b.turn, 2), (0, b.turn, 0), (2, 0, 0)):
+                u.memory['霍光形态'], u.memory['北冥狂刃截止'] = form, until
+                u.charges['择系'] = 1
+                u.marks['择系'] = '神秘'
+                c = Cast(u, v, u.skills[36656], True)
+                attack_rules.power_and_type(b, c)
+                self.assertEqual(c.factor, max(base, minimum))
+                self.assertFalse(u.charges['择系'])
+        b = Battle([4515], [3586], experimental=True)
+        u, v = b.front(0), b.front(1)
+        u.memory['霍光形态'] = u.memory['北冥狂刃截止'] = 1
+        c = Cast(u, v, u.skills[36656], True)
+        with patch('pvp.warriors.TYPE_CAP', 1.5):
+            attack_rules.power_and_type(b, c)
+        self.assertEqual(c.factor, 1.5)
+
+    def test_220_rejects_a_wrong_soul_an_expired_stay_and_an_extra_action(self):
+        for why in ('old', 'wrong', 'stale', 'bonus'):
+            b = Battle([4515, 4422], [3056], experimental=True, rules_version=4 if why == 'old' else 5)
+            u, v = b.front(0), b.front(1)
+            u.memory['霍光形态'] = u.memory['北冥狂刃截止'] = 1
+            c = Cast(u, v, u.skills[36656], True, bonus=why == 'bonus')
+            if why == 'wrong':
+                u.soul_eid = 0
+            if why == 'stale':
+                b.switch(0, 1)
+                b.switch(0, 0)
+            attack_rules.power_and_type(b, c)
+            self.assertEqual(c.factor, .5)
+
+    def test_2327_requires_a_matching_hit_enabled_trial_row_and_only_ignores_positive_defense(self):
+        b, u, v = pair(4808)
+        base = v.base['def']
+        for sid, version, muted, bonus, active in ((38055, 5, False, False, True), (38055, 4, False, False, False),
+                                                   (38055, 5, True, False, False), (38055, 5, False, True, False),
+                                                   (38054, 5, False, False, False)):
+            c = Cast(u, v, u.skills[sid], True, hit_muted=muted, bonus=bonus)
+            for level in (-2, 2):
+                v.stages['def'] = level
+                _, defense = attack_rules.stats(c, 'atk', 'def', rules_version=version)
+                self.assertEqual(defense, base if active and level > 0 else v.stat('def'))
+                self.assertEqual(v.stages['def'], level)

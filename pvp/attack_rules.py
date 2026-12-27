@@ -66,6 +66,10 @@ def power_and_type(b, c):
             c.multiplier *= 1 + DAMAGE[c.id][1048][0]/100
     if u.spend('择系'):
         c.factor = best_type((m.element, u.marks['择系']), v.element)
+    # Glossary 220. Apply the current weapon's floor before opposing caps.
+    if (b.rules_version >= 5 and u.trial_only and (u.uid, u.soul, u.soul_eid) == (4515, 1727, 2116)
+            and u.memory['霍光形态'] == 1 and c.id in u.skills and b._current_attack(c, u, v)):
+        c.factor = max(c.factor, 2 if u.memory['北冥狂刃截止'] >= b.turn else 1)
     if v.uid == 3586:
         c.factor = min(c.factor, warriors.TYPE_CAP)
     stab = (same_type(u.element, element) or (m.id in TYPE_BONUS and c.factor > 1)
@@ -93,6 +97,7 @@ def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
     if c.id == 38484 and u.stages[offense] < 0:
         attack = scaled(u.base[offense], -u.stages[offense])
     ignore = (c.crit or (c.id == 38074 and c.allows(2327)) or u.value('无视强化')
+              or (registry.trial_attack_has(c, 2327, rules_version=rules_version) and c.allows(2327))
               or registry.trial_attack_has(c, 195, rules_version=rules_version)
               or registry.trial_attack_has(c, 494, rules_version=rules_version))
     defense_stat = v.stat(defense, ignore_boost=ignore, map_stage=defense_stage)

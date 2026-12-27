@@ -642,12 +642,18 @@ class Effects:
                 if '星哲' in src.status:
                     amount = amount*13//10
                 amount = self._outgoing_amount(src, amount, kind)
-                resist = dst.resist[kind] + passives.extra_resistance(dst)
+                resist = passives.damage_resistance(self, dst, kind)
                 amount = amount * max(0, 100-resist) // 100
                 rate = dst.value('减粉')
-                if kind == '固定' and self.rules_version >= 5 and self.experimental:
-                    rate = min(1, rate + dst.value('后继攻击固定减伤'))
-                if rate:
+                percent = 0
+                if self.rules_version >= 5 and self.experimental:
+                    # 1810 and 821 are ordinary rates. Combine before truncating.
+                    percent = dst.value('固定百分比承伤降低')
+                    if kind == '固定' and dst.value('后继攻击固定减伤'):
+                        percent += 50
+                if percent:
+                    amount = amount*max(0, 100-percent-round(100*rate))//100
+                elif rate:
                     amount = int(amount*(1-rate))
                 if dst.value('奔流减粉'):
                     amount = amount*(100-dst.value('奔流减粉'))//100
@@ -742,6 +748,14 @@ class Effects:
                         self.note(dst, f'护盾抵挡 {absorb}')
                         if not dst.shield:
                             self._barrier_broken(dst, '盾')
+                elif self.rules_version >= 5 and src.trial_only and self._current_attack(cast, src, dst):
+                    # 2383 bypasses only the points that would have absorbed
+                    # damage here. Later segments share the same capacity.
+                    remaining = max(0, self.effective_shield(dst) - cast.ignored_shield)
+                    bypassed = min(amount, remaining)
+                    cast.ignored_shield += bypassed
+                    if bypassed and event:
+                        event['ignored_shield'] = bypassed
             amount = passives.share_damage(self, dst, amount, event)
         elif dst is not self.front(dst.side):
             amount = min(amount, dst.hp - 1)

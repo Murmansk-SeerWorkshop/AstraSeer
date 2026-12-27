@@ -322,7 +322,7 @@ class Battle(Effects):
         stab = attack_rules.power_and_type(self, c)
         mul = c.factor * (1.5 if stab else 1)
         if c.crit:
-            resistance = v.resist['暴击'] + passives.extra_resistance(v)
+            resistance = passives.damage_resistance(self, v, '暴击')
             mul *= 2 * max(0, 100-resistance)/100
         power = c.power // 2 if '烧伤' in u.status else c.power
         attack, defense_stat = attack_rules.stats(c, offense, defense, rules_version=self.rules_version)
@@ -335,6 +335,13 @@ class Battle(Effects):
                 power=power, attack=attack, defense=defense_stat, factor=c.factor, stab=stab,
                 coefficient=mul, roll=roll, base=raw)
         increase = attack_rules.damage_bonus(self, c, u.value('增伤') + u.temp['增伤'])
+        # Preview the 2383 percentage for this roll. Guard or critical vetoes
+        # still leave it available for a later attack.
+        next_bonus = c.next_attack_bonus
+        if next_bonus is None and self.rules_version >= 5 and u.trial_only and self._current_attack(c, u, v):
+            next_bonus = u.charges['下次攻击增伤']
+        if next_bonus:
+            increase += next_bonus/100
         if self.rules_version >= 2 and '星赐' in u.status:
             increase += .3  # Glossary 265 and helper 174: ordinary, additive.
         c.multiplier *= (1 + increase) * (1 + u.value('额外增伤'))
@@ -360,6 +367,10 @@ class Battle(Effects):
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '免暴或抵暴')
             return
+        if c.next_attack_bonus is None and next_bonus is not None:
+            c.next_attack_bonus = next_bonus
+            if next_bonus:
+                u.charges.pop('下次攻击增伤', None)
         if c.hit_multiplier is None:
             c.hit_multiplier = registry.before_damage(self, c)
         if c.hit_multiplier and c.hit_multiplier > 1:
@@ -447,14 +458,18 @@ class Battle(Effects):
             return c
         team_seal = not m.attack and self.rules_version >= 5 and self.party[u.side].get('全队封属截止', 0) >= self.turn
         star_seal = not m.attack and self.rules_version >= 5 and self.experimental and u.value('星海之浸')
+        round_seal = (self.rules_version >= 5 and self.experimental
+                      and self.party[u.side].get('攻击失效回合' if m.attack else '属性失效回合') == self.turn)
         c.invalid = bool(c.invalid or u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
-                         or (m.fifth and '沉默' in u.status) or team_seal or star_seal
+                         or (m.fifth and '沉默' in u.status) or team_seal or star_seal or round_seal
                          or (not m.attack and self.chance(u.value('概率封属'))))
         locked = move_rules.locked(u)
         if team_seal:
             self.note(u, '全队封属令属性技能无效')
         if star_seal:
             self.note(u, '星海之浸令属性技能无效')
+        if round_seal:
+            self.note(u, '本回合攻击技能无效' if m.attack else '本回合属性技能无效')
         if not m.attack and (locked or u.spend('封属') or self.party[u.side].pop('下一属性无效', False)):
             c.invalid = True
         if m.attack and self.party[u.side].pop('下一攻击无效', False):
@@ -489,6 +504,8 @@ class Battle(Effects):
                       or self.chance(m.crit, cast=c, check='crit'))
             c.bypass = c.bypass or (c.crit and u.spend('暴击强制命中'))
         sure = next_sure or m.sure or u.value('觉醒') or u.value('必中') or c.bypass or move_rules.sure_hit(u, mid)
+        if not sure and v.memory['曝'] and registry.trial_attack_has(c, 2382, rules_version=self.rules_version):
+            sure = True
         accuracy_stage = u.stage('acc')
         if accuracy_stage < 0 and registry.trial_attack_has(c, 1750, rules_version=self.rules_version):
             accuracy_stage = 0
@@ -536,6 +553,8 @@ class Battle(Effects):
                 segment = Cast(u, v, m, first, power=c.power, crit=next_crit, damage_guard=c.damage_guard,
                                multiplier=inherited, ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
                                immunity_guard=c.immunity_guard, half_guards=c.half_guards,
+                               next_attack_bonus=c.next_attack_bonus, ignored_shield=c.ignored_shield,
+                               ignore_shield=self.rules_version >= 5 and u.trial_only and c.ignore_shield,
                                hit_multiplier=c.hit_multiplier,
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
@@ -544,6 +563,7 @@ class Battle(Effects):
                 c.reflect_guard |= segment.reflect_guard
                 c.immunity_guard |= segment.immunity_guard
                 c.half_guards = segment.half_guards
+                c.ignored_shield = segment.ignored_shield
                 c.raw += segment.raw
                 c.damage += segment.damage
                 c.crit |= segment.crit
@@ -701,6 +721,7 @@ class Battle(Effects):
             self.note(u, '退场')
             if not u.temp['不触发遗愿'] and not u.memory['消逝']:
                 self.trigger('defeated', u)
+                field_rules.grant_successor_resistance(self, u)
             # Cleanup also applies on the last KO or while awaiting a manual choice.
             registry.leave(self, u, reason='献祭' if u.temp['主动退场'] else '阵亡')
         live = [any(u.hp for u in team) for team in self.teams]

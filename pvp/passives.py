@@ -240,6 +240,14 @@ def extra_resistance(dst):
     return warriors.RESIST if dst.uid == 3586 else 0
 
 
+def damage_resistance(b, dst, kind):
+    """2379 increases only the critical, fixed and percentage resistances."""
+    value = dst.resist[kind] + extra_resistance(dst)
+    if b.rules_version >= 5 and b.experimental:
+        value += dst.charges['后继伤害抗性']
+    return value
+
+
 def cover_broken(b, dst):
     if dst.spend('琼林'):
         b.pp(dst, params(37193, 2122)[1])

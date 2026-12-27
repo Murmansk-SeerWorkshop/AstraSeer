@@ -247,15 +247,17 @@ def before_damage(b, c):
 
 
 def trial_attack_has(c, eid, *, rules_version):
-    """Versioned, argument-free inherent clauses on trial attacks only."""
-    minimum = 5 if eid in (195, 494, 1508, 1750, 2554) else 4
+    """Match the exact reviewed trial clause before using it in the damage formula."""
+    minimum = 5 if eid in (195, 494, 1508, 1750, 2327, 2382, 2554) else 4
     if rules_version < minimum or c is None or not c.user.trial_only or not c.move.attack:
         return False
-    if c.bonus and eid in (494, 1508, 1750, 2554):
+    if c.bonus and eid in (494, 1508, 1750, 2327, 2382, 2554):
         return False  # Glossary 331. These clauses belong to the original skill.
-    # Do not accept 36391's parameterized 1767 as a zero-argument clause.
+    # 38055 has [3, 16], distinct from standard 38074's [4, 22]. Never
+    # accept a parameterized 1767 in place of a zero-argument clause.
+    args = [3, 16] if eid == 2327 else []
     return (trial_effects.has(c.id, eid, rules_version=rules_version)
-            and [eid, []] in references()['skills'].get(str(c.id), ()))
+            and [eid, args] in references()['skills'].get(str(c.id), ()))
 
 
 def after_ko(b, c):

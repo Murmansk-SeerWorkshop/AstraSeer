@@ -8,12 +8,22 @@ def initialize_team(b, side):
         b.party[side]['星皇之佑'] = star.PROTECTION_TURNS
 
 
+def grant_successor_resistance(b, u):
+    """2379. Only a defeat can transfer the armed amount to another slot."""
+    if b.rules_version >= 5 and u.trial_only and not u.temp['主动退场']:
+        if amount := u.charges.pop('阵亡后继增伤抗', 0):
+            b.party[u.side]['后继伤害抗性'] = amount
+
+
 def successor_defenses(b, u):
     """Prepare both replacements before either entrant can deal damage."""
     if turns := b.party[u.side].pop('后继攻击固定减伤', 0):
         # 821 is a soul effect, outside glossary 313's unnamed skill timers.
         u.give('后继攻击固定减伤', turns, .5, removable=False)
         b.note(u, f'出战前 {turns} 回合攻击和固定伤害减半')
+    if amount := b.party[u.side].pop('后继伤害抗性', 0):
+        u.charges['后继伤害抗性'] = amount
+        b.note(u, f'本次在场伤害抗性提升 {amount}%')
 
 
 def entered(b, u):
@@ -68,6 +78,10 @@ def expire_blessing(b, u):
 
 def before_start(b, u):
     side = u.side
+    if b.rules_version >= 5 and b.experimental:
+        for seal in ('攻击失效回合', '属性失效回合'):
+            if b.party[side].get(seal, b.turn) < b.turn:
+                del b.party[side][seal]
     if b.rules_version >= 5 and 0 < b.party[side].get('全队封属截止', 0) < b.turn:
         del b.party[side]['全队封属截止']
     moon = b.party[side].get('没夜之月', 0)
