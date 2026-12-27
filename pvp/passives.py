@@ -161,8 +161,9 @@ def shield_broken(b, u):
     warriors.shield_broken(b, u)
 
 
-def on_attacked(b, src, dst, n):
-    if dst.hp and dst.value('地岩装甲'):
+def on_attacked(b, src, dst, n, landed=True):
+    # 190, 164, 1322, 1200 require a hit. The other responses require use.
+    if landed and dst.hp and dst.value('地岩装甲'):
         b.clear_stages(src)
     if dst.hp and (dst.value('繁荫') or dst.value('生命长河')):
         if dst.value('生命长河'):
@@ -174,15 +175,15 @@ def on_attacked(b, src, dst, n):
             b.inflict(dst, src, status_name(code), chance=chance/100, later=True)
     if dst.hp and dst.value('六芒'):
         b.pp(src, -99, b.rng.sample(list(src.pp), 2))
-    if dst.hp and dst.value('受击疲惫'):
+    if landed and dst.hp and dst.value('受击疲惫'):
         b.inflict(dst, src, '疲惫', chance=dst.value('受击疲惫'), later=True)
     if dst.hp and dst.value('霸威'):
         b.change(dst, dst.value('霸威'))
-    if dst.hp and dst.value('虚妄幻境'):
+    if landed and dst.hp and dst.value('虚妄幻境'):
         _, chance, code, drop = params(26274, 1322)
         if not b.inflict(dst, src, status_name(code), chance=chance/100, later=True):
             b.change(src, -drop)
-    if dst.hp and dst.value('鸣天'):
+    if landed and dst.hp and dst.value('鸣天'):
         _, chance, code = params(29455, 1200)
         if not b.inflict(dst, src, status_name(code), chance=chance/100, later=True):
             b.purge(src)
