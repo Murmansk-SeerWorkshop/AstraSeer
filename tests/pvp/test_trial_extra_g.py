@@ -6,6 +6,7 @@ from pvp import Battle, trial_extra_g as extra
 from pvp.catalog import loadout
 from pvp.state import Cast
 from pvp.terms import references, skill_args, trigger_tag
+from tests.pvp.clause_fixture import clause_battle
 from tests.pvp.test_trial_extra_a import fixture
 
 
@@ -14,11 +15,7 @@ def hit(b, c, eid, size):
 
 
 def isolated_battle(left, right, **options):
-    # This branch predates clause_fixture. Start without rule-5 entry grants
-    # for direct callbacks only. Joint tests below use real rule-5 openings.
-    b = Battle(left, right, experimental=True, rules_version=4, **options)
-    b.rules_version = 5
-    return b
+    return clause_battle(left, right, experimental=True, rules_version=5, **options)
 
 
 class GContract(unittest.TestCase):
@@ -43,8 +40,8 @@ class GContract(unittest.TestCase):
                     self.assertNotIn((sid, eid), signatures)
                     signatures.add((sid, eid))
         self.assertEqual((len(signatures), len(extra.TAGS), len({sid for sid, _ in signatures})),
-                         (66, 55, 59))
-        self.assertTrue({1078, 1277, 1367, 1952, 2240, 2336}.isdisjoint(extra.TAGS))
+                         (68, 57, 61))
+        self.assertTrue({1277, 1952, 2240, 2336}.isdisjoint(extra.TAGS))
         for key, terms in references()['skills'].items():
             for eid, args in terms:
                 sid = int(key)

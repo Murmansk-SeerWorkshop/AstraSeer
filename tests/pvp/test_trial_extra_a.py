@@ -36,28 +36,35 @@ class ClauseContract(unittest.TestCase):
             for eid, values in rows:
                 args = tuple(values)
                 stage = extra.compile_clause(sid, eid, args)
-                if sid not in moves or eid not in extra.TAGS or (sid, eid) == (38104, 525):
+                if sid not in moves or eid not in extra.TAGS:
                     self.assertIsNone(stage, (sid, eid))
                     continue
                 self.assertEqual(extra.TAGS[eid], trigger_tag(eid))
-                self.assertIn(stage, ('hit', 'prepare', 'priority', 'verdict'))
+                phases = (stage,) if isinstance(stage, str) else stage
+                self.assertTrue(phases and len(set(phases)) == len(phases), (sid, eid))
+                for name in phases:
+                    self.assertTrue(callable(getattr(extra, name)))
+                    self.assertTrue(callable(getattr(extra._HANDLERS[sid, eid], name)))
                 self.assertIsNone(extra.compile_clause(sid, eid, args + (0,)))
                 self.assertIsNone(extra.compile_clause(-1, eid, args))
                 self.assertIsNone(extra.compile_clause(sid, eid, values))
                 if values:
                     self.assertIsNone(extra.compile_clause(sid, eid, (float(args[0]), *args[1:])))
                 bindings.add((sid, eid))
-                stages[stage] += 1
-        self.assertEqual(stages, dict(hit=54, prepare=4, priority=2, verdict=3))
+                stages.update(phases)
+        self.assertEqual(stages, dict(hit=67, prepare=4, priority=2, verdict=4, start=1,
+                                     incoming_damage=3, opponent_use=3, on_attack=1,
+                                     used=1, after_turn=1, leave=1, damage_bonus=1))
         self.assertEqual({eid for _, eid in bindings}, set(extra.TAGS))
-        self.assertEqual((len(extra.TAGS), len({sid for sid, _ in bindings})), (48, 60))
+        self.assertEqual((len(bindings), len(extra.TAGS), len({sid for sid, _ in bindings})),
+                         (77, 59, 74))
 
     def test_malformed_values_wrong_skill_or_swapped_variants_do_not_compile(self):
         for sid, eid, args in ((37201, 1419, (True, 2)), (37201., 1419, (1, 2)),
                                (37201, 1419., (1, 2)), (37201, 1419, None),
                                (37378, 6, (4,)), (10038, 6, (2,)), (29196, 2371, (100, 37, 1)),
                                (28091, 1419, (1, 2)), (38104, 525, (2, 100)),
-                               (37740, 62, (4,)), (35914, 1812, ())):
+                               (37740, 62, (7,)), (35914, 1812, ())):
             self.assertIsNone(extra.compile_clause(sid, eid, args), (sid, eid, args))
 
     def test_legacy_rules_and_standard_owner_even_in_trial_battles_are_untouched(self):
@@ -262,8 +269,18 @@ class HighTrialClauses(unittest.TestCase):
                 p.hp, p.memory['消逝'] = hp, int(vanished)
             c.user.give('增伤', 2, .25)
             self.assertIs(extra.prepare(b, c, 2272, (50,)), active)
+            self.assertEqual(c.user.temp['增伤'], 0)
+            other = Cast(c.user, c.target, c.move, True)
+            for attack, expected in ((other, 0), (c, .5 if active else 0)):
+                before = b.snapshot(), b.rng.getstate(), vars(attack).copy()
+                for _ in range(2):
+                    self.assertEqual(extra.damage_bonus(b, c.user, c.target, c.id, 2272,
+                                                        (50,), attack), expected)
+                self.assertEqual((b.snapshot(), b.rng.getstate(), vars(attack)), before)
             b.strike(c)
             self.assertEqual(c.multiplier, 1.75 if active else 1.25)
+            b.strike(other)
+            self.assertEqual(other.multiplier, 1.25)
             c.user.reset_turn()
             self.assertEqual(c.user.temp['增伤'], 0)
 

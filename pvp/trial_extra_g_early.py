@@ -1,4 +1,5 @@
-"""Reviewed trial rows 516–1032 from SeerAPI 4c7b35c4. Caller checks exact tuples."""
+"""Reviewed trial rows 516–1078 from SeerAPI 4c7b35c4. Caller checks exact tuples."""
+from .trial_extra_g_common import random_statuses
 
 
 CLAUSES = {
@@ -18,10 +19,13 @@ CLAUSES = {
     999: ('iconHit', 'prepare', {38172: (1, 15)}),
     1019: ('iconHit', 'hit', {37806: (300, 2)}),
     1032: ('iconHit', 'hit', {32393: (1,)}),
+    1078: ('iconHit', ('hit', 'start', 'purged', 'leave'), {33207: (2, 2, 1)}),
 }
 
 _TIMED = '反转弱化先制'
 _NEXT = '消强下招先制'
+_STATUS = '万物之逆旅·属性先制'
+_PRIORITY = {926: _TIMED, 994: _NEXT, 1078: _STATUS}
 
 
 def prepare(b, c, eid, args):
@@ -67,6 +71,9 @@ def hit(b, c, eid, args):
         c._trial_994 = True
     elif eid == 1019 and c.damage > args[0]:
         v.give('封属', args[1], later=v.acted)
+    elif eid == 1078 and v.hp:
+        if not random_statuses(b, u, v, args[0]):
+            u.give(_STATUS, args[1], c.id, later=True)
     elif eid in (880, 950, 979, 1032) and b.purge(v):
         if eid == 1032:
             v.give('封攻', args[0], later=True)
@@ -81,30 +88,34 @@ def hit(b, c, eid, args):
     return True
 
 
+def _adjust(u, key, amount):
+    # Battle.priority combines the general and attack-only terms for attacks.
+    # 1078 applies to every status move, never to the attack that granted it.
+    u.temp['先制'] += amount
+    if key == _STATUS:
+        u.temp['攻击先制'] -= amount
+
+
 def start(b, u, v, sid, eid, args):
-    # Both sources affect every selected skill, not just the granting move.
-    if eid == 926 and u.value(_TIMED) == sid:
-        key = _TIMED
-    elif eid == 994 and u.charges[_NEXT]:
-        key = _NEXT
-    else:
+    key = _PRIORITY[eid]
+    active = u.charges[key] if eid == 994 else u.value(key) == sid
+    if not active or u.temp[key]:
         return False
-    if u.temp[key]:
-        return False
-    u.temp[key] = args[1]
-    u.temp['先制'] += args[1]
+    u.temp[key] = args[-1]
+    _adjust(u, key, args[-1])
     return True
 
 
 def _retract(u, key):
     amount = u.temp.pop(key, 0)
     if amount:
-        u.temp['先制'] -= amount
+        _adjust(u, key, -amount)
     return bool(amount)
 
 
 def purged(b, u, v, sid, eid, args, removed):
-    return eid == 926 and removed.get(_TIMED) == sid and _retract(u, _TIMED)
+    key = _PRIORITY[eid]
+    return removed.get(key) == sid and _retract(u, key)
 
 
 def used(b, u, v, sid, eid, args, c):
@@ -119,4 +130,4 @@ def used(b, u, v, sid, eid, args, c):
 
 def leave(b, u, v, sid, eid, args, reason):
     # reset_field clears effects and charges, but keeps temporary priority.
-    return _retract(u, _TIMED if eid == 926 else _NEXT)
+    return _retract(u, _PRIORITY[eid])

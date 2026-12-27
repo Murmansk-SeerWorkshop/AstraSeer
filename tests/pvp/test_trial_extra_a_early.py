@@ -4,7 +4,9 @@ import unittest
 from tests.pvp.clause_fixture import clause_battle
 from pvp import trial_extra_a as extra
 from pvp.catalog import profile
+from pvp.session import Match
 from pvp.state import Cast
+from tests.pvp.test_trial_session import record
 
 
 def fixture(uid, sid, enemy=None, *, bench=False):
@@ -19,6 +21,52 @@ def fixture(uid, sid, enemy=None, *, bench=False):
 
 
 class EarlyTrialClauses(unittest.TestCase):
+    def test_62_deadline_counts_four_later_turns_with_real_replay(self):
+        owner = dict(uid=4712, moves=(37740, 28934, 28936, 37743), panel={'hp': 4000})
+        target = dict(uid=4732, moves=(10008, 10037, 20002, 20017), panel={'hp': 6000})
+        for side in (0, 1):
+            left, right = (target, owner) if side else (owner, target)
+            game = Match([left], [right], seed=1, experimental=True, rules_version=5)
+            u, v = game.battle.front(side), game.battle.front(1-side)
+            for i in range(5):
+                mine, theirs = (37740, 20017) if i == 0 else (28934, 10008)
+                commands = (theirs, mine) if side else (mine, theirs)
+                game.play(*commands)
+                self.assertGreater(u.hp, 0)
+                self.assertEqual(bool(v.hp), i < 4)
+                self.assertTrue(all(n['residual'] == 0 for n in game.steps[-1]['trace']['net']))
+            self.assertEqual(game.battle.winner, side)
+            replay = Match.replay(record(game), experimental=True)
+            self.assertEqual(game.battle.snapshot(), replay.battle.snapshot())
+
+    def test_62_only_the_original_pair_keeps_the_deadline(self):
+        for action in ('purge', 'caster', 'victim', 'expel', 'fall', 'other'):
+            with self.subTest(action=action):
+                b, c = fixture(4712, 37740, bench=True)
+                u, v = c.user, c.target
+                self.assertTrue(extra.hit(b, c, 62, (4,)))
+                self.assertFalse(v.value('七式'))
+                b._finish_turn()
+                self.assertEqual(v.value('七式'), 37740)
+                self.assertTrue(extra.hit(b, Cast(u, v, c.move, True), 62, (4,)))
+                self.assertEqual(v.effects['七式'].stop, b.turn+5)
+                if action == 'purge':
+                    self.assertTrue(b.purge(v))
+                elif action == 'fall':
+                    b.ko(v, u)
+                    b.resolve_ko()
+                elif action == 'expel':
+                    self.assertTrue(b.expel(u))
+                elif action == 'other':
+                    v.give('七式', 7, later=True)
+                    b.switch(0, 1)
+                    self.assertEqual(v.effects['七式'].value, 1)
+                    continue
+                else:
+                    b.switch(int(action == 'victim'), 1)
+                self.assertNotIn('七式', v.effects)
+                self.assertNotIn('七式', b.front(1).effects)
+
     def test_6_reflects_only_actual_damage_with_percentage_mitigation(self):
         for uid, sid, divisor in ((4732, 10038, 4), (4732, 10039, 4),
                                   (4647, 10043, 4), (4647, 37378, 2)):
@@ -152,7 +200,8 @@ class EarlyTrialClauses(unittest.TestCase):
             b.switch(1, 0)
             self.assertFalse(b.execute(v, 10008, False).missed)
             v.acted = True
-            extra.hit(b, c, 432, (turns,))
+            self.assertFalse(extra.hit(b, c, 432, (turns,)))
+            self.assertTrue(extra.hit(b, Cast(u, v, u.skills[sid], False), 432, (turns,)))
             self.assertEqual(u.effects['闪避攻击'].start, u.turn+1)
             b.switch(0, 1)
             self.assertNotIn('闪避攻击', u.effects)

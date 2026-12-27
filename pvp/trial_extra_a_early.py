@@ -6,6 +6,7 @@ from .trial_extra_a_common import inflict, streak_percent
 CLAUSES = {
     6: ('iconHit', 'hit', {10038: (4,), 10039: (4,), 10043: (4,), 37378: (2,)}),
     13: ('iconHit', 'hit', {20007: (5,)}),
+    62: ('iconHit', ('hit', 'leave'), {37740: (4,)}),
     135: ('iconHit', 'prepare', {14770: (150,)}),
     167: ('iconHit', 'hit', {37390: (300,)}),
     190: ('iconHit', 'hit', {21631: (5,), 22638: (5,)}),
@@ -25,6 +26,16 @@ def prepare(b, c, eid, args):
     return True
 
 
+def leave(b, u, v, sid, eid, args, reason):
+    # The victim drops the deadline on reset_field. Replacing the caster
+    # must also disarm it, without clearing a later 36140 from another source.
+    deadline = v.effects.get('七式')
+    if eid != 62 or not deadline or deadline.value != sid:
+        return False
+    del v.effects['七式']
+    return True
+
+
 def hit(b, c, eid, args):
     u, v = c.user, c.target
     if eid == 6:
@@ -33,6 +44,10 @@ def hit(b, c, eid, args):
     if eid == 13:
         # Glossaries 12 and 279. The existing status clock owns all five drains.
         return '草' not in parts(v.element) and inflict(b, u, v, '寄生', turns=args[0])
+    if eid == 62 and v.hp:
+        # 36140 uses the same EID. conditions.finish owns the final KO check.
+        v.give('七式', args[0], c.id, later=True)
+        return True
     if eid == 167:
         return bool(v.down and b.damage(u, v, args[0], '固定'))
     if eid in (190, 432):

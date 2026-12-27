@@ -29,6 +29,7 @@ def _eligible(b, u, sid, eid, args, phase):
 
 def _cast(b, c, eid, args, phase):
     return (not c.bonus and c.user.entries == c.user_entry
+            and c.target is b.enemy(c.user) and c.target.entries == c.target_entry
             and _eligible(b, c.user, c.id, eid, args, phase))
 
 

@@ -16,11 +16,30 @@ def hit(b, c, eid):
 
 class TrialExtraGMiddle(unittest.TestCase):
     def test_exact_rows_and_exclusions(self):
-        self.assertTrue({1078, 1277, 1367}.isdisjoint(extra.CLAUSES))
+        self.assertNotIn(1277, extra.CLAUSES)
         for eid, (tag, _, skills) in extra.CLAUSES.items():
             self.assertEqual(tag, trigger_tag(eid))
             for sid, args in skills.items():
                 self.assertIn([eid, list(args)], references()['skills'][str(sid)])
+
+    def test_1367_seals_only_after_both_attempts_fail_and_observes_late_use(self):
+        for first in (True, False):
+            for blocked in (1, 2):
+                b, c = cast(3683, 26302, first=first)
+                u, v = c.user, c.target
+                v.charges['免异常'] = blocked
+                with patch.object(b.rng, 'sample', return_value=['烧伤', '冻伤']) as draw:
+                    self.assertTrue(hit(b, c, 1367))
+                    draw.assert_called_once()
+                self.assertEqual((u.attempts, v.charges['免异常']), ([('烧伤', 1), ('冻伤', 1)], 0))
+                if blocked == 1:
+                    self.assertNotIn('封属', v.effects)
+                    self.assertIn('冻伤', v.status)
+                else:
+                    expected = (1, 1, 0, 0) if first else (0, 1, 1, 0)
+                    for turn, value in enumerate(expected, 1):
+                        v.turn = turn
+                        self.assertEqual(v.value('封属'), value)
 
     def test_1076_1487_priority_is_pure_and_cover_is_not_shield(self):
         for uid, sid, eid, results in ((4749, 29025, 1076, (2, 0)), (4840, 38162, 1487, (0, 1))):

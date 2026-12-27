@@ -6,7 +6,7 @@ from .peak_terms import stage_change
 CLAUSES = {
     498: ('iconHit', 'hit', {23269: (5, 8)}),
     505: ('iconHit', 'hit', {31579: (50,)}),
-    # 38104 [3, 65] needs a chance check on incoming attacks.
+    # 38104 [3, 65] has a separate activation and per-attack roll in a_react.
     525: ('iconHit', 'hit', {24319: (2, 100)}),
     552: ('iconHit', 'hit', {30954: (100, 350)}),
     579: ('iconHit', 'verdict', {36570: (3,)}),
