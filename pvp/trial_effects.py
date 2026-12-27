@@ -94,6 +94,12 @@ _GRANTS_5 = {
     883: {34898: (10, 30), 35441: (20, 40), 19230: (13, 52)},
     816: {29463: (1,), 37134: (1,), 27496: (1,), 25848: (1,), 26919: (1,), 29135: (2,)},
 }
+_ATTACK_5 = {195: {13178, 33950, 37883}}
+_HEAL_REDUCTION_5 = {33206: (3, 50), 36386: (1, 100), 37094: (3, 100), 37557: (3, 30)}
+_ENTRY_5 = {
+    67: {10778: (3,), 30791: (2,), 34598: (3,), 36389: (3,)},
+    840: {30955: (3,), 33208: (3,), 34900: (3,), 37295: (2,)},
+}
 _VERDICT_5 = {66: ((3,), (5,)), 582: ((2,),), 920: ((65,), (100,)), 964: ((),), 1709: ((3,),)}
 _POWER_5 = {
     842: ((75,), (100,), (150,)), 986: ((30,), (50,)), 1021: ((50,), (100,)),
@@ -610,7 +616,8 @@ def _plan(sid, rules_version=CURRENT_RULES):
             flush()
             continue
         expected = ('iconInherent' if eid in _INHERENT or eid in _INVALID or eid in _PRIORITY
-                    or eid in _INVALID_4 or eid in _PRIORITY_4 or eid in _ATTACK_4 or eid == 1395 else
+                    or eid in _INVALID_4 or eid in _PRIORITY_4 or eid in _ATTACK_4
+                    or eid in _ATTACK_5 or eid == 1395 else
                     'unmarked' if eid in (31, 42) else 'iconHit')
         try:
             tag = trigger_tag(eid)
@@ -629,14 +636,15 @@ def _plan(sid, rules_version=CURRENT_RULES):
             continue
         flush()
         try:
-            if not a and (eid in _INHERENT or (rules_version >= 4 and sid in _ATTACK_4.get(eid, ()))):
+            if not a and (eid in _INHERENT or (rules_version >= 4 and sid in _ATTACK_4.get(eid, ()))
+                          or (rules5 and sid in _ATTACK_5.get(eid, ()))):
                 inherent.add(eid)
             elif (_PRIORITY.get(eid) == a or
                   (rules_version >= 4 and _PRIORITY_4.get(eid) == a)):
                 inherent.add(eid)
             elif (a in _VERDICT.get(eid, ()) or
                   (rules_version >= 4 and a in _VERDICT_4.get(eid, ())) or
-                  (rules5 and a in _VERDICT_5.get(eid, ()))):
+                  (rules5 and (a in _VERDICT_5.get(eid, ()) or a == _ENTRY_5.get(eid, {}).get(sid)))):
                 if eid == 1709:
                     hits.append((eid, a))
                 verdicts.append((eid, a))
@@ -654,6 +662,9 @@ def _plan(sid, rules_version=CURRENT_RULES):
                 if eid == 1395:
                     inherent.add(eid)
                 prep.append((eid, a))
+            elif rules5 and eid == 761 and a == _HEAL_REDUCTION_5.get(sid):
+                marker = fx.give('受疗降低', *a, start=fx.ON_ACTION, foe=True)
+                hits.append(replace(marker, terms=((eid, a),)))
             elif rules_version >= 4 and eid == 1304 and a == _IGNORE_DEFENSE_4.get(sid):
                 marker = fx.give('忽略双防', *a, start=fx.NEXT)
                 hits.append(replace(marker, terms=((eid, a),)))
@@ -820,6 +831,10 @@ def verdict(b, c, ko):
             result = True
         elif eid == 66 and ko:
             result = b.heal(u, u.maxhp//args[0])
+        elif eid == 67 and ko and not v.hp:
+            result = b.reduce_next_entry_hp_fraction(v, args[0])
+        elif eid == 840 and ko and not v.hp:
+            result = b.drain_next_entry(v, args[0])
         elif eid == 582 and not ko:
             u.give('必暴', args[0], later=True)
             result = True
