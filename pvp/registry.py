@@ -7,6 +7,7 @@ from math import isfinite
 
 from .peak_terms import SOULS
 from .terms import references
+from .trial_hooks import eligible
 from . import (ancient, armor, basic, blade, captain, chaos, constellation, dragon,
                forest, guardian, ice, machines, monica, mystic, radiance, rong, sand,
                serpent, star, thunder, tide, trial_effects, trial_souls, warriors, wuwei)
@@ -61,8 +62,8 @@ def _trial_handler(b, u, phase):
 
 
 def trial_event(b, u, phase, *payload):
-    """Optional skill listeners, limited to a live trial owner and this entry."""
-    if b.rules_version >= 5 and b.experimental and u.trial_only and u.hp and u is b.front(u.side):
+    """Only a departure listener may receive a defeated trial front."""
+    if u.trial_only and eligible(b, u, phase):
         handler = getattr(trial_effects, 'events', None)
         if handler:
             return handler(b, u, phase, *payload)
@@ -117,6 +118,7 @@ def turn_end(b, u):
     handler = _trial_handler(b, u, 'turn_end')
     if handler:
         handler(b, u, b.enemy(u))
+    trial_event(b, u, 'turn_end')
 
 
 def after_turn(b, u):
@@ -125,6 +127,7 @@ def after_turn(b, u):
         handler = _trial_handler(b, u, 'after_turn')
         if handler:
             handler(b, u, b.enemy(u))
+        trial_event(b, u, 'after_turn')
 
 
 def action_end(b, u):
@@ -133,11 +136,13 @@ def action_end(b, u):
         handler = _trial_handler(b, u, 'action_end')
         if handler:
             handler(b, u, b.enemy(u))
+        trial_event(b, u, 'action_end')
 
 
 def leave(b, u, *, reason):
     """Departure cleanup alone accepts a dead trial owner."""
     if b.rules_version >= 5 and u.trial_only and u is b.front(u.side):
+        trial_event(b, u, 'leave', reason)
         handler = getattr(trial_effects, 'leave', None)
         if handler:
             handler(b, u, b.enemy(u), reason=reason)
@@ -149,6 +154,7 @@ def on_attack(b, c):
         handler = _trial_handler(b, c.target, 'on_attack')
         if handler:
             handler(b, c)
+        trial_event(b, c.target, 'on_attack', c)
 
 
 def before_damage(b, c):
@@ -189,6 +195,8 @@ def on_purge(b, u, removed):
         handler = _trial_handler(b, u, 'on_purge')
         if handler:
             handler(b, u, b.enemy(u), removed)
+    if removed:
+        trial_event(b, u, 'purged', removed)
 
 
 def prepare(b, c):
@@ -221,6 +229,12 @@ def move_hook(b, phase, c, *args):
         if (phase in ('used', 'verdict') and not c.bonus and u.entries == c.user_entry
                 and (hook := trial_souls.get_hook(b, u, phase))):
             hook(b, c, *args)
+        if phase == 'used' and not c.bonus and u.entries == c.user_entry:
+            if c.damage > 0 and b._current_attack(c, u, c.target):
+                trial_event(b, u, 'after_attack', c)
+            if c.missed and not c.invalid:
+                trial_event(b, u, 'missed', c)
+            trial_event(b, u, 'used', c)
         return
     if u.uid in WARRIOR_HITS:
         if phase == 'verdict':

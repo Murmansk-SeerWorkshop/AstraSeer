@@ -148,6 +148,7 @@ class Battle(Effects):
             u.field_turns += 1
             field_rules.before_start(self, u)
             self.trigger('start', u)
+            registry.trial_event(self, u, 'start')
         # Start-of-turn clearing, drains and forced switches can already be lethal.
         self.resolve_ko(during_start=True)
         if not self.done and not self.pending:
@@ -555,6 +556,8 @@ class Battle(Effects):
         move_rules.used(self, c)
         if v.hp and v is self.enemy(u):
             self.trigger('opponent_used',v,c)
+            if not c.bonus and v.entries == c.target_entry:
+                registry.trial_event(self, v, 'opponent_used', c)
         move_rules.after_use(self, c)
 
     def action_start(self, u, action):
@@ -612,6 +615,7 @@ class Battle(Effects):
                 if u.hp:
                     self.trigger('battle_end', u, self.enemy(u))
                     field_rules.battle_end(self, u)
+                    registry.trial_event(self, u, 'finish')
                 elif not u.temp['不触发遗愿'] and not u.memory['消逝']:
                     self.trigger('fallen_at_end', u, self.enemy(u))
         self._phase('回合结束')
@@ -668,6 +672,7 @@ class Battle(Effects):
             self.note(u, '退场')
             if not u.temp['不触发遗愿'] and not u.memory['消逝']:
                 self.trigger('defeated', u)
+                registry.trial_event(self, u, 'defeated')
             # Cleanup also applies on the last KO or while awaiting a manual choice.
             registry.leave(self, u, reason='献祭' if u.temp['主动退场'] else '阵亡')
         live = [any(u.hp for u in team) for team in self.teams]

@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from . import primitives as fx, skill_terms as shared, trial_souls
+from .trial_hooks import dispatch as events
 from . import (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
                trial_extra_e, trial_extra_f)
 from .catalog import DEFAULT, STAGES, effectiveness, parts
