@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from training import SPLITS, Sampler
+from training import SPLITS, Sampler, sampler as training_sampler
 from training.sampler import DATA
 from ..catalog import DEFAULT
 from ..state import CURRENT_RULES
@@ -59,6 +59,13 @@ def source_hash(paths):
     return h.hexdigest()
 
 
+def _catalog_revision():
+    # Hash bytes only to detect a rewrite during this read. The published version
+    # below still includes just the selected standard groups, not other species.
+    names = ('core.jsonl', 'roster.json', 'abnormal.json')
+    return tuple(file_hash(training_sampler.DATA/name) for name in names)
+
+
 def manifest(*, training_only=False):
     """Fail closed on resolver, public feature, season, core data and partition changes."""
     from .env import member
@@ -71,6 +78,12 @@ def manifest(*, training_only=False):
                                        'reports.py', 'season.py')]
     paths += [DATA.parent / 'sampler.py', DATA/'abnormal.json',
               ROOT/'combat.json', ROOT/'effect_refs.json']
+    # A long-running trainer must re-read files at a version boundary. Existing
+    # battles retain their own immutable build strings until the episode ends.
+    revision = _catalog_revision()
+    training_sampler._catalog.cache_clear()
+    training_sampler._partition.cache_clear()
+    training_sampler._effect_names.cache_clear()
     partition, assignments = {}, {}
     for split in (('train',) if training_only else SPLITS):
         sampler = Sampler(standard_only=True, split=split)
@@ -80,13 +93,16 @@ def manifest(*, training_only=False):
             # Distinct share codes can still collapse to an identical playable build.
             if assignments.setdefault(digest(member(row)), split) != split:
                 raise ValueError('同一实际面板及抗性配置不能出现在两个分组')
-    return dict(schema='seer-observation/2', rules=CURRENT_RULES, pool='standard-core',
+    spec = dict(schema='seer-observation/2', rules=CURRENT_RULES, pool='standard-core',
                 seerapi=source_versions(), season=Season.load().fingerprint,
                 resolver=source_hash(paths), builds=digest(partition),
                 roster=digest([r for r in json.loads((ROOT/'facts.json').read_text('utf8'))
                                if r['id'] in DEFAULT]),
                 defaults=digest(DEFAULT), features=digest((ENTITY, MOVE, GLOBAL)),
                 width=WIDTH, actions=ACTION_COUNT, items=list(ITEM_IDS), classes=list(CLASSES))
+    if _catalog_revision() != revision:
+        raise ValueError('训练配置在版本核对期间发生变化，请等待写入完成后重试')
+    return spec
 
 
 def fingerprint():

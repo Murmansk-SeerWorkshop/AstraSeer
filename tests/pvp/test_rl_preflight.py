@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -22,6 +23,39 @@ def preview(*args):
 
 
 class Preflight(unittest.TestCase):
+    def test_changed_catalog_during_one_read_cannot_publish_a_mixed_version(self):
+        from pvp.rl import artifacts
+        with patch.object(artifacts, '_catalog_revision', side_effect=[('old',), ('new',)]):
+            with self.assertRaisesRegex(ValueError, '版本核对期间'):
+                artifacts.manifest(training_only=True)
+
+    def test_changed_core_panel_is_seen_before_export_in_an_already_running_process(self):
+        from pvp.rl.artifacts import fingerprint
+        from pvp.rl.selfcheck import audit_data
+        from training import sampler as source
+        original = fingerprint()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('roster.json', 'core.jsonl', 'abnormal.json'):
+                shutil.copyfile(source.DATA/name, root/name)
+            try:
+                with patch.object(source, 'DATA', root):
+                    self.assertEqual(fingerprint(), original)
+                    training = audit_data(47, training_only=True)['training_fingerprint']
+                    path = root/'core.jsonl'
+                    rows = [json.loads(line) for line in path.read_text('utf8').splitlines()]
+                    for row in rows:
+                        if row['sprite_id'] == 4500:
+                            row['base_snapshot']['hp'] += 1
+                    write_games(path, rows)
+                    self.assertNotEqual(original, fingerprint())
+                    self.assertNotEqual(training, audit_data(47, training_only=True)['training_fingerprint'])
+            finally:
+                source._catalog.cache_clear()
+                source._partition.cache_clear()
+                source._effect_names.cache_clear()
+        self.assertEqual(fingerprint(), original)
+
     def test_plan_matches_trainer_and_cannot_request_optimization(self):
         from pvp.rl import preflight, train
         for extra in ([], ['--batch', '7', '--workers', '2', '--inventory', 'none'],

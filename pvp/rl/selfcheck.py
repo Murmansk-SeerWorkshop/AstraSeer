@@ -15,7 +15,10 @@ from .season import Season
 
 
 def audit_data(seed, *, training_only=False):
+    spec = manifest(training_only=training_only)
     season = Season.load()
+    if spec['season'] != season.fingerprint:
+        raise ValueError('自检期间赛季表发生变化')
     groups, shares, result = set(), set(), {}
     for split in (('train',) if training_only else SPLITS):
         sampler = Sampler(standard_only=True, split=split)
@@ -37,7 +40,6 @@ def audit_data(seed, *, training_only=False):
     if not training_only and len(groups) != sum(
             e['groups'] for e in Sampler(standard_only=True).coverage()):
         raise ValueError('有首选配置未进入任何分组')
-    spec = manifest(training_only=training_only)
     key = 'training_fingerprint' if training_only else 'fingerprint'
     return dict(ready=True, groups=result, season_start=season.start.isoformat(),
                 season_end=season.end.isoformat(),

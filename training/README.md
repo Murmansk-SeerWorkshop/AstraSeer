@@ -4,11 +4,17 @@
 
 ## 开始使用
 
-在仓库根目录运行。命令行输出 UTF-8 JSON。
+在仓库根目录运行。命令行输出 UTF-8 JSON。用于训练时同时指定 `--standard-only --split train`。只指定标准名单仍会在全部 53 组首选配置中抽取，可能提前用到保留给验证或最终测试的配置。
 
 ```powershell
-python -X utf8 -B -m training --seed 42 --standard-only 4950 3056 4766 3711 4500 4946
-python -X utf8 -B -m training --seed 42 --standard-only --review 4950 3414 4510 4661
+python -X utf8 -B -m training --seed 42 --standard-only --split train 4950 3056 4766 3711 4500 4946
+python -X utf8 -B -m training --standard-only --split train --coverage
+```
+
+以下命令单独核对待核资料和扩展名单，仅供查询。待核配置、模板和试验精灵都不进入正式训练或评测。
+
+```powershell
+python -X utf8 -B -m training --seed 42 --standard-only --review 3414 4510 4661
 python -X utf8 -B -m training --seed 42 --review 3022 3437 4377 2724
 python -X utf8 -B -m training --review --no-templates --coverage
 python -X utf8 -B -m training --review --coverage
@@ -20,6 +26,7 @@ python -X utf8 -B -m training --review --coverage
 | `--review --no-templates`，含待核背包 | 112 / 120 | 260 | 82 |
 | `--review`，另允许训练模板 | 120 / 120 | 269 | 83 |
 | `--standard-only`，首选 | 21 / 24 | 53 | 15 |
+| `--standard-only --split train`，首选训练组 | 21 / 24 | 29 | 3 |
 | `--standard-only --review` | 24 / 24 | 58 | 16 |
 
 `standard_only` 约束精灵名单，`review` 允许待核数据。`Sampler(review=True, templates=False)` 仅使用首选和待核背包。正式训练和评测只使用标准名单的首选数据。含待核样本、训练模板或扩展精灵的实验单独记录。
@@ -27,7 +34,7 @@ python -X utf8 -B -m training --review --coverage
 ```python
 from training import Sampler, resistance_percentages
 
-sampler = Sampler(seed=42, standard_only=True)
+sampler = Sampler(seed=42, standard_only=True, split='train')
 team = sampler.sample_team([4950, 3056, 4766, 3711, 4500, 4946])
 opponent = sampler.sample_team([3788, 3432, 3586, 3673, 4930, 4797])
 lead = team[0]
@@ -40,7 +47,7 @@ gaps = [r for r in sampler.coverage() if not r["groups"]]
 - 每只精灵内部按去重组等概率抽取。相同编号、六维、三减免、异常编号与抗性和全局加成的多份分享只计一组。单组精灵总是返回原配置。分享数不代表出场率。
 - `sample_team` 保留 1～6 个编号的输入顺序。名单内无配置抛出 `MissingBuild`，名单外或长度有误抛出 `ValueError`。失败时不会返回半队或消耗随机数。阵容合法性与 BP 由调用方负责。
 - `coverage()` 列出编号、名称、是否属于标准名单、可抽组数 `groups` 和来源层 `tier`。空缺时 `tier` 为 `null`，`gap` 解释首选缺失原因。启用待核后仍保留该说明。
-- 双方真实配置供环境初始化。策略端应屏蔽对方未公开的面板、刷法、抗性、组号和分享号。训练与验证按精灵编号及 `group_id` 分割，避免同组泄漏。
+- 双方真实配置供环境初始化。策略端应屏蔽对方未公开的面板、刷法、抗性、组号和分享号。双方每局均使用同一分组。以上两队均通过当前练习赛季的阵容检查。完整仓库可运行[训练预检](../pvp/rl/README.md#一条命令预检训练计划)，核对训练抽样和决策前观测。
 
 ## 标准名单的训练、验证和测试
 
