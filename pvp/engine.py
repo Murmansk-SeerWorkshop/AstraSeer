@@ -359,9 +359,9 @@ class Battle(Effects):
             return
         if c.hit_multiplier is None:
             c.hit_multiplier = registry.before_damage(self, c)
-        if c.hit_multiplier == 2:
-            # Reuse the original roll. Double the formula, never a damage floor.
-            c.multiplier *= 2
+        if c.hit_multiplier and c.hit_multiplier > 1:
+            # Reuse the original roll. Scale the formula, never a damage floor.
+            c.multiplier *= c.hit_multiplier
             c.raw = max(c.raw, int(raw * c.multiplier))
             if self.ledger is not None:
                 c._formula['multiplier'] = c.multiplier

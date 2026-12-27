@@ -180,24 +180,32 @@ def on_attack(b, c):
             handler(b, c)
 
 
+_HIT_MULTIPLIERS = {
+    1481: (([50],), (1, 2)),
+    1959: (([100, 8], [100, 15]), (1, 2)),
+    2498: (([2, 5, 1, 1], [28, 31, 1, 1]), (1, 2, 4)),
+}
+
+
 def before_damage(b, c):
-    """1959. Only a reviewed hit clause can modify this attack after the last veto."""
-    if b.rules_version < 5 or not c.user.trial_only or not c.allows(1959):
+    """One reviewed hit clause can modify this attack after the last veto."""
+    if b.rules_version < 5 or not c.user.trial_only or not c.target.hp:
         return
     handler = _trial_handler(b, c.user, 'before_damage')
-    if not handler or not trial_effects.has(c.id, 1959, rules_version=b.rules_version):
+    if not handler or not b._current_attack(c, c.user, c.target):
         return
-    rows = references()['skills'].get(str(c.id), ())
-    if not any(eid == 1959 and args in ([100, 8], [100, 15]) for eid, args in rows):
-        return
-    if not b._current_attack(c, c.user, c.target) or not c.target.hp:
-        return
-    # Glossary 8. Clear the old sleep before 36696 can inflict a new one.
-    b.cleanse(c.target, ['睡眠'])
-    value = handler(b, c)
-    if type(value) is not int or value not in (1, 2):
-        raise ValueError('1959 伤害倍率应为 1 或 2')
-    return value
+    for eid, args in references()['skills'].get(str(c.id), ()):
+        if eid not in _HIT_MULTIPLIERS or not c.allows(eid):
+            continue
+        reviewed, factors = _HIT_MULTIPLIERS[eid]
+        if args not in reviewed or not trial_effects.has(c.id, eid, rules_version=b.rules_version):
+            continue
+        # Glossary 8. Clear the old sleep before 36696 can inflict a new one.
+        b.cleanse(c.target, ['睡眠'])
+        value = handler(b, c)
+        if type(value) is not int or value not in factors:
+            raise ValueError(f'{eid} 伤害倍率应为 ' + '、'.join(map(str, factors)))
+        return value
 
 
 def trial_attack_has(c, eid, *, rules_version):
@@ -210,6 +218,19 @@ def trial_attack_has(c, eid, *, rules_version):
     # Do not accept 36391's parameterized 1767 as a zero-argument clause.
     return (trial_effects.has(c.id, eid, rules_version=rules_version)
             and [eid, []] in references()['skills'].get(str(c.id), ()))
+
+
+def on_opponent_purge(b, u, v, removed):
+    """2355 reacts once per purge, not once per removed effect."""
+    if b.rules_version < 5 or not v.hp or v is not b.enemy(u) or u.temp['消回合监听中']:
+        return
+    handler = _trial_handler(b, u, 'on_opponent_purge')
+    if handler:
+        u.temp['消回合监听中'] = 1
+        try:
+            handler(b, u, v, removed)
+        finally:
+            u.temp.pop('消回合监听中', None)
 
 
 def on_purge(b, u, removed):

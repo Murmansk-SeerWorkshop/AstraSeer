@@ -233,7 +233,7 @@ class Cast:
     ignore_defense: int | None = None  # None until the first direct attack formula.
     reflect_guard: bool = False  # 816 has spent one charge for this skill.
     immunity_guard: bool = False  # 972 covers the remaining segments too.
-    hit_multiplier: int | None = None  # 1959 resolved once, after all invalidation checks.
+    hit_multiplier: int | None = None  # Hit clauses resolved once after all invalidation checks.
     user_entry: int = field(init=False)
     target_entry: int = field(init=False)
 

@@ -2,7 +2,8 @@
 import unittest
 from unittest.mock import patch
 
-from pvp import Battle, trial_effects, trial_souls
+from pvp import Battle, registry, trial_effects, trial_souls
+from pvp.state import Cast
 
 
 def pair(uid=3586, *, version=5, trial=True):
@@ -113,3 +114,168 @@ class OutputModifiers(unittest.TestCase):
             u.give('威怯', 2)
             b.switch(0, 1)
             self.assertFalse(u.value('威怯'))
+
+
+class HitMultipliers(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.enterContext(patch.object(trial_effects, 'prepare'))
+        self.enterContext(patch.object(trial_effects, 'hit'))
+        self.enterContext(patch.object(trial_effects, 'has',
+                                       side_effect=lambda sid, eid, **kw: eid in (1481, 2498)))
+        self.resolve = self.enterContext(patch.object(trial_effects, 'before_damage', create=True))
+
+    def test_2498_statuses_apply_before_the_loss_up_to_two_independent_doublings(self):
+        def apply(game, cast):
+            target = cast.target
+            self.assertEqual(target.hp, target.maxhp)
+            self.assertNotIn('睡眠', target.status)
+            self.assertTrue(game.purge(target))
+            statuses = ('烧伤', '冻伤') if cast.id == 38420 else ('束缚', '臣服')
+            return 2**sum(not game.inflict(cast.user, target, name) for name in statuses)
+
+        self.resolve.side_effect = apply
+        for uid, sid in ((4000, 38420), (4933, 38494)):
+            for blocked in range(3):
+                b, u, v = pair(uid)
+                v.status['睡眠'] = v.turn+3
+                v.give('先制', 1)
+                v.charges['免异常'] = blocked
+                c = b.execute(u, sid, True)
+                self.resolve.assert_called_once_with(b, c)
+                self.resolve.reset_mock()
+                self.assertEqual((len(v.status), c.multiplier), (2-blocked, 2**blocked))
+                event = next(e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击')
+                self.assertEqual(event['formula']['multiplier'], c.multiplier)
+                self.assertEqual(c.raw, event['formula']['base'] * 2**blocked)
+
+    def test_2498_reuses_one_result_for_multiple_segments_but_never_multiplies_a_floor(self):
+        self.resolve.return_value = 4
+        b, u, v = pair(4000)
+        u.give('最低伤害', 1, 8000)
+        trial_effects.prepare.side_effect = lambda game, c: setattr(c, 'hits', 3)
+        c = b.execute(u, 38420, True)
+        self.resolve.assert_called_once_with(b, c)
+        events = [e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
+        self.assertEqual([e['formula']['multiplier'] for e in events], [4, 4, 4])
+        self.assertEqual(c.raw, 24000)
+
+    def test_1481_accepts_one_or_two_and_does_not_repeat_a_power_or_damage_roll(self):
+        states = []
+        for factor in (1, 2):
+            b, u, v = pair(4649)
+            self.resolve.return_value = factor
+            u.give('增伤', 1, .25)
+            c = b.execute(u, 37388, True)
+            self.resolve.assert_called_once_with(b, c)
+            self.resolve.reset_mock()
+            self.assertEqual(c.multiplier, factor*1.25)
+            states.append(b.rng.getstate())
+        self.assertEqual(*states)
+
+    def test_no_dispatch_on_unrelated_unregistered_vetoed_bonus_or_legacy_hits(self):
+        for uid, sid in ((4000, 38420), (4649, 37388)):
+            for version in range(1, 5):
+                b, u, v = pair(uid, version=version)
+                b.execute(u, sid, True)
+            b, u, v = pair(uid)
+            b.strike(Cast(u, v, u.skills[sid], True, bonus=True, power=50))
+            with patch.object(trial_effects, 'has', return_value=False):
+                b.execute(u, sid, True)
+            u.give('技能命中失效', 1)
+            self.assertTrue(b.execute(u, sid, True).hit_muted)
+            b, u, v = pair(uid)
+            u.give('必暴', 1)
+            v.charges['抵暴'] = 1
+            self.assertTrue(b.execute(u, sid, True).invalid)
+        b, u, v = pair(3541)
+        b.execute(u, 31663, True)
+        self.resolve.assert_not_called()
+
+    def test_argument_contract_never_promotes_invalid_values(self):
+        for uid, sid, eid, factor in ((4649, 37388, 1481, 4), (4000, 38420, 2498, 3),
+                                      (4933, 38494, 2498, True), (4000, 38420, 2498, 4.0)):
+            b, u, v = pair(uid)
+            self.resolve.return_value = factor
+            with self.assertRaisesRegex(ValueError, str(eid)):
+                b.execute(u, sid, True)
+
+
+class OpposingPurge(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.enterContext(patch.object(trial_effects, 'events', return_value=None, create=True))
+        self.notify = self.enterContext(patch.object(trial_effects, 'on_opponent_purge', create=True))
+
+    def test_2355_receives_all_removed_effects_once_after_the_owners_existing_response(self):
+        for uid in (3739, 4861):
+            b, u, v = pair(uid)
+            v.give('消回合反制', 1, 1234)
+            v.give('先制', 2, 2, later=True)
+            v.give('不可清', 2, removable=False)
+            with patch.object(trial_effects, 'on_purge') as own:
+                self.notify.side_effect = lambda *args: self.assertTrue(own.called)
+                self.assertTrue(b.purge(v))
+                own.assert_called_once_with(b, v, u, {'消回合反制': 1234})
+                self.notify.assert_called_once_with(b, u, v, {'消回合反制': 1234, '先制': 2})
+                self.assertTrue(v.value('不可清'))
+                self.assertFalse(b.purge(v))
+                self.notify.assert_called_once()
+                self.notify.reset_mock()
+
+    def test_delayed_only_still_counts_and_fresh_effect_survives(self):
+        b, u, v = pair(3739)
+        v.give('先制', 1, 2, later=True)
+        self.notify.side_effect = lambda *args: v.give('先制', 1, 3)
+        self.assertTrue(b.purge(v))
+        self.notify.assert_called_once_with(b, u, v, {'先制': 2})
+        self.assertEqual(v.value('先制'), 3)
+
+    def test_reentry_guard_is_local_to_one_chain(self):
+        b, u, v = pair(3739)
+
+        def react(*args):
+            v.give('新回合效果', 1)
+            self.assertTrue(b.purge(v))
+
+        self.notify.side_effect = react
+        for _ in range(2):
+            v.give('先制', 1)
+            b.purge(v)
+        self.assertEqual(self.notify.call_count, 2)
+        self.assertNotIn('消回合监听中', u.temp)
+
+    def test_blocked_legacy_inactive_and_dead_units_receive_no_notification(self):
+        for version in range(1, 5):
+            b, u, v = pair(3739, version=version)
+            v.give('先制', 1)
+            b.purge(v)
+        b, u, v = pair()
+        v.give('先制', 1)
+        b.purge(v)
+        b, u, v = pair(3739)
+        v.give('锁回合', 1)
+        self.assertFalse(b.purge(v))
+        spare = b.teams[0][1]
+        spare.give('先制', 1)
+        b.purge(spare)
+        u.hp = 0
+        v.effects.clear()
+        v.give('先制', 1)
+        b.purge(v)
+        self.notify.assert_not_called()
+
+    def test_prior_reaction_cannot_pass_the_notification_to_a_new_entrant_or_same_reentry(self):
+        for same in (True, False):
+            b = Battle([3739, 4861], [2724], experimental=True)
+            v = b.front(1)
+            v.give('先制', 1)
+
+            def change(*args):
+                b.switch(0, 1)
+                if same:
+                    b.switch(0, 0)
+
+            with patch.object(registry, 'on_purge', side_effect=change):
+                self.assertTrue(b.purge(v))
+        self.notify.assert_not_called()

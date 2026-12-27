@@ -147,16 +147,20 @@ class Effects:
         if u.value('锁回合'):
             return False
         keys = [k for k, effect in u.effects.items() if effect.removable]
-        removed = {}
-        for k in keys:
-            effect = u.effects.pop(k)
-            if effect.start <= u.turn < effect.stop:
-                removed[k] = effect.value
-        if keys:
-            self.note(u, '消除回合效果 ' + '、'.join(keys))
-            passives.on_purge(self, u, keys)
-            registry.on_purge(self, u, removed)
-        return bool(keys)
+        if not keys:
+            return False
+        removed = {k: u.effects.pop(k) for k in keys}
+        active = {k: e.value for k, e in removed.items() if e.start <= u.turn < e.stop}
+        v = self.enemy(u)
+        observe = self.rules_version >= 5 and v.trial_only and v.hp and u.hp and u is self.front(u.side)
+        entries = u.entries, v.entries
+        self.note(u, '消除回合效果 ' + '、'.join(keys))
+        passives.on_purge(self, u, keys)
+        registry.on_purge(self, u, active)
+        if observe and entries == (u.entries, v.entries):
+            # A delayed effect can be removed before it becomes active.
+            registry.on_opponent_purge(self, v, u, {k: e.value for k, e in removed.items()})
+        return True
 
     def change(self, u, n, keys=STAGES):
         if n < 0 and self.enemy(u).temp['限制攻效']:
