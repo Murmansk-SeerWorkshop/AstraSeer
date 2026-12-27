@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 
 from . import (soul_group_a, soul_group_a_special, soul_group_b, soul_group_c,
                soul_group_d, soul_group_d_special)
+from . import trial_owner_terms as owners
 from .catalog import effectiveness
 from .soul_terms import _verified
 from .state import CURRENT_RULES
@@ -70,13 +71,14 @@ _V5 = {
                   '本次在场首回合攻击先制 +3，攻击后吸取对手最大体力的 50%，每回合分别减 1 和 10 个百分点，最多减 3 次',
                   _AFTER_PENDING+'递减回血、消回合与流血、回合初体力比较、入魅与必中'),
     1014: Partial(3740, 1316, (400, 1, 250, 1, 25, 25, 100, 1),
-                  '登场加盾 400，'+_CANG+'，战阶结束按承伤免下次攻击伤害或回血并附等量固伤',
-                  '攻击递增伤害，免伤是否抵挡整招待核'),
+                  '登场加盾 400，'+_CANG+'，使用攻击技能每次增伤 25% 最高 100%，战阶结束按承伤免下次攻击伤害或回血并附等量固伤',
+                  '本招增伤与免伤是否抵挡整招待核'),
     1932: Partial(3740, 2343, (1, 1, 1),
-                  '登场加盾 400，'+_CANG+'，战阶结束按承伤抵挡下次攻击或回血并附等量百分比伤害',
-                  '护盾限伤、永恒之水、蚀砚之泪、免耗 PP 与战阶结束锁弱化'),
-    821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1), '首次登场前两回合免疫异常且所有技能先制 +2',
-                 '保命与反伤、被击败后保护下只精灵'),
+                  '登场加盾 400 并限固定和百分比伤害，'+_CANG+'，盾下用攻击获得永恒之水，无盾免耗 PP 并在攻击后附泪，战阶结束按承伤抵挡或回复附伤，水泪同场锁弱化',
+                  '与其他护盾叠加后的限伤、用招和攻击后分别判盾、泪对免疫和转化的顺序待核'),
+    821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1),
+                 '首次登场前两回合免疫异常、全技能先制 +2、保留 1 点体力并反弹致死攻击，阵亡后继两回合攻击和固定减伤 50%',
+                 '致死分段、反弹数值与后继减伤叠加顺序待核'),
     1727: Partial(4515, 2116, (1, 0), '北冥之刃和北冥狂刃共有的攻击必暴',
                   '武器升级、附加真伤及强击、无罔、威破形态'),
     1482: Partial(4258, 1845, (80, 300, 1, 1, 1, 1),
@@ -107,6 +109,22 @@ for _group in _GROUPS:
 _OPENERS = frozenset((396, 849, 1849, 1973, 2009, 2046, 2117, 2128, 2162))
 
 
+# Optional entry points on the original 19 trial marks. Do not call a
+# generic no-op on every use: the audit records a dispatch even on a miss.
+_ORIGINAL_PHASES = {
+    'initialize': (1849,),
+    'use': (1014, 1932),
+    'used': (1848, 1849, 1932),
+    'damage_bonus': (1014, 1932),
+    'before_extra_damage': (1932,),
+    'shield_broken': (1932,),
+    'skip_pp_cost': (1932,),
+    'lethal_damage': (821, 1848),
+    'defeated': (821,),
+    'leave': (1014, 1932),
+}
+
+
 def get_hook(b, u, phase, allow_dead=False):
     """Only opening effects may originate from a bench slot."""
     if b.rules_version < 5 or not u.trial_only or not b.experimental or (not u.hp and not allow_dead):
@@ -124,15 +142,9 @@ def get_hook(b, u, phase, allow_dead=False):
     if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
         return None
     if group is None:
-        # Directly implemented marks have different call signatures for the
-        # cast ("used") and owner ("initialize"/"lethal_damage") boundaries.
         hook = {'enter': original_enter, 'start': original_start, 'finish': original_finish}.get(phase)
-        if phase == 'initialize' and u.soul == 1849:
-            hook = original_initialize
-        elif phase == 'used' and u.soul in (1848, 1849):
-            hook = original_used
-        elif phase == 'lethal_damage' and u.soul == 1848:
-            hook = original_lethal_damage
+        if u.soul in _ORIGINAL_PHASES.get(phase, ()):
+            hook = globals()['original_' + phase]
     elif group is soul_group_c and phase == 'use' and u.soul == 1898:
         hook = group.skill_use
     else:
@@ -265,13 +277,86 @@ def _monkey_attack(b, c, args):
     _record(b, u, label, attack_damage=c.damage)
 
 
+def original_use(b, u, v, c):
+    """Glossary 476. Count an actual attack use before its hit is decided."""
+    if (c.user is not u or c.target is not v or not _same_stay(b, c) or not c.move.attack
+            or c.id not in u.skills or getattr(c, '_trial_canglan_use', False)):
+        return
+    args = _original_args(b, u, 1014, 1932)
+    if not args:
+        return
+    c._trial_canglan_use = True
+    if u.soul == 1014:
+        step, cap = args[4], args[6]
+        previous = u.charges['沧岚在场增伤']
+        if previous < cap:
+            u.charges['沧岚在场增伤'] = min(cap, previous+step)
+            _record(b, u, '本次在场攻击增伤', percent=u.charges['沧岚在场增伤'])
+    elif owners.effective_shield(b, u) and owners.add_water(b, u, 1):
+        _record(b, u, '护盾状态使用攻击技能获得永恒之水')
+
+
+def original_damage_bonus(b, u, v, c):
+    """An additive, read-only query. Both forms may use 28972 to gain water."""
+    if (not c.move.attack or c.invalid or c.missed or c.user is not u or c.target is not v
+            or not _same_stay(b, c) or c.id not in u.skills or not _original_args(b, u, 1014, 1932)):
+        return 0
+    base = u.charges['沧岚在场增伤'] if u.soul == 1014 else 0
+    return (base+25*min(8, u.memory['永恒之水']))/100
+
+
+def original_before_extra_damage(b, u, v, kind, amount):
+    # 1932 specifies the entry shield, not a shield regranted after a break.
+    if (kind in ('固定', '百分比') and _original_args(b, u, 1932) and u.charges['沧岚登场盾']
+            and (shield := owners.effective_shield(b, u))):
+        return min(amount, shield)
+    return amount
+
+
+def original_skip_pp_cost(b, u, v, mid):
+    # This is a cost waiver, never permission to select an exhausted skill.
+    return bool(mid in u.skills and v is b.enemy(u) and _original_args(b, u, 1932)
+                and not owners.effective_shield(b, u))
+
+
+def original_shield_broken(b, u, v, kind):
+    # Clear the entry marker on loss for any reason, including consumption
+    # or dispel while shield benefits are disabled. No break benefit is due.
+    if kind == '盾' and _original_args(b, u, 1932):
+        u.charges.pop('沧岚登场盾', None)
+
+
+def original_leave(b, u, v, reason):
+    # Leave notifications include the last defeated pet, before replacement.
+    if (b.rules_version < 5 or not u.trial_only or u.soul not in (1014, 1932)
+            or u is not b.front(u.side) or v is not b.enemy(u)):
+        return
+    mark = _V5[u.soul]
+    if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
+        return
+    _verified(u.soul, mark.eid, mark.expected)
+    u.charges.pop('沧岚在场增伤', None)
+    u.charges.pop('沧岚登场盾', None)
+    if u.memory['永恒之水'] < 8:
+        u.memory.pop('永恒之水', None)
+    if reason == '阵亡' and not u.hp:
+        for target in b.teams[v.side]:
+            if target.memory.pop('蚀砚之泪', None):
+                b.note(target, '沧岚被击败，蚀砚之泪消失')
+
+
 def original_used(b, c):
     # Glossaries 432 and 476. Attack use is not conditional on hitting.
     u, v = c.user, c.target
     if not c.move.attack or c.id not in u.skills or not _same_stay(b, c):
         return
-    args = _original_args(b, u, 1848, 1849)
+    args = _original_args(b, u, 1848, 1849, 1932)
     if not args:
+        return
+    if u.soul == 1932:
+        # 37807 can consume the entire shield between use and completion.
+        if not owners.effective_shield(b, u) and owners.add_tear(b, v):
+            _record(b, u, '无盾攻击后附加蚀砚之泪')
         return
     if u.soul == 1849:
         _monkey_attack(b, c, args)
@@ -281,11 +366,34 @@ def original_used(b, c):
         _record(b, u, '使用攻击后附加'+key)
 
 
+def original_defeated(b, u, v):
+    # Glossary 413. The successor, not this defeated slot, owns the duration.
+    mark = _V5[821]
+    if (b.rules_version < 5 or not u.trial_only or u.hp or u.reserve or u is not b.front(u.side)
+            or u.temp['主动退场'] or u.temp['不触发遗愿'] or u.memory['消逝']
+            or (u.uid, u.soul, u.soul_eid) != (mark.owner, 821, mark.eid)):
+        return
+    args = _verified(u.soul, mark.eid, mark.expected)
+    b.party[u.side]['后继攻击固定减伤'] = args[4]
+    _record(b, u, '后继攻击与固定减伤', turns=args[4], percent=args[5])
+
+
 def original_lethal_damage(b, u, v, kind, amount, c):
+    args = _original_args(b, u, 821, 1848)
+    if not args or amount < u.hp or v is not b.enemy(u):
+        return
+    if u.soul == 821:
+        if u.entries != 1 or u.stay > args[1]:
+            return
+        # Glossaries 363, 366, 409 and 435. Reflect the lethal attack packet
+        # after shield absorption, before reducing it to leave one HP.
+        if kind == '攻击' and v.hp:
+            b.damage(u, v, amount, '固定', reflected=True, reason='帝皇之御反弹致死攻击')
+        _record(b, u, '首次登场保留体力')
+        return max(0, min(amount, u.hp-args[3]))
     # The catalogue uses level 100. Mark the once-per-battle expenditure
     # before any purge response can recursively cause another lethal hit.
-    if (not _original_args(b, u, 1848) or amount < u.hp or u.memory['星海保命']
-            or v is not b.enemy(u)):
+    if u.memory['星海保命']:
         return
     u.memory['星海保命'] = 1
     if v.hp:
@@ -313,6 +421,8 @@ def original_enter(b, u, v):
         # The upgraded soul's opaque [1, 1, 1] does not encode the shield value.
         shield = args[0] if u.soul == 1014 else 400
         u.shield += shield
+        if u.soul == 1932:
+            u.charges['沧岚登场盾'] = 1
         _record(b, u, f'登场护盾 +{shield}')
     elif u.soul == 821:
         if u.entries == 1:
@@ -365,6 +475,11 @@ def _canglan_finish(b, u, v, args):
         if gain and v.hp:
             b.damage(u, v, gain, kind)
         _record(b, u, '恢复体力并造成等量'+kind+'伤害', recovered=gain)
+    if (u.soul == 1932 and u.hp and v.hp and v is b.enemy(u)
+            and (u.memory['永恒之水'] or v.memory['永恒之水'])
+            and (u.memory['蚀砚之泪'] or v.memory['蚀砚之泪'])):
+        v.give('锁弱化', 2, later=True)
+        _record(b, u, '水泪同场锁定对手能力下降状态')
 
 
 def original_finish(b, u, v):
@@ -414,7 +529,7 @@ def priority_bonus(b, u, mid):
     if u.uid == 4808:
         return 3 - _mishuli_decay(u) if u.skills[mid].attack else 0
     if u.uid == 3740:
-        return int(u.shield > 0)
+        return int(owners.effective_shield(b, u) > 0)
     if u.uid == 3512:
         return args[2] if u.entries == 1 and u.stay <= args[1] else 0
     if u.uid == 4358:
@@ -538,11 +653,12 @@ def after_attack(b, c):
             _monkey_attack(b, c, args)
         return
     elif u.uid == 4163:
-        shielded = bool(u.shield and v.hp)
+        shield = owners.effective_shield(b, u)
+        shielded = bool(shield and v.hp)
         if shielded:
             # Glossary 323: proportional drain. Trigger the status before
             # counting levels so the failure bonus can affect this hit.
-            b.drain(u, v, u.shield*args[4]//100, skill=False)
+            b.drain(u, v, shield*args[4]//100, skill=False)
             from .trial_effects import _applied
             if v.hp and not _applied(b, u, v, '石化', args[5]/100):
                 b.change(u, args[6])

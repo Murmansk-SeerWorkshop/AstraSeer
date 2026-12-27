@@ -18,9 +18,9 @@ class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report()
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
-        for row in ('默认配招 | 898 / 1682 | 1512 / 1682 | +614',
-                    '默认第五技能 | 160 / 352 | 295 / 352 | +135',
-                    '全部可选招式 | 2022 / 3380 | 3099 / 3380 | +1077',
+        for row in ('默认配招 | 898 / 1682 | 1515 / 1682 | +617',
+                    '默认第五技能 | 160 / 352 | 296 / 352 | +136',
+                    '全部可选招式 | 2022 / 3380 | 3102 / 3380 | +1080',
                     '部分接入魂印 | 11 | 126 | +115',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
@@ -47,7 +47,7 @@ class TrialReport(unittest.TestCase):
                         self.assertTrue(new)
                         changed.append((sid, eid))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (1077, 713, 712))
+                         (1080, 715, 715))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report()
@@ -1213,3 +1213,191 @@ class TrialStarMarksV5(unittest.TestCase):
         with patch.object(b, 'purge', side_effect=nested), patch.object(b, 'heal', return_value=0):
             self.assertEqual(trigger(b, u, v, '攻击', 9999, None), 0)
         self.assertEqual((u.hp, u.shield, u.cover), (700, 700, 700))
+
+
+class TrialCanglanSoulsV5(unittest.TestCase):
+    @staticmethod
+    def cast(soul=1932, version=5):
+        b, u, v = TrialV5Souls.battle(3740, soul, version)
+        attack = next(s for s in u.skills.values() if s.attack)
+        return b, u, v, Cast(u, v, attack, True)
+
+    def test_1014_current_attack_and_later_attacks_gain_one_step_per_real_use(self):
+        b, u, v, c = self.cast(1014)
+        for i in range(1, 7):
+            move = Cast(u, v, c.move, True)
+            trial_souls.original_use(b, u, v, move)
+            before = b.snapshot(), b.rng.getstate()
+            for _ in range(2):
+                self.assertEqual(trial_souls.original_damage_bonus(b, u, v, move), min(1, i*.25))
+            self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+        trial_souls.original_leave(b, u, v, '主动')
+        self.assertFalse(trial_souls.original_damage_bonus(b, u, v, c))
+
+    def test_1932_shielded_attack_at_use_and_unshielded_at_completion_are_distinct(self):
+        for initial, final, water, tears in ((1, 1, 1, 0), (1, 0, 1, 1), (0, 1, 0, 0), (0, 0, 0, 1)):
+            b, u, v, c = self.cast()
+            u.shield = initial
+            trial_souls.original_use(b, u, v, c)
+            self.assertEqual(u.memory['永恒之水'], water)
+            self.assertEqual(trial_souls.original_damage_bonus(b, u, v, c), water*.25)
+            c.invalid = True
+            u.shield = final
+            trial_souls.original_used(b, c)
+            self.assertEqual(v.memory['蚀砚之泪'], tears)
+
+    def test_1932_status_bonus_and_prior_entries_cannot_build_resources(self):
+        for case in ('属性', '额外', '重上', '旧版', '错映射'):
+            for shield in (0, 1):
+                b, u, v, c = self.cast(version=4 if case == '旧版' else 5)
+                u.shield = shield
+                if case == '属性':
+                    c.move = next(s for s in u.skills.values() if not s.attack)
+                if case == '错映射':
+                    u.soul_eid = 0
+                c.bonus = case == '额外'
+                u.entries += int(case == '重上')
+                trial_souls.original_use(b, u, v, c)
+                trial_souls.original_used(b, c)
+                self.assertFalse(u.memory['永恒之水'] or v.memory['蚀砚之泪'])
+                self.assertFalse(trial_souls.original_damage_bonus(b, u, v, c))
+
+    def test_water_is_retained_only_after_eight_and_capped_there(self):
+        for reason in ('主动', '驱逐'):
+            for start in (6, 7, 8):
+                b, u, v, c = self.cast()
+                u.memory['永恒之水'] = start
+                u.shield = 9
+                trial_souls.original_use(b, u, v, c)
+                self.assertEqual(u.memory['永恒之水'], min(8, start+1))
+                trial_souls.original_leave(b, u, v, reason)
+                self.assertEqual(u.memory['永恒之水'], 8 if start >= 7 else 0)
+
+    def test_all_enemy_slots_lose_tears_only_when_canglan_falls(self):
+        for reason in ('主动', '驱逐', '献祭', '阵亡'):
+            b = Battle([3740, 4586], [2724, 4422], experimental=True, rules_version=4)
+            b.rules_version = 5
+            u, v = b.front(0), b.front(1)
+            for p in b.teams[1]:
+                p.memory['蚀砚之泪'] = 4
+            u.memory['蚀砚之泪'] = 1
+            if reason in ('阵亡', '献祭'):
+                u.hp = 0
+            trial_souls.original_leave(b, u, v, reason)
+            self.assertEqual([p.memory['蚀砚之泪'] for p in b.teams[1]], [0 if reason == '阵亡' else 4]*2)
+            self.assertEqual(u.memory['蚀砚之泪'], 1)
+
+    def test_entry_shield_caps_only_extra_fixed_and_percentage_until_broken(self):
+        for kind in ('固定', '百分比', '攻击', '真实', '属性'):
+            b, u, v, c = self.cast()
+            trial_souls.original_enter(b, u, v)
+            adjust = trial_souls.original_before_extra_damage
+            eligible = kind in ('固定', '百分比')
+            self.assertEqual(adjust(b, u, v, kind, 650), 400 if eligible else 650)
+            u.shield = 135
+            trial_souls.original_shield_broken(b, u, v, '罩')
+            self.assertEqual(adjust(b, u, v, kind, 650), 135 if eligible else 650)
+            self.assertEqual(adjust(b, u, v, kind, 120), 120)
+            u.shield = 0
+            trial_souls.original_shield_broken(b, u, v, '盾')
+            u.shield = 70
+            self.assertEqual(adjust(b, u, v, kind, 650), 650)
+            self.assertEqual(trial_souls.priority_bonus(b, u, c.id), 1)
+
+    def test_three_tears_disable_shield_benefits_while_preserving_its_actual_value(self):
+        for tears in (2, 3, 4):
+            b, u, v, c = self.cast()
+            trial_souls.original_enter(b, u, v)
+            u.memory['蚀砚之泪'] = tears
+            trial_souls.original_use(b, u, v, c)
+            trial_souls.original_used(b, c)
+            self.assertEqual((u.shield, u.memory['永恒之水'], v.memory['蚀砚之泪']),
+                             (400, int(tears < 3), int(tears >= 3)))
+            self.assertEqual(trial_souls.priority_bonus(b, u, c.id), int(tears < 3))
+            self.assertEqual(trial_souls.original_before_extra_damage(b, u, v, '固定', 500),
+                             400 if tears < 3 else 500)
+            trial_effects.hit(b, Cast(u, v, u.skills[26428], True))
+            self.assertEqual(set(u.stages.values()), {2 if tears < 3 else 1})
+
+    def test_skip_pp_cost_is_a_pure_query_only_for_1932_without_an_effective_shield(self):
+        for soul, version in ((1014, 5), (1932, 5), (1932, 4)):
+            b, u, v, c = self.cast(soul, version)
+            for shield, tears in ((0, 0), (1, 0), (400, 3)):
+                u.shield = shield
+                u.memory['蚀砚之泪'] = tears
+                before = b.snapshot(), b.rng.getstate(), list(b.log)
+                for sid in u.skills:
+                    expected = soul == 1932 and version == 5 and (not shield or tears >= 3)
+                    self.assertEqual(trial_souls.original_skip_pp_cost(b, u, v, sid), expected)
+                self.assertFalse(trial_souls.original_skip_pp_cost(b, u, v, 0))
+                self.assertEqual((b.snapshot(), b.rng.getstate(), b.log), before)
+
+    def test_water_and_tears_on_active_pair_lock_weakness_for_two_future_turns(self):
+        for water, tears in ((0, 1), (1, 0), (1, 1)):
+            b, u, v, c = self.cast()
+            u.memory['永恒之水'], v.memory['蚀砚之泪'] = water, tears
+            trial_souls.original_finish(b, u, v)
+            self.assertFalse(v.value('锁弱化'))
+            for i in range(1, 4):
+                v.turn += 1
+                self.assertEqual(bool(v.value('锁弱化')), bool(water and tears and i <= 2))
+
+
+class TrialEmperorV5(unittest.TestCase):
+    def test_only_lethal_damage_in_the_first_two_turns_of_first_entry_is_retained(self):
+        for entry, stay, hp, amount, expected in ((1, 1, 100, 99, None), (1, 1, 100, 100, 99),
+                                                 (1, 2, 100, 222, 99), (1, 2, 1, 10, 0),
+                                                 (1, 3, 100, 100, None), (2, 1, 100, 100, None)):
+            for kind in ('攻击', '固定', '百分比', '真实', '属性'):
+                with self.subTest(entry=entry, stay=stay, hp=hp, kind=kind):
+                    b, u, v = TrialV5Souls.battle(3512, 821)
+                    u.entries, u.stay, u.hp = entry, stay, hp
+                    retained = trial_souls.original_lethal_damage(b, u, v, kind, amount, None)
+                    self.assertEqual(retained, expected)
+                    self.assertEqual(v.hp, 3000-(amount if kind == '攻击' and expected is not None else 0))
+                    self.assertEqual(u.hp, hp)
+
+    def test_lethal_attack_reflects_before_retention_as_fixed_and_never_bounces(self):
+        b, u, v = TrialV5Souls.battle(3512, 821)
+        v.give('弹粉', 1)
+        v.resist['固定'], v.cover = 20, 40
+        u.hp = 100
+        # 弹粉 also grants immunity. Its immunity still applies to a reflected
+        # packet, but a second reflection would damage the original defender.
+        self.assertEqual(trial_souls.original_lethal_damage(b, u, v, '攻击', 500, None), 99)
+        self.assertEqual((u.hp, v.hp, v.cover), (100, 3000, 40))
+        v.effects.pop('弹粉')
+        for _ in range(2):
+            self.assertEqual(trial_souls.original_lethal_damage(b, u, v, '攻击', 500, None), 99)
+        self.assertEqual((u.hp, v.hp, v.cover), (100, 2240, 0))
+        events = b.ledger.report(b)['events']
+        self.assertEqual([e['kind'] for e in events], ['固定']*3)
+        self.assertEqual([e['loss'] for e in events], [0, 360, 400])
+
+    def test_successor_guard_requires_a_real_defeat_of_a_valid_soul_in_rule_five(self):
+        for case in ('被击败', '献祭', '不触发遗愿', '消逝', '旧版', '仍生存', '错映射', '非当前'):
+            b, u, v = TrialV5Souls.battle(3512, 821, 4 if case == '旧版' else 5)
+            if case == '非当前':
+                b.switch(0, 1)
+            if case == '错映射':
+                u.soul_eid = 0
+            if case != '仍生存':
+                u.hp = 0
+            u.temp['主动退场'] = int(case == '献祭')
+            u.temp['不触发遗愿'] = int(case == '不触发遗愿')
+            u.memory['消逝'] = int(case == '消逝')
+            trial_souls.original_defeated(b, u, v)
+            self.assertEqual(b.party[0].get('后继攻击固定减伤', 0), 2 if case == '被击败' else 0)
+            self.assertNotIn('后继攻击固定减伤', b.party[1])
+
+    def test_stale_expected_args_and_wrong_play_modes_never_claim_a_lethal_hit(self):
+        for case in ('错映射', '旧版', '已阵亡', '非当前'):
+            b, u, v = TrialV5Souls.battle(3512, 821, 4 if case == '旧版' else 5)
+            if case == '非当前':
+                b.switch(0, 1)
+            if case == '错映射':
+                u.soul_eid = 0
+            if case == '已阵亡':
+                u.hp = 0
+            self.assertIsNone(trial_souls.original_lethal_damage(b, u, v, '攻击', 900, None))
+            self.assertEqual(v.hp, 3000)

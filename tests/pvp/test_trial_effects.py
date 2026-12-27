@@ -3951,3 +3951,111 @@ class TrialStarBonusesV5(unittest.TestCase):
                 for source in (sid, 38206):
                     self.assertEqual(trial.covered(source, rules_version=5), (False,))
             trial._plan.cache_clear()
+
+
+class TrialCanglanTermsV5(unittest.TestCase):
+    moves = [37806, 28972, 26428, 37807, 37808]
+    rows = {2262: (28972, ()), 2263: (37807, (250,)), 2264: (37808, (25,))}
+
+    @classmethod
+    def clause(cls, eid, *, version=5, soul=1932, maximum=1200):
+        sid, args = cls.rows[eid]
+        owner = dict(uid=3740, soul=soul, moves=cls.moves, panel={'hp': maximum})
+        b, c = TrialPhaseCandidates.cast(owner, sid, [dict(uid=2724, panel={'hp': 2000})], version)
+        if not hasattr(b, 'consume_shield'):
+            # The pets branch also runs against a pre-rule-5 engine.
+            def consume_shield(target):
+                saved, target.shield = target.shield, 0
+                return saved
+            b.consume_shield = consume_shield
+        return b, c, lambda: trial._cast_effect(b, c, eid, args)
+
+    def test_sources_require_the_exact_hit_row_on_each_legal_soul(self):
+        self.addCleanup(trial._plan.cache_clear)
+        for eid, (sid, args) in self.rows.items():
+            row = references()['skills'][str(sid)].index([eid, list(args)])
+            for soul in (1014, 1932):
+                b, c, _ = self.clause(eid, soul=soul)
+                self.assertEqual(c.user.soul, soul)
+                for version in (5, 4, 3, 2, 1, 5):
+                    self.assertEqual(trial.covered(sid, rules_version=version)[row], version == 5)
+            with patch.dict(references()['skills'], {str(sid): [[eid, [1]]], '38206': [[eid, list(args)]]}):
+                trial._plan.cache_clear()
+                for source in (sid, 38206):
+                    self.assertFalse(trial.covered(source, rules_version=5)[0])
+            trial._plan.cache_clear()
+
+    def test_2262_adds_the_full_enemy_count_only_if_strictly_greater(self):
+        for water, tears in ((0, 0), (1, 1), (0, 2), (2, 3), (3, 4), (7, 4)):
+            for soul in (1014, 1932):
+                b, c, fire = self.clause(2262, soul=soul)
+                u, v = c.user, c.target
+                u.memory['永恒之水'], v.memory['蚀砚之泪'] = water, tears
+                self.assertEqual(bool(fire()), tears > water)
+                self.assertEqual(u.memory['永恒之水'], water+tears if tears > water else water)
+                self.assertEqual(v.memory['蚀砚之泪'], tears)
+
+    def test_2263_consumes_the_whole_shield_and_grants_one_tear_per_complete_chunk(self):
+        for shield in (0, 1, 249, 250, 499, 500, 1299):
+            with self.subTest(shield=shield):
+                b, c, fire = self.clause(2263)
+                u, v = c.user, c.target
+                u.shield, u.cover = shield, 425
+                u.charges['沧岚登场盾'] = 1
+                with patch.object(b, 'clear_shield', side_effect=AssertionError('消耗不等于击破')):
+                    fire()
+                self.assertEqual((u.shield, u.cover), (0, 425))
+                self.assertEqual(v.memory['蚀砚之泪'], min(4, shield//250))
+                self.assertEqual(u.attempts, [('冻伤', 2)]*(shield//250))
+                self.assertEqual(v.status.get('冻伤'), v.turn+2 if shield >= 250 else None)
+                if shield:
+                    self.assertFalse(u.charges['沧岚登场盾'])
+
+    def test_2263_immunity_prevents_frost_but_not_tears_and_mute_preserves_shield(self):
+        for muted, version in ((False, 5), (True, 5), (False, 4)):
+            b, c, _ = self.clause(2263, version=version)
+            u, v = c.user, c.target
+            c.hit_muted = muted
+            v.give('免异常', 1)
+            v.memory['蚀砚之泪'] = 3
+            u.shield = 500
+            trial.hit(b, c)
+            self.assertNotIn('冻伤', v.status)
+            self.assertEqual((u.shield, v.memory['蚀砚之泪']), (0, 4) if version == 5 and not muted else (500, 3))
+
+    def test_2264_conserves_damage_and_drain_across_all_45_ratios_with_rounding(self):
+        for maximum in (1200, 1237):
+            amount = maximum//4
+            for water in range(9):
+                for tears in range(5):
+                    with self.subTest(maximum=maximum, water=water, tears=tears):
+                        b, c, fire = self.clause(2264, maximum=maximum)
+                        u, v = c.user, c.target
+                        u.hp = 10
+                        u.memory['永恒之水'], v.memory['蚀砚之泪'] = water, tears
+                        self.assertTrue(fire())
+                        self.assertEqual((2000-v.hp, u.hp-10), (amount, amount*tears//4))
+                        events = b.ledger.report(b)['events']
+                        true = sum(e['loss'] for e in events if e['kind'] == '真实')
+                        percent = sum(e['loss'] for e in events if e['kind'] == '百分比')
+                        self.assertEqual((true, percent), (amount*water//8, amount-amount*water//8))
+                        self.assertEqual((u.memory['永恒之水'], v.memory['蚀砚之泪']), (water, tears))
+
+    def test_2264_drain_credits_only_actual_loss_and_short_circuits_on_ko(self):
+        for defense, damage, recovery in (('护罩', 200, 125), ('免百分比', 150, 75),
+                                          ('禁疗', 300, 0), ('低血量', 80, 5)):
+            b, c, fire = self.clause(2264)
+            u, v = c.user, c.target
+            u.hp = 100
+            u.memory['永恒之水'], v.memory['蚀砚之泪'] = 4, 2
+            if defense == '护罩':
+                v.cover = 100
+            elif defense == '低血量':
+                v.hp = 80
+            elif defense == '禁疗':
+                u.give('禁疗', 1)
+            else:
+                v.give(defense, 1)
+            start = v.hp
+            fire()
+            self.assertEqual((start-v.hp, u.hp-100), (damage, recovery))

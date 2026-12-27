@@ -184,3 +184,19 @@ class CastAndSurvival(unittest.TestCase):
         self.assertEqual(b.heal(p, 50, skill=False), 50)
         b.cleanse(v)
         self.assertEqual(b.heal(v, 50), 50)
+
+
+class CrossGroupEffects(unittest.TestCase):
+    def test_star_seal_prevents_structure_but_not_actual_use_or_pp_debit(self):
+        b = Battle([dict(uid=4644, panel={'hp': 5000}), 4636],
+                   [dict(uid=4648, panel={'hp': 5000})], experimental=True, seed=1, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.give('必中', 4)
+        v.give('停动', 1)
+        b.step(37354, 37381)  # 37354 clears the halt, so 37381 really is used.
+        self.assertEqual((v.uses[37381], u.value('星海之浸')), (1, 1))
+        before = u.pp[28725]
+        v.give('停动', 1)
+        b.step(28725, 37381)
+        self.assertEqual((u.uses[28725], u.pp[28725]), (1, before-1))
+        self.assertEqual((u.charges['构造I'], u.charges['构造II']), (1, 0))
