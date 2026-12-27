@@ -242,7 +242,9 @@ def used(b, c):
     elif u.soul in (2089, 2105) and not (c.invalid or c.missed or c.bonus):
         # 433. Suppressing the move's hit clauses does not undo its hit or
         # suppress the soul's own reaction. A wholly invalid move never hit.
-        lost = c.move.pp - u.pp[c.id]
+        if c.pp_slot not in u.skills:
+            return
+        lost = u.skills[c.pp_slot].pp - u.pp[c.pp_slot]
         if lost >= 5:
             applied = b.inflict(u, v, '神游')  # 305, expiry handled by conditions
             _record(b, u, '尝试附加神游', lost_pp=lost, applied=applied)

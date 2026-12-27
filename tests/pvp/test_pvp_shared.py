@@ -267,6 +267,35 @@ class NextAttackDefense(unittest.TestCase):
         self.assertEqual(self.defenses(b), [451])
 
 
+class TransformedSlots(unittest.TestCase):
+    def test_momo_pp_loss_and_full_pp_are_based_on_the_selected_slot(self):
+        from pvp import soul_group_c_late, soul_group_d_forms
+        for module, soul, slot in ((soul_group_c_late, 1898, 28906),
+                                   (soul_group_d_forms, 2089, 29350),
+                                   (soul_group_d_forms, 2105, 29350)):
+            b = Battle([dict(uid=module.MARKS[soul][0], soul=soul)], [2724],
+                       experimental=True, rules_version=4)
+            b.rules_version = 5
+            u, v = b.front(0), b.front(1)
+            c = Cast(u, v, trial_effects.momo_move(), True)
+            c.original_id = slot
+            self.assertNotEqual(c.move.pp, u.skills[slot].pp)
+            self.assertNotIn(c.id, u.pp)
+            self.assertEqual(c.pp_slot, slot)
+            if soul == 1898:
+                v.status['中毒'] = 5
+                module.used(b, c)
+                self.assertIn('睡眠', v.status)
+            else:
+                u.pp[slot] -= 4
+                module.used(b, c)
+                self.assertNotIn('神游', v.status)
+                u.pp[slot] -= 1
+                module.used(b, c)
+                self.assertIn('神游', v.status)
+            self.assertNotIn(c.id, u.pp)
+
+
 class AlternativeMoves(unittest.TestCase):
     def test_each_slot_can_be_selected_and_resolved_in_a_real_turn(self):
         for uid,row in data().items():

@@ -407,7 +407,7 @@ def used(b, c):
         if not v.status:
             chance = MARKS[1898][2][0 if c.move.attack else 1] / 100
             b.inflict(u, v, '失明' if c.move.attack else '失神', chance=chance)
-        elif u.pp[c.id] == c.move.pp:
+        elif c.pp_slot in u.skills and u.pp[c.pp_slot] == u.skills[c.pp_slot].pp:
             b.convert_status(v, '睡眠')
 
 

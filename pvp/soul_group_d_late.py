@@ -353,7 +353,8 @@ def enemy_entry(b, u, v):
 def _oracle(b, u, v, c):
     # 601/602. PP is read at actual use, after payment, before accuracy. No
     # "first slot" qualifier here, so ties among attack skills all qualify.
-    if u.charges['洞天机'] and v.pp[c.id] == min(v.pp[m.id] for m in v.skills.values() if m.attack):
+    if (u.charges['洞天机'] and c.pp_slot in v.skills and v.skills[c.pp_slot].attack
+            and v.pp[c.pp_slot] == min(v.pp[m.id] for m in v.skills.values() if m.attack)):
         c._洞天机 = True
     forced = getattr(c, '_洞天机', False)
     party = b.party[u.side]

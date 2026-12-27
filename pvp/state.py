@@ -268,5 +268,10 @@ class Cast:
         return not self.hit_muted or self.bypass or trigger_tag(eid) != 'iconHit'
 
     @property
+    def pp_slot(self):
+        """The selected skill pays PP even if the executed move is replaced (297)."""
+        return getattr(self, 'original_id', None) or self.id
+
+    @property
     def id(self):
         return self.move.id
