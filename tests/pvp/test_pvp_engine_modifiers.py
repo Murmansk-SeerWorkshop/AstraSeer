@@ -279,3 +279,206 @@ class OpposingPurge(unittest.TestCase):
             with patch.object(registry, 'on_purge', side_effect=change):
                 self.assertTrue(b.purge(v))
         self.notify.assert_not_called()
+
+
+class UseAndGuard(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+        self.enterContext(patch.multiple(trial_effects, create=True, on_use=None, on_opponent_use=None))
+        self.enterContext(patch.object(trial_effects, 'prepare'))
+        self.enterContext(patch.object(trial_effects, 'hit'))
+        self.guard = self.enterContext(patch.object(trial_effects, 'spend_status_guard', create=True))
+        self.events = self.enterContext(patch.object(trial_effects, 'events', create=True, return_value=None))
+
+    def test_2077_actual_use_after_pp_precedes_opposing_reactions_and_accuracy(self):
+        order = []
+
+        def acting(game, c):
+            self.assertEqual(c.user.pp[c.id], old-1)
+            self.assertFalse(c.invalid or c.missed)
+            order.append('用招')
+
+        def watch(game, owner, phase, *payload):
+            if phase == 'opponent_use':
+                order.append('对手监听')
+
+        trial_effects.on_use = acting
+        trial_effects.on_opponent_use = lambda *args: order.append('对手反应')
+        self.events.side_effect = watch
+        for sid, mode in ((31661, '未中'), (31663, '无效'), (29016, '属性')):
+            b, u, v = pair(3541)
+            old = u.pp[sid]
+            if mode == '未中':
+                v.temp['闪避'] = 1
+            if mode == '无效':
+                u.charges['技能无效'] = 1
+            c = b.execute(u, sid, True)
+            self.assertEqual((c.missed, c.invalid), (mode == '未中', mode == '无效'))
+            self.assertEqual(order, ['用招', '对手反应', '对手监听'])
+            order.clear()
+
+    def test_2077_works_against_standard_targets_and_stops_after_a_reaction_ko(self):
+        for foe in (2724, 4422):
+            b = Battle([4554], [foe], experimental=True, audit=True)
+            u, v = b.front(0), b.front(1)
+            b.set_hp(v, 1, '消耗')
+            trial_effects.on_use = lambda game, c: game.drain(c.user, c.target, 280, '固定')
+            trial_effects.on_opponent_use = lambda *args: self.fail('defeated defender reacted')
+            c = b.execute(u, 28441, True)
+            self.assertTrue(c.invalid)
+            self.assertEqual((v.hp, c.damage, u.uses[28441]), (0, 0, 1))
+            trial_effects.hit.assert_not_called()
+            self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
+
+    def test_2077_excludes_unavailable_supplementary_old_and_standard_uses(self):
+        trial_effects.on_use = lambda *args: self.fail('unexpected use')
+        for version in range(1, 5):
+            b, u, v = pair(4554, version=version)
+            b.execute(u, 28441, True)
+        b, u, v = pair()
+        b.execute(u, 31894, True)
+        b, u, v = pair(4554)
+        u.pp[28441] = 0
+        self.assertIsNone(b.execute(u, 28441, True))
+        u.give('停动', 1)
+        self.assertIsNone(b.execute(u, 28442, True))
+        registry.opponent_use(b, Cast(u, v, u.skills[28442], True, bonus=True))
+        b.switch(0, 1)
+
+    def test_2059_exact_charge_and_one_immunity_event_per_block(self):
+        def defend(game, owner, source, status):
+            self.assertIs(owner, u)
+            self.assertIs(source, v)
+            self.assertTrue(owner.spend('免异常吸取'))
+            game.drain(owner, source, 200, '固定')
+            return True
+
+        b, u, v = pair(4554)
+        b.set_hp(u, u.maxhp-1000, '消耗')
+        u.charges['免异常吸取'] = 2
+        self.guard.side_effect = defend
+        self.events.reset_mock()
+        for expected in (1, 0):
+            self.assertFalse(b.inflict(v, u, '烧伤'))
+            self.assertEqual(u.charges['免异常吸取'], expected)
+        self.assertTrue(b.inflict(v, u, '烧伤'))
+        self.assertEqual((self.guard.call_count, u.hp, v.hp), (2, u.maxhp-600, v.maxhp-400))
+        self.assertEqual([call.args[2:] for call in self.events.call_args_list
+                          if call.args[2] == 'status_immunity'], [('status_immunity', '烧伤')]*2)
+        self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
+
+    def test_2059_does_not_pay_when_an_earlier_check_or_expiry_already_stops_the_status(self):
+        b, u, v = pair(4554)
+        u.charges['免异常吸取'] = 2
+        self.assertFalse(b.inflict(v, u, '麻痹', chance=0))
+        for key in ('弹控', '免异常', '免控制类异常'):
+            u.give(key, 1)
+            self.assertFalse(b.inflict(v, u, '麻痹'))
+            del u.effects[key]
+        u.charges['免异常'] = 1
+        b.party[0]['免异常次数'] = 1
+        for _ in range(2):
+            self.assertFalse(b.inflict(v, u, '麻痹'))
+        with patch('pvp.passives.status_resistance', return_value=100):
+            self.assertFalse(b.inflict(v, u, '麻痹'))
+        self.assertTrue(b.inflict(u, u, '烧伤', 3))
+        self.assertFalse(b.inflict(v, u, '烧伤'))
+        self.guard.assert_not_called()
+        self.assertEqual(u.charges['免异常吸取'], 2)
+        self.guard.return_value = False
+        self.assertTrue(b.inflict(v, u, '烧伤', 4))
+        self.guard.assert_called_once_with(b, u, v, '烧伤')
+
+    def test_2059_reflection_can_protect_the_original_user_but_never_spends_both_charges(self):
+        b, u, v = pair(4554)
+        u.charges['免异常吸取'] = v.charges['免异常吸取'] = 1
+        v.give('弹控', 1)
+        self.guard.side_effect = lambda game, owner, *args: owner.spend('免异常吸取')
+        self.assertFalse(b.inflict(u, v, '烧伤'))
+        self.guard.assert_called_once_with(b, u, v, '烧伤')
+        self.assertEqual((u.charges['免异常吸取'], v.charges['免异常吸取']), (0, 1))
+        self.assertFalse(u.status or v.status)
+
+    def test_2059_requires_the_current_live_pair_in_rule_five(self):
+        for version in range(1, 6):
+            b, u, v = pair(4554, version=version)
+            u.charges['免异常吸取'] = 1
+            if version == 5:
+                u, v = v, b.teams[0][1]
+                u.charges['免异常吸取'] = 1
+            b.inflict(v, u, '烧伤')
+        b, u, v = pair()
+        u.charges['免异常吸取'] = 1
+        b.inflict(v, u, '烧伤')
+        self.guard.assert_not_called()
+
+    def test_2059_absent_handler_never_blocks_and_response_is_boolean(self):
+        b, u, v = pair(4554)
+        u.charges['免异常吸取'] = 1
+        with patch.object(trial_effects, 'spend_status_guard', None):
+            self.assertTrue(b.inflict(v, u, '烧伤'))
+        self.guard.return_value = 200
+        with self.assertRaisesRegex(ValueError, '2059'):
+            b.inflict(v, u, '冻伤')
+
+
+class Annihilation(unittest.TestCase):
+    def test_236_stops_the_selected_skill_before_pp_uses_streaks_and_other_charges(self):
+        b, u, v = pair()
+        u.give('湮灭', 1, removable=False)
+        u.charges['技能无效'] = 1
+        b.party[u.side]['下招必先必中'] = True
+        before = u.pp.copy(), u.uses.copy(), u.streak, u.last_move, b.rng.getstate()
+        self.assertIn(31894, b.actions(u.side))
+        self.assertIsNone(b.execute(u, 31894, True))
+        self.assertEqual((u.pp, u.uses, u.streak, u.last_move, b.rng.getstate()), before)
+        self.assertEqual(u.charges['技能无效'], 1)
+        self.assertTrue(b.party[u.side]['下招必先必中'])
+        self.assertFalse(any(e['reason'] == '出招' for e in b.ledger.report(b)['pp']))
+
+    def test_236_stops_all_recovery_but_not_direct_setting_pp_or_a_later_turn(self):
+        b, u, v = pair()
+        b.set_hp(u, 1000, '消耗')
+        u.give('湮灭', 1, removable=False)
+        self.assertFalse(b.purge(u))
+        for flag in (True, False):
+            self.assertEqual(b.heal(u, 300, skill=flag), 0)
+            self.assertEqual(b.ledger.report(b)['events'][-1]['reason'], '湮灭')
+        self.assertEqual(b.drain(u, v, 100, '固定'), 100)
+        self.assertEqual(u.hp, 1000)
+        b.set_hp(u, 1200, '重置')
+        b.pp(u, -1)
+        self.assertEqual(b.pp(u, 1), len(u.pp))
+        u.turn += 1
+        self.assertEqual(b.heal(u, 300, skill=False), 300)
+        self.assertEqual(u.hp, 1500)
+        self.assertFalse(any(e['residual'] for e in b.ledger.report(b)['net']))
+
+    def test_236_never_transfers_on_switch_or_forced_replacement(self):
+        for forced in (False, True):
+            b, u, v = pair()
+            u.give('湮灭', 1, removable=False)
+            if forced:
+                b.ko(v, u)
+            b.switch(0, 1, replacement=forced)
+            entrant = b.front(0)
+            b.set_hp(entrant, 1, '消耗')
+            self.assertFalse(entrant.value('湮灭'))
+            self.assertEqual(b.heal(entrant, 30, skill=False), 30)
+            self.assertFalse(u.value('湮灭'))
+
+    def test_236_does_not_override_longer_independent_effects_or_modify_other_modes(self):
+        for version in range(1, 6):
+            b, u, v = pair(version=version, trial=version < 5)
+            u.give('湮灭', 1, removable=False)
+            b.set_hp(u, 100, '消耗')
+            self.assertEqual(b.heal(u, 20, skill=False), 20)
+            self.assertIsNotNone(b.execute(u, 31894, True))
+        b, u, v = pair()
+        u.give('停动', 2)
+        u.give('受疗降低', 2, 50)
+        u.give('湮灭', 1, removable=False)
+        b.set_hp(u, 100, '消耗')
+        u.turn += 1
+        self.assertIsNone(b.execute(u, 31894, True))
+        self.assertEqual(b.heal(u, 20), 10)

@@ -398,7 +398,8 @@ class Battle(Effects):
 
     def _execute(self, u, mid, first):
         v, m = self.enemy(u), u.skills[mid]
-        if set(CONTROL).intersection(u.status) or u.value('停动') or move_rules.bound(u, v):
+        if (set(CONTROL).intersection(u.status) or u.value('停动')
+                or self.annihilated(u) or move_rules.bound(u, v)):
             self.note(u, '无法行动')
             return
         if not u.pp[mid] and not self.free_pp(u, mid):

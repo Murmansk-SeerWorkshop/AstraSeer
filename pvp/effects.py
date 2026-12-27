@@ -320,6 +320,10 @@ class Effects:
         stop = conditions.deadline(self, dst, status, turns, later)
         if dst.status.get(status, 0) >= stop:
             return False
+        if src is not dst and registry.spend_status_guard(self, dst, src, status):
+            self.note(dst, '免疫' + status)
+            registry.trial_event(self, dst, 'status_immunity', status)
+            return False
         dst.status[status] = stop
         self.note(dst, f'进入{status} {turns} 回合')
         if status in (*conditions.EVOLVE, '诅咒') and dst.spend('终止衍化'):
@@ -392,12 +396,20 @@ class Effects:
         self.ledger.end(event, u, recovered=gain)
         return gain
 
+    def annihilated(self, u):
+        """Glossary 236 blocks skill execution and every form of recovery this turn."""
+        return self.rules_version >= 5 and self.experimental and bool(u.value('湮灭'))
+
     def _heal(self, u, n, skill, event=None):
-        if not u.hp or (skill and u.value('禁疗')):
-            if event:
-                event['reason'] = '体力为零' if not u.hp else '禁疗'
-            return 0
-        if reason := passives.heal_block(self, u):
+        if not u.hp:
+            reason = '体力为零'
+        elif self.annihilated(u):
+            reason = '湮灭'
+        elif skill and u.value('禁疗'):
+            reason = '禁疗'
+        else:
+            reason = passives.heal_block(self, u)
+        if reason:
             if event:
                 event['reason'] = reason
             return 0
