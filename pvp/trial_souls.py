@@ -88,8 +88,8 @@ _V5 = {
     821: Partial(3512, 1106, (2, 2, 2, 1, 2, 50, 1),
                  '首次登场前两回合免疫异常、全技能先制 +2、保留 1 点体力并反弹致死攻击，阵亡后继两回合攻击和固定减伤 50%',
                  '致死分段、反弹数值与后继减伤叠加顺序待核'),
-    1727: Partial(4515, 2116, (1, 0), '北冥之刃和北冥狂刃共有的攻击必暴',
-                  '武器升级、附加真伤及强击、无罔、威破形态'),
+    1727: Partial(4515, 2116, (1, 0), '攻击必暴，击败后升级北冥狂刃三回合，攻击后附加上次击败时的攻击伤害为真伤。强击增加暴伤，无罔提高克制下限，威破响应主动切换',
+                  '下场计时、上次击败当回合伤害统计和切入异常持续时间待核'),
     1482: Partial(4258, 1845, (80, 300, 1, 1, 1, 1),
                   '归零强袭按攻击伤害的 80% 分别附加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻',
                   _AFTER_PENDING+'归零诡雷、归零屏障'),
@@ -130,8 +130,10 @@ _ORIGINAL_PHASES = {
     'extra_attack_reduction': (1930,),
     'opponent_use': (740, 1030),
     'use': (1014, 1932),
-    'used': (1848, 1849, 1930, 1932),
-    'damage_bonus': (1014, 1932),
+    'used': (1727, 1848, 1849, 1930, 1932),
+    'enemy_entry': (1727,),
+    'verdict': (1727,),
+    'damage_bonus': (1014, 1727, 1932),
     'before_extra_damage': (1932,),
     'shield_broken': (1932,),
     'skip_pp_cost': (1932,),
@@ -322,10 +324,15 @@ def original_use(b, u, v, c):
 
 
 def original_damage_bonus(b, u, v, c):
-    """An additive, read-only query. Both forms may use 28972 to gain water."""
+    """An additive, read-only query. Never roll a critical hit from here."""
     if (not c.move.attack or c.invalid or c.missed or c.user is not u or c.target is not v
-            or not _same_stay(b, c) or c.id not in u.skills or not _original_args(b, u, 1014, 1932)):
+            or not _same_stay(b, c) or c.id not in u.skills or not _original_args(b, u, 1014, 1932, 1727)):
         return 0
+    if u.soul == 1727:
+        if c.crit and not u.memory['霍光形态']:
+            return 1.0 if owners.empowered_blade(b, u) else .5
+        return 0
+    # Both forms of 3740 can use 28972 to gain water.
     base = u.charges['沧岚在场增伤'] if u.soul == 1014 else 0
     return (base+25*min(8, u.memory['永恒之水']))/100
 
@@ -434,8 +441,17 @@ def original_used(b, c):
     u, v = c.user, c.target
     if not c.move.attack or c.id not in u.skills or not _same_stay(b, c):
         return
-    args = _original_args(b, u, 1848, 1849, 1930, 1932)
+    args = _original_args(b, u, 1727, 1848, 1849, 1930, 1932)
     if not args:
+        return
+    if u.soul == 1727:
+        # This cast's own KO verdict is later. Only the previous KO can
+        # contribute to its true damage, even if the extra packet defeats.
+        if (v.hp and owners.empowered_blade(b, u) and u.memory['北冥狂刃伤害']
+                and not getattr(c, '_trial_blade_used', False)):
+            c._trial_blade_used = True
+            loss = b.damage(u, v, u.memory['北冥狂刃伤害'], '真实', reason='北冥狂刃')
+            _record(b, u, '北冥狂刃附加真实伤害', loss=loss)
         return
     if u.soul == 1930:
         # A missing key does not establish that a real stack was exhausted.
@@ -454,6 +470,30 @@ def original_used(b, c):
         key = _STARS[u.soul][0]
         v.give(key, args[1], removable=False)
         _record(b, u, '使用攻击后附加'+key)
+
+
+def original_verdict(b, c, ko):
+    """Glossary 218. Snapshot real attack HP loss, never raw or extra damage."""
+    u, v = c.user, c.target
+    if (not ko or v.hp or v.reserve or v.temp['主动退场'] or c.invalid or c.missed
+            or not _same_stay(b, c) or c.id not in u.skills or not _original_args(b, u, 1727)):
+        return
+    u.memory['北冥狂刃截止'] = b.turn+3
+    u.memory['北冥狂刃伤害'] = c.damage if c.move.attack else 0
+    _record(b, u, '击败后升级北冥狂刃', attack_damage=u.memory['北冥狂刃伤害'])
+
+
+def original_enemy_entry(b, u, v):
+    if (not v.hp or v is not b.enemy(u) or not v.temp['已切换'] or v.stay != 1
+            or not _original_args(b, u, 1727) or u.memory['霍光形态'] != 2
+            or v.temp['威破登场'] == v.entries):
+        return
+    v.temp['威破登场'] = v.entries
+    status = '害怕' if owners.empowered_blade(b, u) else '束缚'
+    # The voluntary switch already uses the opponent's command. Provisionally
+    # keep the status for its next actionable turn, like a late application.
+    b.inflict(u, v, status, later=True)
+    _record(b, u, '威破形态对主动切入者尝试'+status)
 
 
 def original_defeated(b, u, v):

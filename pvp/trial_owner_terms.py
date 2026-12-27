@@ -236,6 +236,35 @@ def stain(b, u, v):
     return True
 
 
+# 4515. Glossaries 217 through 221. The two weapons progress independently
+# of the three combat forms. Only the weapon upgrade has a duration.
+BLADE_HITS = {2014: {28334: ()}, 2015: {28335: ()}, 2016: {36657: (5, 100, 1)}}
+
+
+def general(u):
+    return u.trial_only and (u.uid, u.soul, u.soul_eid) == (4515, 1727, 2116)
+
+
+def empowered_blade(b, u):
+    return general(u) and u.memory['北冥狂刃截止'] >= b.turn
+
+
+def blade_hit(b, c, eid, args):
+    u, v = c.user, c.target
+    if (b.rules_version < 5 or not general(u) or not u.hp or c.bonus
+            or c.id not in u.skills or BLADE_HITS[eid].get(c.id) != args
+            or u is not b.front(u.side) or v is not b.enemy(u)
+            or u.entries != c.user_entry or v.entries != getattr(c, 'target_entry', v.entries)):
+        return False
+    if eid == 2016:
+        u.give('北冥附控', args[0], c.id, later=v.acted)
+    else:
+        form = 1 if eid == 2014 else 2
+        u.memory['霍光形态'] = 0 if u.memory['霍光形态'] == form else form
+        b.note(u, '转为'+('强击', '无罔', '威破')[u.memory['霍光形态']]+'形态')
+    return True
+
+
 # 4853. Equipment is independent of the additional lines held by soul 2038
 # (glossary 309). The soul owns stacking and sharing for those extra copies.
 SONGS = {2372: 38171, 2373: 29215, 2374: 29216, 2375: 38172}
