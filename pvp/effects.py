@@ -471,6 +471,17 @@ class Effects:
         self.ledger.end(event, dst, loss=loss)
         return loss
 
+    def _outgoing_amount(self, src, amount, *, extra=False):
+        """2228 and glossary 302. Use integer percentages and truncate once."""
+        if self.rules_version < 5 or not self.experimental:
+            return amount
+        rate = src.value('固定百分比输出降低') if extra else 0
+        fear = src.value('威怯')
+        if not (rate or fear):
+            return amount
+        kept = 100-round(100*rate) if type(rate) in (float, int) and 0 < rate <= 1 else 100
+        return amount * kept * (40 if fear else 100) // 10000
+
     def _damage(self, src, dst, amount, kind, cast, reflected, event=None):
         silent = cast and cast.bonus
         if not amount or not dst.hp:
@@ -517,6 +528,8 @@ class Effects:
                 amount *= 2
             if kind == '攻击' and dst.spend('古龙减伤'):
                 dst.temp['心盾'] = 1
+            if kind == '攻击':
+                amount = self._outgoing_amount(src, amount)
             # Helper 176. Flat reductions precede percentage reductions.
             outgoing = (src.value('攻击伤害减少') if self.rules_version >= 5 and self.experimental
                         and kind == '攻击' else 0)
@@ -527,6 +540,7 @@ class Effects:
                 amount = passives.extra_damage(self, src, amount)
                 if '星哲' in src.status:
                     amount = amount*13//10
+                amount = self._outgoing_amount(src, amount, extra=True)
                 resist = dst.resist[kind] + passives.extra_resistance(dst)
                 amount = amount * max(0, 100-resist) // 100
                 if dst.value('减粉'):
