@@ -250,6 +250,18 @@ def trial_attack_has(c, eid, *, rules_version):
             and [eid, []] in references()['skills'].get(str(c.id), ()))
 
 
+def after_ko(b, c):
+    """2089. A prior grant survives muted hit clauses on the finishing move."""
+    u, v = c.user, c.target
+    if (b.rules_version < 5 or not u.trial_only or c.bonus or c.invalid or c.missed
+            or v.hp or v.reserve or v.temp['主动退场'] or v is not b.enemy(u)
+            or u.entries != c.user_entry or v.entries != c.target_entry):
+        return
+    handler = _trial_handler(b, u, 'after_ko')
+    if handler:
+        handler(b, c)
+
+
 def on_opponent_purge(b, u, v, removed):
     """2355 reacts once per purge, not once per removed effect."""
     if b.rules_version < 5 or not v.hp or v is not b.enemy(u) or u.temp['消回合监听中']:

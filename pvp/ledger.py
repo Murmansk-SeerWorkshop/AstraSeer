@@ -16,6 +16,7 @@ loss 是保留体力判定后的直接扣除值（扣血后复活前），recove
 probability 与 roll 仅在执行判定时记录，确定性判定不抽随机数。power、attack、
 defense、factor、stab、coefficient、roll、base、multiplier 依次为威力、攻防、
 克制、本系、合并克制本系暴击的系数、随机整数、基础伤害、后续倍率。
+属性伤害的 formula 仅含 element 声明系别、base 声明点数、factor 克制倍数。
 
 net 单独从各成员前后血量计算。residual 等于净扣血减去逐条净扣血之和，
 可发现未经过公共结算路径的直接置血。新加入成员

@@ -645,6 +645,8 @@ class Battle(Effects):
         ko = not v.hp and not v.reserve and not v.temp['主动退场']
         registry.move_hook(self, 'verdict', c, ko)
         move_rules.verdict(self, c, ko)
+        if ko:
+            registry.after_ko(self, c)
 
     def team_phase(self):
         for side in self.order:
