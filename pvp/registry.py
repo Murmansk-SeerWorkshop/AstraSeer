@@ -33,7 +33,7 @@ def soul_handler(u, phase):
 
 
 _TRIAL_SOUL_PHASES = {'enter': 'enter', 'start': 'start', 'battle_end': 'finish', 'after_turn': 'after_turn'}
-GROUP_SOUL_PHASES = frozenset(('initialize', 'use', 'defeated', 'opponent_action_end',
+GROUP_SOUL_PHASES = frozenset(('initialize', 'selected', 'use', 'defeated', 'opponent_action_end',
                                'reflect_status', 'blocks_status', 'reflect_extra_damage',
                                'before_extra_damage', 'after_extra_damage', 'lethal_damage'))
 
@@ -80,6 +80,11 @@ def trial_entries(b, arrivals):
     if not arrivals:
         return
     pairs = [(u, entry, b.enemy(u), b.enemy(u).entries) for u, entry in arrivals]
+    if b.experimental and b.rules_version >= 5:
+        from .soul_group_b_special import team_enter
+        for u, entry, _, _ in pairs:
+            if u.hp and u is b.front(u.side) and u.entries == entry:
+                team_enter(b, u)
     for u, entry, v, other_entry in pairs:
         if not u.hp or u is not b.front(u.side) or entry != u.entries:
             continue
@@ -130,6 +135,10 @@ def opponent_use(b, c):
         return True
     if not _active_pair(b, c):
         return False
+    if hook := trial_souls.get_hook(b, c.user, 'pre_use'):
+        hook(b, c.user, c.target, c)
+        if not _active_pair(b, c):
+            return False
     for owner, phase in ((c.user, 'on_use'), (c.target, 'on_opponent_use')):
         handler = _trial_handler(b, owner, phase)
         if handler:

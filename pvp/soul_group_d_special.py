@@ -1,4 +1,5 @@
 """EID 2475 for the expanded trial roster. Registration belongs to trial_souls."""
+from .soul_group_d_team import party_members
 
 _LIMIT = {2052: 8, 2101: 10}
 _COUNT = '埃斯宾诺受伤次数'
@@ -64,13 +65,11 @@ def _drain_opponent(b, u, v):
     if (v.hp < before or (u.entries, v.entries) != entries
             or not _eligible(b, u, v, '固定')):
         return
-    team = b.teams[v.side]
-    for slot in (v.slot - 1, v.slot + 1):
-        if 0 <= slot < len(team):
-            other = team[slot]
-            if other.hp and not other.memory['消逝']:
-                # The common resolver owns bench protection and the 1 HP floor.
-                b.damage(u, other, _DRAIN, '真实', reason='埃斯宾诺相邻真伤')
+    for other in party_members(b, v.side):
+        # Compare physical slots. A vanished member never closes the gap.
+        if other.hp and abs(other.slot - v.slot) == 1:
+            # The common resolver owns bench protection and the 1 HP floor.
+            b.damage(u, other, _DRAIN, '真实', reason='埃斯宾诺相邻真伤')
 
 
 def after_extra_damage(b, u, v, kind, loss):

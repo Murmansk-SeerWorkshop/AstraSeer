@@ -68,6 +68,11 @@ def power_and_type(b, c):
         c.factor = best_type((m.element, u.marks['择系']), v.element)
     if v.uid == 3586:
         c.factor = min(c.factor, warriors.TYPE_CAP)
+    if b.experimental and b.rules_version >= 5:
+        from .soul_group_b_special import type_cap
+        cap = type_cap(b, c)
+        if cap is not None:
+            c.factor = min(c.factor, cap)
     stab = (same_type(u.element, element) or (m.id in TYPE_BONUS and c.factor > 1)
             or (u.uid == 4500 and m.element == '龙'))
     return stab

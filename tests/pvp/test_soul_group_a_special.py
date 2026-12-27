@@ -66,6 +66,35 @@ class Binding(unittest.TestCase):
 
 
 class Successor(unittest.TestCase):
+    def test_real_retirement_pending_and_two_uses_on_either_kind_of_successor(self):
+        for slot, moves in ((1, (25915, 31615, 31615)), (2, (26056, 31894, 31894))):
+            with self.subTest(slot=slot):
+                def make_battle():
+                    return Battle([dict(uid=3389, panel={'hp': 1, 'spe': 1}), 3532, 3586],
+                                  [dict(uid=3389, panel={'hp': 3000, 'spe': 999})],
+                                  seed=1, experimental=True, rules_version=5, audit=True)
+
+                b, control = make_battle(), make_battle()
+                for match in (b, control):
+                    match.step(25534, 30854)
+                    self.assertEqual(match.pending, (0,))
+                    self.assertTrue(match.front(0).out)
+                    self.assertEqual(match.party[0]['后继技能强化'], 2)
+                    self.assertFalse(match.front(1).value('降先制'))
+                    match.step(f'switch:{slot}', 'wait')
+                    self.assertEqual(match.front(1).value('降先制'), 2)
+                    self.assertEqual(match.front(1).value('输出降低'), .5)
+                u, plain = b.front(0), control.front(0)
+                self.assertEqual(u.trial_only, slot == 1)
+                plain.charges.pop('后继技能强化')
+                for index, mid in enumerate(moves):
+                    delta = b.priority(0, mid) - control.priority(0, mid)
+                    self.assertEqual(delta, 2 if index < 2 else 0)
+                    boosted = b.execute(u, mid, True)
+                    original = control.execute(plain, mid, True)
+                    self.assertEqual(boosted.multiplier, original.multiplier*(2 if index == 1 else 1))
+                    self.assertEqual(u.charges['后继技能强化'], max(1-index, 0))
+
     def test_707_final_death_grant_and_two_delayed_turns(self):
         b, u, v = duel(3389)
         u.hp, u.out = 0, True  # Already retired, still occupying the front.
@@ -116,6 +145,46 @@ class Successor(unittest.TestCase):
 
 
 class Titan(unittest.TestCase):
+    def test_equipped_shenmu_reflects_without_spending_pp_or_drawing(self):
+        for version in range(1, 6):
+            with self.subTest(version=version):
+                b = Battle([3532], [3389], experimental=True, rules_version=version,
+                           seed=2, audit=True)
+                u, v = b.front(0), b.front(1)
+                self.assertIn(38064, u.skills)
+                u.pp[38064] = 0
+                before = b.rng.getstate()
+                result = b.inflict(v, u, '麻痹', 2)
+                self.assertEqual(result, version < 5)
+                self.assertEqual('麻痹' in v.status, version == 5)
+                self.assertEqual('麻痹' in u.status, version < 5)
+                self.assertEqual(b.rng.getstate(), before)
+                self.assertEqual(u.pp[38064], 0)
+                b.end_phase()
+                self.assertFalse(v.down)
+
+    def test_shenmu_does_not_rebounce_or_bypass_prior_reflection(self):
+        b = Battle([3532], [3532], experimental=True, rules_version=5, audit=True, seed=2)
+        u, v = b.front(0), b.front(1)
+        before = b.rng.getstate()
+        u.charges['反弹异常'] = 1
+        self.assertFalse(b.inflict(v, u, '睡眠'))
+        self.assertFalse(u.charges['反弹异常'])
+        self.assertFalse(b.inflict(v, u, '麻痹'))
+        self.assertEqual((u.status, v.status), ({}, {}))
+        self.assertEqual(b.rng.getstate(), before)
+        rolls = [r for r in b.ledger.report(b)['rules'] if r['name'] == '试验·魂印·堕落泰坦反弹异常']
+        self.assertEqual(len(rolls), 3)
+
+    def test_without_shenmu_a_real_failed_roll_weakens_only_at_battle_end(self):
+        b = Battle([dict(uid=3532, moves=[10127, 25916, 25915, 31615, 31616])],
+                   [3389], experimental=True, rules_version=5, seed=2, audit=True)
+        u, v = b.front(0), b.front(1)
+        self.assertTrue(b.inflict(v, u, '麻痹', 2))
+        self.assertEqual((len(b.rng.draws), v.down), (1, 0))
+        b.end_phase()
+        self.assertEqual(v.down, 6)
+
     def test_841_each_of_first_two_turns_resets_only_hp_and_counters(self):
         b, u, v = duel(3532)
         special.enter(b, u, v)

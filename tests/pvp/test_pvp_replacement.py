@@ -66,6 +66,7 @@ class TrialBoundaries(unittest.TestCase):
         b = Battle([4861], [dict(uid=2724, panel={'hp': 399}), 3577, 3022],
                    experimental=True, audit=True)
         u, v = b.front(0), b.front(1)
+        v.effects.pop('幻影留命', None)  # Isolate the KO window from soul 128.
         u.give('先制', 1, 10)
         actions = []
 
@@ -418,7 +419,7 @@ class KnockoutEntryEffects(unittest.TestCase):
         self.assertEqual(b.rng.getstate(), state)
 
     def test_chosen_entry_runs_883_then_67_then_840_before_ancient_damage(self):
-        incoming = dict(uid=3022, panel={'hp': 2006}, resist={'百分比': 25})
+        incoming = dict(uid=3022, soul=395, advanced=True, panel={'hp': 2006}, resist={'百分比': 25})
         b = Battle([dict(uid=4186, panel={'hp': 3200})], [2724, incoming, 3586],
                    experimental=True, audit=True)
         u, v = b.front(0), b.front(1)

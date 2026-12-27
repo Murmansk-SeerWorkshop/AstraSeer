@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from pvp.engine import Battle
 from pvp.state import CONTROL, WEAK, Cast
-from pvp import soul_group_a_tail as group
+from pvp import soul_group_a as hooks, soul_group_a_tail as group
+from pvp.trial_souls import get_hook
 
 
 def battle(mark, *, enemies=(2724,)):
@@ -22,6 +23,39 @@ def cast(u, v, *, attack=True, **options):
 
 
 class Sarika(unittest.TestCase):
+    def test_whole_hit_threshold_and_exact_half_against_resistance(self):
+        for sid, threshold in ((928, 350), (1474, 340)):
+            for delta in (-1, 0, 1):
+                with self.subTest(sid=sid, delta=delta):
+                    b, u, v = battle(sid)
+                    b.set_hp(u, 300, '消耗')
+                    u.give('禁疗', 1)
+                    v.resist.update({'固定': 100, '百分比': 20})
+                    hit = cast(v, u, damage=threshold+delta, hits=3, raw=700)
+                    get_hook(b, u, 'on_attack')(b, u, v, hit)
+                    loss = (threshold-1)//2 * 80//100 if delta < 0 else 0
+                    self.assertEqual((u.hp, v.hp), (901 if delta > 0 else 300, 1200-loss))
+                    report = b.ledger.report(b)
+                    self.assertTrue(all(n['residual'] == 0 for n in report['net']))
+                    self.assertEqual(len(report['events']), 1+int(delta != 0))
+
+    def test_reduced_healing_and_no_counter_for_invalid_bonus_stale_or_lethal_hits(self):
+        b, u, v = battle(1474)
+        u.hp = 200
+        u.give('受疗降低', 1, 50)
+        hooks.on_attack(b, u, v, cast(v, u, damage=341))
+        self.assertEqual(u.hp, 200+u.maxhp//2)
+        for fields in (dict(bonus=True), dict(attack=False), dict(invalid=True), dict(missed=True)):
+            hooks.on_attack(b, u, v, cast(v, u, damage=250, **fields))
+        hooks.on_attack(b, u, v, cast(v, u, damage=0))
+        stale = cast(v, u, damage=250)
+        v.entries += 1
+        hooks.on_attack(b, u, v, stale)
+        u.hp = 0
+        hooks.on_attack(b, u, v, cast(v, u, damage=500))
+        hooks.on_attack(b, u, v, cast(v, u, damage=250))
+        self.assertEqual((u.hp, v.hp), (0, 1200))
+
     def test_defenses_and_speed_only(self):
         for mark in (928, 1474):
             with self.subTest(mark=mark):
@@ -46,6 +80,36 @@ class Sarika(unittest.TestCase):
 
 
 class Demon(unittest.TestCase):
+    def test_zero_red_damage_on_actual_use_includes_invalid_miss_and_absorbed(self):
+        for case in ('封攻', '未中', '护盾', '属性', '停动'):
+            with self.subTest(case=case):
+                b = Battle([3683], [3389], experimental=True, rules_version=5, seed=2, audit=True)
+                u, v = b.front(0), b.front(1)
+                v.status.clear()
+                if case == '未中':
+                    v.temp['闪避'] = 1
+                elif case == '护盾':
+                    v.shield = 9000
+                elif case != '属性':
+                    u.give(case, 1)
+                mid = (next(m.id for m in u.skills.values() if m.attack and not m.sure)
+                       if case == '未中' else 26302 if case == '属性' else 32393)
+                c = b.execute(u, mid, True)
+                if case == '停动':
+                    self.assertIsNone(c)
+                else:
+                    self.assertEqual(c.damage, 0)
+                    self.assertEqual((c.invalid, c.missed), (case == '封攻', case == '未中'))
+                self.assertFalse(u.value('魔尊强攻'))
+                u.turn += 1
+                self.assertEqual(u.value('魔尊强攻'), int(case not in ('属性', '停动')))
+
+    def test_positive_multihit_does_not_repeat_low_damage_branch_in_used(self):
+        b, u, v = battle(968)
+        b.after_use(cast(u, v, damage=279, hits=3))
+        rules = b.ledger.report(b)['rules']
+        self.assertEqual(sum(r['name'] == '试验·魂印·下回合攻击先制与必暴' for r in rules), 1)
+
     def test_first_control_later_random_and_immunity(self):
         b, u, v = battle(968)
         with patch.object(b.rng, 'choice', side_effect=('疲惫', '中毒', '烧伤')) as choose:
@@ -94,6 +158,69 @@ class Demon(unittest.TestCase):
 
 
 class Hakensa(unittest.TestCase):
+    def test_1756_first_entry_after_37460_ignores_vanished_dragon_and_non_dragon(self):
+        for uid in (3524, 4500):
+            with self.subTest(uid=uid):
+                b = Battle([4661, 3724], [dict(uid=uid, panel={'hp': 100}), 3637],
+                           experimental=True, rules_version=5, seed=1, audit=True,
+                           inventory=[{}, {300751: 1}])
+                gone = b.front(1)
+                b.step(37460, 'item:300751')
+                self.assertEqual((gone.memory['消逝'], gone.hp, gone.maxhp), (1, 0, 0))
+                self.assertEqual(b.front(1).uid, 3637)
+                b.step('switch:1', 32175)
+                u = b.front(0)
+                self.assertEqual((u.soul, u.entries, u.memory['黯龙余恨']), (1756, 1, 0))
+                self.assertEqual(u.memory['堕龙残怨'], 3)
+                self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_1756_vanished_slot_cannot_double_a_remaining_dragon(self):
+        b, u, v = battle(1756, enemies=(3022, 3724, 2724))
+        gone = b.teams[1][1]
+        # 3809 is outside the trial roster. Isolate its exceptional multiplier.
+        gone.uid, gone.out, gone.memory['消逝'] = 3809, True, 1
+        b.limit_hp(gone, 0)
+        group.enter(b, u, v)
+        self.assertEqual(u.memory['黯龙余恨'], 10)
+
+    def test_use_deals_fixed_damage_before_accuracy_once_for_whole_attack(self):
+        for sid, layers, expected in ((999, 0, 72), (1756, 3, 60), (1756, 0, 0)):
+            with self.subTest(sid=sid, layers=layers):
+                b, u, v = battle(sid)
+                b.turn = u.turn = v.turn = 4
+                u.memory['堕龙残怨'] = layers
+                v.resist['固定'] = 25
+                v.cover = 10
+                u.give('封攻', 1)
+                use = get_hook(b, u, 'use')
+                use(b, u, v, cast(u, v, attack=False))
+                use(b, u, v, cast(u, v, bonus=True))
+                stale = cast(u, v)
+                v.entries += 1
+                use(b, u, v, stale)
+                self.assertEqual((v.hp, v.cover), (1200, 10))
+                c = cast(u, v, hits=3)
+                use(b, u, v, c)
+                c.invalid = True
+                b.after_use(c)
+                self.assertEqual(v.hp, 1200-max(0, expected*75//100-10))
+                fixed = [r for r in b.ledger.report(b)['events'] if r['kind'] == '固定']
+                self.assertEqual([r['raw'] for r in fixed], [expected] if expected else [])
+
+    def test_skill_2056_owns_fifth_ko_and_soul_observes_shared_layers_once(self):
+        b, u, v = battle(1756)
+        # The skill handler has awarded six layers, leaving two free slots.
+        # A second soul-level verdict must not pay the heal or reward again.
+        u.memory.update(黯龙余恨=42, 堕龙残怨=6)
+        u.hp, v.hp = 200, 0
+        hooks.verdict(b, Cast(u, v, u.skills[36745], True), True)
+        self.assertEqual((u.hp, u.memory['黯龙余恨']), (200, 42))
+        b.turn = 15
+        group.start(b, u, v)
+        self.assertEqual(u.memory['堕龙残怨'], 8)
+        u.reset_field()
+        self.assertEqual(u.memory['黯龙余恨'], 42)
+
     def test_first_entry_counts_both_dragon_types_and_fallen_slots_once(self):
         b, u, v = battle(1756, enemies=(2724, 3022, 3724))
         b.teams[1][1].hp = 0

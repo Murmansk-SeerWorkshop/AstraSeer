@@ -170,7 +170,8 @@ class BarrierReactions(unittest.TestCase):
                 attack = b.execute(v, 37093, True)
                 self.assertEqual((u.shield, v.cover, v.shield), (0, 0, 300))
                 self.assertEqual(u.hp, u.maxhp-attack.damage)
-                self.assertEqual(v.hp, v.maxhp)
+                # 1985 reacts to the same break before the 1752 fixed packet.
+                self.assertEqual(v.hp, v.maxhp - (v.maxhp//3 if uid == 3516 else 0))
                 self.assertEqual(reactions(b), [(28586, 1388), (sid, eid)])
                 self.assertFalse(hasattr(b, '_trial_stack'))
                 if eid == 1752:

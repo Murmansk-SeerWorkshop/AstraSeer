@@ -152,6 +152,7 @@ class TrialKTurns(TestCase):
 
     def test_2017_handover_suppresses_priority_for_one_real_turn(self):
         b, _, v = match(4762, 37913, side=1)
+        v.effects.pop('幻影留命', None)
         v.hp = 1
         b.step(12011, 37913)
         self.assertEqual((b.front(0).uid, b.priority(0, 37515)), (4677, 0))

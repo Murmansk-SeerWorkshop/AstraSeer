@@ -16,6 +16,11 @@ def protects_bench(b, u):
 
 
 def prevents_bench_loss(b, u, action):
+    if b.experimental:
+        from .soul_group_b_special import protects_bench
+        if protects_bench(b, u):
+            b.note(u, '神照阻止场下体力' + action)
+            return True
     if u is not b.front(u.side) and not b.legacy_replay and monica.protects(b, u):
         b.note(u, '宁界之律阻止场下体力' + action)
         return True
@@ -228,8 +233,11 @@ def damage_kind(src, kind, event):
     return kind
 
 
-def extra_damage(b, src, amount):
+def extra_damage(b, src, amount, kind=None):
     bonus = .25*bool(src.charges['绝缘之罩']) + .5*(b.party[src.side].get('继承绝缘', 0) >= b.turn)
+    if b.experimental and src.trial_only:
+        from .trial_passives import invoke
+        bonus += invoke(b, src, 'extra_damage_bonus', kind) or 0
     return int(amount*(1+bonus+src.value('帝录粉伤')+src.value('千铭粉伤')+.1*src.memory['灵茉之芯']))
 
 

@@ -410,6 +410,7 @@ class TrialDispatch(unittest.TestCase):
     def test_end_precedes_expiry_and_verdict_accounts_for_after_turn_loss(self):
         b = Battle([panel(3577)], [panel(2724, 800)], experimental=True, audit=True)
         u, v = b.front(0), b.front(1)
+        v.effects.pop('幻影留命', None)
         v.hp = 800//3 + 1  # 26032 drains a third; 沉默 takes the final point.
         v.status.update(沉默=2, 睡眠=2)
         seen = []
@@ -429,6 +430,7 @@ class TrialDispatch(unittest.TestCase):
     def test_ko_interrupt_skips_dead_owner_and_replacement_never_repeats_hooks(self):
         b = Battle([panel(3541)], [panel(2724, 1), 3577, 4866], experimental=True, audit=True)
         u, v = b.front(0), b.front(1)
+        v.effects.pop('幻影留命', None)
         u.give('先制', 1, 5)
         with patch.object(trial_effects, 'verdict', create=True) as verdict, \
                 patch.object(trial_effects, 'turn_end', create=True) as end:
@@ -594,6 +596,7 @@ class TrialSoulDispatch(unittest.TestCase):
     def test_after_turn_skips_fallen_owners_and_rechecks_after_the_soul(self):
         b = Battle([panel(2724, 800)], [panel(4866, 800)], experimental=True)
         u, v = b.front(0), b.front(1)
+        u.effects.pop('幻影留命', None)
         u.hp = 1
         u.status['沉默'] = 2
 

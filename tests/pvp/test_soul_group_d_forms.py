@@ -171,7 +171,7 @@ class RerolledPP(unittest.TestCase):
     def test_no_hit_or_no_current_target(self):
         for soul in (2089, 2105):
             b, u, v = battle(soul)
-            for flag in ('invalid', 'missed', 'hit_muted'):
+            for flag in ('invalid', 'missed', 'bonus'):
                 c = cast(u, v, **{flag: True})
                 u.pp[c.id] = 0
                 souls.used(b, c)
@@ -180,6 +180,18 @@ class RerolledPP(unittest.TestCase):
             v.entries += 1
             souls.used(b, c)
             self.assertFalse(v.status)
+
+    def test_muted_skill_effects_still_count_as_a_real_hit_for_the_soul(self):
+        for soul in (2089, 2105):
+            b, u, v = battle(soul)
+            u.charges['命中失效'] = 1
+            u.pp[38389] = 6
+            c = b.execute(u, 38389, True)
+            self.assertTrue(c.hit_muted)
+            self.assertFalse(c.invalid or c.missed)
+            self.assertGreater(c.damage, 0)
+            self.assertEqual(u.pp[38389], 5)
+            self.assertIn('神游', v.status)
 
 
 class LethalAttack(unittest.TestCase):
@@ -200,8 +212,10 @@ class LethalAttack(unittest.TestCase):
         c = cast(u, v)
         souls.prepare(b, c)
         c.damage = b.damage(u, v, 100, '攻击', cast=c)
-        # 2475 halves this separate hit at equal PP totals.
-        self.assertEqual(b.damage(u, v, 20, '固定'), 10)
+        # A separate self-hit cannot grant the attacker an immunity. A lethal
+        # follow-up from u itself is eligible via the per-packet dealt_damage.
+        self.assertEqual(c.damage, 80)
+        self.assertEqual(b.damage(v, v, 20, '固定'), 10)
         self.assertEqual(v.hp, 0)
         souls.after_attack(b, c)
         self.assertFalse(u.charges['免攻'])

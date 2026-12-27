@@ -6,22 +6,23 @@ from .state import CONTROL
 # [1, 0] is opaque. Do not interpret either position as a chance or duration.
 MARKS = {
     2139: (4258, 2545, (1, 0),
-           '源式崩坏按攻击伤害的40%附真伤并双倍回血，按300分界封攻或封属，源式光垒回气或降先制',
-           '执行者及转移、源式阵列，多段与残血时的回血基数待核'),
+           '执行者在场加五项能力、默认攻击必中，部分免伤复制和源式阵列。崩坏按红伤40%附真伤双倍回并分档封招，光垒回气或降先制',
+           '场下启动与转移待队伍接线，其他免伤来源、非必中属性配招、阵列冷却及多段残血基数待核'),
     1499: (4275, 1861, (1, 0),
-           '恒随机强化和盾罩或清一格PP并禁疗，界随机弱化或回复与先制，对手主动切入时界两项同发',
-           '界的固定和百分比易伤、对手主动切入时补齐恒与双换时序'),
+           '恒随机强化和盾罩或清一格PP并禁疗，界随机弱化或回复与先制，对手主动切入时补恒且界两项同发',
+           '界的固定和百分比易伤待公共入口，双换及清PP顺序待核'),
     1509: (4288, 1874, (2, 1),
-           '在场庇护的解控与回血、降先制与护罩、禁换与护盾，首回合开庇护失先及限定回气',
-           '图腾克制上限、记录免控、队友继承、解放附效及回气条件有歧义的部分'),
+           '在场庇护的解控记录与回血、降先制与护罩、禁换与护盾，首回合开庇护失先及限定回气，离场计时',
+           '图腾克制上限、记录免控与队友继承待公共入口，解放附效及回气条件待核'),
     1555: (4329, 1913, (50, 1, 3, 1),
-           '首回合对方有强化时减伤与下回合封属，按战阶末体力升平降分别获得下回合必暴、攻击先制或立即回复',
-           '能力差判定与倪克斯结界、中途入场无回合初快照时的比较'),
+           '首回合对方强化时减伤封属，能力差达标开启结界必中回气，按战阶末体力升平降获得必暴、攻击先制或回复',
+           '结界压制攻击先制待公共入口，能力差与发动时点、非必中属性配招及无回合初快照时的比较'),
     1735: (4329, 2126, (1, 0),
-           '首回合对方有强化时减三类伤害与下回合封属，战阶末体力上升则下回合攻击必暴弱化或属性技沉默，否则回复附伤与先制',
-           '能力差、解异常与谧夜之幕、命中前的精确时序及无回合初快照时的比较'),
+           '首回合对方强化时减三类伤害封属，能力差达标解异常开幕必中回气。体力上升则攻击必暴弱化或属性技沉默，否则回复附伤与先制',
+           '幕压制攻击先制待公共入口，能力差与发动时点、非必中属性配招、命中前弱化时点及无回合初快照时的比较'),
     1569: (4344, 1928, (1, 1, 50, 50, 150, 5),
-           '回合开始时随机2项能力+1，体力低于对方时改为3项', '被击败后的鬼火缠绕'),
+           '回合开始时随机2项能力+1，体力低于对方时改为3项，被击败后给当前对手附加鬼火缠绕',
+           '鬼火战阶伤害及受击递增待公共入口，伤害时点与攻击取值待核'),
 }
 
 
@@ -41,6 +42,68 @@ def _seal(v, key, turns, *, later=False):
         old.stop = max(old.stop, v.turn + int(later) + turns)
     else:
         v.give(key, turns, later=later, removable=False)
+
+
+def _sure_attacks(u, turns, *, later=False):
+    # The shared flag also makes status moves sure hit. Only use it where
+    # that cannot change a status move, including on a custom loadout.
+    if all(m.attack or m.sure for m in u.skills.values()):
+        _seal(u, '必中', turns, later=later)
+
+
+def _executors(b, u, count):
+    # Glossary 556. Adjust the five staged panel stats by the delta only.
+    # Do not touch team slots, stages, HP or the shared species profile.
+    old = u.memory['执行者']
+    if old == count:
+        return
+    for key in ('atk', 'def', 'spa', 'spd', 'spe'):
+        u.base[key] += (count-old)*8
+    u.memory['执行者'] = count
+    _record(b, u, '执行者', previous=old, count=count)
+
+
+def _copyable(b, v):
+    # Only copy unambiguous soul-derived immunity. Equipment, active skill
+    # buffs, resistance and the rival's copied timers are not soul sources.
+    if not v.hp:
+        return ()
+    identity = v.uid, v.soul, v.soul_eid
+    if identity in ((3291, 622, 903), (3550, 849, 1128)):
+        return ('固定', '百分比')
+    if identity == (4000, 2098, 2513):
+        team = b.teams[v.side]
+        return tuple(kind for slot, kind in ((0, '百分比'), (-1, '固定'))
+                     if v.memory['薇尔诗免'+kind] or (team[slot].out and not team[slot].memory['消逝']))
+    return ()
+
+
+def _copy_immunity(b, u, v):
+    if u.memory['执行者'] <= 1 or u.temp['场上执行者已领']:
+        return
+    if kinds := _copyable(b, v):
+        for kind in kinds:
+            _seal(u, '免'+kind, 1)
+        u.temp['执行者免伤'] = u.entries
+        u.temp['场上执行者已领'] = 1
+        _record(b, u, '执行者复制免伤', kinds=list(kinds))
+
+
+def _end_copy(b, u):
+    if u.temp.pop('执行者免伤', None) == u.entries and u.memory['执行者'] > 1:
+        _executors(b, u, u.memory['执行者']-1)
+
+
+def _array(b, u):
+    # Glossary 559. Switching cannot hide an earlier cast by the same side.
+    if (u.memory['执行者'] >= 5 or u.memory['源式阵列截止'] >= b.turn
+            or all(any(p.temp['使用技能'] for p in team) for team in b.teams)):
+        return
+    _executors(b, u, u.memory['执行者']+1)
+    cooldown = min(4, 1+u.memory['源式阵列冷却'])
+    u.memory['源式阵列冷却'] = cooldown
+    u.memory['源式阵列截止'] = b.turn + cooldown
+    _record(b, u, '源式阵列', cooldown=cooldown)
 
 
 def _collapse(b, c):
@@ -73,24 +136,40 @@ def opponent_used(b, u, c):
 
 
 def after_turn(b, u, v):
-    if u.soul == 2139 and u.temp.pop('源式光垒', None) == u.entries:
+    if u.soul != 2139:
+        return
+    _end_copy(b, u)
+    if u.temp.pop('源式光垒', None) == u.entries:
         for mid, move in u.skills.items():
             b.pp(u, move.pp * 40 // 100, [mid])
         _record(b, u, '源式光垒 · 恢复各技能上限40%的PP')
+    if u.memory['执行者']:
+        _array(b, u)
 
 
-def _constant(b, u, v):
+def _constant(b, u, v, *, switch=False):
     # Glossary 145. A fresh 200-point protection must not shrink a larger one.
     u.temp['命运之轮·恒'] = u.entries
-    if b.rng.randrange(2) == 0:
+    first = not u.temp['命运之轮·已强化'] if switch else b.rng.randrange(2) == 0
+    if first:
+        u.temp['命运之轮·已强化'] = 1
         b.change(u, 1)
         u.shield, u.cover = max(u.shield, 200), max(u.cover, 200)
         _record(b, u, '命运之轮·恒 · 强化与盾罩')
-    elif v.hp:
+    if (switch or not first) and v.hp:
         slot = b.rng.choice(list(v.pp))
         b.pp(v, -99, [slot])
         _seal(v, '禁疗', 1)
         _record(b, u, '命运之轮·恒 · 清PP与技能禁疗', move=slot)
+
+
+def enemy_entry(b, u, v):
+    # Only a wheel which already ran at turn start can complete its result.
+    # A debuff applied to the outgoing front is not a debuff on its replacement.
+    if (u.soul == 1499 and v.hp and v.temp['已切换'] and not u.temp['命运之轮·补恒']
+            and u.temp.get('命运之轮·恒') == u.entries):
+        u.temp['命运之轮·补恒'] = 1
+        _constant(b, u, v, switch=True)
 
 
 def _boundary(b, u, v):
@@ -100,6 +179,7 @@ def _boundary(b, u, v):
     choice = None if both else b.rng.randrange(2)
     if (both or choice == 0) and v.hp:
         b.change(v, -1)
+        v.give('命运之轮·易伤', 1, 30, later=True, removable=False)
         _record(b, u, '命运之轮·界 · 全属性下降')
     if both or choice == 1:
         b.heal(u, u.maxhp // 3, skill=False)
@@ -113,20 +193,53 @@ _BLESSINGS = ('贤之庇护', '威之庇护', '霸之庇护')
 def _release(u):
     for key in _BLESSINGS:
         u.memory.pop(key, None)
+    u.memory.pop('图腾免控记录', None)
     u.charges.pop('图腾回气', None)
 
 
 def enter(b, u, v):
+    if u.soul == 2139:
+        if '执行者' not in u.memory:
+            _executors(b, u, 5)
+        if u.memory['执行者']:
+            _sure_attacks(u, b.limit)
+        return
     if u.soul != 1509:
         return
-    # The front-only API has no leave hook. Store the latest occupied turn.
-    # On a voluntary switch the departure turn is the first off-field turn.
-    last = u.memory['图腾在场回合']
+    last = u.memory.pop('图腾离场回合', u.memory['图腾在场回合'])
     if not last or u.turn - last >= MARKS[1509][2][0]:
         _release(u)
         u.memory.pop('图腾已用第五', None)
         _record(b, u, '启动龙械图腾')
     u.memory['图腾在场回合'] = u.turn
+
+
+def leave(b, u, v, reason):
+    if u.soul == 1509:
+        # A voluntary switch uses this turn. A final KO normally happens
+        # after this turn's battle-end benefits have already been applied.
+        u.memory['图腾离场回合'] = u.turn + int(reason in ('阵亡', '献祭'))
+        u.charges.pop('图腾回气', None)
+    elif u.soul == 2139:
+        _end_copy(b, u)
+
+
+def defeated(b, u, v):
+    if u.soul == 2139 and u.memory['执行者']:
+        _end_copy(b, u)
+        count = u.memory['执行者']
+        b.party[u.side]['执行者'] = count
+        _executors(b, u, 0)
+        _record(b, u, '执行者转移至场上', count=count)
+    elif u.soul == 1569 and v.hp and not u.temp['主动退场']:
+        # Glossaries 163 and 413. Track only the affected slot's current
+        # entry. No tick on the retirement turn and no re-targeting on KO.
+        _, _, ratio, _, _, turns = MARKS[1569][2]
+        v.give('鬼火缠绕', turns, u.slot+1, later=True, removable=False)
+        amount = u.stat('atk')*ratio//100
+        v.give('鬼火伤害', turns, amount, later=True, removable=False)
+        v.give('鬼火易伤', turns, 0, later=True, removable=False)
+        _record(b, u, '鬼火缠绕', turns=turns, amount=amount)
 
 
 def _totem_start(b, u):
@@ -148,6 +261,9 @@ def _totem_finish(b, u, v):
     for key in opened:
         u.memory[key] = 1
         if key == '贤之庇护':
+            active = [s for s in CONTROL if s in u.status]
+            chosen = b.rng.sample(active, 3) if len(active) > 3 else active
+            u.memory['图腾免控记录'] = sum(1 << CONTROL.index(s) for s in chosen)
             b.cleanse(u, CONTROL)
         elif key == '威之庇护' and v.hp:
             v.give('降先制', 1, later=True, removable=False)
@@ -176,7 +292,30 @@ def _nyx_start(b, u, v):
         _record(b, u, '首回合减伤与下回合封属')
 
 
+def _night(b, u, v):
+    # Glossaries 160, 222, 315. Use the absolute difference of six signed
+    # stage sums, so opposing gains cannot both count towards a threshold.
+    advanced = u.soul == 1735
+    key = '谧夜之幕' if advanced else '倪克斯结界'
+    first = not u.charges['倪克斯已判'] and (advanced or u.stay <= 1)
+    if first:
+        u.charges['倪克斯已判'] = 1
+        gap = abs(sum(u.stages.values()) - sum(v.stages.values()))
+        if v.hp and gap >= (12 if advanced else MARKS[1555][2][2]):
+            if advanced:
+                b.cleanse(u)
+            else:
+                v.give('倪克斯失先', 2, later=True, removable=False)
+            turns = 3 if advanced else 2
+            u.give(key, turns, later=not advanced, removable=False)
+            _sure_attacks(u, turns, later=not advanced)
+            _record(b, u, key, gap=gap)
+    if u.value(key):
+        b.pp(u, 99 if advanced else MARKS[1555][2][3])
+
+
 def _nyx_finish(b, u, v):
+    _night(b, u, v)
     # No synthetic HP comparison on a mid-turn entry or same-turn return.
     if u.temp.get('倪克斯登场次数') != u.entries:
         return
@@ -201,7 +340,9 @@ def _nyx_finish(b, u, v):
 
 
 def start(b, u, v):
-    if u.soul == 1499:
+    if u.soul == 2139:
+        _copy_immunity(b, u, v)
+    elif u.soul == 1499:
         _constant(b, u, v)
     elif u.soul == 1509:
         _totem_start(b, u)
@@ -231,13 +372,22 @@ def priority_bonus(b, u, mid):
     return 0
 
 
+def pre_use(b, u, v, c):
+    # Formatted clause says 使用时. A miss or invalidation after a paid use
+    # cannot roll this back. The same cast may still enter prepare.
+    if (u.soul == 1735 and u.value('倪克斯体力上升') and c.move.attack and v.hp
+            and not getattr(c, '_nyx_lowered', False)):
+        c._nyx_lowered = True
+        b.change(v, -1)
+        _record(b, u, '倪克斯 · 攻击使用时弱化')
+
+
 def prepare(b, c):
     u, v = c.user, c.target
     if (u.soul in (1555, 1735) and u.value('倪克斯体力上升') and c.move.attack
             and not c.invalid and not c.missed):
         c.crit = True
-        if u.soul == 1735 and v.hp:
-            b.change(v, -1)
+        pre_use(b, u, v, c)  # Fallback for engines without a pre-use hook.
         _record(b, u, '倪克斯 · 攻击必暴')
 
 

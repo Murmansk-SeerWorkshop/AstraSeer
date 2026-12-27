@@ -100,10 +100,20 @@ for _group in _GROUPS:
         _BY_SOUL[_soul] = _group
 
 
+# Openers opt in explicitly. A group-wide dispatcher is not evidence that
+# every owner receives an opening event (the trace must distinguish the two).
+_OPENERS = frozenset((396, 849, 1973, 2009, 2046, 2117, 2128, 2162))
+
+
 def get_hook(b, u, phase, allow_dead=False):
-    """Resolve a partial soul for the active trial slot, never by EID alone."""
-    if (b.rules_version < 5 or not u.trial_only or not b.experimental
-            or u is not b.front(u.side) or (not u.hp and not allow_dead)):
+    """Only opening effects may originate from a bench slot."""
+    if b.rules_version < 5 or not u.trial_only or not b.experimental or (not u.hp and not allow_dead):
+        return None
+    if phase == 'initialize':
+        if (u.soul not in _OPENERS or b.phase != '开局' or b.turn != 1 or u.entries
+                or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u):
+            return None
+    elif u is not b.front(u.side):
         return None
     group = _BY_SOUL.get(u.soul)
     mark = _V5.get(u.soul)
@@ -113,6 +123,8 @@ def get_hook(b, u, phase, allow_dead=False):
         return None
     if group is None:
         hook = {'enter': original_enter, 'start': original_start, 'finish': original_finish}.get(phase)
+    elif group is soul_group_c and phase == 'use' and u.soul == 1898:
+        hook = group.skill_use
     else:
         hook = getattr(group, phase, None)
     if hook:

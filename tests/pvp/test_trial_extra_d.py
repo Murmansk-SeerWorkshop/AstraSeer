@@ -87,9 +87,10 @@ class ClauseBindings(unittest.TestCase):
     def test_23771_only_dispatches_to_trial_owner_even_in_mixed_pool(self):
         for uid, active in ((3311, False), (13311, True)):
             b, c = fixture(uid, 23771)
+            opening = list(b.ledger.report(b)['rules'])
             self.assertEqual(extra.hit(b, c, 491, (2, 50)), active)
             self.assertEqual(c.target.value('输出降低'), .5 if active else 0)
-            self.assertFalse(b.ledger.report(b)['rules'])  # Recorded by the caller only.
+            self.assertEqual(b.ledger.report(b)['rules'], opening)  # Recorded by the caller only.
 
     def test_priority_and_verdict_respect_old_rules_and_muted_hit(self):
         for version in range(1, 6):
@@ -601,6 +602,7 @@ class TrialOrderAndHealth(unittest.TestCase):
     def test_1685_rolls_once_and_only_status_changes_ceiling(self):
         for status, high in ((None, 15), ('睡眠', 20), ('狂暴', 20)):
             b, c = fixture(4800, 38100)
+            c.target.status.clear()  # 2009 may apply 砥砺 during the opening.
             c.target.stages['spe'] = -1
             if status:
                 c.target.status[status] = 2

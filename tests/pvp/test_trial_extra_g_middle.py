@@ -132,7 +132,9 @@ class TrialExtraGMiddle(unittest.TestCase):
             b, c = cast(uid, sid, first=False)
             self.assertFalse(hit(b, c, 1295))
             self.assertFalse(c.user.value('弹控'))
-            b, c = cast(uid, sid)
+            # The default 神暮 doubles 3532's independent reflection chance.
+            moves = (10127, 25916, 25915, 31615, 31616) if uid == 3532 else None
+            b, c = cast(uid, sid, moves=moves)
             self.assertTrue(hit(b, c, 1295))
             c.user.turn = turns
             self.assertFalse(b.inflict(c.target, c.user, '中毒'))

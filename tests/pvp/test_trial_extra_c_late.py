@@ -15,6 +15,7 @@ class UseResponses(unittest.TestCase):
             with self.subTest(uid=uid, sid=sid):
                 b, c = fixture(uid, sid)
                 u, v = c.user, c.target
+                v.cover = 200  # Absorb 1209's separate pre-use drain.
                 u.hp = 599
                 b.execute(u, sid, True)
                 self.assertEqual(u.hp, 1200)
@@ -34,6 +35,7 @@ class UseResponses(unittest.TestCase):
         b = clause_battle([dict(uid=3437, moves=moves, panel={'hp': 1200})], [2724],
                           experimental=True, seed=11, rules_version=5)
         u = b.front(0)
+        b.front(1).cover = 1000
         for sid in moves[:2]:
             u.hp = 600
             b.execute(u, sid, True)
@@ -52,6 +54,7 @@ class UseResponses(unittest.TestCase):
     def test_1039_needs_a_successful_activation_and_respects_heal_block(self):
         b, c = fixture(3437, 25563)
         u = c.user
+        c.target.cover = 1000
         u.hp = 500
         u.give('属性命中失效', 1)
         b.execute(u, c.id, True)
@@ -133,6 +136,8 @@ class BranchingAttacks(unittest.TestCase):
                                    (4532, 36747, .05, 0), (4532, 36747, .99, 1200)):
             with self.subTest(sid=sid, roll=roll):
                 b, c = fixture(uid, sid)
+                if uid == 3437:
+                    c.target.cover = 200
                 c.user.give('觉醒', 1)
                 c.user.give('封攻', 1)
                 with patch.object(b.rng, 'random', return_value=roll) as draw:

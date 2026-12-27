@@ -2112,7 +2112,7 @@ class TrialEngineClausesV5(unittest.TestCase):
         for version in range(4, min(CURRENT_RULES, 5)+1):
             for sid, uid in ((30791, 3378), (37295, 4186)):
                 b = Battle([dict(uid=uid, panel={'hp': 2000})],
-                           [2724, dict(uid=3022, panel={'hp': 1200})],
+                           [3389, dict(uid=3022, soul=395, advanced=True, panel={'hp': 1200})],
                            experimental=True, rules_version=version, seed=1)
                 u, v = b.front(0), b.front(1)
                 u.hp, v.hp = 100, 1

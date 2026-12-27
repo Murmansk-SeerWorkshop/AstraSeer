@@ -94,7 +94,7 @@ class TrialKIceAndFight(unittest.TestCase):
         b, c = fixture(4942, 29444, reserves=bench)
         u, p, q = b.teams[0]
         v = c.target
-        b.damage(v, u, 300, '固定')
+        b.damage(v, u, 300, '真实')
         b.damage(v, p, 259, '固定')
         self.assertFalse(hit(b, c, 2532))
         b.damage(v, q, 260, '固定')
@@ -153,7 +153,7 @@ class TrialKIceAndFight(unittest.TestCase):
         self.assertFalse(v.charges['封属'])
 
     def test_2574_both_teams_block_bench_targeting_for_three_turns(self):
-        b, c = fixture(4947, 38541, reserves=(4000,))
+        b, c = fixture(4947, 38541, reserves=(4766,))
         for side in (0, 1):
             self.assertTrue(b.bench_target(b.teams[side][1], b.front(side)))
         self.assertTrue(hit(b, c, 2574))
@@ -222,6 +222,7 @@ class TrialKLateIntegration(unittest.TestCase):
             with self.subTest(mode=mode):
                 hp = 1 if mode in ('击败', '堕世') else 9000
                 b, u, v = battle(3407, foe=2724, foe_hp=hp, foes=(4422,))
+                v.effects.pop('幻影留命', None)  # Preserve 128's independent status immunity.
                 u.charges['九劫之痕'] = 3
                 if mode in ('免攻击', '堕世'):
                     v.give(mode, 1, removable=False)

@@ -278,6 +278,7 @@ class TrialKJoint(TestCase):
                 owner = equipped(uid, sid, hp=5000, spe=550)
                 foe = dict(uid=2724, panel={'hp': hp, 'spe': 100})
                 b = Battle([owner], [foe, 4422], seed=3, experimental=True, rules_version=5, audit=True)
+                b.front(1).effects.pop('幻影留命', None)
                 for mid in sequence:
                     self.assertEqual(b.front(1).uid, 2724)
                     b.step(mid, 12011)

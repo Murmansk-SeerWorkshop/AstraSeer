@@ -9,8 +9,8 @@ from pvp.state import Cast
 from pvp.terms import references
 
 
-def cast(uid, sid, *, opponent=2724, hp=1500, first=True):
-    moves = [m.id for m in loadout(uid, experimental=True)]
+def cast(uid, sid, *, opponent=2724, hp=1500, first=True, moves=None):
+    moves = list(moves) if moves else [m.id for m in loadout(uid, experimental=True)]
     if sid not in moves:
         moves[4 if skill(uid, sid, experimental=True).fifth else 0] = sid
     b = clause_battle([dict(uid=uid, moves=moves, panel={'hp': hp})],

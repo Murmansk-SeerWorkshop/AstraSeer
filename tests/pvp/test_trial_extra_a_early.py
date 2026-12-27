@@ -29,7 +29,7 @@ class EarlyTrialClauses(unittest.TestCase):
             game = Match([left], [right], seed=1, experimental=True, rules_version=5)
             u, v = game.battle.front(side), game.battle.front(1-side)
             for i in range(5):
-                mine, theirs = (37740, 20017) if i == 0 else (28934, 10008)
+                mine, theirs = (37740, 20017) if i == 0 else (37743, 10008)  # 28934 purges the deadline via soul 1914.
                 commands = (theirs, mine) if side else (mine, theirs)
                 game.play(*commands)
                 self.assertGreater(u.hp, 0)

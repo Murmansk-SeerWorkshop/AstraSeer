@@ -802,6 +802,7 @@ class LiveEventOrder(unittest.TestCase):
     def test_1984_follows_ordinary_reduction_before_shield(self):
         b, u, v = battle(4800, 29158, foe=2724)
         b.execute(u, 29158, True)
+        v.effects.pop('威怯', None)  # Remove 2009's independent 60% output cut.
         u.give('减伤', 1, .25)
         u.shield = 25
         c = Cast(v, u, v.skills[12011], False)

@@ -1041,12 +1041,12 @@ class TrialV5Souls(unittest.TestCase):
     def test_ko_replacement_keeps_the_first_turn_bonus_when_it_can_choose(self):
         for uid, soul, mid, first in ((4808, 1999, 38053, 3), (3512, 821, 31502, 2)):
             for manual in (False, True):
-                left = [dict(uid=4586, panel={'hp': 1}), dict(uid=uid, soul=soul)]
+                left = [dict(uid=3432, panel={'hp': 1}), dict(uid=uid, soul=soul)]
                 if manual:
                     left.append(4358)
                 b = Battle(left, [2724], seed=1, experimental=True, rules_version=4)
                 b.rules_version = 5
-                b.step(28534, 17226)
+                b.step(25652, 17226)
                 if manual:
                     self.assertEqual(b.pending, (0,))
                     b.step('switch:1', 'wait')

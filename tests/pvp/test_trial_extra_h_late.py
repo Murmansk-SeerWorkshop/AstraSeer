@@ -19,7 +19,9 @@ SOURCES = {
 
 def fixture(eid, *, hp=1200, bench=(), foe=2724):
     uid, sid, slot = SOURCES[eid]
-    b = clause_battle([dict(uid=uid, panel={'hp': hp}), *bench], [dict(uid=foe, panel={'hp': 2000})],
+    # 1985 has its own on-break damage, covered separately in the joint test.
+    options = dict(soul=828, advanced=True) if eid == 2318 else {}
+    b = clause_battle([dict(uid=uid, panel={'hp': hp}, **options), *bench], [dict(uid=foe, panel={'hp': 2000})],
                       seed=8, experimental=True, audit=True, rules_version=5)
     u = b.front(0)
     args = references()['skills'][str(sid)][slot-1][1]
@@ -363,7 +365,7 @@ class TrialExtraHLateIntegration(unittest.TestCase):
         self.assertEqual((u.shield, list(v.pp.values()).count(0)), (0, 2))
         events = [(e['kind'], e['raw']) for e in b.ledger.report(b)['events']
                   if e['skill'] == 38010 and e['kind'] != '攻击']
-        self.assertEqual(events, [('固定', 300), ('恢复', 300), ('百分比', 880)])
+        self.assertEqual(events, [('百分比', v.maxhp//3), ('固定', 300), ('恢复', 300), ('百分比', 880)])
 
     def test_2324_fifth_counts_remaining_protection_and_pp_after_cover_reaction(self):
         b, u, v = live(4219, 3613)

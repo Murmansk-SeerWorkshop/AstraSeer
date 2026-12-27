@@ -16,6 +16,9 @@ def _lead(uid, hp, speed, replacements=()):
 
 def _match(uid, foe, *, side=0, hp=6000, foe_hp=6000, moves=(), seed=1, version=5):
     actor = [_lead(uid, hp, 500), 4586]
+    if (uid, foe) == (4004, 3491):
+        # Stay above the 300 pre-reduction sleep threshold of soul 1736.
+        actor[0]['panel'].update(atk=900, spa=900)
     opponent = [_lead(foe, foe_hp, 250, moves), 3739]
     left, right = (opponent, actor) if side else (actor, opponent)
     return Match(left, right, rules_version=version, experimental=True, seed=seed)

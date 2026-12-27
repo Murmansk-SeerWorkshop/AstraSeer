@@ -1,6 +1,13 @@
 """Checks and accounting shared only by the group C trial callbacks."""
 
 
+def members(b, side):
+    """Ordinary defeats still count. Older rule-5 engines lack Battle.members."""
+    if hasattr(b, 'members'):
+        return b.members(side)
+    return (p for p in b.teams[side] if not p.memory['消逝'])
+
+
 def active(b, u, marks):
     row = marks.get(u.soul)
     return (row is not None and b.rules_version == 5 and b.experimental and u.trial_only

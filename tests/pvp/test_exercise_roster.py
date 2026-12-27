@@ -138,7 +138,7 @@ class RosterExercise(TestCase):
 
     def test_team_repeat_replays_both_runs_but_counts_one_battle(self):
         with redirect_stdout(StringIO()) as out, patch.object(Match, 'replay', wraps=Match.replay) as replay:
-            code = ex.main(['--teams-only', '--steps', '10', '--items', '--repeat', '2', '--json'])
+            code = ex.main(['--teams-only', '--seed', '18', '--steps', '10', '--items', '--repeat', '2', '--json'])
         self.assertEqual(code, 0)
         result = json.loads(out.getvalue())
         self.assertEqual(result['probes']['cases'], 0)

@@ -7,6 +7,7 @@ from .ledger import Ledger
 from .trace import TracedRandom
 from .settlement import count_survivors
 from . import attack_rules, conditions, field_rules, items, move_rules, passives, registry
+from . import trial_passives as trial, soul_group_b_special as team_rules
 from .registry import KITS, SOUL_HANDLERS  # Re-export for existing callers.
 
 
@@ -173,6 +174,10 @@ class Battle(Effects):
             u.stay += 1
             u.field_turns += 1
             field_rules.before_start(self, u)
+            if self.experimental and self.rules_version >= 5:
+                team_rules.team_start(self, u)
+                if not u.hp or u is not self.front(side):
+                    continue
             self.trigger('start', u)
             registry.trial_event(self, u, 'start')
         # Start-of-turn clearing, drains and forced switches can already be lethal.
@@ -194,13 +199,14 @@ class Battle(Effects):
                    and (n or self.free_pp(u, mid) or '超频' in u.status)]
         if (not u.value('禁换') and not {'瘫痪', '凝滞'}.intersection(u.status)
                 and field_rules.can_switch(u, self.enemy(u))):
-            options.extend('switch:'+str(i) for i in self.choices(side))
+            options.extend('switch:'+str(i) for i in self.choices(side)
+                           if team_rules.can_switch_in(self, self.teams[side][i]))
         options.extend(items.available(self, side))
         return options or ['wait']
 
-    @staticmethod
-    def free_pp(u, mid):
-        return field_rules.free_pp(u, mid)
+    def free_pp(self, u, mid):
+        return (field_rules.free_pp(u, mid) or bool(trial.invoke(self, u, 'allow_zero_pp', mid))
+                or bool(trial.invoke(self, u, 'free_pp', mid)))
 
     def switch(self, side, slot, *, entering=False, replacement=False, during_start=False):
         self._switch_group([(side, slot)], entering=entering, replacement=replacement,
@@ -214,6 +220,9 @@ class Battle(Effects):
             for side, slot in swaps:
                 self.switch(side, slot, entering=entering, replacement=replacement, during_start=during_start)
             return
+        if self.experimental and self.rules_version >= 5 and not (entering or replacement):
+            for side, slot in swaps:
+                trial.invoke(self, self.front(side), 'switch_transfer', '主动', self.teams[side][slot])
         transfers = [self._leave(side, entering, replacement) for side, _ in swaps]
         for side, slot in swaps:
             self.index[side] = slot
@@ -274,7 +283,9 @@ class Battle(Effects):
     def priority(self, side, mid, *, against=None):
         u = self.front(side)
         m = u.skills[mid]
-        if '束缚' in u.status or u.value('失先'):
+        if ('束缚' in u.status or u.value('失先')
+                or (self.experimental and self.rules_version >= 5
+                    and u.hp*100 < u.maxhp*u.value('低体失先阈值'))):
             # Glossary 14 also suppresses priority contingent on the opposing move.
             if self.rules_version == 1 and against is not None:
                 return move_rules.opposed_priority(0, mid, self.enemy(u), against)
@@ -289,16 +300,23 @@ class Battle(Effects):
                 value += 2
         value += move_rules.priority_bonus(self, u, mid)
         value += registry.priority_bonus(self, u, mid)
+        if self.experimental and self.rules_version >= 5:
+            value -= u.value('唱词降先制') + u.value('装备降先制')
         if against is not None:
-            return move_rules.opposed_priority(value, mid, self.enemy(u), against)
+            value = move_rules.opposed_priority(value, mid, self.enemy(u), against)
+        if self.experimental and team_rules.no_priority(self, u, m, value):
+            return 0
         return value
 
     def _priorities(self, commands):
         # Skill priority converts to unit priority only in a skill vs skill turn.
         if not all(isinstance(cmd, int) for cmd in commands):
             return (0, 0)
-        return (self.priority(0, commands[0], against=commands[1]),
-                self.priority(1, commands[1], against=commands[0]))
+        values = (self.priority(0, commands[0], against=commands[1]),
+                  self.priority(1, commands[1], against=commands[0]))
+        if self.experimental and self.rules_version >= 5:
+            return trial.capped_priorities(self, values)
+        return values
 
     def _order_actions(self, commands, priorities=None):
         # Replacing a unit happens before attacks, but never grants first-strike bonuses.
@@ -439,7 +457,8 @@ class Battle(Effects):
                           else self.priority(u.side, mid))
         force = bool(self.trigger('before_use',u,m))
         old_pp = u.pp[mid]
-        u.spend_pp(mid)
+        if not trial.invoke(self, u, 'skip_pp_cost', mid):
+            u.spend_pp(mid)
         if self.ledger is not None:
             self.ledger.pp(self, u, mid, old_pp, u.pp[mid], '出招')
         self.trigger('spent',u,m)
@@ -591,9 +610,13 @@ class Battle(Effects):
                 self.damage(u, v, c.damage*6//10, '真实')
             self.on_attacked(u, v, c.damage, landed)
             registry.on_attack(self, c)
+            if self.experimental and self.rules_version >= 5 and self._current_attack(c, u, v):
+                trial.landed(self, c)
             if u.value('吸血'):
                 self.heal(u, c.damage*u.value('吸血'))
         move_rules.used(self, c)
+        if self.experimental and self.rules_version >= 5 and not c.bonus:
+            trial.successor_used(self, c)
         if v.hp and v is self.enemy(u):
             self.trigger('opponent_used',v,c)
             if not c.bonus and v.entries == c.target_entry:
@@ -655,6 +678,8 @@ class Battle(Effects):
                 if u.hp:
                     self.trigger('battle_end', u, self.enemy(u))
                     field_rules.battle_end(self, u)
+                    if self.experimental and self.rules_version >= 5:
+                        team_rules.team_finish(self, u)
                     registry.trial_event(self, u, 'finish')
                 elif not u.temp['不触发遗愿'] and not u.memory['消逝']:
                     self.trigger('fallen_at_end', u, self.enemy(u))

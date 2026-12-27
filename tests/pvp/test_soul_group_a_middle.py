@@ -1,7 +1,8 @@
 """Direct rule-5 callback probes. The opening uses v4 to bypass central dispatch."""
 import unittest
+from unittest.mock import patch
 
-from pvp import Battle, attack_rules, soul_group_a_middle as souls
+from pvp import Battle, attack_rules, registry, soul_group_a_middle as souls, trial_souls
 from pvp.soul_terms import _verified
 from pvp.state import Cast
 
@@ -303,3 +304,270 @@ class MiddleMarks(unittest.TestCase):
             souls.finish(b, u, v)
             self.assertEqual((u.hp, v.hp, v.status, u.attempts), (300, 0, {}, []))
             self.assertEqual(before, b.rng.getstate())
+
+
+class MiddleAdditionalWindows(unittest.TestCase):
+    def test_new_phases_outside_rules_five_are_inert(self):
+        for mark in souls.MARKS:
+            b, u, v = battle(mark)
+            for version in range(1, 5):
+                b.rules_version = version
+                for name in ('use', 'on_attack', 'blocks_status', 'leave', 'lethal_damage'):
+                    self.assertIsNone(trial_souls.get_hook(b, u, name))
+
+    def test_718_zero_hp_loss_and_multi_segment_trigger_once(self):
+        for loss, expected in ((0, 65), (100, 65)):
+            b, u, v = battle(718)
+            v.stages['spa'] = 4
+            souls.start(b, u, v)
+            c = cast(u, v, raw=320, damage=loss, hits=4)
+            souls.after_attack(b, c)
+            souls.used(b, c)
+            self.assertEqual(v.hp, 1200 - expected)
+            for flag in ('invalid', 'missed', 'bonus'):
+                souls.used(b, cast(u, v, raw=320, **{flag: True}))
+            self.assertEqual(v.hp, 1200 - expected)
+
+    def test_722_failed_paralysis_next_two_attacks_roll_once_each(self):
+        b, u, v = battle(722, seed=1)  # .134 succeeds, .847 fails.
+        u.hp = 200
+        v.resist['麻痹'] = 100
+        souls.finish(b, u, v)
+        souls.used(b, cast(u, v, attack=False))
+        self.assertFalse(b.rng.draws)
+        for index, expected in enumerate((True, False, False), 1):
+            with self.subTest(index=index):
+                souls.used(b, cast(u, v, hits=4, damage=80))
+                self.assertEqual('焚烬' in v.status, expected)
+                b.cleanse(v)
+                self.assertEqual(len(b.rng.draws), min(2, index))
+
+    def test_722_invalid_spends_priority_without_ailment_draw(self):
+        b, u, v = battle(722)
+        v.give('免异常', 1)
+        u.hp = 10
+        souls.finish(b, u, v)
+        for flag in ('invalid', 'missed'):
+            souls.used(b, cast(u, v, **{flag: True}))
+        self.assertFalse(b.rng.draws)
+        self.assertFalse(u.charges['格劳恩斯·攻击余次'])
+
+    def test_2093_thunder_at_use_including_invalid_and_no_double_check(self):
+        for flag in ({}, {'invalid': True}, {'missed': True}):
+            b, u, v = battle(2093)
+            v.hp = 1100
+            souls.start(b, u, v)
+            souls.use(b, u, v, cast(u, v, attack=False))
+            self.assertFalse(u.status)
+            c = cast(u, v, **flag)
+            souls.use(b, u, v, c)
+            self.assertEqual(u.status['雷解'], 4)
+            self.assertTrue(souls.blocks_status(b, u, v, '麻痹'))
+            self.assertFalse(souls.blocks_status(b, u, v, '焚烬'))
+            souls.prepare(b, c)
+            self.assertFalse(v.status)
+            self.assertEqual(u.charges['九劫之痕'], 1)
+
+    def test_2093_only_paired_layers_survive_switch(self):
+        for reason in ('主动', '驱逐'):
+            for thunder, flame in ((3, 1), (2, 3), (0, 1), (1, 0)):
+                b, u, v = battle(2093)
+                u.charges.update(九劫之痕=thunder, 百炼之炎=flame)
+                self.assertEqual(souls.blocks_status(b, u, v, '焚烬'), bool(flame))
+                self.assertFalse(souls.blocks_status(b, u, v, '烧伤'))
+                souls.leave(b, u, v, reason)
+                u.reset_field()
+                u.entries += 1
+                souls.enter(b, u, v)
+                self.assertEqual((u.charges['九劫之痕'], u.charges['百炼之炎']),
+                                 (min(thunder, flame),) * 2)
+
+    def test_2093_immunity_queries_are_pure_and_deaths_do_not_store_layers(self):
+        b, u, v = battle(2093)
+        u.charges.update(九劫之痕=2, 百炼之炎=3)
+        handler = trial_souls.get_hook(b, u, 'blocks_status')
+        before = b.snapshot()
+        for status in ('麻痹', '焚烬', '烧伤', '雷解', '睡眠'):
+            self.assertEqual(handler(b, u, v, status), status in ('麻痹', '焚烬'))
+        self.assertEqual(before, b.snapshot())
+        self.assertFalse(b.rng.draws)
+        u.hp = 0
+        for reason in ('阵亡', '献祭'):
+            souls.leave(b, u, v, reason)
+        self.assertFalse(u.memory['格劳恩斯·保留组数'])
+        self.assertFalse(handler(b, u, v, '麻痹'))
+
+    def test_722_752_1209_restore_prior_bonus_after_forced_return_before_used(self):
+        for mark in (722, 752, 1209):
+            b, u, v = battle(mark)
+            v.hp = 900
+            souls.start(b, u, v)
+            u.temp['增伤'] = .25
+            old = cast(u, v)
+            souls.prepare(b, old)
+            self.assertGreater(u.temp['增伤'], .25)
+            b.switch(0, 1, entering=True)
+            b.switch(0, 0, entering=True)
+            souls.used(b, old)
+            self.assertEqual(u.temp['增伤'], .25)
+
+    def test_752_1209_use_snapshots_before_drain_without_overwriting_purge(self):
+        for mark in (752, 1209):
+            b, u, v = battle(mark)
+            u.hp = 1199
+            c = cast(u, v, hits=3)
+            souls.use(b, u, v, c)
+            self.assertEqual((u.hp, v.hp, u.value('无视强化')), (1200, 1000, 1))
+            b.purge(u)
+            souls.prepare(b, c)
+            self.assertEqual((c.multiplier, v.hp, u.value('无视强化')), (1.25, 1000, 0))
+            self.assertEqual(len([e for e in b.ledger.report(b)['events'] if e['kind'] == '固定']), 1)
+
+    def test_752_1209_drain_on_status_miss_and_invalid_respects_fixed_cover(self):
+        for mark in (752, 1209):
+            for flags in ({'attack': False}, {'invalid': True}, {'missed': True}):
+                b, u, v = battle(mark)
+                v.resist['固定'] = 25
+                v.cover = 20
+                souls.use(b, u, v, cast(u, v, **flags))
+                self.assertEqual((v.hp, v.cover), (1070, 0))
+                self.assertEqual(bool(u.value('无视强化')), flags.get('attack', True))
+                self.assertFalse(b.rng.draws)
+
+    def test_752_1209_stale_bonus_and_ko_no_retarget(self):
+        for mark in (752, 1209):
+            b, u, v = battle(mark)
+            old = cast(u, v)
+            v.entries += 1
+            souls.use(b, u, v, old)
+            souls.use(b, u, v, cast(u, v, bonus=True))
+            self.assertEqual(v.hp, 1200)
+            u.hp, v.hp = 300, 50
+            c = cast(u, v)
+            souls.use(b, u, v, c)
+            self.assertEqual((u.hp, v.hp), (350, 0))
+            b.resolve_ko()
+            spare = b.front(1)
+            self.assertIsNot(spare, v)
+            before = spare.hp
+            souls.use(b, u, spare, c)
+            souls.prepare(b, c)
+            self.assertEqual((spare.hp, u.temp['增伤']), (before, 0))
+
+    def test_782_on_attack_zero_damage_or_converted_status(self):
+        for convert in (False, True):
+            b, u, v = battle(782)
+            v.hp -= 1
+            v.give('先制', 2)
+            if convert:
+                b.party[v.side]['星执'] = '焚烬'
+            souls.start(b, u, v)
+            u.hp = 100
+            souls.on_attack(b, u, v, cast(v, u, hits=3, raw=220))
+            self.assertEqual(v.attempts, [])
+            self.assertEqual(u.attempts, [('焚烬', 1)])
+            self.assertEqual(v.value('先制'), int(not convert))
+            self.assertEqual('焚烬' in v.status, not convert)
+            self.assertEqual(v.status.get('焚烬'), None if convert else 3)
+
+    def test_782_threshold_and_no_reaction_after_departure(self):
+        b, u, v = battle(782)
+        souls.start(b, u, v)
+        souls.on_attack(b, u, v, cast(v, u))
+        self.assertFalse(v.status)
+        v.hp -= 1
+        souls.start(b, u, v)
+        c = cast(v, u)
+        b.switch(0, 1)
+        b.switch(0, 0)
+        souls.on_attack(b, u, v, c)
+        souls.on_attack(b, u, v, cast(v, u))
+        self.assertFalse(v.status)
+
+    def test_782_lethal_clamp_valid_for_residual_turn_once_only(self):
+        for kind in ('攻击', '固定', '百分比', '真实'):
+            b, u, v = battle(782)
+            c = cast(v, u) if kind == '攻击' else None
+            u.hp = 200
+            for p in (u, v):
+                p.give('先制', 3)
+                p.give('必暴', 1, removable=False)
+                p.stages.update(spa=2, atk=-1)
+            v.temp['使用技能'] = 1
+            self.assertIsNone(souls.lethal_damage(b, u, v, kind, 199, c))
+            self.assertEqual(souls.lethal_damage(b, u, v, kind, 200, c), 199)
+            self.assertEqual(v.status['烧伤'], 3)
+            for p in (u, v):
+                self.assertEqual((p.up, p.down, p.value('先制'), p.value('必暴')), (0, 1, 0, 1))
+            u.hp = 1
+            v.acted = True
+            v.give('先制', 1)
+            self.assertEqual(souls.lethal_damage(b, u, v, '真实', 999, None), 0)
+            self.assertTrue(v.value('先制'))
+            self.assertEqual(u.attempts, [('烧伤', 2)])
+            u.turn += 1
+            u.reset_turn()
+            v.acted = False
+            self.assertIsNone(souls.lethal_damage(b, u, v, kind, 1, c))
+
+    def test_782_no_first_rescue_outside_enemy_use_or_on_bonus(self):
+        b, u, v = battle(782)
+        u.hp = 10
+        self.assertIsNone(souls.lethal_damage(b, u, v, '固定', 100, None))
+        v.temp['使用技能'] = 1
+        v.acted = True
+        self.assertIsNone(souls.lethal_damage(b, u, v, '真实', 100, None))
+        v.acted = False
+        self.assertIsNone(souls.lethal_damage(b, u, v, '攻击', 100, cast(v, u, bonus=True)))
+        self.assertFalse(v.status)
+
+    def test_782_stale_or_invalid_attack_cannot_consume_first_rescue(self):
+        b, u, v = battle(782)
+        old = cast(v, u)
+        v.entries += 1
+        v.temp['使用技能'] = 1
+        for c in (old, cast(u, v), cast(v, u, missed=True), cast(v, u, invalid=True)):
+            self.assertIsNone(souls.lethal_damage(b, u, v, '攻击', u.hp, c))
+        self.assertFalse(u.memory['艾恩斯·已触发'])
+        self.assertEqual(souls.lethal_damage(b, u, v, '攻击', u.hp, cast(v, u)), u.hp - 1)
+
+    def test_804_1736_sleep_uses_whole_raw_before_reduction(self):
+        for mark in (804, 1736):
+            for raw in (299, 300, 301):
+                b, u, v = battle(mark)
+                souls.start(b, u, v)
+                u.hp = 1
+                souls.on_attack(b, u, v, cast(v, u, raw=raw, damage=0, hits=3))
+                self.assertEqual(v.status.get('睡眠'), 3 if raw < 300 else None)
+                self.assertEqual(len(u.attempts), int(raw < 300))
+
+    def test_10713_landed_multi_hit_with_full_shield_dispatches_once(self):
+        # Scope the existing attack event to this soul only. The real formula
+        # rolls two hits below 300 together, or three totalling at least 300.
+        for mark in (782, 804, 1736):
+            for seed in (1, 5):
+                owner = dict(uid=souls.MARKS[mark][0], soul=mark, panel={'hp': 1200})
+                foe = dict(uid=4766, moves=[10713, 29045, 29046, 37910], panel={'hp': 1000})
+                b = Battle([owner], [foe], seed=seed, rules_version=5, experimental=True)
+                u, v = b.front(0), b.front(1)
+                u.shield = 999
+                hook = trial_souls.get_hook(b, u, 'on_attack')
+                with patch.object(registry, 'on_attack', side_effect=lambda b, c: hook(b, u, v, c)) as on_hit:
+                    c = b.execute(v, 10713, True)
+                on_hit.assert_called_once_with(b, c)
+                self.assertEqual((c.hits, c.damage), (2 if seed == 1 else 3, 0))
+                self.assertEqual(c.raw < 300, seed == 1)
+                expected = [('焚烬', 1)] if mark == 782 else ([('睡眠', 1)] if seed == 1 else [])
+                self.assertEqual(u.attempts, expected)
+
+    def test_no_on_attack_reaction_on_wrong_target_dead_invalid_miss_or_bonus(self):
+        for mark in (782, 804, 1736):
+            b, u, v = battle(mark)
+            v.hp = 900
+            souls.start(b, u, v)
+            for flags in ({'invalid': True}, {'missed': True}, {'attack': False}, {'bonus': True}):
+                souls.on_attack(b, u, v, cast(v, u, raw=10, **flags))
+            souls.on_attack(b, u, v, cast(v, b.teams[0][1], raw=10))
+            u.hp = 0
+            souls.on_attack(b, u, v, cast(v, u, raw=10))
+            self.assertFalse(u.attempts or v.status)

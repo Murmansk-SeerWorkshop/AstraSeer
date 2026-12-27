@@ -2,7 +2,7 @@
 from .catalog import STAGES, NAMES, parts
 from .state import CONTROL, WEAK
 from .terms import status_name
-from . import conditions, passives, registry
+from . import conditions, passives, registry, trial_passives as trial, soul_group_b_special as team_rules
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
 _SACRIFICE_ARGS = {574: (), 753: (5,), 754: (2,)}
@@ -260,7 +260,7 @@ class Effects:
         return changed
 
     def immune(self, u, kind):
-        if passives.grants_immunity(self, u, kind):
+        if passives.grants_immunity(self, u, kind) or trial.invoke(self, u, 'immune', kind):
             return True
         if u.value('觉醒') and kind in ('异常', '弱化'):
             return True
@@ -297,20 +297,22 @@ class Effects:
         if src is not dst:
             if passives.blocks_incoming_status(self, src, dst, status):
                 return False
-            if (dst.value('弹控') or dst.spend('反弹异常')
+            as_status = team_rules.reflect_as(self, dst, src, status) if self.experimental else None
+            if (as_status or dst.value('弹控') or dst.spend('反弹异常')
                     or (self.rules_version >= 5 and dst.trial_only and src is self.enemy(dst)
                         and self.trigger('reflect_status', dst, status))):
                 # Glossary 409: immunity can stop a reflection, not send it back again.
                 message = '免疫' if reflected and self.rules_version >= 2 else '免疫并反弹'
                 self.note(dst, message + status)
                 if not reflected:
-                    self.inflict(dst, src, status, turns, reflected=True, later=later)
+                    self.inflict(dst, src, as_status or status, turns, reflected=True, later=later)
                 return False
             blocked = (self.immune(dst, '异常') or (status in CONTROL and '凝滞' in dst.status)
                        or (status in WEAK and dst.value('免弱化异常'))
                        or self._conditional_immunity(dst, status)
                        or (self.rules_version >= 5 and dst.trial_only
                            and self.trigger('blocks_status', dst, status))
+                       or (self.experimental and team_rules.blocks_status(self, dst, status))
                        or dst.spend('免异常'))
             blocked = passives.status_protection(self, dst, status, blocked)
             if not blocked and self.party[dst.side].get('免异常次数'):
@@ -318,6 +320,8 @@ class Effects:
                 blocked = True
             if blocked or self.chance(passives.status_resistance(self, dst, status) / 100):
                 self.note(dst, '免疫' + status)
+                if self.experimental:
+                    team_rules.status_event(self, dst, status, immune=True)
                 registry.trial_event(self, dst, 'status_immunity', status)
                 return False
         status, turns = passives.incoming_status(self, dst, status, turns)
@@ -326,9 +330,14 @@ class Effects:
             return False
         if src is not dst and registry.spend_status_guard(self, dst, src, status):
             self.note(dst, '免疫' + status)
+            if self.experimental:
+                team_rules.status_event(self, dst, status, immune=True)
             registry.trial_event(self, dst, 'status_immunity', status)
             return False
+        first = status not in dst.status
         dst.status[status] = stop
+        if first and self.experimental:
+            team_rules.status_event(self, dst, status)
         self.note(dst, f'进入{status} {turns} 回合')
         if status in (*conditions.EVOLVE, '诅咒') and dst.spend('终止衍化'):
             conditions.expire(self, dst, status, later=False)
@@ -338,7 +347,7 @@ class Effects:
         """Check a specified support target before dispatching the effect."""
         if src is self.front(src.side) or self.party[dst.side].get('隔绝', 0) >= self.turn:
             return False
-        return passives.on_support(self, src, dst)
+        return not team_rules.blocks_bench_target(self, src, dst) and passives.on_support(self, src, dst)
 
     def set_hp(self, u, value, kind, *, src=None, reason=''):
         """An explicit HP assignment bypasses shields, anti-heal and hit effects."""
@@ -417,6 +426,8 @@ class Effects:
             reason = '体力为零'
         elif self.annihilated(u):
             reason = '湮灭'
+        elif self.experimental and u is self.front(u.side) and trial.invoke(self, self.enemy(u), 'blocks_heal'):
+            reason = '烧伤禁疗'
         elif skill and u.value('禁疗'):
             reason = '禁疗'
         else:
@@ -521,7 +532,7 @@ class Effects:
             if event:
                 event['reason'] = '圣语空心'
             return 0
-        if self.bench_safe(dst):
+        if self.bench_safe(dst) or (self.experimental and team_rules.protects_bench(self, dst)):
             if event:
                 event['reason'] = '场下保护'
             return 0
@@ -550,7 +561,11 @@ class Effects:
                 if event:
                     event['reason'] = '免疫' + kind
                 self.note(dst, f'免疫{kind}伤害')
+                if not silent:
+                    trial.invoke(self, dst, 'damage_immunity', kind, amount)
                 return 0
+            if self.experimental:
+                amount = team_rules.received_damage(self, dst, kind, amount, cast)
             if dst.value('易伤'):
                 amount *= 2
             # SeerAPI config-sources/unity/helper.json 174–181. Extra damage
@@ -568,7 +583,7 @@ class Effects:
             if dst.temp['心盾']:
                 amount //= 2
             if kind in ('固定', '百分比'):
-                amount = passives.extra_damage(self, src, amount)
+                amount = passives.extra_damage(self, src, amount, kind)
                 if '星哲' in src.status:
                     amount = amount*13//10
                 amount = self._outgoing_amount(src, amount, extra=True)
@@ -632,6 +647,8 @@ class Effects:
                     if event:
                         event.update(adjusted=0, reason='免疫攻击')
                     self.note(dst, '免疫攻击伤害')
+                    if not silent:
+                        trial.invoke(self, dst, 'damage_immunity', kind, amount)
                     return 0
                 if cast and passives.blocks_damage(self, dst, cast):
                     if event:
@@ -672,6 +689,8 @@ class Effects:
         # Glossaries 363 and 366. Test lethality on actual incoming HP loss,
         # after absorption and sharing. Retention also applies to true damage.
         amount = max(0, int(amount))
+        if self.rules_version >= 5 and dst.trial_only and not silent:
+            amount = trial.pending(self, dst, kind, amount, cast, event)
         if (self.rules_version >= 5 and dst.trial_only and not silent and amount >= dst.hp > 0
                 and dst is self.front(dst.side)):
             retained = self.trigger('lethal_damage', dst, kind, amount, cast)
@@ -679,7 +698,7 @@ class Effects:
                 if type(retained) is not int or not 0 <= retained <= amount:
                     raise ValueError('致死处理后的伤害应为不超过原值的非负整数')
                 if event and retained < amount:
-                    event['prevented'] = amount-retained
+                    event['prevented'] = event.get('prevented', 0)+amount-retained
                 amount = retained
         if event:
             event['pending'] = amount
@@ -699,7 +718,11 @@ class Effects:
             dst.temp['受到伤害'] += loss
             self.note(dst, f'{kind}伤害 -{loss}，剩余 {dst.hp}/{dst.maxhp}')
             if not silent:
+                if self.experimental and self.rules_version >= 5:
+                    trial.before_survival(self, src, dst, kind, loss, cast)
                 passives.survive_damage(self, dst)
+                if self.experimental and self.rules_version >= 5:
+                    trial.after_survival(self, dst, kind, loss)
             elif not dst.hp:
                 dst.temp['不触发遗愿'] = 1
             if kind == '真实' and '砥砺' in dst.status and not dst.attempts:

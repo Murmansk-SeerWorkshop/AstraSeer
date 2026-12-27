@@ -5,6 +5,7 @@ from unittest.mock import patch
 from pvp import Battle, soul_group_d_special as special
 from pvp.ledger import Ledger
 from pvp.soul_terms import _verified
+from pvp.state import Cast
 from pvp.trial import roster
 
 
@@ -20,6 +21,65 @@ def state(b):
 
 
 class SoulGroupDSpecial(unittest.TestCase):
+    def test_live_engine_resistance_then_halves_then_cap_then_cover(self):
+        for soul, kind in ((2052, '固定'), (2101, '百分比')):
+            for version in range(1, 6):
+                b, u, v = battle(soul, version=version)
+                u.resist[kind] = 25
+                u.give('粉伤上限', 1, 20)
+                u.cover = 5
+                b.pp(v, -1, [17226])
+                self.assertEqual(b.damage(v, u, 64, kind), 15)
+                self.assertEqual((v.pp[17226], u.pp[38250]),
+                                 (20, 24) if version == 5 else (19, 25))
+                self.assertEqual(b.damage(v, u, 32, kind), 12 if version == 5 else 20)
+                self.assertEqual(u.temp['埃斯宾诺受伤次数'], 2 if version == 5 else 0)
+
+    def test_live_engine_rechecks_actual_pp_after_cover_break(self):
+        b, u, v = battle()
+        b.pp(u, -5)
+        b.pp(v, -1, [17226])
+        self.assertEqual((sum(u.pp.values()), sum(v.pp.values())), (30, 30))
+        u.cover = 5
+        u.charges['琼林'] = 1
+        self.assertEqual(b.damage(v, u, 100, '固定'), 45)
+        self.assertEqual((sum(u.pp.values()), sum(v.pp.values())), (54, 31))
+        self.assertEqual(v.hp, v.maxhp)
+
+    def test_live_engine_excludes_bonus_true_conversion_bench_and_absorption(self):
+        b, u, v = battle(2101, right=(3311,), bench=(3432,))
+        c = Cast(v, u, v.skills[38633], True, bonus=True)
+        self.assertEqual(b.damage(v, u, 100, '固定', cast=c), 100)
+        u.cover = 50
+        self.assertEqual(b.damage(v, u, 100, '百分比'), 0)
+        v.element = '神灵'
+        self.assertEqual(b.damage(v, u, 100, '固定'), 100)
+        v.element = '圣灵'
+        b.switch(0, 1)
+        self.assertEqual(b.damage(v, u, 100, '固定'), 100)
+        self.assertFalse(u.temp['埃斯宾诺受伤次数'])
+
+    def test_live_mirrors_stop_at_mixed_limits_with_or_without_audit(self):
+        for own, foe, hits in ((2052, 2052, (8, 8)), (2052, 2101, (8, 8)),
+                               (2101, 2052, (9, 8)), (2101, 2101, (10, 10))):
+            for zero in (True, False):
+                outcomes = []
+                for audit in (True, False):
+                    left, right = [dict(uid=4866, soul=s, panel={'hp': 10000}) for s in (own, foe)]
+                    b = Battle([left], [right], experimental=True, audit=audit, rules_version=5)
+                    u, v = b.front(0), b.front(1)
+                    if zero:
+                        b.pp(u, -99)
+                        b.pp(v, -99)
+                    self.assertEqual(b.damage(v, u, 64, '固定'), 64 if zero else 32)
+                    self.assertEqual(tuple(p.temp['埃斯宾诺受伤次数'] for p in (u, v)), hits)
+                    if audit:
+                        report = b.ledger.report(b)
+                        self.assertEqual(len(report['events']), 1 + 2*sum(hits))
+                        self.assertTrue(all(row['residual'] == 0 for row in report['net']))
+                    outcomes.append((b.snapshot(), b.rng.getstate(), b.log))
+                self.assertEqual(*outcomes)
+
     def test_pinned_owner_variants_and_flags(self):
         self.assertEqual(set(special.MARKS), {2052, 2101})
         for soul, args in ((2052, (0, 1, 1)), (2101, (1, 1, 1))):
@@ -227,7 +287,7 @@ class SoulGroupDSpecial(unittest.TestCase):
 
     def test_partial_or_lethal_drain_never_splashes(self):
         for hp, cover in ((100, 0), (300, 239)):
-            b, u, v = battle(2101, right=(2724, 3432))
+            b, u, v = battle(2101, right=(3389, 3432))
             b.pp(u, -99)
             v.hp, v.cover = hp, cover
             u.hp -= 500
@@ -237,7 +297,7 @@ class SoulGroupDSpecial(unittest.TestCase):
             self.assertEqual(b.teams[1][1].hp, b.teams[1][1].maxhp)
 
     def test_revived_foe_has_no_net_hp_loss_even_with_credited_drain(self):
-        b, u, v = battle(right=(2724, 3432))
+        b, u, v = battle(right=(3389, 3432))
         b.pp(u, -99)
         u.hp -= 500
         v.hp = 100

@@ -158,6 +158,7 @@ class TeamEvents(unittest.TestCase):
             for manual in (False, True):
                 bench = (4422, 4421) if manual else (4421,)
                 b, u, v = battle(4800, 38101, foe=2724, foes=bench, side=side)
+                v.effects.pop('幻影留命', None)
                 v.hp = 1
                 b.step(*((38101, 12011) if side == 0 else (12011, 38101)))
                 if manual:

@@ -243,7 +243,8 @@ def hit(b, c, eid, args):
             changed |= b.purge(p)
         return changed
     if eid == 1281:
-        shield = b.clear_shield(u)
+        # Consumption alone does not emit a shield-break event (unlike 2318).
+        shield, u.shield = u.shield, 0
         if not shield:
             return False
         b.damage(u, v, shield, '固定')

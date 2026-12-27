@@ -9,15 +9,32 @@ MARKS = {soul: module.MARKS[soul] for soul, module in _HANDLERS.items()}
 
 def _hook(b, u, name):
     mark = MARKS.get(u.soul)
-    if (mark and b.rules_version >= 5 and b.experimental and u.trial_only and u.hp
-            and u is b.front(u.side) and (u.uid, u.soul_eid) == mark[:2]):
-        return getattr(_HANDLERS[u.soul], name, None)
+    if (not mark or b.done or b.rules_version < 5 or not b.experimental or not u.trial_only
+            or (u.uid, u.soul_eid) != mark[:2]):
+        return
+    if name == 'initialize':
+        if (b.turn != 1 or u.entries or not 0 <= u.slot < len(b.teams[u.side])
+                or u is not b.teams[u.side][u.slot]):
+            return
+    elif u is not b.front(u.side):
+        return
+    if not u.hp and name not in ('defeated', 'leave', 'survive_damage'):
+        return
+    if name == 'defeated' and (u.hp or not u.out or u.reserve or u.temp['不触发遗愿']):
+        return
+    if name != 'leave' and u.memory['消逝']:
+        return
+    return getattr(_HANDLERS[u.soul], name, None)
 
 
-def _phase(b, u, v, name):
+def _phase(b, u, v, name, *payload):
     hook = _hook(b, u, name)
     if hook and v is b.enemy(u):
-        hook(b, u, v)
+        return hook(b, u, v, *payload)
+
+
+def initialize(b, u, v):
+    _phase(b, u, v, 'initialize')
 
 
 def enter(b, u, v):
@@ -32,8 +49,123 @@ def finish(b, u, v):
     _phase(b, u, v, 'finish')
 
 
+def turn_end(b, u, v):
+    _phase(b, u, v, 'turn_end')
+
+
 def after_turn(b, u, v):
     _phase(b, u, v, 'after_turn')
+
+
+def defeated(b, u, v):
+    _phase(b, u, v, 'defeated')
+
+
+def leave(b, u, v, reason):
+    _phase(b, u, v, 'leave', reason)
+
+
+def enemy_entry(b, u, v):
+    if v.hp:
+        _phase(b, u, v, 'enemy_entry')
+
+
+def action_end(b, u, v):
+    _phase(b, u, v, 'action_end')
+
+
+def selected(b, u, v, command, opposing_command):
+    _phase(b, u, v, 'selected', command, opposing_command)
+
+
+def purged(b, u, v, removed):
+    if isinstance(removed, dict) and removed:
+        _phase(b, u, v, 'purged', removed)
+
+
+def reflect_status(b, u, v, status):
+    return _phase(b, u, v, 'reflect_status', status)
+
+
+def status_immunity(b, u, v, status):
+    _phase(b, u, v, 'status_immunity', status)
+
+
+def immune(b, u, v, kind):
+    return _phase(b, u, v, 'immune', kind)
+
+
+def free_pp(b, u, v, mid):
+    if mid in u.skills:
+        return _phase(b, u, v, 'free_pp', mid)
+
+
+def _current(c, user, target):
+    return (not c.bonus and c.user is user and c.target is target
+            and c.user_entry == user.entries and c.target_entry == target.entries)
+
+
+def _packet(c, user, target):
+    return c is None or (_current(c, user, target) and not c.missed and not c.invalid)
+
+
+def use(b, u, v, c):
+    if _current(c, u, v) and v.hp:
+        _phase(b, u, v, 'use', c)
+
+
+def opponent_use(b, u, v, c):
+    if _current(c, v, u) and v.hp:
+        _phase(b, u, v, 'opponent_use', c)
+
+
+def on_attack(b, u, v, c):
+    if b._current_attack(c, v, u):
+        _phase(b, u, v, 'on_attack', c)
+
+
+def damage_bonus(b, u, v, c):
+    if v.hp and b._current_attack(c, u, v):
+        return _phase(b, u, v, 'damage_bonus', c)
+
+
+def extra_damage_bonus(b, u, v, kind):
+    if kind in ('固定', '百分比'):
+        return _phase(b, u, v, 'extra_damage_bonus', kind)
+
+
+def before_extra_damage(b, u, v, kind, amount):
+    if kind in ('固定', '百分比') and amount > 0:
+        return _phase(b, u, v, 'before_extra_damage', kind, amount)
+
+
+def incoming_damage(b, u, v, kind, amount, c):
+    if (kind in ('攻击', '固定', '百分比') and amount > 0
+            and _packet(c, v, u)):
+        return _phase(b, u, v, 'incoming_damage', kind, amount, c)
+
+
+def before_hp_loss(b, u, v, kind, amount, c):
+    """Final amount after shields and sharing. Distinct from ordinary reductions."""
+    if (kind in ('攻击', '固定', '百分比', '真实') and amount > 0
+            and _packet(c, v, u)):
+        return _phase(b, u, v, 'before_hp_loss', kind, amount, c)
+
+
+def damage_immunity(b, u, v, kind, amount):
+    if kind in ('攻击', '固定', '百分比') and amount > 0:
+        _phase(b, u, v, 'damage_immunity', kind, amount)
+
+
+def survive_damage(b, u, v, kind, loss):
+    if kind in ('攻击', '固定', '百分比', '真实') and loss > 0 and not u.out:
+        _phase(b, u, v, 'survive_damage', kind, loss)
+
+
+def dealt_damage(b, u, v, kind, loss, c):
+    if (kind in ('攻击', '固定', '百分比', '真实') and loss > 0
+            and _packet(c, u, v)):
+        _phase(b, u, v, 'dealt_damage', kind, loss, c)
 
 
 def priority_bonus(b, u, mid):
@@ -48,7 +180,7 @@ def _cast(b, c, name, *args):
     hook = _hook(b, u, name)
     # A use can still restore the attacker's cast-local flags after an expel.
     # The used hooks check target identity before touching the opponent.
-    if (hook and u.entries == c.user_entry
+    if (hook and not c.bonus and u.entries == c.user_entry
             and (name == 'used' or (v is b.enemy(u) and v.entries == c.target_entry))):
         hook(b, c, *args)
 
@@ -69,8 +201,7 @@ def used(b, c):
 
 def opponent_used(b, u, c):
     hook = _hook(b, u, 'opponent_used')
-    if (hook and c.target is u and c.target_entry == u.entries
-            and c.user is b.enemy(u) and c.user.entries == c.user_entry):
+    if hook and _current(c, b.enemy(u), u):
         hook(b, u, c)
 
 

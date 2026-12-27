@@ -1,0 +1,166 @@
+"""Rule-five group interfaces through public battle operations and the ledger."""
+import unittest
+
+from pvp import Battle
+from pvp.state import Cast
+
+
+def pair(uid, foe=3389, *, allies=(), enemies=(), version=5):
+    b = Battle([dict(uid=uid, panel={'hp': 2000}), *allies],
+               [dict(uid=foe, panel={'hp': 2000}), *enemies],
+               experimental=True, rules_version=version, seed=17, audit=True)
+    return b, b.front(0), b.front(1)
+
+
+class OpeningAndParty(unittest.TestCase):
+    def test_bench_panel_changes_once_before_either_entry(self):
+        for version in (4, 5):
+            b, u, v = pair(3389, allies=(dict(uid=3022, panel={'hp': 1200}), 13311), version=version)
+            p = b.teams[0][1]
+            full = 1440 if version == 5 else 1200
+            self.assertEqual((p.maxhp, p.hp), (full, full))
+            self.assertEqual(b.party[0].get('神魂之器'), 15 if version == 5 else None)
+            b.switch(0, 1)
+            b.switch(0, 0)
+            b.switch(0, 1)
+            self.assertEqual(p.maxhp, full)
+            self.assertEqual(sum(e.get('hook') == 'initialize' and e.get('side') == 0
+                                 for e in b.timeline), 2 if version == 5 else 0)
+
+    def test_exile_restricts_only_voluntary_switches(self):
+        b, u, v = pair(3986, enemies=(3432, 4421, 3577))
+        excluded = [i for i in b.choices(1) if f'switch:{i}' not in b.actions(1)]
+        self.assertIn(len(excluded), (1, 2))
+        b.ko(u, v)
+        b.resolve_ko()
+        self.assertEqual(b.pending, (1,))
+        self.assertTrue(all(f'switch:{i}' in b.actions(1) for i in excluded))
+        b.step('wait', f'switch:{excluded[0]}')
+        self.assertEqual(b.front(1).slot, excluded[0])
+
+    def test_oracle_protection_is_strictly_below_half_and_only_hp(self):
+        b, _, v = pair(3389, allies=(3986, dict(uid=3432, panel={'hp': 1000})))
+        p = b.teams[0][-1]
+        p.hp = 500
+        self.assertEqual(b.damage(v, p, 1, '固定'), 1)
+        self.assertEqual(b.damage(v, p, 100, '固定'), 0)
+        b.set_hp(p, 1, '直接扣除', src=v)
+        b.ko(v, p)
+        self.assertEqual(p.hp, 499)
+        self.assertLess(b.pp(p, -1), 0)
+
+    def test_support_target_blocked_by_living_bench_only_until_it_vanishes(self):
+        b, u, v = pair(3389, allies=(3432,), enemies=(4000,))
+        p = b.teams[0][1]
+        self.assertFalse(b.bench_target(p, v))
+        b.teams[1][1].memory['消逝'] = 1
+        self.assertTrue(b.bench_target(p, v))
+
+    def test_future_link_transfers_pp_by_slot_only_on_voluntary_switch(self):
+        for forced in (False, True):
+            b, u, _ = pair(4600, allies=(dict(uid=3432, panel={'hp': 1500}),))
+            p = b.teams[0][1]
+            p.memory['未来链接'] = 3
+            u.hp = 800
+            u.pp.update(dict.fromkeys(u.pp, 1))
+            before = p.maxhp, p.hp, list(p.pp.values())
+            b.switch(0, 1, entering=forced)
+            self.assertEqual((p.maxhp, p.hp, list(p.pp.values())),
+                             before if forced else (2000, 800, [1]*5))
+
+
+class CastAndSurvival(unittest.TestCase):
+    def test_zero_pp_selection_is_distinct_from_a_free_use(self):
+        for uid, mid in ((4421, 28088), (4586, 28534)):
+            b, u, _ = pair(uid)
+            u.memory['龙胆'] = 7
+            u.pp[mid] = 0
+            snapshot, rng = b.snapshot(), b.rng.getstate()
+            self.assertEqual(mid in b.actions(0), uid == 4586)
+            self.assertEqual((b.snapshot(), b.rng.getstate()), (snapshot, rng))
+            self.assertEqual(b.execute(u, mid, True) is None, uid == 4421)
+            if uid == 4421:
+                u.pp[mid] = 2
+                self.assertIsNotNone(b.execute(u, mid, True))
+                self.assertEqual(u.pp[mid], 2)
+
+    def test_marked_priority_cap_applies_only_to_skill_vs_skill(self):
+        b, u, v = pair(4502)
+        v.give('先制', 1, 15)
+        mid, other = next(iter(u.skills)), next(iter(v.skills))
+        raw = b.priority(1, other)
+        self.assertGreater(raw, u.value('迹限先'))
+        self.assertEqual(b._priorities((mid, other))[1], u.value('迹限先'))
+        self.assertEqual(b._priorities(('wait', other)), (0, 0))
+        self.assertEqual(b.priority(1, other), raw)
+
+    def test_pre_use_damage_can_end_a_cast_before_invalidation(self):
+        b, u, v = pair(4697)
+        u.give('华光附伤', 1, 350)
+        v.hp = 300
+        mid = next(mid for mid, m in u.skills.items() if not m.attack)
+        old = u.pp[mid]
+        cast = b.execute(u, mid, True)
+        self.assertEqual((v.hp, u.pp[mid], cast.invalid), (0, old - 1, True))
+
+    def test_pending_loss_not_projected_damage_and_save_lasts_one_turn(self):
+        b, u, v = pair(4586)
+        b.set_hp(u, 100, '消耗')
+        u.shield = 200
+        self.assertEqual(b.damage(v, u, 250, '攻击'), 50)
+        self.assertEqual(u.memory['空元之渎'], 0)
+        self.assertEqual(b.damage(v, u, 200, '固定'), 49)
+        self.assertEqual((u.hp, u.memory['空元之渎']), (1, 1))
+        self.assertEqual(b.damage(v, u, 5, '百分比'), 0)
+        self.assertEqual(b.damage(v, u, 5, '真实'), 1)
+        self.assertFalse(any(x['residual'] for x in b.ledger.report(b)['net']))
+
+    def test_deity_form_costs_once_per_actual_immunity(self):
+        b, u, v = pair(13311)
+        b.set_hp(u, 300, '消耗')
+        u.shield = 400
+        self.assertEqual(b.damage(v, u, 400, '攻击'), 0)
+        self.assertEqual(b.party[0]['神魂之器'], 15)
+        self.assertEqual(b.damage(v, u, 400, '攻击'), 0)
+        self.assertEqual((u.hp, u.element, b.party[0]['神魂之器']), (300, '神灵', 7))
+        self.assertEqual(b.damage(v, u, 160, '百分比'), 0)
+        self.assertEqual(u.hp, 260)
+        self.assertEqual(b.damage(v, u, 160, '固定'), 160)
+        self.assertFalse(any(x['residual'] for x in b.ledger.report(b)['net']))
+
+    def test_team_status_immunity_starts_after_first_success(self):
+        b, u, v = pair(3389, allies=(4186,))
+        self.assertTrue(b.inflict(v, u, '疲惫'))
+        self.assertFalse(b.inflict(v, u, '麻痹'))
+        self.assertIn('疲惫', u.status)
+        self.assertNotIn('麻痹', u.status)
+
+    def test_replacement_reflection_retains_duration_and_cannot_bounce(self):
+        b, u, v = pair(3941)
+        self.assertFalse(b.inflict(v, u, '中毒', turns=3, later=True))
+        self.assertEqual(v.status, {'害怕': 5})
+        self.assertFalse(u.status)
+        v.give('弹控', 1)
+        self.assertFalse(b.inflict(v, u, '麻痹', turns=5))
+        self.assertEqual(v.status, {'害怕': 5})
+        self.assertFalse(u.status)
+
+    def test_true_damage_gains_a_layer_without_reducing_the_packet(self):
+        b, u, v = pair(3886)
+        old = u.memory['寂杀之魄']
+        self.assertEqual(b.damage(v, u, 321, '真实'), 321)
+        self.assertEqual(u.memory['寂杀之魄'], old + 1)
+        bonus = Cast(v, u, v.skills[30852], True, bonus=True)
+        self.assertEqual(b.damage(v, u, 321, '真实', cast=bonus), 321)
+        self.assertEqual(u.memory['寂杀之魄'], old + 1)
+
+    def test_burn_blocks_healing_of_current_opponent_only(self):
+        b, u, v = pair(4622, enemies=(3432,))
+        p = b.teams[1][1]
+        for who in (v, p):
+            who.hp -= 100
+            who.status['烧伤'] = 3
+        self.assertEqual(b.heal(v, 50, skill=False), 0)
+        self.assertEqual(b.heal(p, 50, skill=False), 50)
+        b.cleanse(v)
+        self.assertEqual(b.heal(v, 50), 50)

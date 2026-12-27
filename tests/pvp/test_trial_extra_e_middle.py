@@ -12,7 +12,7 @@ class TrialMiddleHits(unittest.TestCase):
     def test_1092_only_failed_second_move_binding_deals_extra_damage(self):
         for case in ('first', 'bound', 'immune', 'converted', 'reflected'):
             with self.subTest(case=case):
-                b, c = fixture(4840, 38162, first=case == 'first')
+                b, c = fixture(4840, 38162, first=case == 'first', target=3432)
                 u, v = c.user, c.target
                 u.hp = 701
                 if case == 'immune':
