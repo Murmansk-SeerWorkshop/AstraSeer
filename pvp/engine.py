@@ -381,9 +381,9 @@ class Battle(Effects):
             return
         if c.hit_multiplier is None:
             c.hit_multiplier = registry.before_damage(self, c)
-        if c.hit_multiplier == 2:
-            # Reuse the original roll. Double the formula, never a damage floor.
-            c.multiplier *= 2
+        if c.hit_multiplier and c.hit_multiplier > 1:
+            # Reuse the original roll. Scale the formula, never a damage floor.
+            c.multiplier *= c.hit_multiplier
             c.raw = max(c.raw, int(raw * c.multiplier))
             if self.ledger is not None:
                 c._formula['multiplier'] = c.multiplier
@@ -482,6 +482,11 @@ class Battle(Effects):
         mute_hit = u.spend('首招附加失效')
         mute_hit |= u.spend('命中失效') if m.attack else bool(u.value('属性命中失效'))
         suppression = move_rules.suppression(c)
+        if self.rules_version >= 5 and self.experimental:
+            # 2145 mutes hit clauses. 1776 also suppresses attack damage.
+            mute_hit |= bool(u.value('技能命中失效'))
+            if m.attack and u.value('攻击失效'):
+                suppression = suppression or '攻击失效'
         c.broke_guard = bool(c.pierce and move_rules.has_guard(v))
         if m.attack and not c.pierce:
             if (v.value('免攻') or v.spend('免攻') or (self.legacy_replay and v.temp.pop('魔君抵挡', 0))
