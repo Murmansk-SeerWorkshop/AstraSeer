@@ -117,6 +117,24 @@ class Docking(unittest.TestCase):
         with self.assertRaises(dock.WindowUnavailable):
             dock._fit(frame, (0, 0, 0, 0), (4, 6, 1318, 947))
 
+    @patch.object(dock, '_rect', return_value=(0,0,960,540))
+    def test_growing_client_rejects_old_print_extent_until_repainted(self, rect):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow not installed')
+        small = Image.new('RGB',(960,540),'navy')
+        partial = Image.new('RGB',(1680,945),'black')
+        partial.paste(small)
+        full = Image.new('RGB',partial.size,'navy')
+        with patch.object(self.target,'_snapshot',side_effect=[small,partial,partial,full]):
+            self.assertIs(self.target.capture(),small)
+            rect.return_value = (0,0,1680,945)
+            for _ in range(2):
+                with self.assertRaisesRegex(OSError,'重绘'):
+                    self.target.capture()
+            self.assertIs(self.target.capture(),full)
+
     def test_never_touch_reused_or_minimized_window(self):
         self.u.IsIconic.return_value = 1
         with self.assertRaises(OSError):

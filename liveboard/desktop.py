@@ -113,6 +113,8 @@ class LossDialog(QDialog):
             source = {'ocr':'自动','manual':'手动'}.get(d['source'],'未核对')
             if d['state'] == 'conflict':
                 source = '冲突'
+            elif d['state'] == 'weak':
+                source += ' · 未用于估血'
             self.choice.addItem(f"第 {row['turn']} 回合   {row['enemy']['name']}   "
                                 f"{d['before']}% → {d['after']}%   {source}")
         body.addWidget(self.choice)
@@ -165,6 +167,8 @@ class Board(QWidget):
         self.resize(1320, 810)
         self.target = self.bounds = self.client_size = self.pending_geometry = None
         self.busy = self.paused = self.closing = False
+        self._missed_tick = False
+        self._active_photos = {}
         self.generation = 0
         self.cover = dock.FullscreenCover()
         self.cover_timer = QTimer(self, interval=80)
@@ -324,7 +328,7 @@ class Board(QWidget):
         column.addWidget(self.empty,5)
         self.log = QListWidget()
         self.log.setItemDelegate(Events(self.log))
-        self.log.setUniformItemSizes(True)
+        self.log.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.log.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.log.setMinimumHeight(55)
         self.log.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
@@ -360,9 +364,12 @@ class Board(QWidget):
         self.score.update()
 
     def status(self, message, color=DIM):
-        self.message.setText(message)
-        self.message.setToolTip(message)
-        self.message.setStyleSheet(f'font-size:12px;color:{color}')
+        style = f'font-size:12px;color:{color}'
+        if self.message.text() != message:
+            self.message.setText(message)
+            self.message.setToolTip(message)
+        if self.message.styleSheet() != style:
+            self.message.setStyleSheet(style)
 
     def check_game(self):
         if self.target:
@@ -464,6 +471,7 @@ class Board(QWidget):
 
     def _invalidate(self):
         self.generation += 1
+        self._missed_tick = False
         self.session.interrupt()
 
     def _defer_layout(self):
@@ -582,7 +590,10 @@ class Board(QWidget):
 
     def _sample(self):
         if self.target and self.bounds and not self.paused and not self.isMinimized():
-            self._submit(None)
+            if self.busy:
+                self._missed_tick = True
+            else:
+                self._submit(None)
 
     def _submit(self, image):
         if self.busy or self.closing:
@@ -595,6 +606,7 @@ class Board(QWidget):
 
     def _finish(self, future, token, source):
         self.busy = False
+        missed_tick, self._missed_tick = self._missed_tick, False
         if token != self.generation or self.closing:
             return
         try:
@@ -617,6 +629,11 @@ class Board(QWidget):
             self.status('等待战斗画面，请确保名称、血条和回合可见。', GOLD)
         elif state == 'pending':
             self.status('正在核对变化…')
+            # A slow first read can span several ticks. Take one fresh frame
+            # for confirmation, then count the normal interval from here.
+            if missed_tick and source == 'live' and self.tick.isActive():
+                self.tick.start()
+                self._sample()
         else:
             row = self.session.last
             uncertain = any(item.get('source') not in ('ocr','manual') for item in [row['me'],row['enemy']])
@@ -630,6 +647,10 @@ class Board(QWidget):
                 self.status('暂未入队，可在「更多 → 校对对方名称」确认',GOLD)
             elif any(p.get('name') and not p.get('slot') for p in (row['me'],row['enemy'])):
                 self.status('阵容已满，请校对名称或开始新一局',GOLD)
+            elif row['enemy'].get('percent_conflict'):
+                self.status('对方百分比读数冲突，等待清晰画面', GOLD)
+            elif row.get('enemy_drop', {}).get('state') == 'weak':
+                self.status('百分比变化不足，本笔扣血未用于估血', GOLD)
             elif uncertain:
                 self.status('点击头像可校对精灵名称',GOLD)
             else:
@@ -637,14 +658,21 @@ class Board(QWidget):
             if state in ('added','updated'):
                 self._render()
             else:
-                self._portraits()
+                self._portraits(photos_only=True)
 
-    def _portraits(self):
+    def _portraits(self, *, photos_only=False):
         for team, side in zip(self.teams, ('me', 'enemy')):
-            current = self.session.last[side].get('slot') if self.session.last else None
+            pet = self.session.last[side] if self.session.last else {}
+            current = pet.get('slot')
+            photo = self.session.teams[side].get(pet['name']) if current else None
+            # OCR excludes portraits. Compare the actual crops, even on a cache hit.
+            if photos_only and photo == self._active_photos.get(side):
+                continue
+            self._active_photos[side] = photo
             team.refresh(self.session.slots[side],self.session.teams[side],current)
-        self.seen.counts = tuple(len(t) for t in self.session.teams.values())
-        self.seen.update()
+        if not photos_only:
+            self.seen.counts = tuple(len(t) for t in self.session.teams.values())
+            self.seen.update()
 
     def _render(self):
         last = self.session.last
@@ -662,18 +690,26 @@ class Board(QWidget):
         self.log.clear()
         self.log.setVisible(bool(last))
         self.empty.setVisible(not last)
-        turns = {}
+        turns, damage, banners = {}, {}, {}
         for row in self.session.rows:
             lines = turns.setdefault(row['turn'],{'me':[],'enemy':[]})
             for side,value in row['events'].items():
                 if value and value not in lines[side]:
                     lines[side].append(value)
+            if row.get('damage_events'):
+                damage.setdefault(row['turn'], []).extend(row['damage_events'])
+            if row.get('skill_events'):
+                banners.setdefault(row['turn'], []).extend(row['skill_events'])
         self.count.setText(f'{len(turns)} 回合')
         for turn in list(turns)[-100:][::-1]:
             both = ['  ·  '.join(turns[turn][s]) for s in ('me','enemy')]
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole,(turn,*both))
             item.setToolTip(f"第 {turn} 回合\n我方  {both[0] or '—'}\n对方  {both[1] or '—'}")
+            if turn in banners:
+                Events.add_skills(item, banners[turn])
+            if turn in damage:
+                Events.add_damage(item, damage[turn])
             self.log.addItem(item)
 
     def mark_state(self):
@@ -702,9 +738,12 @@ class Board(QWidget):
             dialog = LossDialog(self,self.session.rows)
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 value = None if dialog.discard else dialog.loss.value()
-                ok = self.session.set_loss(dialog.selected(),value)
+                row = dialog.selected()
+                ok = self.session.set_loss(row,value)
                 self._render()
-                if ok:
+                if row['enemy_drop']['state'] == 'weak':
+                    self.status('百分比变化不足，本笔扣血未用于估血', GOLD)
+                elif ok:
                     self.status('已更新扣血记录',AQUA)
                 else:
                     self.status('扣血记录有冲突，已暂停估算',GOLD)
@@ -815,8 +854,12 @@ class Board(QWidget):
             '接入后自动检测游戏画面尺寸，顶部显示当前分辨率。最小化游戏后，还原即可继续。'
             '在看板内按 F11 切换全屏，断开或退出时恢复原位置。\n\n'
             '按血条上方名字区分精灵，双方各六格。换回同一只会更新原位置，点击头像可校对姓名。'
-            '中间是双方已见数量。新对局请点「新一局」。技能和次数随「导出记录」保存。'
+            '中间是双方已见数量。新对局请点「新一局」。技能栏读数随「导出记录」保存。'
             '右侧三条指示名称、血条和技能次数的读取情况。用「标记状态」手动确认本回合双方受控或免控。\n\n'
+            '出手记录只看双方技能横幅，按观察顺序显示。近似匹配标为「待核」，悬停可查看精灵名和识别原文。'
+            '技能次数变化不会生成出手记录。\n\n'
+            '回合记录按受伤方汇总红伤、粉伤和真实伤害（白字），悬停可查看每一段。'
+            '飘字合计可能受护盾、回血等影响，请按实际净扣血核对。\n\n'
             '对方默认显示百分比。单次扣血飘字连续确认后，结合前后百分比估算体力，≈ 表示估值。'
             '悬停头像查看范围。漏读、混合伤害或记录冲突时，点「核对扣血」补录或撤销。'
             '请保持名称、回合、血条和技能栏完整可见。\n\n'

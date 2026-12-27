@@ -138,6 +138,54 @@ def read_pet(raw):
                       'matched' if name else 'unverified' if observed else 'missing'}
 
 
+def _banner_name(raw, pool):
+    key = spelling(raw)
+    if not key:
+        return None
+    exact, near = [], []
+    for skill in pool:
+        name = skill['name']
+        target = spelling(name)
+        if key == target:
+            exact.append(name)
+        elif (len(key) >= 4 and len(target) == len(key)
+              and sum(a != b for a,b in zip(key,target)) == 1):
+            near.append(name)
+    choices = exact or near
+    if len(choices) != 1:
+        return None
+    return choices[0], 'ocr' if exact else 'matched', raw
+
+
+def read_banner(side, texts, owner):
+    """Match all scales against this actor's full book, including fifth and follow-up moves."""
+    pool = roster().get(owner, {}).get('skills', ())
+    candidates = [c for text in texts if (c := _banner_name(text, pool))]
+    if len({c[0] for c in candidates}) != 1:
+        return None
+    name, source, raw = next((c for c in candidates if c[1] == 'ocr'),candidates[0])
+    if len(spelling(name)) == 1 and len(candidates) < 2:
+        return None
+    return dict(side=side, owner=owner, name=name, raw_name=raw, source=source)
+
+
+@lru_cache(maxsize=1)
+def _banner_owners():
+    owners = {}
+    for pet, entry in roster().items():
+        for skill in entry['skills']:
+            owners.setdefault(spelling(skill['name']),set()).add(pet)
+    return owners
+
+
+def distinctive_banner(event, texts):
+    """A weak actor needs two exact readings of an unshared title."""
+    key = spelling(event['name'])
+    return (event['source'] == 'ocr' and len(key) >= 2
+            and sum(spelling(v) == key for v in texts) >= 2
+            and _banner_owners().get(key) == {event['owner']})
+
+
 def read_skill(slot, raw, raw_pp, owner):
     pp, max_pp = fraction(raw_pp, 99)
     pool = roster().get(owner, {}).get('skills', [])
@@ -167,7 +215,7 @@ def read_skill(slot, raw, raw_pp, owner):
                       'matched' if name else 'unverified' if text else 'missing'}
 
 
-def decode(lines, *, check_percent=False):
+def decode(lines, *, check_percent=False, visible_decimal=False):
     tokens, checks = [], []
     for line in lines:
         x = (line['x'] + .5 * line['w']) * WIDTH
@@ -204,6 +252,9 @@ def decode(lines, *, check_percent=False):
                 enemy.update(pct=value, digits=digits)
             if _percent_conflict(partial, enemy['pct'], enemy['digits']):
                 enemy.update(pct=None, digits=None, percent_conflict=True)
+        # Both OCR crops may lose the same decimal, e.g. 3.3% -> 33%.
+        if visible_decimal and enemy['digits'] == 0:
+            enemy.update(pct=None, digits=None, percent_conflict=True)
     skills = [read_skill(slot, field(y, False, 65 if slot == 5 else 39),
                          field(y, True), me['name']) for slot, y in zip(SLOTS, SKILL_ROWS)]
     fields = [turn, me['name'], me['hp'], enemy['name'], enemy['pct']]

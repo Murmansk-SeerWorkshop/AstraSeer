@@ -8,16 +8,18 @@ import sys
 import time
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 from PIL import Image, ImageChops
 
 from . import popup, reader
 
 
-# Same source and montage coordinates as web/vision.js, at 1680 x 945.
+# Source at 1680 x 945. Keep the same nameplates when the skill bar hides
+# during a cast, even if its counters can no longer identify the layout.
 _TILES = [
-    (197, 0, 417, 36, 10, 10, 615, 53),
+    (197, 2, 417, 31, 10, 10, 615, 53),
     (480, 34, 169, 30, 690, 8, 350, 62),
-    (1100, 0, 404, 36, 10, 100, 615, 54),
+    (1100, 2, 392, 31, 10, 100, 607, 54),
     (1022, 34, 155, 30, 690, 96, 321, 62),
     (780, 72, 120, 50, 10, 185, 225, 94),
     (59, 715, 162, 84, 20, 295, 245, 127),
@@ -29,9 +31,9 @@ for i, x in enumerate((405, 674, 944, 1215)):
 
 # A second layout has the skill labels and use counters about 18px lower.
 _LOWER = [
-    (197, 2, 417, 31, 10, 10, 615, 53),
+    _TILES[0],
     _TILES[1],
-    (1100, 2, 392, 31, 10, 100, 607, 54),
+    _TILES[2],
     (1033, 34, 135, 30, 690, 96, 263, 59),
     _TILES[4],
     (59, 734, 162, 81, 20, 290, 245, 127),
@@ -62,11 +64,18 @@ def _name_strip(mono):
     white = max(75, int(np.searchsorted(np.cumsum(mono.histogram()), pixels.size * .98)))
     k = int(mono.width * .30)
     background = np.partition(pixels, k, axis=1)[:, k:k+1]
+    # A moving highlight may cover only part of a line. Open horizontally
+    # over roughly two characters so isolated white strokes stay foreground.
+    span = max(1, round(mono.width * .12))
+    lows = sliding_window_view(pixels, span, axis=1).min(-1)
     # A translucent dialog dims even white strokes below the fixed threshold.
     dim = 75 < white < 150
-    if not dim and background.max() < .35 * white:
+    if not dim and max(background.max(), lows.max()) < .35 * white:
         return None  # Keep the original OCR input on ordinary dark nameplates.
     floor = np.maximum(background.astype(np.float32), .45 * white)
+    if (lows.max(axis=1, keepdims=True) > floor + 10).any():
+        padded = np.pad(lows, ((0,0), (span-1,span-1)), mode='edge')
+        floor = np.maximum(floor, sliding_window_view(padded, span, axis=1).max(-1))
     # Limit gain on almost-white rows so compression noise stays dim.
     ink = (pixels - floor) * 220 / np.maximum(white - floor, .33 * white)
     return Image.fromarray(np.clip(33 + ink, 33, 255).astype(np.uint8))
@@ -83,19 +92,44 @@ def _clear_hp_corner(bar, *, enemy):
     if enemy:
         pixels = pixels[:,::-1]
     threshold = 125 if enemy and h < 24 else 165
-    if pixels[:round(.22*h)].mean(axis=1).max() <= threshold:
+    rim = pixels[:round(.22*h)]
+    if rim.mean(axis=1).max() <= threshold:
         return
+    if h < 17:
+        # At small scales a bright rim can merge with the first row of digits.
+        for y, row in enumerate(rim):
+            if (row > .7*threshold).mean() > .74:
+                bar.paste(33, (0,y,w,y+1))
     # Require a gap, a clear upper margin and a tip touching both edges.
     # Never trim the number itself or salvage a partial OCR string.
-    edge = round((.91 if enemy else .93)*w)
-    body = pixels[round(.22*h):round(.8*h)]
-    if (body[:,edge-round(.05*w):edge].max() < .8*threshold
-            and body[:,-1].max() > threshold and pixels[round(.8*h):,edge:].max() > threshold
-            and pixels[round(.22*h):round(.35*h),edge:].max() < threshold):
-        bar.paste(33,(0,0,w-edge,h) if enemy else (edge,0,w,h))
+    body = pixels[round(.22*h):]
+    for edge in (round((.91 if enemy else .93)*w), round(.88*w)):
+        if (body[:,edge-round(.05*w):edge].max() < .8*threshold
+                and pixels[round(.22*h):round(.8*h),-1].max() > threshold
+                and pixels[round(.8*h):,edge:].max() > threshold
+                and pixels[round(.22*h):round(.35*h),edge:].max() < threshold):
+            bar.paste(33,(0,0,w-edge,h) if enemy else (edge,0,w,h))
+            break
 
 
-def _contrast(tile,i, *, lower=True):
+def _visible_decimal(bar):
+    """Veto integer OCR if ink shows a detached low dot between digits."""
+    h = bar.height
+    if h < 10:
+        return False
+    ink = np.asarray(bar)[round(.18*h):round(.9*h)] > 145
+    cols = ink.any(axis=0)
+    edges = np.flatnonzero(np.diff(cols, prepend=False, append=False))
+    for left, right in edges.reshape(-1, 2):
+        if right-left > .25*h or left < .26*h or ink[:round(.39*h),left:right].any():
+            continue
+        # At least a vertical stroke on the left and a digit plus % on the right.
+        if ink[:,:left].sum(axis=0).max() >= .27*h and cols[right:].sum() >= .78*h:
+            return True
+    return False
+
+
+def _contrast(tile,i):
     # White glyphs on red/orange HP bars are clearer in the weakest channel.
     if i == 4 or i >= 7 and i%2:
         return tile.convert('L')
@@ -108,8 +142,6 @@ def _contrast(tile,i, *, lower=True):
             enhanced = _name_strip(mono)
             if enhanced is not None:
                 return enhanced
-            if not lower:
-                return tile.convert('L')
         base = {0:80,1:70,2:80,6:70}.get(i,40)
     # Tiny counters lose decimal points and the gap between "/" and
     # the adjacent digit if antialiased edge pixels saturate too early.
@@ -120,7 +152,31 @@ def _contrast(tile,i, *, lower=True):
     return result
 
 
-def _regions(frame, with_damage=False):
+def _banner(tile, right):
+    """Inspect the cyan underline at 480x270 replay scale, read the native title."""
+    # replays/preview/vision.py locates the same strip on both sides.
+    # Mirror the color probe only. The right-hand text reads left-to-right.
+    probe = np.asarray(tile.resize((138,36), Image.Resampling.BILINEAR).convert('RGB'),dtype=np.float32)
+    if right:
+        probe = probe[:,::-1]
+    r,g,b = np.moveaxis(probe[18:22,39:99],-1,0)
+    cyan = (g-r > 29) & (b-r > 42) & (b > 149) & (g > 115)
+    if cyan.mean() < .55:
+        return None
+    line = (.7*g+.3*b).mean(axis=0)
+    above = probe[8:11,39:99,1:3].mean(axis=(0,2))
+    below = probe[25:28,39:99,1:3].mean(axis=(0,2))
+    if (np.clip(line-above,0,70).mean() < 20
+            or np.clip(line-below,0,70).mean() < 15):
+        return None
+    # The icon ends at x32. Red separates the white glyphs from the blue bar.
+    x0,x1 = (38,106) if right else (32,100)
+    title = tile.crop((round(tile.width*x0/138),round(tile.height*9/36),
+                       round(tile.width*x1/138),round(tile.height*21/36)))
+    return title.getchannel(0).point(lambda p:min(255,max(33,33+(p-120)*2)))
+
+
+def _regions(frame, with_damage=False, *, cache=None):
     scale = min(frame.width / 1680, frame.height / 945)
     left = (frame.width - 1680 * scale) / 2
     top = (frame.height - 945 * scale) / 2
@@ -133,28 +189,121 @@ def _regions(frame, with_damage=False):
                            round(left + (x + w) * scale), round(top + (y + h) * scale)))
 
     layout = _LOWER if _lower(crop) else _TILES
+    # One entry per crop. Reuse only byte-identical source pixels, never
+    # a previous reading based on similarity or on an unchanged portrait.
+    def process(key, tile, fn):
+        if cache is None:
+            return fn(tile)
+        previous = cache.get(key)
+        if previous and previous[0] is layout and previous[1] == tile:
+            return previous[2]
+        result = fn(tile)
+        cache[key] = layout, tile, result
+        return result
+
     tiles = []
     for i,(x,y,w,h,*_) in enumerate(layout):
         tile = crop(x,y,w,h)
         if i in (0,2) or layout is _LOWER or (i in (1,3) and with_damage):
-            tile = _contrast(tile,i,lower=layout is _LOWER)
+            tile = process(i, tile, lambda t: _contrast(t,i))
         tiles.append(tile.convert('L'))
     result = tiles, (crop(23, 13, 127, 127), crop(1533, 13, 127, 127))
     if with_damage:
-        return *result, layout, popup.detect(crop(1088, 379, 392, 174))
+        enemy, ambiguous = process('enemy', crop(1088, 379, 392, 174), popup.detect)
+        me, _ = process('me', crop(200, 379, 392, 174), popup.detect)
+        readings = [('enemy', *item) for item in enemy] + [('me', *item) for item in me]
+        banners = {}
+        for side,x in (('me',0),('enemy',1197)):
+            title = process('banner_'+side,crop(x,252,483,126),
+                            lambda t: _banner(t,side == 'enemy'))
+            if title is not None:
+                banners[side] = title
+        return *result, layout, readings, ambiguous, banners
     return result
 
 
-def _pack(tiles, damage=None, layout=_TILES):
+# Up to three signed lines per side. Keep the original first box, then use
+# the empty column between skill names and PP. All share one worker call.
+_DAMAGE_BOXES = [(683,208,405)] + [(429,y,205) for y in (326,446,528,610,692)]
+_BANNER_BOXES = {'me': ((320,180,32),(390,165,30),(460,174,34)),
+                 'enemy': ((548,180,32),(618,165,30),(688,174,34))}
+
+
+def _pack(tiles, readings=(), layout=_TILES, banners=None):
     canvas = Image.new('L', (reader.WIDTH, reader.HEIGHT), 33)
-    for tile, (*_, x, y, w, h) in zip(tiles, layout):
-        canvas.paste(tile.resize((w, h), Image.Resampling.BILINEAR), (x, y))
+    tiny = tiles[3].height < 17
+    for i, (tile, (*_, x, y, w, h)) in enumerate(zip(tiles, layout)):
+        # Avoid spreading 10-12px name glyphs across the whole box. Keep
+        # narrow gaps in the strokes and the slash on small PP counters.
+        tiny_name = tiny and i in (0,2)
+        if tiny_name:
+            w, h = 550, 48
+        tiny_pp = i >= 6 and not i % 2 and tile.height < 17
+        # A blurred turn number discards otherwise readable banner frames.
+        tiny_turn = i == 4 and tile.height < 27
+        method = Image.Resampling.BICUBIC if tiny_name or tiny_pp or tiny_turn else Image.Resampling.BILINEAR
+        canvas.paste(tile.resize((w, h), method), (x, y))
     # Read the enemy counter at another aspect ratio in the same worker call.
     # The original turn crop ends at 235, damage starts at 683.
-    canvas.paste(tiles[3].resize((340,62),Image.Resampling.BILINEAR),(275,193))
-    if damage is not None:
-        canvas.paste(damage,(683,208))
+    check_height = 52 if tiny else 62
+    canvas.paste(tiles[3].resize((340,check_height),Image.Resampling.BILINEAR),(275,193))
+    for (_,_,tile,_),(x,y,w) in zip(readings,_DAMAGE_BOXES):
+        if tile is not None:
+            if tile.width > w:
+                tile = tile.resize((w,tile.height),Image.Resampling.BILINEAR)
+            canvas.paste(tile,(x,y))
+    # The PP column ends at x910. Read three sizes in the same worker call.
+    for side,tile in (banners or {}).items():
+        for y,w,h in _BANNER_BOXES[side]:
+            canvas.paste(tile.resize((w,h),Image.Resampling.BICUBIC),(930,y))
     return canvas.tobytes()
+
+
+def _decode(words, readings, ambiguous, visible_decimal, banners=()):
+    # Keep popup tokens out of the regular fields, especially wrapped skills.
+    groups = [[] for _ in readings]
+    titles = {side:[[] for _ in _BANNER_BOXES[side]] for side in banners}
+    hud = []
+    for word in words:
+        x = (word['x'] + word['w']*.5)*reader.WIDTH
+        y = (word['y'] + word['h']*.5)*reader.HEIGHT
+        if x >= 920 and y >= 300:
+            for side,lines in titles.items():
+                for group,(top,_,height) in zip(lines,_BANNER_BOXES[side]):
+                    if abs(y-top-height/2) <= 28:
+                        group.append(word)
+            continue
+        for group,(left,top,width) in zip(groups,_DAMAGE_BOXES):
+            if left-10 <= x <= left+width+10 and abs(y-top-24) <= 36:
+                group.append(word)
+                break
+        else:
+            hud.append(word)
+    result = reader.decode(hud,check_percent=True,visible_decimal=visible_decimal)
+    for side,lines in titles.items():
+        texts = [''.join(w['text'] for w in sorted(group,key=lambda w:w['x']))[:100] for group in lines]
+        result['raw'].setdefault('banners',{})[side] = texts
+        event = reader.read_banner(side,texts,result[side]['name'])
+        if event:
+            result.setdefault('banners',[]).append(event)
+    for (side,kind,tile,glyph),group in zip(readings,groups):
+        raw = ''.join(v['text'] for v in sorted(group,key=lambda v:v['x'])) if tile else ''
+        amount = popup.read(raw)
+        if side == 'enemy' and tile and not ambiguous:
+            result['raw']['damage'] = raw
+        if amount and glyph and amount != glyph:
+            if side == 'enemy':
+                ambiguous = True
+            continue
+        if amount or glyph:
+            result.setdefault('popups',[]).append(dict(side=side,kind=kind,amount=amount or glyph))
+            # Only one isolated opposing popup can support automatic inference.
+            if side == 'enemy' and not ambiguous:
+                result['damage'] = amount or glyph
+                result['damage_method'] = 'both' if amount and glyph else 'ocr' if amount else 'glyph'
+    if ambiguous:
+        result['damage_ambiguous'] = True
+    return result
 
 
 def _exchange(proc, payload):
@@ -174,6 +323,7 @@ class FastOCR:
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._proc = None
         self._last = self._result = None
+        self._crops = {}
         self.cache_hit = False
         self.ms = 0
 
@@ -198,6 +348,7 @@ class FastOCR:
         self._stop()
         self._pool.shutdown()
         self._last = self._result = None
+        self._crops.clear()
 
     def _recognize(self, payload):
         if not self.helper.is_file():
@@ -219,27 +370,15 @@ class FastOCR:
 
     def read(self, frame, force=False):
         started = time.perf_counter()
-        tiles, portraits, layout, (damage,ambiguous,glyph) = _regions(frame, with_damage=True)
+        tiles, portraits, layout, readings, ambiguous, banners = _regions(
+            frame, with_damage=True, cache=None if force else self._crops)
         # Exact comparison on OCR input pixels. Ignore animation outside the
         # tiles, but still return both portraits from the current frame.
-        key = (frame.size, layout is _LOWER, tuple(tile.tobytes() for tile in tiles),
-               damage.tobytes() if damage else None, ambiguous, glyph)
+        key = frame.size, layout is _LOWER, tiles, readings, ambiguous, banners
         self.cache_hit = not force and key == self._last
         if not self.cache_hit:
-            words = self._recognize(_pack(tiles,damage,layout))
-            self._result = reader.decode(words,check_percent=True)
-            amount = None
-            if damage:
-                region = [word for word in words if (word['x']+word['w']*.5)*reader.WIDTH > 644
-                          and abs((word['y']+word['h']*.5)*reader.HEIGHT-232) <= 42]
-                raw = ''.join(v['text'] for v in sorted(region,key=lambda v:v['x']))
-                self._result['raw']['damage'] = raw
-                amount = popup.read(raw)
-            if ambiguous or (amount and glyph and amount != glyph):
-                self._result['damage_ambiguous'] = True
-            elif amount or glyph:
-                self._result['damage'] = amount or glyph
-                self._result['damage_method'] = 'both' if amount and glyph else 'ocr' if amount else 'glyph'
+            words = self._recognize(_pack(tiles,readings,layout,banners))
+            self._result = _decode(words,readings,ambiguous,_visible_decimal(tiles[3]),banners)
             self._last = key
         result = deepcopy(self._result)  # Caller may annotate a snapshot.
         self.ms = round((time.perf_counter() - started) * 1000, 2)

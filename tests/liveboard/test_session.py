@@ -78,7 +78,8 @@ class TestSession(unittest.TestCase):
         self.assertEqual((slot['name'], slot['priority'], slot['pp']), (None, None, 5))
         self.push(frame(turn=4), 'added')
         self.confirm(frame(turn=4, pp=0))
-        self.assertIn('技能甲 PP -5', self.s.last['summary'])
+        self.assertEqual(self.s.last['skills'][0]['pp'],0)
+        self.assertNotIn('PP', self.s.last['summary'])
         self.confirm(frame(turn=4, pp=None))
         self.assertIsNone(self.s.last['skills'][0]['pp'])
 
@@ -97,6 +98,29 @@ class TestSession(unittest.TestCase):
         self.assertEqual(exported[-1]['me']['name'], '帝皇之戎')
         self.assertEqual(exported[-1]['source'], 'live')
         self.assertTrue(exported[-1]['at'])
+
+    def test_typed_name_without_separator_reuses_same_side_slot_on_reentry(self):
+        name = '天奔流·东辉'
+        first = hud(1,name)
+        first['enemy'].update(read_pet(name))
+        self.confirm(first)
+        obscured = hud(2,'无')
+        obscured['enemy'].update(read_pet('无'))
+        self.confirm(obscured)
+        for side in ('me','enemy'):
+            self.assertTrue(self.s.correct(side,'天奔流东辉'))
+            self.assertEqual(self.s.last[side]['slot'],1)
+            self.assertEqual(self.s.last[side]['id'],first[side]['id'])
+            self.assertEqual(self.s.last[side]['raw_name'],'无')
+            self.assertNotIn('换上',self.s.last['events'][side])
+        self.confirm(hud(3,'帝皇之戎'))
+        self.confirm(dict(first,turn=4))
+        for side in ('me','enemy'):
+            self.assertEqual(self.s.last[side]['slot'],1)
+            self.assertEqual(self.s.last['events'][side],'换上 '+name)
+            self.assertEqual(len(self.s.teams[side]),2)
+        self.assertIs(self.s.teams['me'][name],self.pics[0])
+        self.assertIs(self.s.teams['enemy'][name],self.pics[1])
 
     def test_name_correction_is_local_and_preserves_original(self):
         data = frame(name='误读')
@@ -359,10 +383,76 @@ class TestSession(unittest.TestCase):
     def test_compact_events_keep_detailed_export_only(self):
         self.confirm(frame())
         self.confirm(frame(turn=4,hp=357,pp=4))
-        self.assertIn('PP -1',self.s.last['summary'])
+        self.assertEqual(self.s.last['skills'][0]['pp'],4)
+        self.assertNotIn('PP',self.s.last['summary'])
         self.assertNotIn('PP',str(self.s.last['events']))
         self.assertNotIn('357',str(self.s.last['events']))
-        self.assertIn('技能甲',self.s.last['events']['me'])
+        self.assertIn('受伤',self.s.last['events']['me'])
+        self.assertNotIn('技能甲',self.s.last['events']['me'])
+
+    def test_late_damage_and_skill_change_confirm_on_same_frame(self):
+        self.confirm(frame())
+        drop = frame()
+        drop['enemy']['pct'] = 75.
+        self.confirm(drop)
+        evidence = self.s.last
+        simultaneously = dict(frame(pp=4),damage=250)
+        simultaneously['enemy']['pct'] = 75.
+        self.confirm(simultaneously)
+        self.assertEqual(evidence['enemy_drop']['loss'],250)
+        self.assertEqual(evidence['skills'][0]['pp'],5)
+        self.assertNotIn('enemy_drop',self.s.last)
+        self.assertEqual(self.s.last['enemy']['estimate']['samples'],1)
+        self.assertEqual(self.s.last['skills'][0]['pp'],4)
+        self.assertNotIn('PP',self.s.last['summary'])
+        self.assertNotIn('skill_events',self.s.last)
+        self.push(simultaneously,'same')
+
+    def test_pp_settling_after_turn_change_keeps_gap_without_reporting_a_move(self):
+        self.confirm(frame())
+        self.push(frame(turn=4),'pending')
+        self.push(frame(turn=4,pp=4),'added')
+        gap = self.s.last
+        self.push(frame(turn=4,pp=4),'added')
+        self.assertIsNone(gap['skills'][0]['pp'])
+        self.assertNotIn('PP',gap['summary'])
+        self.assertEqual(self.s.last['skills'][0]['pp'],4)
+        self.assertNotIn('PP',self.s.last['summary'])
+        self.assertEqual(self.s.last['events']['me'],'')
+        self.push(frame(turn=4,pp=4),'same')
+        self.assertEqual(len(self.s.rows),3)
+
+    def test_pp_comparison_cannot_bridge_switch_skill_change_or_missing_name(self):
+        for middle in (frame(turn=4,name='替补',pp=None), frame(turn=4,name=None,pp=None),
+                       frame(turn=4,skill='技能乙',pp=None), frame(turn=4,skill=None,pp=None)):
+            with self.subTest(middle=middle):
+                self.s.clear()
+                self.confirm(frame())
+                self.confirm(middle)
+                self.confirm(frame(turn=4,pp=4))
+                self.assertNotIn('PP',self.s.last['summary'])
+                self.assertNotIn('次数',self.s.last['events']['me'])
+
+    def test_five_observed_pp_counters_export_but_never_imply_a_move(self):
+        for pp in (5,4,0,3):
+            data = frame(pp=pp)
+            data['skills'] = [dict(data['skills'][0],slot=i,source=source)
+                              for i,source in enumerate(('ocr','matched','candidate','unverified','ocr'),1)]
+            self.confirm(data)
+        rows = json.loads(json.dumps(self.s.rows))
+        self.assertEqual([[s['pp'] for s in row['skills']] for row in rows],[[n]*5 for n in (5,4,0,3)])
+        for row in rows:
+            self.assertNotIn('skill_events',row)
+            self.assertNotRegex(row['summary']+str(row['events']),'技能|次数|PP')
+
+    def test_several_counters_cleared_while_healing_only_reports_health(self):
+        for turn, hp, pp in ((3,400,5),(4,450,0)):
+            data = frame(turn=turn,hp=hp,pp=pp)
+            data['skills'].append(dict(data['skills'][0],slot=1,name='技能乙'))
+            self.confirm(data)
+        self.assertIn('回复',self.s.last['events']['me'])
+        self.assertNotRegex(self.s.last['summary']+str(self.s.last['events']),'技能|次数|PP')
+        self.assertEqual([s['pp'] for s in self.s.last['skills']],[0,0])
 
     def test_manual_conditions_are_per_visible_member_and_current_turn_only(self):
         self.assertFalse(self.s.mark_state('me','immune'))
@@ -408,6 +498,305 @@ class TestSession(unittest.TestCase):
         self.assertFalse(readiness(data)[2])
         data['skills'][1].update(slot=1,pp=4)
         self.assertFalse(readiness(data)[2])
+
+
+class BannerLog(unittest.TestCase):
+    ours = dict(side='me',name='撞击',raw_name='撞击',source='ocr',owner='圣光莫妮卡')
+    theirs = dict(side='enemy',name='问剑',raw_name='同剑',source='matched',owner='无极圣武')
+
+    def setUp(self):
+        self.s = Session()
+
+    def push(self, *banners, turn=3, name='圣光莫妮卡', hp=1078, source='live', **fields):
+        data = dict(hud(turn,name,hp,1078),banners=list(banners),**fields)
+        return self.s.push(data,(None,None),source)
+
+    def events(self):
+        return [event for row in self.s.rows for event in row.get('skill_events',[])]
+
+    def test_sides_confirm_in_order_without_pp_or_health_changes(self):
+        self.assertEqual(self.push(self.theirs),'pending')
+        self.assertEqual(self.events(),[])
+        self.assertEqual(self.push(self.ours,self.theirs),'added')
+        self.assertEqual(self.events(),[self.theirs])
+        self.assertEqual(self.push(self.ours,self.theirs),'updated')
+        self.assertEqual(self.events(),[self.theirs,self.ours])
+        self.assertEqual(self.push(self.theirs,self.ours),'same')
+        self.assertEqual(len(self.s.rows),1)
+        row = self.s.last
+        self.assertNotIn('banners',row)
+        self.assertNotRegex(str(row['events']),'撞击|问剑')
+        self.assertIn('问剑（待核）',row['summary'])
+        self.assertIn('撞击',row['summary'])
+        self.assertTrue(self.s.mark_state('me','immune'))
+        self.assertEqual(self.events(),[self.theirs,self.ours])
+
+    def test_unreadable_slots_do_not_block_banner_or_upgrade_a_near_match(self):
+        exact = dict(self.theirs,source='ocr',raw_name=self.theirs['name'])
+        self.push(self.theirs,skills=[])
+        self.push(exact)
+        self.assertEqual(self.events(),[self.theirs])
+        self.assertIsNone(self.s.last['skills'][0]['pp'])
+        self.push(exact)
+        self.assertEqual(self.s.last['skills'][0]['pp'],5)
+        self.assertEqual(self.events(),[self.theirs])
+
+    def test_mirrored_pets_can_show_the_same_banner_on_both_sides(self):
+        foe = dict(read_pet(self.ours['owner']),pct=100.,digits=1)
+        theirs = dict(self.ours,side='enemy')
+        for _ in range(2):
+            self.push(theirs,self.ours,enemy=foe)
+        self.assertEqual(self.events(),[theirs,self.ours])
+        self.assertTrue(self.s.correct('me','圣光莫妮卡'))
+        self.assertEqual(self.events(),[theirs,self.ours])
+
+    def test_lingering_banner_survives_switch_interruption_and_turn_without_replay(self):
+        for _ in range(2):
+            self.push(self.ours)
+        self.push()
+        self.s.interrupt()
+        for _ in range(2):
+            self.push(self.ours,turn=4)
+            self.push(turn=4,name='无')
+        switched = dict(self.ours,owner='帝皇之御')
+        for _ in range(2):
+            self.push(switched,turn=4,name='帝皇之御')
+        self.assertEqual(self.events(),[self.ours])
+        for _ in range(2):
+            self.push(turn=4,name='帝皇之御')
+        for _ in range(2):
+            self.push(switched,turn=4,name='帝皇之御')
+        self.assertEqual(self.events(),[self.ours,switched])
+        self.assertEqual(self.s.last['skill_events'],[switched])
+
+    def test_banner_must_agree_with_owner_and_must_not_follow_name_correction(self):
+        wrong = dict(self.ours,owner='帝皇之御')
+        self.push(wrong)
+        self.push(wrong)
+        self.assertEqual(self.events(),[])
+        self.s.clear()
+        self.push(self.ours,self.theirs,source='image')
+        self.push(self.ours,self.theirs,source='image')
+        self.assertEqual(self.events(),[self.ours,self.theirs])
+        self.assertTrue(self.s.correct('me','帝皇之御'))
+        self.assertEqual(self.events(),[self.theirs])
+        self.assertNotIn('撞击',self.s.last['summary'])
+        self.assertIn('问剑',self.s.last['summary'])
+
+    def test_no_pending_banner_spans_ambiguous_actor_or_changed_turn(self):
+        self.push(self.ours,self.theirs)
+        for _ in range(2):
+            self.push(self.ours,self.theirs,turn=4)
+        self.assertEqual(self.events(),[])
+        self.s.clear()
+        for _ in range(2):
+            self.push(self.ours,self.theirs,name='圣光莫你卡')
+        self.push(self.ours)
+        self.push(self.ours)
+        self.assertEqual(self.events(),[self.theirs])
+
+    def test_independent_confirmation_during_changing_bar_and_popup(self):
+        self.push()
+        self.push()
+        white = dict(side='me',kind='true',amount=100)
+        self.push(self.ours,popups=[white])
+        self.assertEqual(self.push(self.ours,hp=978,popups=[white]),'updated')
+        self.assertEqual(self.s.last['me']['hp'],1078)
+        self.assertEqual(self.s.last['damage_events'],[white])
+        self.assertEqual(self.events(),[self.ours])
+        self.assertEqual(self.push(self.ours,hp=978,popups=[white]),'added')
+        self.assertNotIn('skill_events',self.s.last)
+        self.assertNotIn('damage_events',self.s.last)
+
+    def test_malformed_or_unconfirmed_text_never_enters_the_log(self):
+        for bad in (None,{},dict(self.ours,side='other'),dict(self.ours,name=''),
+                    dict(self.ours,raw_name=None),dict(self.ours,source='candidate')):
+            self.push(bad)
+            self.push(bad)
+        self.push(self.ours)
+        self.push()
+        self.assertEqual(self.events(),[])
+        self.assertNotIn('banners',self.s.last)
+
+    def test_two_conflicting_titles_on_one_side_do_not_suppress_the_other_side(self):
+        other = dict(self.ours,name='念动力',raw_name='念动力')
+        for _ in range(2):
+            self.push(self.ours,other,self.theirs)
+        self.assertEqual(self.events(),[self.theirs])
+
+    def test_unreadable_title_with_visible_strip_does_not_rearm_the_same_banner(self):
+        self.push()
+        self.push()
+        self.assertEqual(self.push(self.ours),'pending')
+        self.push(self.ours)
+        for _ in range(3):
+            self.push(raw={'banners':{'me':['','未读清']}})
+        self.push(self.ours)
+        self.push(self.ours)
+        self.assertEqual(self.events(),[self.ours])
+        self.push()
+        self.push()
+        self.push(self.ours)
+        self.push(self.ours)
+        self.assertEqual(self.events(),[self.ours,self.ours])
+
+    def test_corrected_name_can_validate_subsequent_titles_from_the_same_side(self):
+        self.push(name='莫妮卡',source='image')
+        self.assertTrue(self.s.correct('me','圣光莫妮卡'))
+        for _ in range(2):
+            self.push(name='莫妮卡',raw={'banners':{'me':['神灵涤荡','']}})
+        self.assertEqual([event['name'] for event in self.events()],['神灵涤荡'])
+
+    def test_exact_distinctive_banner_with_matched_actor_stays_flagged_and_cannot_confirm_damage(self):
+        enemy = dict(read_pet('夭奔流·东辉'),pct=100.,digits=1)
+        self.assertEqual(enemy['source'],'matched')
+        event = dict(side='enemy',owner='天奔流·东辉',name='狂浪之心',raw_name='狂浪之心',source='ocr')
+        hit = dict(side='enemy',kind='red',amount=100)
+        for _ in range(2):
+            self.push(event,enemy=enemy,raw={'banners':{'enemy':['狂浪之心','狂浪之心','']}},
+                      popups=[hit])
+        self.assertEqual(self.events(),[dict(event,owner_pending=True)])
+        self.assertIn('精灵待核',self.s.last['summary'])
+        self.assertNotIn('damage_events',self.s.last)
+        self.assertEqual(self.s.last['enemy']['source'],'matched')
+        self.assertTrue(self.s.correct('enemy','天奔流·东辉'))
+        self.assertEqual(self.events(),[event])
+        self.assertNotIn('精灵待核',self.s.last['summary'])
+        self.assertTrue(self.s.correct('enemy','无极圣武'))
+        self.assertEqual(self.events(),[])
+
+    def test_uncertain_owner_rejects_shared_titles_and_single_or_inexact_read(self):
+        for title,texts in [('撞击',['撞击','撞击']),('神灵涤荡',['神灵涤荡','']),
+                            ('神灵涤荡',['神另涤荡','神另涤荡'])]:
+            self.s.clear()
+            for _ in range(2):
+                self.push(dict(self.ours,name=title,raw_name=texts[0]),name='圣光莫你卡',
+                          raw={'banners':{'me':texts}})
+            self.assertEqual(self.events(),[])
+
+
+class PopupLog(unittest.TestCase):
+    red = dict(side='enemy',kind='red',amount=250)
+    pink = dict(side='enemy',kind='pink',amount=50)
+    white = dict(side='me',kind='true',amount=50)
+
+    def setUp(self):
+        self.s = Session()
+
+    def push(self, *popups, source='live', **kwargs):
+        row = dict(frame(),**kwargs,popups=list(popups))
+        return self.s.push(row,(None,None),source)
+
+    def events(self):
+        return [p for row in self.s.rows for p in row.get('damage_events',[])]
+
+    def test_first_visible_needs_two_reads_and_does_not_become_net_loss(self):
+        items = (self.red,self.pink,self.white)
+        self.assertEqual(self.push(*items,damage_ambiguous=True),'pending')
+        self.assertEqual(self.events(),[])
+        self.assertEqual(self.push(*items,damage_ambiguous=True),'added')
+        self.assertEqual(self.events(),list(items))
+        self.assertNotIn('popups',self.s.last)
+        self.assertNotIn('250',str(self.s.last['events']))
+        for _ in range(2):
+            self.push(*items,enemy=dict(name='对手',pct=70.,digits=1))
+        self.assertEqual(self.events(),list(items))
+        self.assertFalse(self.s.last.get('damage_events'))
+        self.assertIsNone(self.s.last['enemy_drop']['loss'])
+        self.assertNotIn('estimate',self.s.last['enemy'])
+
+    def test_same_amount_on_two_lines_and_repeated_hits_without_core_change(self):
+        self.push()
+        self.push()
+        self.push(self.pink,self.pink)
+        self.assertEqual(self.push(self.pink),'updated')
+        self.assertEqual(self.events(),[self.pink])
+        self.push(self.pink,self.pink)
+        self.assertEqual(self.push(self.pink,self.pink),'updated')
+        self.push(self.pink)
+        self.push(self.pink,self.pink)
+        self.assertEqual(self.push(self.pink,self.pink),'same')
+        self.assertEqual(self.events(),[self.pink]*2)
+        self.push()
+        self.push()
+        self.push(self.pink,self.pink)
+        self.assertEqual(self.push(self.pink,self.pink),'updated')
+        self.assertEqual(self.events(),[self.pink]*4)
+        self.assertEqual(len(self.s.rows),1)
+        self.s.mark_state('me','immune')
+        self.s.correct('enemy','帝皇之御')
+        self.assertEqual(self.events(),[self.pink]*4)
+        json.dumps(self.s.rows,allow_nan=False)
+
+    def test_multiple_readable_lines_can_change_while_net_loss_stays_ambiguous(self):
+        for pair in ((self.red,self.pink),(self.pink,self.pink),(self.red,self.pink)):
+            self.push(*pair,damage_ambiguous=True)
+            self.push(*reversed(pair),damage_ambiguous=True)
+        self.assertCountEqual(self.events(),[self.red,self.pink]*2)
+        self.assertNotIn('estimate',self.s.last['enemy'])
+
+    def test_persistent_hits_do_not_follow_switch_turn_or_interruption(self):
+        for _ in range(2):
+            self.push(self.red)
+        self.push()
+        self.push(self.red)
+        self.s.interrupt()
+        for _ in range(3):
+            self.push(self.red,turn=4)
+        self.s.push(None,(None,None))
+        for _ in range(2):
+            self.push(turn=4,enemy=dict(name=None,source='missing'))
+        for _ in range(3):
+            self.push(self.red,turn=4,enemy=dict(name='新对手'))
+        self.assertEqual(self.events(),[self.red])
+        self.assertFalse(self.s.last.get('damage_events'))
+        self.s.clear()
+        for _ in range(2):
+            self.push(self.red)
+        self.assertEqual(self.events(),[self.red])
+
+    def test_occluded_or_switched_target_does_not_gain_a_pending_hit(self):
+        self.push(self.red,self.white)
+        other = dict(name='替补')
+        for _ in range(2):
+            self.push(self.red,self.white,enemy=other)
+        self.assertEqual(self.events(),[self.white])
+        for _ in range(2):
+            self.push(self.pink,enemy=dict(name='替补',source='matched'))
+        for _ in range(2):
+            self.push(self.pink,enemy=other)
+        self.assertEqual(self.events(),[self.white])
+
+    def test_stable_number_survives_changing_bar_and_simultaneous_pp(self):
+        self.push(self.red)
+        changed = frame(hp=300,pp=4)
+        self.push(self.red,**changed)
+        self.assertEqual(self.push(**changed),'added')
+        self.assertEqual(self.events(),[self.red])
+        for _ in range(2):
+            self.push(self.white,**frame(hp=300,pp=3))
+        self.assertEqual(self.s.last['skills'][0]['pp'],3)
+        self.assertEqual(self.s.last['damage_events'],[self.white])
+        self.assertEqual(self.events(),[self.red,self.white])
+
+    def test_turn_end_number_does_not_wait_for_an_unstable_bar(self):
+        self.push()
+        self.push()
+        self.push(self.white)
+        self.assertEqual(self.push(self.white,**frame(hp=350)),'updated')
+        self.assertEqual(self.s.last['me']['hp'],400)
+        self.assertEqual(self.s.last['damage_events'],[self.white])
+        for _ in range(2):
+            self.push(self.white,**frame(turn=4,hp=300))
+        self.assertFalse(self.s.last.get('damage_events'))
+        self.assertEqual(self.events(),[self.white])
+
+    def test_still_image_only_records_valid_values_once(self):
+        bad = [None,{},dict(self.red,kind='heal'),dict(self.red,side='other'),
+               *(dict(self.red,amount=v) for v in (None,-1,0,True,1.2,'50'))]
+        for _ in range(2):
+            self.push(*bad,self.white,source='image')
+        self.assertEqual(self.events(),[self.white])
 
 
 if __name__ == '__main__':

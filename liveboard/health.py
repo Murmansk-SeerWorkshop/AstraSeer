@@ -29,8 +29,8 @@ def _valid_loss(loss):
     return type(loss) is int and 0 < loss <= 99999
 
 
-def possible(sample):
-    """All (display rule, maximum) pairs compatible with a nonlethal drop."""
+def possible(sample, *, previous=None, search_limit=None):
+    """Compatible (display rule, maximum) pairs, or None for a deferred UI search."""
     loss = sample.get('loss')
     if not _valid_loss(loss):
         return set()
@@ -46,11 +46,15 @@ def possible(sample):
         low = a[0]*b[2]-b[1]*a[2]
         start = max(loss+1, loss*den//high + 1)
         stop = min(99999, (loss*den-1)//low) if low > 0 else 99999
-        # Nearly indistinguishable endpoints cannot support a useful estimate.
-        # Avoid a large search in the UI thread.
-        if stop-start > 6000:
-            continue
-        for m in range(start,stop+1):
+        if previous is not None:
+            sizes = (m for rule,m in previous if rule == mode and start <= m <= stop)
+        elif search_limit is not None and stop-start > search_limit:
+            # Mixed precision can make just one rule expensive. Ignoring it
+            # would falsely exclude valid maxima from all later estimates.
+            return None
+        else:
+            sizes = range(start,stop+1)
+        for m in sizes:
             l1,h1 = _interval(a,m)
             l2,h2 = _interval(b,m)
             if max(1,l1-loss,l2) <= min(h1-loss,h2):
@@ -62,26 +66,32 @@ def _estimate(pairs, pet, count, sample, target):
     if not pet.get('pct'):
         return None
     spans = {mode:_span(pet['pct'],pet.get('digits'),mode) for mode in ('round','floor')}
+    if sample:
+        before = {mode:_span(sample['before'],sample['from_digits'],mode) for mode in spans}
     choices = {}
+    lower,upper = 99999,0
     for mode,m in pairs:
         if not spans[mode]:
             continue
         lo,hi = _interval(spans[mode],m)
         if sample:
-            a,b = _interval(_span(sample['before'], sample['from_digits'], mode),m)
+            a,b = _interval(before[mode],m)
             lo,hi = max(lo,a-sample['loss']), min(hi,b-sample['loss'])
+        lo = max(1,lo)
         if lo <= hi:
-            choices.setdefault(m,set()).update(range(max(1,lo),hi+1))
-    choices = {k:v for k,v in choices.items() if v}
+            lower,upper = min(lower,m),max(upper,m)
+            if upper-lower > .12*lower:
+                return None  # More candidates cannot narrow the range.
+            choices.setdefault(m,[]).append((lo,hi))
     if not choices:
         return None
-    lower,upper = min(choices),max(choices)
-    if upper-lower > .12*lower:
-        return None  # Show the observed percent until the range is narrower.
     capacity = min(choices,key=lambda m:(abs(m-target),m))
-    current = min(choices[capacity],key=lambda h:(abs(h-pet['pct']*capacity/100),h))
+    # Only enumerate integer HP for the selected maximum, not every candidate.
+    values = (h for lo,hi in choices[capacity] for h in range(lo,hi+1))
+    current = min(values,key=lambda h:(abs(h-pet['pct']*capacity/100),h))
     return dict(current=current, capacity=capacity, min=lower, max=upper,
-                low=min(min(v) for v in choices.values()), high=max(max(v) for v in choices.values()),
+                low=min(lo for ranges in choices.values() for lo,hi in ranges),
+                high=max(hi for ranges in choices.values() for lo,hi in ranges),
                 candidates=len(choices), samples=count)
 
 
@@ -100,18 +110,21 @@ class Estimates:
         pairs,count,total_loss,total_pct = self.fits.get(key,(None,0,0,0.))
         drop = row.get('enemy_drop')
         sample = drop if drop and drop.get('loss') else None
-        if sample and sample['before']-sample['after'] <= (
-                10**(-sample['from_digits']) + 10**(-sample['to_digits']))/2 + 1e-8:
-            sample['state'] = 'weak'
-            sample = None
         if sample:
-            new = possible(sample)
-            pairs = new if pairs is None else pairs & new
-            count += 1
-            total_loss += sample['loss']
-            total_pct += sample['before']-sample['after']
-            self.fits[key] = pairs,count,total_loss,total_pct
-            sample['state'] = 'accepted' if pairs else 'conflict'
+            resolution = (10**(-sample['from_digits']) + 10**(-sample['to_digits']))/2
+            new = None
+            if sample['before']-sample['after'] > resolution + 1e-8:
+                new = possible(sample,previous=pairs,search_limit=6000)
+            if new is None:
+                sample['state'] = 'weak'
+                sample = None
+            else:
+                pairs = new
+                count += 1
+                total_loss += sample['loss']
+                total_pct += sample['before']-sample['after']
+                self.fits[key] = pairs,count,total_loss,total_pct
+                sample['state'] = 'accepted' if pairs else 'conflict'
         if pairs is None:
             return
         if not pairs:
@@ -153,6 +166,7 @@ class DamageWindow:
         self.consumed = False
         self.had_blank = False
         self.anchor = None
+        self.last_pct = None
 
     def tap(self, data, last, live):
         now = monotonic()
@@ -163,6 +177,9 @@ class DamageWindow:
                 or data['turn']-last['turn'] not in (0,1)
                 or not pet.get('pct') or not last['enemy'].get('pct')
                 or pet['pct'] > last['enemy']['pct']
+                # A brief dip followed by healing can occur before the
+                # two-frame confirmation. A popup then need not be net loss.
+                or (self.last_pct is not None and pet['pct'] > self.last_pct)
                 or any(p.get('source') in ('matched','unverified','candidate','missing')
                        for p in (pet,last['enemy']))):
             self.reset()
@@ -177,6 +194,7 @@ class DamageWindow:
                 self.anchor = now
             return
         self.anchor = now
+        self.last_pct = pet['pct']
         if self.since is not None and now-self.since > 1.5:
             self.blocked = False
             self.consumed = True
@@ -200,12 +218,17 @@ class DamageWindow:
             return
         if self.consumed:
             return
-        if self.seen and (self.seen != n or self.had_blank):
+        # Equal numbers in different colors can be separate hits. Older
+        # readings without popup metadata still match each other.
+        kind = next((p.get('kind') for p in data.get('popups') or ()
+                     if isinstance(p,dict) and p.get('side') == 'enemy' and p.get('amount') == n),None)
+        popup = (n,kind)
+        if self.seen and (self.seen != popup or self.had_blank):
             self.blocked = True
             self.since = now
         if self.seen is None:
             self.since = now
-            self.seen = n
+            self.seen = popup
         self.repeats += 1
         self.had_blank = False
 
@@ -229,7 +252,7 @@ class DamageWindow:
             return False
         if self.repeats < 2 or not self.seen:
             return False
-        drop.update(loss=self.seen,source='ocr')
+        drop.update(loss=self.seen[0],source='ocr')
         self.consumed = True
         self.late = None
         return True

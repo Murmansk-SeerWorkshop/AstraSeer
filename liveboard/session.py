@@ -2,7 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
-from .reader import plain_name, roster, spelling
+from .reader import distinctive_banner, plain_name, read_banner, roster, spelling
 from .health import DamageWindow, Estimates, drop_between, _valid_loss
 
 
@@ -72,23 +72,10 @@ def _events(before, now):
             out[side] = ('换上 ' if old.get('name') else '出战 ') + name
         elif pet.get('pct') == 0:
             out[side] = name + ' · KO'
+        elif old.get('pct') is not None and pet.get('pct') is not None and old['pct'] != pet['pct']:
+            out[side] = name + (' · 受伤' if old['pct'] > pet['pct'] else ' · 回复')
         else:
-            moves = []
-            if side == 'me':
-                prev = _skills(before)
-                for i,(skill,(pp,cap)) in _skills(now).items():
-                    prior,(v,limit) = prev.get(i,(None,(None,None)))
-                    if skill and prior == skill and pp is not None and v is not None and cap == limit and v > pp:
-                        moves.append(skill)
-            if len(moves) == 1:
-                # Drains can also consume a use. Don't claim a confirmed move.
-                out[side] = moves[0] + ' · 次数减少'
-            elif old.get('pct') is not None and pet.get('pct') is not None and old['pct'] != pet['pct']:
-                out[side] = name + (' · 受伤' if old['pct'] > pet['pct'] else ' · 回复')
-            elif len(moves) > 1:
-                out[side] = '多项技能变化'
-            else:
-                out[side] = ''
+            out[side] = ''
         flag = pet.get('condition')
         if flag and (flag != old.get('condition') or old.get('name') != name or before['turn'] != now['turn']):
             out[side] = ' · '.join(filter(None, (out[side], STATES[flag])))
@@ -114,7 +101,7 @@ def _confirm_skills(row, previous, confirmed):
     for skill in row['skills']:
         slot = skill['slot']
         old_name, old_pp = confirmed.get(slot, (None, (None, None)))
-        prev_name, prev_pp = previous[slot]
+        prev_name, prev_pp = previous.get(slot, (None, (None, None)))
         name, pp = skill.get('name'), (skill.get('pp'), skill.get('max_pp'))
         if name != old_name:
             if name == prev_name:
@@ -130,9 +117,15 @@ def _confirm_skills(row, previous, confirmed):
 
 
 def _summary(before, now):
-    if before is None:
-        return '首次记录'
     events = []
+    for banner in now.get('skill_events',()):
+        side = '我方' if banner['side'] == 'me' else '对方'
+        note = '（待核）' if banner['source'] == 'matched' else ''
+        if banner.get('owner_pending'):
+            note = '（精灵待核）'
+        events.append(side + '释放' + banner['name'] + note)
+    if before is None:
+        return ' · '.join(['首次记录', *events])
     for side, label in [('me', '我方'), ('enemy', '对方')]:
         a, b = before[side], now[side]
         if not (a.get('name') and b.get('slot')):
@@ -147,16 +140,151 @@ def _summary(before, now):
             events.append(f"我方体力 {b[key] - a[key]:+g}")
         if side == 'enemy':
             events.append(f"对方体力 {b[key] - a[key]:+g} 个百分点")
-    if now['me'].get('slot') and before['me'].get('name') == now['me']['name']:
-        previous = _skills(before)
-        for slot, (name, (pp, cap)) in _skills(now).items():
-            if name and pp is not None and slot in previous:
-                old_name, (old_pp, old_cap) = previous[slot]
-                if name == old_name and old_pp is not None and cap == old_cap and old_pp != pp:
-                    events.append(f'{name} PP {pp - old_pp:+d}')
     if not events:
         return '进入下一回合' if now['turn'] > before['turn'] else '更新读数'
-    return ' · '.join(events[:3]) + (' …' if len(events) > 3 else '')
+    return ' · '.join(events)
+
+
+def _popup_keys(items):
+    """Number identical lines independently, ignoring their order on screen."""
+    counts = {}
+    if not isinstance(items,(list,tuple)):
+        return
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        side, kind, amount = item.get('side'), item.get('kind'), item.get('amount')
+        if (side not in ('me','enemy') or kind not in ('red','pink','true')
+                or type(amount) is not int or amount <= 0):
+            continue
+        key = (side,kind,amount)
+        counts[key] = counts.get(key,0) + 1
+        yield (*key, counts[key])
+
+
+def _visible_events(data):
+    """Keys follow the displayed text, even if the active pet or turn changes."""
+    for side,kind,amount,n in _popup_keys(data.get('popups')):
+        yield (side,'damage_events',kind,amount,n), dict(side=side,kind=kind,amount=amount)
+    banners = data.get('banners',())
+    if not isinstance(banners,(list,tuple)):
+        banners = ()
+    selected = {}
+    for item in banners:
+        if not isinstance(item,dict):
+            continue
+        side = item.get('side')
+        if (side not in ('me','enemy') or item.get('source') not in ('ocr','matched')
+                or not all(isinstance(item.get(k),str) and item[k].strip()
+                           for k in ('name','raw_name','owner'))):
+            continue
+        # A single side has only one banner region. Reject conflicting titles.
+        selected[side] = item if side not in selected else None
+    # A saved correction can supply the actor when the nameplate OCR could not.
+    raw = data.get('raw',{}).get('banners',{})
+    for side,texts in raw.items():
+        if side in ('me','enemy') and data.get(side,{}).get('source') == 'manual':
+            selected[side] = read_banner(side,texts,data[side]['name'])
+    for side,item in selected.items():
+        if item:
+            event = {k:item[k] for k in ('side','name','raw_name','source','owner')}
+            if (data.get(side,{}).get('source') == 'matched'
+                    and distinctive_banner(event,raw.get(side,()))):
+                event['owner_pending'] = True
+            yield (side,'skill_events',item['name']), event
+
+
+class _HudEvents:
+    """Confirm banners and colored numbers independently from counters and HP."""
+    def __init__(self):
+        self.pending = {}
+        self.held = set()
+        self.absent = set()
+        self.ready = []
+
+    def interrupt(self):
+        # Pausing or losing the HUD is not proof an overlay has disappeared.
+        self.held.update(self.pending)
+        self.pending.clear()
+        self.absent.clear()
+        self.ready.clear()
+
+    def tap(self, data, source):
+        visible = dict(_visible_events(data))
+        for field in ('popups','damage_events','banners','skill_events'):
+            data.pop(field, None)
+        if not (visible or self.pending or self.held or self.ready):
+            return
+        if source == 'manual':
+            self.interrupt()
+            return
+        owners = {}
+        for side in ('me','enemy'):
+            pet = data[side]
+            trusted = pet.get('name') and pet.get('source') in (None,'ocr','manual')
+            owner = (data['turn'], pet.get('name'))
+            owners[side,'damage_events'] = owner if trusted else None
+            # A distinctive, repeatedly legible banner can be shown with an
+            # uncertain actor. Never promote its nameplate, damage or HP.
+            known = pet.get('source') == 'matched' and pet.get('id')
+            owners[side,'skill_events'] = owner if trusted or known else None
+
+        # A one-frame dropout is common during animation. Re-arm only after
+        # two clear frames without that occurrence, even across turns.
+        self.held.update(k for k,(owner,_) in self.pending.items() if owners[k[:2]] != owner)
+        # Multiple readable lines also set damage_ambiguous, for HP fitting only.
+        enemy_damage = ('enemy','damage_events')
+        obscured = data.get('damage_ambiguous') and not any(k[:2] == enemy_damage for k in visible)
+        # A visible strip with unreadable text is not evidence that it ended.
+        unreadable = set(data.get('raw',{}).get('banners',{}))
+        unreadable.difference_update(k[0] for k in visible if k[1] == 'skill_events')
+        absent = {k for k in self.held if k not in visible and owners[k[:2]]
+                  and not (k[1] == 'skill_events' and k[0] in unreadable)
+                  and not (obscured and k[:2] == enemy_damage)}
+        self.held.difference_update(absent & self.absent)
+        self.absent = absent & self.held
+        self.ready = [(k,o,e) for k,o,e in self.ready if owners[k[:2]] == o]
+        pending = {}
+        for key,event in visible.items():
+            owner = owners[key[:2]]
+            uncertain = data[key[0]].get('source') == 'matched' and not event.get('owner_pending')
+            if not owner or uncertain or event.get('owner',owner[1]) != owner[1]:
+                self.held.add(key)
+            if key in self.held:
+                continue
+            if key not in self.pending and source != 'image':
+                pending[key] = owner,event
+                continue
+            if key in self.pending:
+                # Retain uncertainty from either frame, but never guess both
+                # the actor and the skill for a single event.
+                first = self.pending[key][1]
+                if ((event.get('owner_pending') or first.get('owner_pending'))
+                        and 'matched' in (first.get('source'),event.get('source'))):
+                    continue
+                if first.get('owner_pending') or first.get('source') == 'matched':
+                    event = first
+            self.ready.append((key,owner,event))
+            self.held.add(key)
+        self.pending = pending
+
+    def write(self, row, pending=False):
+        # HP or PP can settle later than a banner or popup. Write once to the
+        # matching observation, without copying into future observations.
+        if not self.ready or not row:
+            return False
+        updated, waiting = False, []
+        for key, owner, event in self.ready:
+            pet = row[key[0]]
+            trusted = pet.get('source') in (None,'ocr','manual')
+            flagged = event.get('owner_pending') and pet.get('source') == 'matched'
+            if (pet.get('slot') and (trusted or flagged) and owner == (row['turn'],pet.get('name'))):
+                row.setdefault(key[1],[]).append(event)
+                updated = True
+            elif pending:
+                waiting.append((key,owner,event))
+        self.ready = waiting
+        return updated
 
 
 class Session:
@@ -173,6 +301,7 @@ class Session:
         self.slots = {side: [None]*6 for side in self.teams}
         self.estimates = Estimates()
         self.damage = DamageWindow()
+        self._hud = _HudEvents()
         self.names = {}
         self._pending_pics = {}
         self._before_match = {}
@@ -181,19 +310,24 @@ class Session:
     def interrupt(self):
         self._previous = None
         self.damage.reset()
+        self._hud.interrupt()
+
+    def _update_last(self, pending=False):
+        if not self._hud.write(self.last,pending):
+            return False
+        self._describe(len(self.rows)-1)
+        return True
 
     def _describe(self, index):
         row = self.rows[index]
         before = self.rows[index-1].copy() if index else None
-        # Compare names across an OCR gap, never HP, PP or status.
+        # Compare names across an OCR gap, never HP or status.
         if before:
             for side in self.teams:
                 if row[side].get('slot') and not before[side].get('slot'):
                     last = next((self.rows[i][side]['name'] for i in range(index-2,-1,-1)
                                  if self.rows[i][side].get('slot')),None)
                     before[side] = {'name': last}
-                    if side == 'me':
-                        before['skills'] = []
         row.update(summary=_summary(before, row), events=_events(before, row))
 
     def _apply_name(self, side, pet):
@@ -259,6 +393,16 @@ class Session:
                 if source == 'manual':
                     self.names[side,alias or p['original_name']] = new
                 p.update(name=new, id=ref.get('id'), element=ref.get('element'), source=source)
+                if old == new and source == 'manual':
+                    for event in row.get('skill_events',()):
+                        if event['side'] == side:
+                            event.pop('owner_pending',None)
+                elif old != new and row.get('skill_events'):
+                    # The banner was matched against the old owner's skill list.
+                    # A name correction does not establish what the new pet used.
+                    row['skill_events'] = [e for e in row['skill_events'] if e['side'] != side]
+                    if not row['skill_events']:
+                        row.pop('skill_events')
             if p.get('name') == new:
                 p.pop('slot_pending', None)
                 p['slot'] = index + 1
@@ -326,6 +470,11 @@ class Session:
         current = self.last[side] if index is None else self.slots[side][index]
         if not current or not current.get('name'):
             return
+        # Typed names follow the same spelling rules as OCR. Never fuzzy
+        # match a deliberate correction to a different pet.
+        spelling_key = _key(name)
+        if spelling_key and name not in roster():
+            name = next((n for n in (*roster(), *self.teams[side]) if _key(n) == spelling_key), name)
         old = current['name']
         pending = current.get('slot_pending')
         key = _correction_key(current)
@@ -377,6 +526,7 @@ class Session:
         turn = data.get('turn') if data else None
         if type(turn) is not int or not 1 <= turn <= 999 or (source != 'manual' and not data.get('usable')):
             self.interrupt()
+            self._hud.held.update(k for k,_ in _visible_events(data or {}))
             return 'invalid'
 
         data = deepcopy(data)
@@ -385,10 +535,11 @@ class Session:
         core, skills = _core(data), _skills(data)
         live = source not in ('image', 'manual')
         self.damage.tap(data,self.last,live)
+        self._hud.tap(data,source)
         previous = self._previous
         self._previous = (core, skills) if live else None
         if live and (previous is None or previous[0] != core):
-            return 'pending'
+            return 'updated' if self._update_last(pending=True) else 'pending'
         if self.last and turn < self.last['turn']:
             self.interrupt()
             return 'restart'
@@ -396,6 +547,7 @@ class Session:
         # Keep only the current portrait of each pet. A visual change can occur
         # without an OCR change, so refresh even on duplicate observations.
         same_core = self.last is not None and core == _core(self.last)
+        updated = False
         if same_core:
             for side,pic in zip(('me','enemy'),pics):
                 name = data[side].get('name')
@@ -405,15 +557,17 @@ class Session:
                     self.teams[side][name] = pic
             if self.damage.associate(self.last, False):
                 self.estimates.rebuild(self.rows)
-                return 'updated'
+                updated = True  # PP can also finish confirming on this frame.
         confirmed = _skills(self.last) if same_core else {}
         if same_core and skills == confirmed:
-            return 'same'
+            if self._update_last() or updated:
+                return 'updated'
+            return 'pending' if self._hud.pending else 'same'
         row = data
         if live:
             changed = _confirm_skills(row, previous[1], confirmed)
             if same_core and not changed:
-                return 'pending'
+                return 'updated' if self._update_last() or updated else 'pending'
         for side,pic in zip(('me','enemy'),pics):
             self._place(side,row[side],pic)
             if self.last and turn == self.last['turn']:
@@ -434,6 +588,7 @@ class Session:
         if drop:
             row['enemy_drop'] = drop
         self.damage.associate(row,True)
+        self._hud.write(row)
         self.estimates.apply(row)
         self.rows.append(row)
         self._describe(len(self.rows)-1)

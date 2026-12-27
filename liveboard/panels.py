@@ -370,18 +370,106 @@ class Score(QWidget):
 
 
 class Events(QStyledItemDelegate):
+    DAMAGE_ROLE = Qt.ItemDataRole.UserRole + 1
+    SKILL_ROLE = Qt.ItemDataRole.UserRole + 2
+    DAMAGE = {'red': ('红伤', '#ff6b70'), 'pink': ('粉伤', '#ff9cde'), 'true': ('真实伤害', WHITE)}
+    SIDES = {'me': ('我方', GOLD), 'enemy': ('对方', ROSE)}
+    DAMAGE_HEIGHT = 22
+    LINE_HEIGHT = 26
+
+    @classmethod
+    def add_skills(cls, item, banners):
+        """Keep the observed sequence, including separate uses of the same skill."""
+        item.setData(cls.SKILL_ROLE, banners)
+        lines = [item.toolTip(), '出手横幅（同帧出现时不判断先后）']
+        for i, event in enumerate(banners, 1):
+            title, _ = cls.SIDES[event['side']]
+            line = f"{i}. {title}  {event['owner']}  {event['name']}"
+            if event.get('owner_pending'):
+                line += '  精灵待核'
+            elif event['source'] == 'matched':
+                line += '  待核'
+            if event['raw_name'] != event['name']:
+                line += f" · 原文「{event['raw_name']}」"
+            lines.append(line)
+        item.setToolTip('\n'.join(lines))
+
+    @classmethod
+    def add_damage(cls, item, hits):
+        """Group the observed numbers by recipient, keeping every confirmed hit."""
+        totals, details = {}, []
+        for side, (title, _) in cls.SIDES.items():
+            parts = []
+            for kind, (name, _) in cls.DAMAGE.items():
+                values = [hit['amount'] for hit in hits if hit['side'] == side and hit['kind'] == kind]
+                if not values:
+                    continue
+                total = sum(values)
+                totals.setdefault(side, {})[kind] = total
+                line = name + ' ' + ' + '.join(map(str, values))
+                parts.append(line + (f' = {total}' if len(values) > 1 else ''))
+            if parts:
+                details.append(title + '受伤  ' + '  ·  '.join(parts))
+        if totals:
+            item.setData(cls.DAMAGE_ROLE, totals)
+            item.setToolTip('\n'.join([item.toolTip(), *details, '飘字按受伤方合计，实际净扣血需另行核对。']))
+
     def sizeHint(self, option, index):
-        return QSize(180,62)
+        damage = index.data(self.DAMAGE_ROLE) or {}
+        banners = index.data(self.SKILL_ROLE) or []
+        lines = 2
+        if banners:
+            _, me, enemy = index.data(Qt.ItemDataRole.UserRole)
+            lines = len(banners) + bool(me) + bool(enemy)
+        return QSize(180, 10 + self.LINE_HEIGHT * lines + self.DAMAGE_HEIGHT * len(damage))
+
+    def _skill_line(self, painter, w, y, event):
+        title, tone = self.SIDES[event['side']]
+        matched = event['source'] == 'matched' or event.get('owner_pending')
+        painter.fillRect(QRectF(39, y+4, 3, 16), QColor(tone))
+        text(painter, 52, y, 50, 23, title + '出手', 11, tone, True)
+        text(painter, 106, y, w-110-(32 if matched else 0), 23, event['name'], 13, WHITE, True)
+        if matched:
+            text(painter, w-30, y, 30, 23, '待核', 11, GOLD, True, CENTER)
+
+    def _damage_line(self, painter, w, y, title, tone, amounts):
+        text(painter, 0, y, 49, self.DAMAGE_HEIGHT, title + '受伤', 11, tone, True)
+        painter.save()
+        painter.setFont(font(12, True))
+        metrics = painter.fontMetrics()
+        labels = [(f'{name} {amounts[kind]}', color) for kind, (name, color) in self.DAMAGE.items()
+                  if kind in amounts]
+        widths = [metrics.horizontalAdvance(label) + 2 for label, _ in labels]
+        # All three values must fit even on the narrow rail. Never elide a digit.
+        painter.translate(52, y)
+        painter.scale(min(1., max(1, w-55) / (sum(widths) + 8*(len(widths)-1))), 1.)
+        x = 0
+        for (label, color), width in zip(labels, widths):
+            painter.setPen(QColor(color))
+            painter.drawText(QRectF(x, 0, width, self.DAMAGE_HEIGHT), LEFT, label)
+            x += width + 8
+        painter.restore()
 
     def paint(self, painter, option, index):
         painter.save()
         painter.translate(option.rect.topLeft())
         w = option.rect.width()
         turn, me, enemy = index.data(Qt.ItemDataRole.UserRole)
+        damage = index.data(self.DAMAGE_ROLE) or {}
         text(painter,0,3,35,26,str(turn).zfill(2),16,DIM,True,LEFT,True)
-        for i,(item,tone) in enumerate(((me,GOLD),(enemy,ROSE))):
-            y = 4+i*26
-            painter.fillRect(QRectF(39,y+4,3,16),QColor(tone if item else EDGE))
-            text(painter,52,y,w-55,23,item or '—',13,WHITE if item else DIM,True)
-        painter.fillRect(QRectF(0,61,w,1),QColor('#242b35'))
+        y = 4
+        banners = index.data(self.SKILL_ROLE) or []
+        for event in banners:
+            self._skill_line(painter, w, y, event)
+            y += self.LINE_HEIGHT
+        for side, item in (('me', me), ('enemy', enemy)):
+            title, tone = self.SIDES[side]
+            if item or not banners:
+                painter.fillRect(QRectF(39,y+4,3,16),QColor(tone if item else EDGE))
+                text(painter,52,y,w-55,23,item or '—',13,WHITE if item else DIM,True)
+                y += self.LINE_HEIGHT
+            if side in damage:
+                self._damage_line(painter, w, y, title, tone, damage[side])
+                y += self.DAMAGE_HEIGHT
+        painter.fillRect(QRectF(0,option.rect.height()-1,w,1),QColor('#242b35'))
         painter.restore()
