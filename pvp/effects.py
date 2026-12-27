@@ -284,7 +284,14 @@ class Effects:
             return 0
         if '星赎' in u.status:
             n *= 1.3
-        if self.enemy(u).value('抑疗') or self.enemy(u).value('减疗'):
+        rival = self.enemy(u)
+        half = rival.value('抑疗') or rival.value('减疗')
+        percent = u.value('受疗降低') if self.rules_version >= 5 else 0
+        if type(percent) is int and 0 < percent <= 100:
+            # 761 follows the recipient. Keep the existing half-heal flags
+            # on their owners, provisionally taking the stronger rate once.
+            n = n * (100 - max(percent, 50 if half else 0)) / 100
+        elif half:
             n *= .5
         n = passives.adjust_healing(self, u, n)
         before = u.hp
