@@ -208,3 +208,126 @@ class AttackImmunity(unittest.TestCase):
                 c = b.execute(u, 31894, True)
             self.assertEqual(c.invalid, tears == 3)
             self.assertEqual(blocked.call_count, int(tears == 3))
+
+
+class ChargedReduction(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_effects, 'events', return_value=None, create=True))
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+
+    def test_1265_and_1645_add_to_ordinary_reduction_while_897_and_1794_multiply(self):
+        b, u, v = pair()
+        v.give('减伤', 1, .25)
+        v.charges['下次攻击减伤'] = v.charges['减半'] = 2
+        self.assertEqual(b.damage(u, v, 400, '固定'), 400)
+        self.assertEqual(b.damage(u, v, 400, '百分比'), 400)
+        self.assertEqual(b.damage(u, v, 400, '攻击'), 50)
+        self.assertEqual((v.charges['下次攻击减伤'], v.charges['减半']), (1, 1))
+        c = Cast(u, v, u.skills[31894], True, ignore_reduction=.5)
+        self.assertEqual(b.damage(u, v, 400, '攻击', cast=c), 187)
+        self.assertFalse(v.charges['下次攻击减伤'] or v.charges['减半'])
+        self.assertEqual(b.damage(u, v, 400, '攻击'), 300)
+
+    def test_36147_uses_one_ordinary_and_one_extra_charge_for_all_fourteen_segments(self):
+        b = Battle([4422], [dict(uid=3541, panel={'hp': 40000})], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        v.charges['下次攻击减伤'] = 2
+        v.charges['减半'] = 1
+        u.give('必中', 1)
+        for divisor in (4, 2, 1):
+            start = len(b.ledger.report(b)['events'])
+            c = b.execute(u, 36147, True)
+            hits = [e for e in b.ledger.report(b)['events'][start:] if e['kind'] == '攻击']
+            self.assertEqual((c.hits, len(hits)), (14, 14))
+            self.assertEqual([e['adjusted'] for e in hits], [e['raw']//divisor for e in hits])
+            self.assertEqual(v.charges['下次攻击减伤'], int(divisor == 4))
+            self.assertFalse(v.charges['减半'])
+        self.assertFalse(any(entry['residual'] for entry in b.ledger.report(b)['net']))
+
+    def test_zero_invalid_missed_and_bonus_packets_do_not_consume_the_next_direct_hit(self):
+        b, u, v = pair()
+        v.charges['下次攻击减伤'] = v.charges['减半'] = 1
+        for key in ('invalid', 'missed', 'bonus'):
+            c = Cast(u, v, u.skills[31894], True, **{key: True})
+            self.assertEqual(b.damage(u, v, 400, '攻击', cast=c), 400)
+        v.charges['抵减'] = 400
+        self.assertEqual(b.damage(u, v, 400, '攻击'), 0)
+        self.assertEqual((v.charges['下次攻击减伤'], v.charges['减半']), (1, 1))
+        v.shield = 120
+        self.assertEqual(b.damage(u, v, 400, '攻击'), 0)
+        self.assertEqual(v.shield, 20)
+        self.assertFalse(v.charges['下次攻击减伤'] or v.charges['减半'])
+
+    def test_a_reentry_cannot_reuse_the_cast_or_the_departed_owners_reduction(self):
+        b, u, v = pair()
+        c = Cast(u, v, u.skills[31894], True)
+        v.charges['下次攻击减伤'] = v.charges['减半'] = 2
+        self.assertEqual(b.damage(u, v, 400, '攻击', cast=c), 100)
+        b.switch(1, 1)
+        b.switch(1, 0)
+        self.assertFalse(v.charges['下次攻击减伤'] or v.charges['减半'])
+        v.charges['下次攻击减伤'] = 1
+        self.assertEqual(b.damage(u, v, 400, '攻击', cast=c), 400)
+        self.assertEqual(v.charges['下次攻击减伤'], 1)
+
+    def test_old_versions_and_standard_owners_keep_the_existing_charge_scope(self):
+        for target, version, trial in ((2724, 4, True), (3056, 5, False), (3056, 5, True)):
+            b, u, v = pair(target, version=version, trial=trial)
+            v.charges['下次攻击减伤'] = v.charges['减半'] = 1
+            c = Cast(u, v, u.skills[31894], True)
+            self.assertEqual(b.damage(u, v, 400, '攻击', cast=c), 200)
+            self.assertEqual(b.damage(u, v, 400, '攻击', cast=c), 400)
+            self.assertEqual(v.charges['下次攻击减伤'], 1)
+
+
+class SuccessorDefense(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(trial_effects, 'events', return_value=None, create=True))
+        self.enterContext(patch.object(trial_souls, 'get_hook', return_value=None, create=True))
+
+    def test_821_applies_to_the_chosen_replacement_for_two_turns_and_exactly_two_kinds(self):
+        for uid in (3056, 3541):
+            b = Battle([3512, 4422, dict(uid=uid, panel={'hp': 20000})], [4586],
+                       experimental=True, audit=True)
+            b.party[0]['后继攻击固定减伤'] = 2
+            b.ko(b.front(1), b.front(0))
+            b.resolve_ko()
+            self.assertEqual(b.pending, (0,))
+            self.assertEqual(b.party[0]['后继攻击固定减伤'], 2)
+            b.step('switch:2', 'wait')
+            v, u = b.front(0), b.front(1)
+            self.assertNotIn('后继攻击固定减伤', b.party[0])
+            self.assertFalse(b.teams[0][1].value('后继攻击固定减伤'))
+            self.assertFalse(b.purge(v))
+            for half in (True, True, False):
+                for kind in ('攻击', '固定', '百分比', '真实'):
+                    expected = 100 if half and kind in ('攻击', '固定') else 201
+                    self.assertEqual(b.damage(u, v, 201, kind), expected, (uid, v.turn, kind))
+                v.turn += 1
+            self.assertFalse(any(entry['residual'] for entry in b.ledger.report(b)['net']))
+
+    def test_first_opposing_entry_cannot_beat_a_simultaneous_successor_to_the_protection(self):
+        for host in (0, 1):
+            b = Battle([3512, 3541], [2724, 3022], experimental=True, host=host)
+            for side in (0, 1):
+                b.front(side).hp = 0
+                b.party[side]['后继攻击固定减伤'] = 2
+            losses = []
+            with patch.object(trial_souls, 'enter', create=True,
+                              side_effect=lambda b, u, v: losses.append(b.damage(u, v, 100, '固定'))):
+                b.resolve_ko()
+            self.assertEqual(losses, [50, 50])
+
+    def test_821_does_not_follow_a_switched_owner_and_obeys_ordinary_defense_caps(self):
+        b, u, old = pair(3541)
+        b.party[1]['后继攻击固定减伤'] = 2
+        b.switch(1, 1)
+        v = b.front(1)
+        v.give('减伤', 1, .25)
+        self.assertEqual(b.damage(u, v, 400, '攻击'), 100)
+        u.temp['减伤上限'] = 1
+        self.assertEqual(b.damage(u, v, 400, '攻击'), 280)
+        b.switch(1, 0)
+        self.assertFalse(old.value('后继攻击固定减伤') or v.value('后继攻击固定减伤'))
+        b.switch(1, 1)
+        self.assertEqual(b.damage(u, v, 100, '固定'), 100)

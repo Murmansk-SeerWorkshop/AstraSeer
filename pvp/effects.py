@@ -644,8 +644,11 @@ class Effects:
                 amount = self._outgoing_amount(src, amount, kind)
                 resist = dst.resist[kind] + passives.extra_resistance(dst)
                 amount = amount * max(0, 100-resist) // 100
-                if dst.value('减粉'):
-                    amount = int(amount*(1-dst.value('减粉')))
+                rate = dst.value('减粉')
+                if kind == '固定' and self.rules_version >= 5 and self.experimental:
+                    rate = min(1, rate + dst.value('后继攻击固定减伤'))
+                if rate:
+                    amount = int(amount*(1-rate))
                 if dst.value('奔流减粉'):
                     amount = amount*(100-dst.value('奔流减粉'))//100
                 if dst.spend('粉减半'):
@@ -670,13 +673,18 @@ class Effects:
                 ignore = cast.ignore_reduction if cast else 0
                 ceiling = .3 if src.temp['减伤上限'] else 1
                 ordinary, extra = passives.attack_reductions(self, dst, cast)
+                half, extra_half = passives.charged_reductions(self, src, dst, amount, cast)
+                if half:
+                    ordinary += .5
+                if self.rules_version >= 5 and self.experimental:
+                    ordinary += dst.value('后继攻击固定减伤')
                 reduction = min(ceiling, ordinary) * (1-ignore)
                 if cast and not cast.move.special and dst.value('免物攻伤害'):
                     reduction = min(ceiling, 1) * (1-ignore)
                 amount = int(amount*(1-reduction))
                 if extra:
                     amount = int(amount*(1-min(ceiling, extra)*(1-ignore)))
-                amount = passives.remaining_reductions(self, dst, amount, ignore, ceiling)
+                amount = passives.remaining_reductions(self, dst, amount, ignore, ceiling, extra_half)
                 if (not src.value('穿限') and not passives.ignores_caps(cast)
                         and not registry.trial_attack_has(cast, 697, rules_version=self.rules_version)):
                     if src.value('输出上限'):

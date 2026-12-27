@@ -206,6 +206,8 @@ class Battle(Effects):
                     u.turn = self.turn+1
                     u.reset_turn()
         arrivals = self._entry_batch(side for side, _ in swaps)
+        for u, _ in arrivals:
+            field_rules.successor_defenses(self, u)
         for (side, _), transfer in zip(swaps, transfers):
             self._arrive(side, transfer, entering, replacement, during_start)
         registry.trial_entries(self, arrivals)
@@ -533,13 +535,15 @@ class Battle(Effects):
                     break
                 segment = Cast(u, v, m, first, power=c.power, crit=next_crit, damage_guard=c.damage_guard,
                                multiplier=inherited, ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
-                               immunity_guard=c.immunity_guard, hit_multiplier=c.hit_multiplier,
+                               immunity_guard=c.immunity_guard, half_guards=c.half_guards,
+                               hit_multiplier=c.hit_multiplier,
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
                 self.strike(segment)
                 c.damage_guard |= segment.damage_guard
                 c.reflect_guard |= segment.reflect_guard
                 c.immunity_guard |= segment.immunity_guard
+                c.half_guards = segment.half_guards
                 c.raw += segment.raw
                 c.damage += segment.damage
                 c.crit |= segment.crit
