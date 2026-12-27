@@ -208,6 +208,16 @@ class Imitation(unittest.TestCase):
 
 
 class Runtime(unittest.TestCase):
+    def test_training_opponent_mixture_matches_the_diagnostic_contract(self):
+        from collections import Counter
+        from pvp.rl.train import OPPONENT_PERCENT, opponent_kind
+        observed = Counter(opponent_kind(i/100) for i in range(100))
+        self.assertEqual(dict(observed), OPPONENT_PERCENT)
+        self.assertEqual(observed, dict(random=5, damage=10, balanced=20, latest=20, history=45))
+        for invalid in (-.01, 1., float('nan')):
+            with self.assertRaises(ValueError):
+                opponent_kind(invalid)
+
     def test_two_sources_cannot_share_a_playable_holdout_build(self):
         from unittest.mock import patch
         from pvp.rl.artifacts import manifest
@@ -418,6 +428,91 @@ class HeldoutIntegration(unittest.TestCase):
             net = Predictor.from_checkpoint(model, calibration=settings, view='bars')
             self.assertEqual(net.temperature, data['bars']['temperature'])
             self.assertIsNone(net.predict(Arena(13).reset()[0]).probabilities)
+
+
+@unittest.skipUnless(NUMPY, '可选的 NumPy 观测环境')
+class Diagnostics(unittest.TestCase):
+    def test_reports_never_gain_labels_and_reject_private_or_future_fields(self):
+        from pvp.rl.diagnose import visible_inputs
+        row = dict(turn=4, me=dict(uid=4950), enemy=dict(uid=4422, pct=90.))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'visible.jsonl'
+            write_games(path, [row, dict(row, me=dict(uid=4950, hp=500, max=900))])
+            inputs = visible_inputs(path)
+            self.assertEqual(inputs['observations'], 2)
+            self.assertEqual(inputs['missing']['own_hp']['fraction'], .5)
+            self.assertEqual(inputs['missing']['foe_hp']['count'], 0)
+            self.assertEqual(inputs['missing']['mask']['count'], 2)
+            self.assertNotIn('actions', inputs)
+            for extra in (dict(winner=0), dict(enemy=dict(uid=4422, hp=50)),
+                          dict(action=0), dict(source_id='private')):
+                write_games(path, [row, dict(row, **extra)])
+                with self.assertRaisesRegex(ValueError, '第 2 行'):
+                    visible_inputs(path)
+            for invalid in ('', '{"turn":2,"turn":3}', 'null', '{'):
+                path.write_text(invalid, encoding='utf8')
+                with self.assertRaises(ValueError):
+                    visible_inputs(path)
+
+    def test_only_confirmed_train_perspectives_are_counted(self):
+        from pvp.rl.diagnose import human_inputs
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'human.jsonl'
+            left = dict(synthetic_game(), sides=[0])
+            both = synthetic_game(seed=3)
+            heldout = synthetic_game('validation')
+            write_games(path, [left, both, heldout])
+            result = human_inputs(path)
+            self.assertEqual(result['games'], 2)
+            self.assertEqual(result['two_human_games'], 1)
+            self.assertEqual(result['perspectives_by_side'], [2, 1])
+            self.assertEqual(result['sources'], 1)
+            self.assertNotIn(left['source_id'], json.dumps(result))
+            self.assertNotIn(left['game_id'], json.dumps(result))
+            n = len(left['steps']) + 2 * len(both['steps'])
+            self.assertEqual(result['inputs']['observations'], n)
+            self.assertEqual(sum(result['inputs']['actions'].values()), n)
+            write_games(path, [heldout])
+            with self.assertRaisesRegex(ValueError, 'train'):
+                human_inputs(path)
+            write_games(path, [left, dict(heldout, confirmed=False)])
+            with self.assertRaises(ValueError):
+                human_inputs(path)
+
+    @unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
+    def test_diagnosis_never_optimizes_or_writes_weights(self):
+        from contextlib import redirect_stdout
+        import io
+        from unittest.mock import patch
+        from pvp.rl.diagnose import main
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            output = Path(tmp)/'report.json'
+            with patch('torch.optim.AdamW', side_effect=AssertionError('optimizer')), \
+                    patch('torch.Tensor.backward', side_effect=AssertionError('gradient')):
+                result = main(['--pairs', '2', '--batch', '1', '--iterations', '2',
+                               '--inventory', 'practice', '--output', str(output)])
+            self.assertEqual(result, json.loads(output.read_text(encoding='utf8')))
+            self.assertEqual(list(Path(tmp).iterdir()), [output])
+            self.assertEqual(result['optimizer_steps'], 0)
+            self.assertTrue(result['parameters_unchanged'])
+            self.assertIsNone(result['human'])
+            self.assertIsNone(result['reports'])
+            self.assertEqual(result['simulation']['games_by_side'], [2, 2])
+            self.assertEqual(sum(result['sampling']['species_slots'].values()), 24)
+            self.assertEqual(result['sampling']['matched_openings'], 2)
+            full, bars = (result['simulation'][k] for k in ('full', 'bars'))
+            n = full['observations']
+            self.assertGreater(n, 0)
+            self.assertEqual(n, sum(full['actions'].values()))
+            self.assertEqual(full['missing']['mask']['count'], 0)
+            self.assertEqual(bars['observations'], n)
+            self.assertEqual(bars['missing']['mask']['count'], n)
+            self.assertEqual(bars['missing']['inventory']['count'], n)
+            self.assertEqual(full['missing']['inventory']['count'], 0)
+            self.assertEqual(full['forced'] + full['voluntary'], n)
+            self.assertGreater(result['throughput']['steps_per_second'], 0.)
+            self.assertGreater(result['latency_ms']['bars']['p95'], 0.)
+            self.assertNotIn('win_rate', result['simulation'])
 
 
 @unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
