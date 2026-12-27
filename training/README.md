@@ -56,6 +56,18 @@ gaps = [r for r in sampler.coverage() if not r["groups"]]
 
 `sampler.group_ids(uid)` 查询当前分组可用的组号，`sampler.build(uid, group_id)` 只返回指定原始整套配置的独立副本，不消耗随机数。查不到精确组号会抛出 `MissingBuild`。离线模拟、单侧战报和动作接口见[策略脚本](../pvp/rl/README.md)。
 
+### 标准名单中三只精灵的待核证据
+
+[仓库待核池](data/review.jsonl)保留五份公开背包快照。分享号来自项目已归档的 [SEER 图鉴](https://crispww.cn/SEER/)记录。[作者的分享说明](https://www.bilibili.com/video/BV1nFG463EU8/)提到游戏内和自定义两种配置，本表只引用标为 `game_bag_share` 的记录。固定版 SeerAPI 可核对精灵、刻印与魂印条目，不能代替该玩家实际佩戴的称号或同局战斗画面。
+
+| 精灵与分享号 | 已核对的数据 | 仍需什么证据 |
+| --- | --- | --- |
+| [3414 混沌魔君索伦森](https://github.com/SeerAPI/api-data/blob/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data/pet/id/shards/0009.json)，2177 | 种族总和 750，[魂印 728 / EID 1011](https://github.com/SeerAPI/api-data/blob/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data/soulmark/id/shards/0002.json)。原记录缺称号信息。 | 同套配置的完整称号记录，或明确显示未佩戴称号的证据。复算时暂按零加成吻合，仍无法确定实际称号。 |
+| [4510 卫岳](https://github.com/SeerAPI/api-data/blob/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data/pet/id/shards/0014.json)，2446、2324、1162 | 种族总和 745。[魂印 1723 / EID 2107](https://github.com/SeerAPI/api-data/blob/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data/soulmark/id/shards/0001.json)规定在场双防取双攻中较低的一项。现有三份为战前原值。 | 同套配置的出场前后面板和强化、弱化前后的双攻双防，核对生效顺序。另核 2324 的异常编号，保留原始抗性槽。 |
+| [4661 无为觉者](https://github.com/SeerAPI/api-data/blob/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data/pet/id/shards/0014.json)，2396 | 固定数据的六项种族值均为 0。[魂印 1862 / EID 2260](https://github.com/SeerAPI/api-data/blob/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data/soulmark/id/shards/0001.json)在开战时将六维变为原六维总和的一半。 | 同一只精灵的背包原值、入战与换下返场面板，确认快照时点、取整方式和只生效一次。不能把已变换数值再作战前输入。 |
+
+上述记录的刻印编号及名称分别与固定版 [41291、41704、42319、42365](https://github.com/SeerAPI/api-data/blob/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data/mintmark/id/shards/0001.json) 和 [42451](https://github.com/SeerAPI/api-data/blob/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data/mintmark/id/shards/0002.json) 相符。刻印资料不能证明某份背包的所有配装细节。可用 `python -X utf8 -B -m training --standard-only --review --coverage` 核对记录数。所有正式分组继续排除这五份记录，不拼接不同分享、不补猜称号。今后补齐证据再按独立配置整组划分，重核版本指纹和回归基准。
+
 ## 数值口径
 
 `base_snapshot` 为背包分享的原始六维或训练模板的推算六维，按字段名读取。已有学习力和刻印贡献。保留套装信息用于追溯，抽样时不推算额外套装数值、战中魂印或形态变化。帝皇之戎（4950）首选 6 组，体力 916～1020。每次只取该组的一个体力值。
