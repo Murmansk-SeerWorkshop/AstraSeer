@@ -3,8 +3,9 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from pvp import Battle
+from pvp import Battle, trial_effects
 from pvp.session import Match
 from pvp.advice import rank
 
@@ -34,7 +35,7 @@ class Trace(unittest.TestCase):
                 new = Match([4510, 4676], [3586], seed=42, experimental=trial)
                 new.play(28318, 26056)
                 saved = record(new)
-                self.assertEqual(saved['setup']['rules_version'], 2)
+                self.assertEqual(saved['setup']['rules_version'], 3)
                 current = Match.replay(saved, experimental=trial)
                 self.assertEqual(current.battle.front(1).info()['effects']['迷梦']['left'], 2)
                 saved['setup']['rules_version'] = 1
@@ -43,10 +44,40 @@ class Trace(unittest.TestCase):
 
     def test_unknown_rule_version_is_rejected_before_play(self):
         data = record(Match())
-        for invalid in (True, 0, 3, None, '2'):
+        for invalid in (True, 0, 4, None, '2'):
             data['setup']['rules_version'] = invalid
             with self.assertRaisesRegex(ValueError, 'rules_version'):
                 Match.replay(data)
+
+    def test_published_6v6_decision_before_optional_hooks(self):
+        # Values recorded on cdf2ee7. The 769 and soul 881 branches differ
+        # between versions even though the first attack draws the same numbers.
+        def unexpected(*args):
+            self.fail('published rules entered a new trial callback')
+
+        for version, loss, pending in [(1, 161, ()), (2, 405, (1,))]:
+            with self.subTest(version=version), patch.multiple(
+                    trial_effects, create=True, priority_bonus=unexpected,
+                    turn_end=unexpected, verdict=unexpected):
+                m = Match([3577, 3541, 4866, 4950, 4510, 4422],
+                          [2724, 4933, 3414, 3586, 3711, 3432], seed=9,
+                          experimental=True, rules_version=version)
+                m.play(31846, 23977)
+                data = record(m)
+                trace = data['steps'][0]['trace']
+                self.assertEqual(trace['draws'], [['random', 0.46300735781502145],
+                                                  ['random', 0.37331193139504204], ['bits', 6, 8]])
+                self.assertEqual([(h['uid'], h['net_loss']) for h in trace['net'] if h['net_loss']],
+                                 [(2724, loss)])
+                self.assertFalse(any(h['residual'] for h in trace['net']))
+                self.assertEqual('战斗阶段结束' in [e['phase'] for e in trace['timeline']], version == 1)
+                replay = Match.replay(data, experimental=True)
+                self.assertEqual(replay.battle.pending, pending)
+                self.assertEqual(Match(**replay.setup).battle.rules_version, version)
+                if version == 2:
+                    del data['setup']['rules_version']
+                    with self.assertRaisesRegex(ValueError, 'opening'):
+                        Match.replay(data, experimental=True)
 
     def test_separate_pp_cost_and_enemy_effect(self):
         m = Match([dict(uid=4950, panel={'atk': 160})],

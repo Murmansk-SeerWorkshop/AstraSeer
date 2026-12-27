@@ -15,6 +15,39 @@ def battle(target=3432, audit=True):
     return Battle([4422], [dict(uid=target, panel={'hp': 30000})], seed=7, audit=audit)
 
 
+class MultiHit(unittest.TestCase):
+    def test_late_overkill_updates_limited_and_counts_nested_revival_once(self):
+        # Seed 1, 3056: original hits 24+13+13, HP removed 24+13+12.
+        # 3311 revives once inside the series, before subsequent segments.
+        for uid, total, revivals in [(3056, 49, 0), (3311, 98, 1)]:
+            for version in (1, 2, 3):
+                with self.subTest(uid=uid, version=version):
+                    b = Battle([4422], [dict(uid=uid, panel={'hp': 49})], seed=1,
+                               audit=True, rules_version=version)
+                    c = b.execute(b.front(0), 36147, True)
+                    report = b.ledger.report(b)
+                    hits = [e for e in report['events'] if e['kind'] == '攻击']
+                    self.assertLess(len(hits), c.hits)
+                    self.assertEqual(sum(e['reason'] == '重生' for e in report['events']), revivals)
+                    self.assertEqual((c.damage, c.limited), (total, version >= 3))
+                    self.assertEqual(c.raw, sum(e['raw'] for e in hits))
+                    self.assertEqual(c.damage, sum(e['loss'] for e in hits))
+                    self.assertEqual((report['net'][1]['net_loss'], report['net'][1]['residual']), (49, 0))
+
+    def test_one_pierce_charge_covers_the_whole_move(self):
+        # Inject 1926 on a multi-hit owner to check the cast boundary.
+        for version in (2, 3):
+            b = Battle([4422], [dict(uid=4766, panel={'hp': 6000})], seed=1,
+                       audit=True, rules_version=version)
+            u = b.front(0)
+            u.charges['穿免攻'] = 2
+            c = b.execute(u, 36147, True)
+            hits = [e for e in b.ledger.report(b)['events'] if e['kind'] == '攻击']
+            self.assertEqual((c.pierce, u.charges['穿免攻'], len(hits)), (True, 1, c.hits))
+            self.assertEqual(any(e['reason'] == '武道抵挡' for e in hits), version == 2)
+            self.assertEqual(c.damage == c.raw, version == 3)
+
+
 class DamageLedger(unittest.TestCase):
     def test_combo_records_original_rolls_without_any_extra_random_draw(self):
         live, reference = battle(), battle(audit=False)

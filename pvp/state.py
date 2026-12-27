@@ -1,6 +1,6 @@
 """Per-battle state. A group member owns its HP and PP, the field slot owns effects."""
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from . import unit_rules
 from .catalog import DEFAULT, STAGES, loadout, profile, stats
 from .terms import trigger_tag
@@ -8,7 +8,7 @@ from .peak_terms import SOULS
 
 # Shared by Battle and the trial effect compiler. File layout and roster
 # selection are independent of the rules used to resolve each action.
-CURRENT_RULES = 2
+CURRENT_RULES = 3
 
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
@@ -218,6 +218,10 @@ class Cast:
     reflect: bool = False
     damage_guard: bool = False  # Carries across segments of this attack only.
     hit_muted: bool = False
+    user_entry: int = field(init=False)
+
+    def __post_init__(self):
+        self.user_entry = self.user.entries
 
     def allows(self, eid):
         """For reviewed clauses that run outside the regular hit handler."""
