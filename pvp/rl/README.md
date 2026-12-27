@@ -87,6 +87,7 @@ for report in reports_in_decision_order:
 建议先用人工控制的文字对战记录真实选择。记录器需保存初始分组、原始配置、双方每一步实际选择和人工操作者阵营。拍摄到的技能横幅无法说明没有执行的选择，画面中不完整的阵容、私有配置或 PP 不能用模拟补齐。局部视频和自动对战保留独立来源，不能改标为已确认的人工示范。
 
 ```sh
+python -X utf8 -B -m tools.merge_demos .cache/human/records --output .cache/human/games.jsonl
 python -X utf8 -B -m pvp.rl.demonstrations .cache/human/games.jsonl --output .cache/human/audit.json
 ```
 
@@ -98,6 +99,13 @@ python -X utf8 -B -m pvp.rl.demonstrations .cache/human/games.jsonl --output .ca
 - `group_ids` 由左右两队各自按队伍位置排列的组号列表组成。每个队员字典必须与 `member(sampler.build(uid, group_id))` 完全一致。
 - `steps` 中每一项的 `left`、`right` 是技能编号整数、`"switch:1"` 这样的换人命令、`"item:300749"` 这样的药剂命令或 `"wait"`。补位单列一步，可附 `turn` 和 `decision` 供重算校对。`sides` 取 `[0]`、`[1]` 或 `[0, 1]`，只列确由人操作的侧。
 - Python 接口 `validate_game(row)` 和 `read_games(path)` 分别返回已检查的 `Game` 与列表，失败抛出 `ValueError`。访问 `game.episodes` 时，在读取本步命令之前生成相应阵营的观测。每一侧是独立的时序样本，属于同一局。每个样本的 `arrays()` 给出输入序列、动作槽序列和终局标签，模型只能读取第一项。
+
+### 多人来源与跨文件隔离
+
+- 先按玩家或共同操作的参与者分配固定分组。每个来源使用稳定的匿名码，同一来源可以在同一组录入多局。局号只标识一局。检查时按 Unicode NFKC 归一化并忽略大小写。更换匿名码会使同一来源难以识别，双人局也需在记录前排除已进入其他分组的参与者。
+- 先用总控的 `tools.merge_demos` 联合验收所有目录，输出放在输入目录以外。建议训练、验证和最终测试共用同一份总文件。单独运行两次评估不会相互登记新来源，两份仅用于评估的文件仍需一起验收。
+- 人工训练时，本地配置与权重的 `provenance.human_assignments` 按组保存匿名来源码和局号的加盐摘要。摘要不含明文标识、动作、战报或结局。控制台只打印汇总摘要。新模型通过 `--initial` 继承原有归属，再模仿、检查输入或比对留出动作前会拒绝跨组重用。摘要用于一致性检查，不能证明真实身份。模型、配置及日志仍需留在本地。
+- 缺少该字段的同版旧模型仍可推理。若旧模型有人工模仿记录，只有与原联合示范文件摘要完全吻合时才能重新核对人工来源。旧权重无法核验的人工训练历史会沿用到后续模型，不能据此声称留出人工对局独立。
 
 ## 检查安装和运行准备
 

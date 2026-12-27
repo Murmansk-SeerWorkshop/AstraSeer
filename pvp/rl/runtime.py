@@ -7,7 +7,7 @@ from pathlib import Path
 import platform
 from random import Random
 
-from .artifacts import PACKAGE, atomic_writer, canonical, fingerprint, source_hash, unique_fields
+from .artifacts import PACKAGE, atomic_writer, canonical, digest, fingerprint, source_hash, unique_fields
 
 STATE_FORMAT = 'seer-training/2'
 
@@ -38,6 +38,14 @@ def config(hyperparameters, provenance):
                 fingerprint=fingerprint(), trainer=source_hash([PACKAGE/(k+'.py') for k in modules]),
                 torch=str(torch.__version__), numpy=str(np.__version__),
                 python=platform.python_version(), platform=platform.system()+'-'+platform.machine())
+
+
+def console_config(settings):
+    """Keep per-code commitments local. A large corpus should not flood the terminal."""
+    origin = dict(settings['provenance'])
+    if 'human_assignments' in origin:
+        origin['human_assignments_sha256'] = digest(origin.pop('human_assignments'))
+    return dict(settings, provenance=origin)
 
 
 @contextmanager
@@ -140,7 +148,9 @@ class Metrics:
             os.fsync(f.fileno())
         self.h.update(raw)
         self.size += len(raw)
-        print(raw.decode().strip(), flush=True)
+        if event.get('event') == 'init' and 'config' in event:
+            event['config'] = console_config(event['config'])
+        print(canonical(event), flush=True)
 
 
 def read_state(path):
@@ -192,11 +202,16 @@ class Learner:
         from .optimize import History
 
         self.config = settings
+        if 'human_assignments' in settings['provenance']:
+            from .demonstrations import human_assignments
+            human_assignments(settings)
         hp = settings['hyperparameters']
         self.device = hp['device']
         self.rng = Random(hp['seed'])
-        self.policy = (load_policy(initial, device=self.device) if initial
-                       else Policy().to(self.device))
+        if isinstance(initial, Policy):
+            self.policy = initial.to(self.device)
+        else:
+            self.policy = load_policy(initial, device=self.device) if initial else Policy().to(self.device)
         if initial and settings['provenance'].get('initial_sha256') != self.policy.checkpoint_sha256:
             raise ValueError('初始策略在读取期间发生变化，请使用同一份固定权重')
         if initial and settings['provenance']['purpose'] == 'training' and not trained(self.policy):

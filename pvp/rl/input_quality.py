@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .actions import ACTION_COUNT, ITEM_IDS, ITEM_START, SKILL_SLOTS
 from .artifacts import unique_fields
-from .demonstrations import read_games
+from .demonstrations import human_assignments, identifier, read_corpus
 from .inference import _validate
 from .observation import ENTITY, GLOBAL, MOVE, unpack
 from .reports import encode_report
@@ -88,13 +88,16 @@ def visible_inputs(path):
     return inputs.report()
 
 
-def human_inputs(path):
+def human_inputs(path, metadata=None):
     """The corpus must pass as a whole. Analyze only confirmed train perspectives."""
-    selected = [g for g in read_games(path) if g.split == 'train']
+    games, checksum = read_corpus(path)
+    if metadata is not None:
+        human_assignments(metadata, games, checksum)
+    selected = [g for g in games if g.split == 'train']
     if not selected:
         raise ValueError('示范没有已确认的 train 整局')
     inputs = Inputs(labeled=True)
-    sources = Counter(g.source_id for g in selected)
+    sources = Counter(identifier(g.source_id) for g in selected)
     sides = [0, 0]
     for game in selected:
         for episode in game.episodes:

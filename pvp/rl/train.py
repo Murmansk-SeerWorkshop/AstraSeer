@@ -5,9 +5,9 @@ from pathlib import Path
 from time import perf_counter
 
 from .actions import ACTION_COUNT, DEFAULT_INVENTORY, INVENTORY_MODES, ITEM_START
-from .artifacts import canonical, file_hash, write_json
-from .demonstrations import read_corpus
-from .runtime import Learner, Metrics, config, configure, read_state, run_lock
+from .artifacts import canonical, write_json
+from .demonstrations import human_assignments, read_corpus
+from .runtime import Learner, Metrics, config, configure, console_config, read_state, run_lock
 
 DEFAULTS = dict(seed=47, threads=1, episodes=32, batch=8, epochs=3, imitate=0, lr=.0004,
                 snapshot=5, capacity=8, device='cpu', inventory=DEFAULT_INVENTORY, clip=.2,
@@ -66,19 +66,23 @@ def _resolve(a, state):
     return hp
 
 
-def _sources(a, hp, state):
+def _sources(a, hp, state, initial):
     previous = state['config']['provenance'] if state is not None else {}
     meta = dict(previous)
     meta['purpose'] = a.purpose or previous.get('purpose', 'training')
     if meta['purpose'] not in ('training', 'quick'):
         raise ValueError('不可接续未训练或烟测模型')
-    if a.initial:
-        meta['initial_sha256'] = file_hash(a.initial)
+    inherited = dict(provenance=previous)
+    if initial is not None:
+        inherited = initial.metadata
+        meta['initial_sha256'] = initial.checkpoint_sha256
+        meta['human_assignments'] = human_assignments(inherited)
     games = []
     if a.demonstrations:
         if not hp['imitate']:
             raise ValueError('提供人工示范时需指定正的模仿轮数')
         corpus, meta['demonstrations_sha256'] = read_corpus(a.demonstrations)
+        meta['human_assignments'] = human_assignments(inherited, corpus, meta['demonstrations_sha256'])
         games = [g for g in corpus if g.split == 'train']
         if not games:
             raise ValueError('示范文件没有可用于训练的完整人工对局')
@@ -150,10 +154,12 @@ def main(argv=None):
     with lock:
         state = read_state(a.output/'state.pt') if a.resume else None
         hp = _resolve(a, state)
-        games, provenance = _sources(a, hp, state)
+        from .model import load_policy
+        initial = load_policy(a.initial) if a.initial else None
+        games, provenance = _sources(a, hp, state, initial)
         configure(hp['device'], hp['threads'], hp['seed'])
         settings = config(hp, provenance)
-        learner = Learner(settings, state=state, initial=a.initial)
+        learner = Learner(settings, state=state, initial=initial)
         logs = Metrics(a.output, state['metrics'] if state else None, dry_run=a.dry_run,
                        expected=state)
         del state
@@ -161,7 +167,7 @@ def main(argv=None):
             report = dict(dry_run=True, updates=learner.updates, target=a.updates,
                           imitation_epochs=learner.imitation_epochs, config=settings,
                           parameters=sum(p.numel() for p in learner.policy.parameters()))
-            print(canonical(report))
+            print(canonical(dict(report, config=console_config(settings))))
             return report
         from .optimize import imitate_epoch
         from .vector import Vector

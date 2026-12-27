@@ -36,7 +36,64 @@ def write_games(path, games):
     path.write_text(''.join(json.dumps(g) + '\n' for g in games), encoding='utf8')
 
 
+def _read_assignments(path):
+    from pvp.rl.demonstrations import human_assignments, read_corpus
+    games, checksum = read_corpus(path)
+    return human_assignments({}, games, checksum)
+
+
 class Demonstrations(unittest.TestCase):
+    def test_anonymous_codes_fold_case_and_unicode_but_allow_same_source_same_split(self):
+        left = dict(synthetic_game(), source_id='Anon-1', game_id='Match_A')
+        same = dict(synthetic_game(seed=3), source_id='ANON-1')
+        heldout = synthetic_game('validation')
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'ids.jsonl'
+            write_games(path, [left, same])
+            self.assertEqual(audit(path)['groups']['train']['sources'], 1)
+            for conflicting in (dict(heldout, source_id='Ａｎｏｎ-1'),
+                                dict(heldout, game_id='match_a')):
+                write_games(path, [left, conflicting])
+                with self.assertRaisesRegex(ValueError, '第 2 行'):
+                    read_games(path)
+
+    def test_human_assignment_digest_is_process_independent_and_has_no_cleartext_ids(self):
+        from concurrent.futures import ProcessPoolExecutor
+        import multiprocessing
+        sample = synthetic_game()
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'ids.jsonl'
+            write_games(path, [sample, synthetic_game('test')])
+            expected = _read_assignments(path)
+            with ProcessPoolExecutor(2, mp_context=multiprocessing.get_context('spawn')) as pool:
+                jobs = [pool.submit(_read_assignments, path) for _ in range(2)]
+                for job in jobs:
+                    self.assertEqual(expected, job.result(timeout=60))
+            for code in (sample['source_id'], sample['game_id']):
+                self.assertNotIn(code, json.dumps(expected))
+
+    def test_damaged_assignments_cannot_authorize_a_new_corpus(self):
+        from pvp.rl.demonstrations import human_assignments
+        sample = validate_game(synthetic_game())
+        original = human_assignments({}, [sample], '1' * 64)
+        for bad in (None, {}, dict(original, salt='bad'),
+                    dict(original, groups=dict(original['groups'], train=[])),
+                    dict(original, groups=dict(original['groups'], test=original['groups']['train']))):
+            metadata = dict(imitation_epochs=1, provenance=dict(human_assignments=bad))
+            with self.assertRaises(ValueError):
+                human_assignments(metadata, [sample], '1' * 64)
+
+    def test_known_holdout_source_cannot_move_to_training_or_final_test(self):
+        from pvp.rl.demonstrations import human_assignments
+        known = validate_game(dict(synthetic_game('validation'), source_id='group-Z'))
+        prior = human_assignments({}, [known], '1' * 64)
+        metadata = dict(provenance=dict(human_assignments=prior))
+        for split in ('train', 'test'):
+            other = validate_game(dict(synthetic_game(split), source_id='Group-z'))
+            with self.assertRaisesRegex(ValueError, '跨分组'):
+                human_assignments(metadata, [other], '2' * 64)
+        self.assertEqual(prior, human_assignments(metadata))
+
     def test_legacy_games_replay_but_stamped_versions_must_match(self):
         from pvp.rl.artifacts import fingerprint
         row = synthetic_game()
@@ -428,7 +485,8 @@ class Checkpoints(unittest.TestCase):
         import io
         from unittest.mock import patch
         from pvp.rl.train import main
-        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+        stream = io.StringIO()
+        with TemporaryDirectory() as tmp, redirect_stdout(stream):
             path = Path(tmp)/'absent'
             corpus = Path(tmp)/'data.jsonl'
             write_games(corpus, [synthetic_game('train'), synthetic_game('validation')])
@@ -437,6 +495,11 @@ class Checkpoints(unittest.TestCase):
                                '--demonstrations', str(corpus), '--purpose', 'quick'])
             self.assertEqual(result['updates'], 0)
             self.assertEqual(result['config']['provenance']['human_games'], 1)
+            displayed = json.loads(stream.getvalue())['config']['provenance']
+            self.assertNotIn('human_assignments', displayed)
+            self.assertIn('human_assignments_sha256', displayed)
+            self.assertNotIn('test-game-', stream.getvalue())
+            self.assertNotIn('test-source-', stream.getvalue())
             self.assertFalse(path.exists())
             with self.assertRaises(ValueError):
                 main([str(path), '--dry-run', '--updates', '1', '--lr', 'nan'])
@@ -515,6 +578,68 @@ class Evaluation(unittest.TestCase):
 
 @unittest.skipUnless(TORCH, '可选的 PyTorch 训练环境')
 class HeldoutIntegration(unittest.TestCase):
+    def test_separate_corpus_cannot_reuse_a_source_or_game_id_after_warm_start(self):
+        from contextlib import redirect_stdout
+        import io
+        from pvp.rl.eval import human_agreement
+        from pvp.rl.model import Policy, export, load_policy
+        from pvp.rl.train import main
+        first = dict(synthetic_game(), source_id='Anon_A', game_id='private-key')
+        valid = synthetic_game('validation')
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            folder = Path(tmp)
+            initial, corpus = folder/'model.pt', folder/'games.jsonl'
+            args = [str(folder/'never-created'), '--dry-run', '--updates', '0',
+                    '--purpose', 'quick', '--demonstrations', str(corpus)]
+            write_games(corpus, [first])
+            origin = main(args)['config']['provenance']
+            export(initial, Policy(), updates=0, provenance=origin)
+            onward = main([args[0], '--dry-run', '--updates', '1', '--purpose', 'quick',
+                           '--initial', str(initial)])
+            self.assertEqual(onward['config']['provenance']['human_assignments'],
+                             origin['human_assignments'])
+            later = dict(synthetic_game(seed=3), source_id='ANON_A')
+            write_games(corpus, [later])
+            continued = main([*args, '--initial', str(initial)])['config']['provenance']
+            second = folder/'second.pt'
+            export(second, Policy(), updates=0, provenance=continued)
+            for invalid in (dict(valid, source_id='anon_a'), dict(valid, game_id='PRIVATE-KEY')):
+                write_games(corpus, [invalid])
+                for path in (initial, second):
+                    with self.assertRaisesRegex(ValueError, '跨分组'):
+                        human_agreement(corpus, load_policy(path), 'validation', 'cpu')
+            write_games(corpus, [synthetic_game(seed=4), dict(valid, source_id='anon_a')])
+            with self.assertRaisesRegex(ValueError, '跨分组'):
+                main([*args, '--initial', str(second)])
+            write_games(corpus, [valid])
+            self.assertEqual(human_agreement(corpus, load_policy(second), 'validation', 'cpu')['games'], 1)
+            self.assertFalse((folder/'never-created').exists())
+
+    def test_legacy_weights_keep_inference_but_require_verifiable_human_provenance(self):
+        import torch
+        from pvp.rl.artifacts import file_hash
+        from pvp.rl.eval import human_agreement
+        from pvp.rl.inference import Predictor
+        from pvp.rl.model import Policy, export
+        torch.set_num_threads(1)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path, original, other = folder/'old.pt', folder/'all.jsonl', folder/'heldout.jsonl'
+            valid = synthetic_game('validation')
+            write_games(original, [synthetic_game(), valid])
+            write_games(other, [valid])
+            for origin in (dict(purpose='quick'), dict(purpose='quick',
+                                                       demonstrations_sha256=file_hash(original))):
+                export(path, Policy(), updates=0, imitation_epochs=1, provenance=origin, overwrite=True)
+                predictor = Predictor.from_checkpoint(path)
+                self.assertIsNone(predictor.predict(dict(turn=1, me=dict(uid=4950),
+                                                          enemy=dict(uid=4422))).probabilities)
+                with self.assertRaisesRegex(ValueError, '旧权重'):
+                    human_agreement(other, predictor.net, 'validation', 'cpu')
+                if 'demonstrations_sha256' in origin:
+                    checked = human_agreement(original, predictor.net, 'validation', 'cpu')
+                    self.assertEqual(checked['games'], 1)
+
     def test_diagnostic_predictions_are_paired_and_demo_replays_the_same_second_seat(self):
         from contextlib import redirect_stdout
         import io

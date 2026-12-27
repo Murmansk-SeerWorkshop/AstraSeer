@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+from unicodedata import normalize
 
 from training import SPLITS, Sampler
 from ..session import Match
@@ -21,6 +22,67 @@ _REQUIRED = {'game_id', 'source_id', 'split', 'confirmed', 'pool', 'rules_versio
              'setup', 'group_ids', 'steps', 'sides'}
 _SETUP = {'left', 'right', 'host', 'seed', 'rules_version'}
 _DEFAULTS = dict(limit=50, tie_break='random', turn_end_order='host')
+_PARTITIONS = 'seer-human-partitions/1'
+
+
+def identifier(text):
+    """The recorder's anonymous codes are stable across case and width variants."""
+    return normalize('NFKC', text).casefold()
+
+
+def _checksum(text):
+    return isinstance(text, str) and len(text) == 64 and not set(text) - set('0123456789abcdef')
+
+
+def human_assignments(metadata, games=(), checksum=None):
+    """Extend only identity-to-split commitments, never labels, reports or action sequences."""
+    origin = metadata.get('provenance', {})
+    record = origin.get('human_assignments')
+    if 'human_assignments' in origin:
+        if not isinstance(record, dict) or record.get('format') != _PARTITIONS:
+            raise ValueError('人工来源分组摘要版本不合法')
+    elif (metadata.get('imitation_epochs') or origin.get('human_games')
+          or 'demonstrations_sha256' in origin or 'initial_sha256' in origin):
+        # An old warm start may itself have learned from additional unknown corpora.
+        legacy = None if 'initial_sha256' in origin else origin.get('demonstrations_sha256')
+        record = dict(format=_PARTITIONS, legacy_checksum=legacy)
+    if record and 'legacy_checksum' in record:
+        if (set(record) != {'format', 'legacy_checksum'}
+                or record['legacy_checksum'] is not None and not _checksum(record['legacy_checksum'])):
+            raise ValueError('旧权重的人工来源记录不合法')
+        if not games:
+            return record
+        if not _checksum(checksum) or checksum != record['legacy_checksum']:
+            raise ValueError('旧权重缺少独立来源分组记录，请使用可核对的原联合示范文件')
+        record = None
+    if record is None:
+        record = dict(format=_PARTITIONS, salt=digest((_PARTITIONS, checksum)),
+                      groups={split: [] for split in SPLITS})
+    groups, salt = record.get('groups'), record.get('salt')
+    if (set(record) != {'format', 'salt', 'groups'} or not _checksum(salt)
+            or not isinstance(groups, dict) or set(groups) != set(SPLITS)):
+        raise ValueError('人工来源分组摘要缺失')
+    assigned = {}
+    for split in SPLITS:
+        if not isinstance(groups[split], list):
+            raise ValueError('人工来源分组记录不合法')
+        for token in groups[split]:
+            if not _checksum(token) or token in assigned:
+                raise ValueError('人工来源分组记录重复或损坏')
+            assigned[token] = split
+    if ('human_assignments' in origin and 'legacy_checksum' not in origin['human_assignments']
+            and (metadata.get('imitation_epochs') or origin.get('human_games'))
+            and len(groups['train']) < 2):
+        raise ValueError('人工来源分组记录缺少训练来源或局号')
+    for game in games:
+        for kind, code in (('source', game.source_id), ('game', game.game_id)):
+            token = digest((salt, kind, identifier(code)))
+            if assigned.setdefault(token, game.split) != game.split:
+                raise ValueError('人工示范来源或局号与初始权重的记录跨分组')
+    output = {split: [] for split in SPLITS}
+    for token in sorted(assigned):
+        output[assigned[token]].append(token)
+    return dict(format=_PARTITIONS, salt=salt, groups=output)
 
 
 @dataclass(frozen=True)
@@ -188,11 +250,12 @@ def read_corpus(path):
                     continue
                 game = _checked(json.loads(line, object_pairs_hook=unique_fields), expected)
                 key = game.replay_key
-                if game.game_id in ids or key in keys:
+                gid, source = identifier(game.game_id), identifier(game.source_id)
+                if gid in ids or key in keys:
                     raise ValueError('同一局或同一编号重复录入')
-                if sources.setdefault(game.source_id, game.split) != game.split:
+                if sources.setdefault(source, game.split) != game.split:
                     raise ValueError('同一来源不能同时出现在多个分组中')
-                ids.add(game.game_id)
+                ids.add(gid)
                 keys.add(key)
                 games.append(game)
             except ValueError as error:
@@ -218,7 +281,7 @@ def audit(path):
                 for step in g.steps:
                     action = step[('left', 'right')[s]]
                     commands_used['skill' if isinstance(action, int) else action.split(':')[0]] += 1
-        summary[split] = dict(games=len(selected), sources=len({g.source_id for g in selected}),
+        summary[split] = dict(games=len(selected), sources=len({identifier(g.source_id) for g in selected}),
                               perspectives=sum(len(g.sides) for g in selected),
                               commands=dict(commands_used))
     return dict(corpus_sha256=checksum, fingerprint=fingerprint(), groups=summary)
