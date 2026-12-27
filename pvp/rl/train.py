@@ -15,14 +15,16 @@ DEFAULTS = dict(seed=47, threads=1, episodes=32, batch=8, epochs=3, imitate=0, l
 OPPONENT_PERCENT = dict(random=5, damage=10, balanced=20, latest=20, history=45)
 
 
-def arguments(argv):
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('output', type=Path, help='新的空目录，建议放在 .cache/ 下')
+def argument_parser(*, preview=False, description=__doc__):
+    p = argparse.ArgumentParser(description=description)
+    p.add_argument('output', type=Path, nargs='?' if preview else None, metavar='RUN',
+                   help='新的空目录，建议放在 .cache/ 下')
     source = p.add_mutually_exclusive_group()
     source.add_argument('--initial', type=Path, help='兼容的 policy.pt，只载入模型权重')
     source.add_argument('--resume', action='store_true', help='恢复完整训练状态和随机流')
     p.add_argument('--demonstrations', type=Path, help='已人工确认的整局 JSONL')
-    p.add_argument('--updates', required=True, type=int, help='目标累计 PPO 更新次数，0 表示只模仿')
+    p.add_argument('--updates', required=not preview, type=int,
+                   help='目标累计 PPO 更新次数，0 表示只模仿')
     p.add_argument('--dry-run', action='store_true', help='验证配置和数据，不写文件或执行优化')
     p.add_argument('--purpose', choices=('training', 'quick'),
                    help='默认 training，快速实验指定 quick，恢复时沿用原用途')
@@ -32,7 +34,11 @@ def arguments(argv):
         choices = dict(device=('cpu', 'cuda', 'mps'), inventory=INVENTORY_MODES).get(name)
         helptext = '有人工示范时默认 3 轮，否则 0' if name == 'imitate' else f'默认 {default}'
         p.add_argument('--' + name.replace('_', '-'), type=type(default), choices=choices, help=helptext)
-    return p.parse_args(argv)
+    return p
+
+
+def arguments(argv):
+    return argument_parser().parse_args(argv)
 
 
 def validate_hyperparameters(hp):
@@ -47,7 +53,7 @@ def validate_hyperparameters(hp):
         raise ValueError('设备、种子、学习率、批量、损失权重或更新参数不合法')
 
 
-def _resolve(a, state):
+def _resolve(a, state, *, require_progress=False):
     original = state['config']['hyperparameters'] if state is not None else {}
     hp = {}
     for key, default in DEFAULTS.items():
@@ -60,13 +66,13 @@ def _resolve(a, state):
         raise ValueError('进程、存档间隔或目标轮数不合法')
     if state is not None:
         if (hp != original or state['updates'] > a.updates
-                or not a.dry_run and state['updates'] == a.updates
+                or (require_progress or not a.dry_run) and state['updates'] == a.updates
                 and state['imitation_epochs'] == hp['imitate']):
             raise ValueError('接续时超参数须一致且累计目标须高于已有进度')
     return hp
 
 
-def _sources(a, hp, state, initial):
+def _sources(a, hp, state, initial, *, training_only=False):
     previous = state['config']['provenance'] if state is not None else {}
     meta = dict(previous)
     meta['purpose'] = a.purpose or previous.get('purpose', 'training')
@@ -78,12 +84,15 @@ def _sources(a, hp, state, initial):
         meta['initial_sha256'] = initial.checkpoint_sha256
         meta['human_assignments'] = human_assignments(inherited)
     games = []
+    heldout = 0
     if a.demonstrations:
         if not hp['imitate']:
             raise ValueError('提供人工示范时需指定正的模仿轮数')
-        corpus, meta['demonstrations_sha256'] = read_corpus(a.demonstrations)
+        corpus, meta['demonstrations_sha256'] = read_corpus(
+            a.demonstrations, training_only=training_only)
         meta['human_assignments'] = human_assignments(inherited, corpus, meta['demonstrations_sha256'])
         games = [g for g in corpus if g.split == 'train']
+        heldout = len(corpus) - len(games)
         if not games:
             raise ValueError('示范文件没有可用于训练的完整人工对局')
         meta['human_games'] = len(games)
@@ -91,7 +100,22 @@ def _sources(a, hp, state, initial):
         raise ValueError('仍有人工模仿轮次待完成，请提供完全相同的 --demonstrations 文件')
     if state is not None and previous != meta:
         raise ValueError('接续时不能更换人工示范或初始策略')
-    return games, meta
+    return games, meta, heldout
+
+
+def prepare(a, hp, state, *, training_fingerprint=None):
+    """Shared source, model, optimizer, RNG and journal validation, without a step."""
+    from .model import load_policy
+    initial = load_policy(a.initial) if a.initial else None
+    games, provenance, heldout = _sources(
+        a, hp, state, initial, training_only=training_fingerprint is not None)
+    configure(hp['device'], hp['threads'], hp['seed'])
+    settings = config(hp, provenance, training_fingerprint=(
+        training_fingerprint if state is None else None))
+    learner = Learner(settings, state=state, initial=initial)
+    logs = Metrics(a.output or Path('.'), state['metrics'] if state else None,
+                   dry_run=a.dry_run or training_fingerprint is not None, expected=state)
+    return learner, games, logs, heldout
 
 
 def opponent_kind(draw):
@@ -118,9 +142,8 @@ def _opponent(learner):
     return f"snapshot-{entry['update']}", learner.opponent, index
 
 
-def _iteration(learner, group, hp):
-    import numpy as np
-    from .optimize import ppo
+def sample_iteration(learner, group, hp):
+    """Collect one fresh on-policy batch without changing weights or the score table."""
     from .rollout import play
 
     label, opponent, index = _opponent(learner)
@@ -128,7 +151,15 @@ def _iteration(learner, group, hp):
     began = perf_counter()
     scores, data = play(group, learner.policy, plan, opponent, split='train',
                         inventory=hp['inventory'], sample=True)
-    sampled = perf_counter()
+    return label, index, scores, data, perf_counter()-began
+
+
+def _iteration(learner, group, hp):
+    import numpy as np
+    from .optimize import ppo
+
+    began = perf_counter()
+    label, index, scores, data, duration = sample_iteration(learner, group, hp)
     metrics = ppo(learner.policy, learner.optim, data, **{k: hp[k] for k in
                   ('epochs', 'batch', 'device', 'clip', 'entropy',
                    'outcome_weight', 'sparse_weight', 'target_kl')})
@@ -144,7 +175,7 @@ def _iteration(learner, group, hp):
                 games=len(scores), wins=int((scores == 1).sum()), draws=int((scores == 0).sum()),
                 losses=int((scores == -1).sum()), score=float((scores.mean()+1)/2),
                 decisions=n, action_counts=counts.tolist(), item_uses=int(counts[ITEM_START:].sum()),
-                sampling_steps_per_second=round(n/(sampled-began), 2),
+                sampling_steps_per_second=round(n/duration, 2),
                 seconds=round(perf_counter()-began, 3), history=learner.history.table(), **metrics)
 
 
@@ -154,14 +185,8 @@ def main(argv=None):
     with lock:
         state = read_state(a.output/'state.pt') if a.resume else None
         hp = _resolve(a, state)
-        from .model import load_policy
-        initial = load_policy(a.initial) if a.initial else None
-        games, provenance = _sources(a, hp, state, initial)
-        configure(hp['device'], hp['threads'], hp['seed'])
-        settings = config(hp, provenance)
-        learner = Learner(settings, state=state, initial=initial)
-        logs = Metrics(a.output, state['metrics'] if state else None, dry_run=a.dry_run,
-                       expected=state)
+        learner, games, logs, _ = prepare(a, hp, state)
+        settings = learner.config
         del state
         if a.dry_run:
             report = dict(dry_run=True, updates=learner.updates, target=a.updates,

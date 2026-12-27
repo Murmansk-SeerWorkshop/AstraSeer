@@ -59,7 +59,7 @@ def source_hash(paths):
     return h.hexdigest()
 
 
-def manifest():
+def manifest(*, training_only=False):
     """Fail closed on resolver, public feature, season, core data and partition changes."""
     from .env import member
 
@@ -72,7 +72,7 @@ def manifest():
     paths += [DATA.parent / 'sampler.py', DATA/'abnormal.json',
               ROOT/'combat.json', ROOT/'effect_refs.json']
     partition, assignments = {}, {}
-    for split in SPLITS:
+    for split in (('train',) if training_only else SPLITS):
         sampler = Sampler(standard_only=True, split=split)
         partition[split] = [sampler.build(uid, gid) for uid in sorted(DEFAULT)
                             for gid in sampler.group_ids(uid)]

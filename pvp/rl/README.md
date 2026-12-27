@@ -116,14 +116,41 @@ python -m pip install -r pvp/rl/requirements.txt
 python -X utf8 -B -m pvp.rl.selfcheck
 python -X utf8 -B -m pvp.rl.selfcheck --torch
 python -X utf8 -B -m pvp.rl.train .cache/run --updates 100 --dry-run
-python -X utf8 -B -m unittest tests.pvp.test_rl_env tests.pvp.test_rl_learning tests.pvp.test_rl_pipeline -q
+python -X utf8 -B -m unittest tests.pvp.test_rl_env tests.pvp.test_rl_learning tests.pvp.test_rl_pipeline tests.pvp.test_rl_preflight -q
 ```
 
 - 首条自检核对配置分组和来源，输出当前赛季是否在日期范围内、特征版本及依赖可用性。历史赛季仍可按固定快照复现。加 `--torch` 后，用 4 条手写决策检查前向、合法掩码、临时权重加载和随机流恢复，参数不更新。Apple Silicon 可试 `--torch --device mps`。
 - 单独运行 `python -X utf8 -B -m pvp.rl.selfcheck --optimizer-smoke` 会用同样的合成输入做**一次**小批量优化并核对保存恢复。临时文件退出时清除，无模型交付。该项与正式训练分开。
 - `--dry-run` 验证参数、输入文件、规则和检查点兼容性，仅打印计划，不写运行目录。正式命令必须显式给定目标累计 `--updates`。如需先验证人工示范文件，可在同一条命令附加 `--demonstrations .cache/human/games.jsonl`。
 
-## 正式训练前的只读诊断
+## 一条命令预检训练计划
+
+第一次可直接运行第一条。其余命令分别检查拟用的空目录与设备、联合人工语料与无标签战报、已有训练断点。各自独立运行。
+
+```sh
+python -X utf8 -B -m pvp.rl.preflight
+python -X utf8 -B -m pvp.rl.preflight .cache/run --device cpu --workers 2 --updates 100 --output .cache/preview.json
+python -X utf8 -B -m pvp.rl.preflight .cache/run --demonstrations .cache/human/games.jsonl --reports .cache/visible.jsonl
+python -X utf8 -B -m pvp.rl.preflight .cache/run --resume --updates 100
+```
+
+预检复用 `train` 的参数、默认值、来源与断点检查。在目标设备创建内存模型和 AdamW，核对神经网络参数前后相同。**不反向传播、不更新参数、不落盘权重、不写训练目录。** 机器可读 JSON 送标准输出，中文摘要送标准错误。可额外用 `--output` 保存新 JSON 文件，位置须在计划的运行目录之外。重复文件、目录冲突不会覆盖旧资料。
+
+- 退出码 0 表示本次检查通过，仍可能有 `warnings`。退出码 1 的 `blockers` 列出遇到的错误，例如依赖或设备不可用、检查点不兼容、训练示范校验失败、轨迹非法、没有自主选择、回报重算不一致或损失非有限。命令行语法错误返回 2。
+- 默认种子 47、CPU、32 局、每小批 8 局，按真实训练流程抽一个对手并交替学习方座位。目标轮数只用于检查能否接续，即使给出 `--updates 100` 也只采一批、计算一遍各小批的前向损失。预检单独省略 `--updates` 时以现有进度加一为目标。仅检查行为克隆用 `--updates 0 --demonstrations …`。另有模仿轮次待执行时只能预览当前网络，后续真实选择会改变。
+- 默认只抽 `train`。共享的 `core.jsonl` 由抽样器核对配置来源、分享号和分组。仅展开训练配置，`data.training_fingerprint` 只代表这一范围。显式恢复断点、核对初始模型或带全局指纹的示范时会核对全版本静态配置。任何路径都不生成验证或测试对局。联合示范文件按完整字节核验摘要，非训练行仅检查头部和匿名来源归属，不重算其动作和结局。完整验收仍用 `tools.merge_demos` 或 `pvp.rl.demonstrations`。
+- 无人工示范、未覆盖的技能或药剂、胜平负类别不齐、赛季快照过期、可见战报不可用等均为质量提醒。可见战报不作训练输入。省略 RUN 时不检查输出目录。预检不取写锁，不能证明训练时仍有写权限、磁盘空间或足够的反向传播内存，也不能据此发布胜率。
+
+| 报告字段 | 如何解读 |
+| --- | --- |
+| `simulation` 与 `human` | 分别统计模拟学习方、经确认的人工操作方，已去掉终局后填充。`outcomes_by_side` 以学习方视角计算，每局若双方都由人操作，共两个标签。`forward` 记录实际参与策略损失的步数、前向小批数和损失。仅用于排错。 |
+| `slots` 与 `actions` | 14 槽分别给出合法和选中次数、占全部决策的比例、合法时被选中的比例及有自主选择时的计数。无分母写 `null`。槽 0 兼容等待，`actions` 将等待、技能、主动换人、补位和药剂分开。 |
+| `items` 与 `effects` | 后验独立重放，区分选药、扣库存、未执行、已使用但未观察到收益。按出招前缺血、缺 PP、受控、异常、负能力等级分别统计需求步数、药物可用步数及其中的选择数。只在药剂阶段核对体力和 PP 净增量、解除状态数或恢复的能力项数。解控属于解除异常，同次用药可触发多项，不应相加当作使用总数。 |
+| `by_starting_inventory` | 按学习方开局无药、四种各一、其他实际数量分组。随机库存恰好全为一也算各一。只表示采样覆盖。 |
+| `input_gaps` | 每项为无标签真实战报缺失率减本批对应视角缺失率。正值表示实战输入更少。`simulation_bars` 和 `human_bars` 使用同一批的最简血条投影。合法动作表不可靠时仅能预测结局。 |
+| `throughput` 与 `latency_ms` | 采样吞吐不含重算与前向损失。`trajectory_bytes` 仅含轨迹数组，不能直接当作训练峰值内存。完整战报和血条战报分别预热后计时，可用 `--iterations` 调整测量次数。 |
+
+## 指定对手的换边诊断
 
 以下命令不创建优化器、检查点或训练目录。输出为去标识的 JSON 摘要，省略 `--output` 时只打印。重复写入同名文件会报错。
 

@@ -88,6 +88,13 @@ def visible_inputs(path):
     return inputs.report()
 
 
+def source_counts(selected):
+    sources = Counter(identifier(g.source_id) for g in selected)
+    return dict(games=len(selected), sources=len(sources),
+                largest_source_fraction=round(max(sources.values())/len(selected), 6),
+                two_human_games=sum(len(g.sides) == 2 for g in selected))
+
+
 def human_inputs(path, metadata=None):
     """The corpus must pass as a whole. Analyze only confirmed train perspectives."""
     games, checksum = read_corpus(path)
@@ -97,14 +104,10 @@ def human_inputs(path, metadata=None):
     if not selected:
         raise ValueError('示范没有已确认的 train 整局')
     inputs = Inputs(labeled=True)
-    sources = Counter(identifier(g.source_id) for g in selected)
     sides = [0, 0]
     for game in selected:
         for episode in game.episodes:
             sides[episode.side] += 1
             for report, action in zip(episode.reports, episode.actions, strict=True):
                 inputs.add(encode_report(report), action)
-    return dict(games=len(selected), sources=len(sources),
-                largest_source_fraction=round(max(sources.values())/len(selected), 6),
-                two_human_games=sum(len(g.sides) == 2 for g in selected),
-                perspectives_by_side=sides, inputs=inputs.report())
+    return dict(source_counts(selected), perspectives_by_side=sides, inputs=inputs.report())

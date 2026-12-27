@@ -2,12 +2,11 @@
 import argparse
 import json
 from pathlib import Path
-from random import Random
 
 from ..session import Match, describe, outcome
 from .actions import DEFAULT_INVENTORY, INVENTORY_MODES
 from .artifacts import canonical, file_hash, fingerprint, write_json
-from .baselines import BASELINES, choose
+from .baselines import BASELINES, choose, reply_rng
 from .env import Arena
 from .eval import require_policy
 from .inference import Predictor
@@ -31,7 +30,7 @@ def replay(predictor, path, *, seed, opponent='balanced', side=0, split='validat
     arena = Arena(seed, split=split, inventory=inventory)
     views = arena.reset()
     match = Match(**arena.setup)
-    rng = Random(seed ^ 0x56DE)
+    rng = reply_rng(seed)
     state = rival_state = None
     decisions = []
     while not arena.battle.done:

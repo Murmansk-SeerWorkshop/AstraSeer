@@ -102,10 +102,14 @@ class Episode:
 
 
 @dataclass(frozen=True)
-class Game:
+class _Identity:
     game_id: str
     source_id: str
     split: str
+
+
+@dataclass(frozen=True)
+class Game(_Identity):
     sides: tuple
     setup: dict
     group_ids: list
@@ -176,7 +180,7 @@ def _validate_setup(setup, groups, split):
                 raise ValueError(f'{key} 面板、抗性或技能与首选原始配置不符')
 
 
-def _validate_game(row, expected):
+def _check_header(row, expected):
     if (not isinstance(row, dict) or not _REQUIRED <= row.keys()
             or row.keys() - _REQUIRED - {'winner', 'fingerprint'}):
         raise ValueError('示范字段缺失或含未识别的数据')
@@ -191,6 +195,10 @@ def _validate_game(row, expected):
         if (not isinstance(text, str) or not 1 <= len(text) <= 256 or text.strip() != text
                 or not text.isprintable()):
             raise ValueError(f'缺少稳定的 {key}')
+
+
+def _validate_game(row, expected):
+    _check_header(row, expected)
     sides = row['sides']
     if (not isinstance(sides, list) or not 1 <= len(sides) <= 2
             or not all(type(s) is int and s in (0, 1) for s in sides)
@@ -236,10 +244,10 @@ def validate_game(row):
     return _checked(row, None)
 
 
-def read_corpus(path):
-    """Validate all splits jointly. Hash exactly the bytes used to reconstruct them."""
+def read_corpus(path, *, training_only=False):
+    """Hash one snapshot. In preflight keep only identities for non-training records."""
     games, ids, keys, sources = [], set(), set(), {}
-    expected = fingerprint()
+    expected = None if training_only else fingerprint()
     checksum = hashlib.sha256()
     with Path(path).open('rb') as stream:
         for i, raw in enumerate(stream, start=1):
@@ -248,15 +256,24 @@ def read_corpus(path):
                 line = raw.decode('utf-8-sig' if i == 1 else 'utf8')
                 if not line.strip():
                     continue
-                game = _checked(json.loads(line, object_pairs_hook=unique_fields), expected)
-                key = game.replay_key
+                row = json.loads(line, object_pairs_hook=unique_fields)
+                if isinstance(row, dict) and 'fingerprint' in row and expected is None:
+                    expected = fingerprint()
+                if training_only and isinstance(row, dict) and row.get('split') != 'train':
+                    _check_header(row, expected)
+                    game = _Identity(row['game_id'], row['source_id'], row['split'])
+                    key = None
+                else:
+                    game = _checked(row, expected)
+                    key = game.replay_key
                 gid, source = identifier(game.game_id), identifier(game.source_id)
                 if gid in ids or key in keys:
                     raise ValueError('同一局或同一编号重复录入')
                 if sources.setdefault(source, game.split) != game.split:
                     raise ValueError('同一来源不能同时出现在多个分组中')
                 ids.add(gid)
-                keys.add(key)
+                if key is not None:
+                    keys.add(key)
                 games.append(game)
             except ValueError as error:
                 raise ValueError(f'第 {i} 行，{error}') from error

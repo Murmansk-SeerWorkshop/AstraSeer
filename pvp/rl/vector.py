@@ -1,13 +1,12 @@
 """Spawn-safe CPU simulators. No model weights or PyTorch in child processes."""
 import multiprocessing as mp
-from random import Random
 from traceback import format_exc
 
 import numpy as np
 
 from training import SPLITS
 from .actions import ACTION_COUNT, DEFAULT_INVENTORY, INVENTORY_MODES
-from .baselines import BASELINES, choose
+from .baselines import BASELINES, choose, reply_rng
 from .env import Arena
 
 GAMMA = .997
@@ -21,7 +20,7 @@ class _Games:
         for seed, side in plan:
             e = Arena(seed, split=split, inventory=inventory, season=season)
             views = e.reset()
-            self.games.append((e, side, Random(seed ^ 0x56DE)))
+            self.games.append((e, side, reply_rng(seed)))
             pairs.append((views[side], views[1-side]))
         self.rows = np.asarray(pairs)
         self.done = np.zeros(len(plan), dtype=bool)
