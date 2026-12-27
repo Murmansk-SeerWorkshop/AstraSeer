@@ -1,7 +1,8 @@
 """Per-battle state. A group member owns its HP and PP, the field slot owns effects."""
 from collections import Counter
 from dataclasses import dataclass
-from .catalog import DEFAULT, STAGES, loadout, profile, scaled, stats
+from . import unit_rules
+from .catalog import DEFAULT, STAGES, loadout, profile, stats
 from .terms import trigger_tag
 from .peak_terms import SOULS
 
@@ -49,9 +50,8 @@ class Unit:
             self.soul_eid = SOULS[self.soul][1]
         self.advanced = self.soul == row['souls'][-1]['id'] if advanced is None else advanced
         self.skills = {s.id: s for s in loadout(uid, moves, advanced=self.advanced, experimental=experimental)}
-        self.base = stats(uid, advanced=self.advanced, experimental=experimental, **training)
-        if uid == 4661:
-            self.base = dict.fromkeys(self.base, sum(self.base.values())//2)
+        base = stats(uid, advanced=self.advanced, experimental=experimental, **training)
+        self.base = unit_rules.base_panel(uid, base)
         self.rival = None
         if isinstance(traits, list):
             traits = dict.fromkeys(traits, 0)
@@ -68,11 +68,9 @@ class Unit:
         if any(type(x) is not int or not 0 <= x <= 100 for x in self.resist.values()):
             raise ValueError('抗性为 0 到 100 的百分数。')
         self.maxhp = self.base['hp']
-        self.body = self._body('')
-        self.reserve = None
-        if uid == 4950:
-            self.body.role = '钺' if slot == 0 else '御'
-            self.reserve = self._body('御' if slot == 0 else '钺')
+        lead, reserve = unit_rules.body_roles(uid, slot)
+        self.body = self._body(lead)
+        self.reserve = self._body(reserve) if reserve else None
         self.turn = 1
         self.entries = self.field_turns = 0
         self.memory = Counter()  # Numeric counters that survive switching.
@@ -97,6 +95,8 @@ class Unit:
         self.acted = False
         self.temp = Counter()
         self.attempts = []
+        self.effects = {k: e for k, e in self.effects.items() if e.stop > self.turn}
+        self.status = {k: n for k, n in self.status.items() if n > self.turn}
 
     @property
     def lead(self):
@@ -126,11 +126,8 @@ class Unit:
         self.hp = 0
 
     def spend_pp(self, mid):
-        if self.uid == 4661:
-            self.pp[mid] = self.skills[mid].pp - self.pp[mid]
-            return
         cost = self.value('耗竭') or (2 if self.value('耗竭双倍') else 1)
-        self.pp[mid] = max(0, self.pp[mid]-max(1, cost))
+        self.pp[mid] = unit_rules.spend_pp(self, mid, max(1, cost))
 
     @property
     def up(self):
@@ -167,27 +164,10 @@ class Unit:
         return True
 
     def stat(self, key, *, ignore_boost=False):
-        if self.uid == 4510 and key in ('def', 'spd'):
-            return min(self.stat(k, ignore_boost=ignore_boost) for k in ('atk', 'spa'))
-        n = self.base[key]
-        if (key == 'atk' and self.lead == '钺') or (key == 'spe' and self.lead == '御'):
-            n += 100
-        stage = self.stage(key)
-        if ignore_boost or self.value('强化失效'):
-            stage = min(0, stage)
-        return scaled(n, stage)
+        return unit_rules.stat(self, key, ignore_boost)
 
     def stage(self, key):
-        n = self.stages[key]
-        if self.memory['逆命之威'] and n < 0:
-            n = max(-n, self.memory['逆命之威'])
-        if key == 'acc' and self.rival and self.rival.uid == 4676:
-            n = max(-6, n-self.memory['蚩庸之锁'])
-        if self.soul == 2150 and self.rival and self.memory['弥沦之镜']:
-            other = self.rival.stages[key]
-            if n < other:
-                n = max(other, self.memory['弥沦之镜'])
-        return n
+        return unit_rules.stage(self, key)
 
     def info(self):
         return dict(id=self.uid, name=self.name, element=self.element, soul=self.soul, slot=self.slot,

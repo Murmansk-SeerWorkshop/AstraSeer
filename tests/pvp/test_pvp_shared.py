@@ -87,6 +87,33 @@ class AlternativeMoves(unittest.TestCase):
         self.assertEqual(u.charges['免攻'], 0)
 
 
+class DamageBoundaries(unittest.TestCase):
+    def test_small_positive_panels_never_produce_a_zero_divisor(self):
+        for uid, mid, stat in [(4946, 38536, 'def'), (3613, 37194, 'spd')]:
+            for base, expected in [(1, 1), (3, 2)]:
+                with self.subTest(stat=stat, base=base):
+                    b = Battle([uid], [dict(uid=4422, panel={stat: base})], audit=True)
+                    u, v = b.front(0), b.front(1)
+                    b.change(v, -1, (stat,))
+                    c = Cast(u, v, u.skills[mid], True, power=100, checked_crit=True)
+                    b.strike(c)
+                    self.assertEqual(c._formula['defense'], expected)
+                    self.assertGreater(c.damage, 0)
+
+    def test_ordinary_star_gift_and_independent_doubling(self):
+        # Helper 174, glossary 265 (ordinary increase) vs 275 (doubling).
+        for status, legacy, multiplier in [('星赐', False, 1.8), ('狂暴', False, 3), ('星赐', True, 1.95)]:
+            with self.subTest(status=status, legacy=legacy):
+                b = Battle([4946], [dict(uid=4422, panel={'hp': 5000})], audit=True, legacy_replay=legacy)
+                u, v = b.front(0), b.front(1)
+                u.give('增伤', 1, .5)
+                b.inflict(u, u, status)
+                c = Cast(u, v, u.skills[38536], True, power=100, checked_crit=True)
+                b.strike(c)
+                self.assertAlmostEqual(c.multiplier, multiplier)
+                self.assertEqual(c.damage, int(c._formula['base'] * multiplier))
+
+
 class Conditions(unittest.TestCase):
     def setUp(self):
         self.b, self.u, self.v = fight(4946, 10006)
@@ -112,6 +139,76 @@ class Conditions(unittest.TestCase):
         self.assertNotIn('失神', v.status)
         self.assertEqual(v.status['沉默'], 4)
         self.assertEqual([v.stages[k] for k in ['spe','acc','atk','spa']], [-1]*4)
+
+    def test_conversion_does_not_consume_immunity_or_count_as_application(self):
+        # Glossaries 526 and 310. The yellow scale (213) can still stop the next application.
+        b = Battle([4946], [4500])
+        u, v = b.front(0), b.front(1)
+        v.status['渐冻'] = b.turn + 1
+        b.finish_conditions()
+        self.assertEqual(v.status, {'冰封': b.turn+4})
+        self.assertEqual(v.memory['黄色龙鳞'], 1)
+        self.assertFalse(b.inflict(u, v, '害怕'))
+        self.assertEqual(v.memory['黄色龙鳞'], 0)
+
+    def test_reflected_status_can_be_blocked_but_never_reflects_twice(self):
+        # Glossary 409. A reflected status does not start another application.
+        b, u, v = self.b, self.u, self.v
+        v.give('弹控', 1)
+        u.give('弹控', 1)
+        self.assertFalse(b.inflict(u, v, '害怕'))
+        self.assertEqual((u.attempts, v.attempts), ([('害怕', 1)], []))
+        self.assertFalse(u.status or v.status)
+        self.assertEqual(sum('免疫并反弹害怕' in text for text in b.log), 1)
+        self.assertTrue(b.log[-1].endswith('免疫害怕'))
+
+    def test_converted_status_keeps_longer_duration_and_skips_star_replacement(self):
+        b, u, v = self.b, self.u, self.v
+        b.party[v.side]['星执'] = '沉默'
+        v.status.update(空定=2, 沉默=6)
+        b.finish_conditions()
+        self.assertEqual(v.status, {'沉默': 6})
+        self.assertEqual(v.hp, v.maxhp-v.maxhp//8)
+
+    def test_fire_hit_converts_flammable_without_spending_scale(self):
+        b = Battle([equipped(4950, 38560)], [4500])
+        u, v = b.front(0), b.front(1)
+        v.status['易燃'] = 2
+        b.action_start(u, 38560)
+        b.after_use(Cast(u, v, u.skills[38560], True))
+        self.assertEqual(v.status, {'烧伤': 3})
+        self.assertEqual(v.memory['黄色龙鳞'], 1)
+
+    def test_revive_clears_other_expiring_statuses_mid_iteration(self):
+        for shorten in (False, True):
+            with self.subTest(shorten=shorten):
+                b = Battle([3311], [3586], audit=True)
+                u, v = b.front(0), b.front(1)
+                u.hp = 1
+                b.inflict(v, u, '束缚')
+                b.inflict(v, u, '害怕')
+                if shorten:
+                    self.assertTrue(b.shorten(u))
+                else:
+                    b.step(38633, 26057)
+                self.assertEqual((u.hp, u.status, u.memory['重生']), (u.maxhp, {}, 1))
+                self.assertFalse(u.out or b.done or b.pending)
+
+    def test_shortening_does_not_tick_a_newly_extended_conversion_twice(self):
+        b, u, v = self.b, self.u, self.v
+        v.status.update(渐冻=2, 冰封=2)
+        self.assertTrue(b.shorten(v))
+        self.assertEqual(v.status, {'冰封': v.turn+3})
+
+    def test_revival_cancels_second_loss_when_both_statuses_are_cleansed(self):
+        for version in (1, 2):
+            with self.subTest(version=version):
+                b = Battle([3311], [3586], rules_version=version)
+                u = b.front(0)
+                u.hp = 1
+                u.status.update(烈焰诅咒=2, 沉默=2)
+                b.finish_conditions()
+                self.assertEqual((u.hp, u.status), (u.maxhp, {}))
 
     def test_ice_execution_field_excludes_removed_freeze(self):
         b, u, v = self.b, self.u, self.v

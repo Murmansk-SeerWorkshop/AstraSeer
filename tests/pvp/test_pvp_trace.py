@@ -17,6 +17,37 @@ def record(m):
 
 
 class Trace(unittest.TestCase):
+    def test_untagged_match_keeps_pre_fix_entry_clock_without_enabling_legacy(self):
+        # The same commands in the original /2 recorder shortened 迷梦 by one turn.
+        for trial in (False, True):
+            with self.subTest(trial=trial):
+                old = Match([4510, 4676], [3586], seed=42, experimental=trial, rules_version=1)
+                old.play(28318, 26056)
+                data = record(old)
+                del data['setup']['rules_version']
+                replay = Match.replay(data, experimental=trial)
+                self.assertFalse(replay.battle.legacy_replay)
+                self.assertEqual(replay.battle.front(1).info()['effects']['迷梦']['left'], 1)
+                self.assertEqual(record(replay)['setup']['rules_version'], 1)
+                self.assertEqual(Match(**replay.setup).battle.rules_version, 1)
+
+                new = Match([4510, 4676], [3586], seed=42, experimental=trial)
+                new.play(28318, 26056)
+                saved = record(new)
+                self.assertEqual(saved['setup']['rules_version'], 2)
+                current = Match.replay(saved, experimental=trial)
+                self.assertEqual(current.battle.front(1).info()['effects']['迷梦']['left'], 2)
+                saved['setup']['rules_version'] = 1
+                with self.assertRaisesRegex(ValueError, '迷梦'):
+                    Match.replay(saved, experimental=trial)
+
+    def test_unknown_rule_version_is_rejected_before_play(self):
+        data = record(Match())
+        for invalid in (True, 0, 3, None, '2'):
+            data['setup']['rules_version'] = invalid
+            with self.assertRaisesRegex(ValueError, 'rules_version'):
+                Match.replay(data)
+
     def test_separate_pp_cost_and_enemy_effect(self):
         m = Match([dict(uid=4950, panel={'atk': 160})],
                   [dict(uid=4422, panel={'hp': 1100, 'def': 480})])

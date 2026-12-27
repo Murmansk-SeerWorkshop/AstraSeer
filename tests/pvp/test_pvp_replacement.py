@@ -51,6 +51,62 @@ class Replacement(unittest.TestCase):
         self.assertIn('switch:1', b.actions(0))
         self.assertEqual([p.uid for p in b.teams[0]], [4950, 3291])
 
+    def test_replacement_entry_duration_survives_first_action_interruption(self):
+        # Soul 1878 grants two turns on entry, even if the opponent never acted
+        # before the previous turn ended (glossaries 317 and 330).
+        for legacy, other, turns in [(False, 26056, 2), (False, 31894, 2), (True, 26056, 1)]:
+            with self.subTest(legacy=legacy, other=other):
+                b = Battle([4510, 4676], [dict(uid=3586, panel={'spe': 999})],
+                           seed=42, legacy_replay=legacy)
+                b.step(28318, other)
+                self.assertEqual((b.turn, b.front(0).uid), (2, 4676))
+                self.assertTrue(b.front(1).value('迷梦'))
+                self.assertEqual(b.front(1).info()['effects']['迷梦']['left'], turns)
+
+    def test_manual_replacement_keeps_all_three_turns_of_inherited_seal(self):
+        # 19473 / 904 supplies the successor's shield and three turns of 封属.
+        actor = dict(uid=4676, moves=[24834, 19473, 37509, 28809])
+        b = Battle([actor, 3586, 4766], [3586], seed=42)
+        b.step(19473, 26056)
+        self.assertEqual(b.pending, (0,))
+        b.step('switch:1', 'wait')
+        self.assertEqual((b.turn, b.front(0).shield), (2, 500))
+        self.assertTrue(b.front(1).value('封属'))
+        self.assertEqual(b.front(1).info()['effects']['封属']['left'], 3)
+
+    def test_double_replacement_and_start_replacement_do_not_delay_entry_again(self):
+        for during_start in (False, True):
+            with self.subTest(during_start=during_start):
+                b = Battle([3586, 4676], [3586, 4676])
+                for side in (0, 1):
+                    b.front(side).hp = 0
+                b.resolve_ko(during_start=during_start)
+                if not during_start:
+                    b._finish_turn()
+                for side in (0, 1):
+                    u = b.front(side)
+                    self.assertTrue(u.value('迷梦'))
+                    self.assertEqual(u.info()['effects']['迷梦']['left'], 2)
+
+    def test_entry_cannot_purge_an_expired_effect(self):
+        for turns in (1, 2):
+            with self.subTest(turns=turns):
+                b = Battle([4422], [3586, 4930], seed=42)
+                u = b.front(0)
+                u.give('增伤', turns, .5)
+                b.front(1).hp = 0
+                b.resolve_ko()
+                self.assertEqual(bool(u.status), turns == 2)
+                self.assertNotIn('增伤', u.effects)
+
+    def test_selected_move_immunity_ends_before_replacement_entry(self):
+        # Soul 1825 grants immunity on this turn only. The selection is not repeated.
+        b = Battle([3613], [dict(uid=4422, panel={'hp': 1}), 4930], seed=42)
+        b.step(26131, 28090)
+        self.assertEqual((b.turn, b.front(1).uid), (2, 4930))
+        self.assertTrue(any('免疫沉默' in s for s in b.log))
+        self.assertIn('麻痹', b.front(0).status)
+
     def test_vacancy_only_exposes_legal_bench_and_does_not_consume_next_move(self):
         m = sacrifice()
         m.play(38567, 28318)

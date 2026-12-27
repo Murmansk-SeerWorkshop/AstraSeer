@@ -2,7 +2,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-from .engine import Battle
+from .engine import Battle, CURRENT_RULES
 from .catalog import data, NAMES
 from .trace import capture, verify
 from .terms import source_versions
@@ -126,7 +126,8 @@ def check_setup(setup, *, experimental):
 
 class Match:
     def __init__(self, left=LEFT, right=RIGHT, seed=1, host=0, limit=50,
-                 tie_break='random', turn_end_order='host', legacy_replay=False, *, experimental=False):
+                 tie_break='random', turn_end_order='host', legacy_replay=False, *, experimental=False,
+                 rules_version=CURRENT_RULES):
         if type(seed) is not int:
             raise ValueError('种子需要整数。')
         self.setup = deepcopy(dict(left=list(left), right=list(right), seed=seed, host=host, limit=limit,
@@ -136,7 +137,8 @@ class Match:
         if experimental:
             self.setup['experimental'] = True
         check_setup(self.setup, experimental=experimental)
-        self.battle = Battle(**self.setup, audit=True)
+        self.battle = Battle(**self.setup, audit=True, rules_version=rules_version)
+        self.setup['rules_version'] = self.battle.rules_version
         self.opening_trace = capture(self.battle)
         self.steps = []
 
@@ -186,6 +188,9 @@ class Match:
             setup.setdefault('turn_end_order', 'initiative')
         if legacy:
             setup['legacy_replay'] = True
+        # Select the original resolver before opening hooks and all random draws.
+        # Never retry a failed verification under another rule version.
+        setup.setdefault('rules_version', 1)
         m = cls(**setup)
         verify(data.get('opening'), m.battle.opening, '初始状态', 'opening')
         if not legacy:
