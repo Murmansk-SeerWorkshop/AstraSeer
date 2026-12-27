@@ -289,8 +289,7 @@ class GroupCSeals(unittest.TestCase):
         self.assertTrue(u.value('必中'))
         self.assertIn('switch:1', b.actions(1))
         c = cast(u, v, 36386)
-        souls.prepare(b, c)
-        self.assertTrue(c.crit)
+        self.assertTrue(u.value('必暴'))
         souls.used(b, c)
         self.assertEqual(v.hp, 3000 - 6 * 37 - 221)
         advance(b, 2)
@@ -305,6 +304,7 @@ class GroupCSeals(unittest.TestCase):
         souls.start(b, u, v)
         self.assertTrue(u.value('禁换'))
         self.assertFalse(u.value('君临天下'))
+        self.assertFalse(u.value('必暴'))
         self.assertFalse(u.value('必中'))
         self.assertTrue(all(n['residual'] == 0 for n in b.ledger.report(b)['net']))
 

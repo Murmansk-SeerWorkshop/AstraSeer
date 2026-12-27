@@ -1,29 +1,32 @@
 """Rule 5 trial callbacks for seven soulmarks, SeerAPI 4c7b35c4."""
 from dataclasses import replace
-from .soul_group_c_common import active, attack_bonus, current_cast, recorder
+from .soul_group_c_common import active, attack_bonus, current_cast, members, recorder
+from .state import CONTROL, Cast
 
 
 _OPHELIA = '唯一存活时登场限一次回满体力和 PP，第五转为本系特攻'
-_STARS = '，已有命运晨星每层攻伤增减 10%，回合结束时减一层'
-_MISSING = '队伍及自身支援、晨星生成与免控、粉伤增减、免秒杀及第五技能词条'
+_STARS = '，转化后被击败消回合。晨星授予免控制类异常，每层攻伤增减及固定、百分比减伤 10%，回合结束时减一层'
+_MISSING = '场下及其余支援、晨星免控同名叠加及狂信、固定和百分比增伤、免秒杀及第五技能词条'
+_STAR_LIMIT = {1901: 4, 1940: 5}
 MARKS = {
     1839: (4633, 2238, (1, 3, 1, 1, 200, 1),
            '回合初按对方异常和弱化分判先制、用招后定额吸取、降速和攻击限伤，对方用招后寄生、流血及失败补偿',
            '整招多段累计限伤与其他限伤的独立叠加'),
     1841: (4636, 2242, (30, 50, 25, 3),
-           '回合初反转弱化成功回 30%，原无弱化时攻伤提升 50%、承受攻伤减少 25%',
-           '被击败后消强、消回合及己方必暴'),
+           '回合初反转弱化成功回 30%，原无弱化时攻伤提升 50%、承受攻伤减少 25%。被击败后消强、消回合并给存活队友 3 回合必暴',
+           '必暴与同名效果并存、期间下场再入及回合初阵亡计时'),
     1845: (4644, 2231, (1, 0),
-           '先手命中按四种构造去重，守备缺项减伤与攻击回气，激发增伤与攻击先制',
-           '无法行动时的额外行动、构造原技能效果与实际生效判据'),
+           '先手命中按四种构造去重，守备缺项减伤与攻击回气，激发增伤与攻击先制。选招无法行动时守备麻痹加盾、激发按最优克制造成伤害',
+           '核威强袭的伤害类型与克制算法暂定，构造原技能效果与实际生效判据'),
     1847: (4647, 2235, (3, 3, 50, 35, 25, 50, 100),
            '天敌登场与用攻击后挂星芳之缠，已缠时自身攻击追加百分比伤害，回合初比体力减伤或回合结束后回血',
-           '星芳之缠输出降幅原参和文字有异，队友受益、火系解缠真伤及逐段判定'),
+           '星芳之缠输出降幅原参和文字有异，队友与火系解缠待受击入口，双系和逐段判定待核'),
     1898: (4697, 2298, (100, 100, 350, 1),
            '命中无异常目标附加失明或失神，已有异常且结算时满 PP 转睡眠，回合结束后回血 350、回复后低于半血下回合先制 +1',
            '高体力下回合使用技能时固伤、已异常且 PP 非满的有争议分支'),
     1901: (4706, 2291, (1, 0), _OPHELIA + '（初始威力 0）' + _STARS, _MISSING),
-    1940: (4706, 2344, (1, 0), _OPHELIA + '（初始威力 160）' + _STARS + '并按余层回血', _MISSING),
+    1940: (4706, 2344, (1, 0), _OPHELIA + '（初始威力 160），转化后暴击增伤 35% 并叠晨星、被击败随机清一槽 PP'
+           + _STARS + '并按余层回血', _MISSING),
 }
 
 # Skills 37354 / 28725 / 28726 / 37357 carry hit effects 2149..2152.
@@ -34,17 +37,50 @@ _STRUCTURES = {37354: '构造I', 28725: '构造II', 28726: '构造III', 37357: '
 _record = recorder(MARKS)
 
 
+def _structures(u):
+    return sum(bool(u.charges[key]) for key in _STRUCTURES.values())
+
+
 def _attack_reduction(u, percent):
     # The current engine has a single timed reduction slot, also used by 599.
     # Keep a skill's independent duration and removability if that slot is busy.
     old = u.effects.get('减伤')
     if percent and (not old or old.stop <= u.turn):
         u.give('减伤', 1, percent / 100, removable=False)
+        return True
+    return False
+
+
+def _remove_star_grant(u, key):
+    old = u.effects.get(key)
+    if (getattr(old, '_trial_soul', None) == u.soul and not old.removable
+            and old.start == u.turn and old.stop == u.turn + 1):
+        u.effects.pop(key)
+
+
+def _star_bonuses(u):
+    # A critical can add a layer after the opening snapshot. Only replace
+    # one-turn effects still matching the last grants from this mark.
+    percent = u.memory['命运晨星'] * 10
+    attack_bonus(u, percent)
+    _remove_star_grant(u, '减伤')
+    if _attack_reduction(u, percent):
+        u.effects['减伤']._trial_soul = u.soul
+    if not percent:
+        _remove_star_grant(u, '免控制类异常')
+    elif '免控制类异常' not in u.effects:
+        u.give('免控制类异常', 1, removable=False)
+        u.effects['免控制类异常']._trial_soul = u.soul
+
+
+def _self_support(u):
+    return (u.soul in _STAR_LIMIT and u.memory['赫星黎明转化']
+            and u.memory['命运晨星'] < _STAR_LIMIT[u.soul])
 
 
 def _alone(b, u):
-    return not any(p is not u and not p.memory['消逝'] and (p.hp or (p.reserve and p.reserve.hp))
-                   for p in b.teams[u.side])
+    return not any(p is not u and (p.hp or (p.reserve and p.reserve.hp))
+                   for p in members(b, u.side))
 
 
 def enter(b, u, v):
@@ -52,12 +88,14 @@ def enter(b, u, v):
         return
     if u.temp['魂印攻伤百分数']:
         attack_bonus(u, 0)
+    if u.soul in _STAR_LIMIT and u.memory['命运晨星']:
+        _star_bonuses(u)
     if u.soul == 1847 and v.hp:
         from .catalog import effectiveness
         if effectiveness(u.element, v.element) > 1:
             v.give('星芳之缠', MARKS[1847][2][0], removable=False)
             _record(b, u, '天敌登场附加星芳之缠')
-    elif u.soul in (1901, 1940) and not u.memory['赫星黎明转化'] and _alone(b, u):
+    elif u.soul in _STAR_LIMIT and not u.memory['赫星黎明转化'] and _alone(b, u):
         u.memory['赫星黎明转化'] = 1
         b.heal(u, u.maxhp, skill=False)
         b.pp(u, 99)
@@ -98,7 +136,7 @@ def start(b, u, v):
             _attack_reduction(u, args[2])
             _record(b, u, '无弱化时提升攻击伤害')
     elif u.soul == 1845:
-        count = sum(bool(u.charges[key]) for key in _STRUCTURES.values())
+        count = _structures(u)
         if count < 2:
             _attack_reduction(u, 10 * (len(_STRUCTURES) - count))
             u.give('德莱赫默守备', 1, removable=False)
@@ -112,11 +150,93 @@ def start(b, u, v):
         elif u.hp < v.hp:
             u.give('星芳回复', 1, args[3], removable=False)
             _record(b, u, '回合结束后回复')
-    elif u.soul in (1901, 1940) and u.memory['命运晨星']:
-        layers = u.memory['命运晨星']
-        attack_bonus(u, 10 * layers)
-        _attack_reduction(u, layers * 10)
-        _record(b, u, f'命运晨星 {layers} 层')
+    elif u.soul in _STAR_LIMIT and u.memory['命运晨星']:
+        _star_bonuses(u)
+        _record(b, u, f'命运晨星 {u.memory["命运晨星"]} 层')
+
+
+def defeated(b, u, v):
+    # Glossary 413. The final retirement still occupies the front slot.
+    if (u.soul not in (1841, 1901, 1940) or b.rules_version != 5 or not b.experimental
+            or not u.trial_only or (u.uid, u.soul_eid) != MARKS[u.soul][:2]
+            or u is not b.front(u.side) or v is not b.enemy(u) or u.hp or not u.out
+            or u.reserve or u.memory['消逝'] or u.temp['不触发遗愿'] or u.temp['主动退场']):
+        return
+    if u.soul == 1841:
+        if v.hp:
+            b.clear_stages(v)
+            if v.hp and v is b.enemy(u):
+                b.purge(v)
+        # 辛之印记 would grant unrelated immunities. A slot-local grant expires
+        # on departure, and a removable critical buff must keep its own clock.
+        turns = MARKS[1841][2][3]
+        granted = 0
+        for ally in members(b, u.side):
+            if not ally.hp or ally.out:
+                continue
+            old = ally.effects.get('必暴')
+            if old and old.stop > ally.turn and (old.removable or old.value != 1):
+                continue
+            ally.give('必暴', turns, later=ally.turn <= b.turn, removable=False)
+            granted += 1
+        _record(b, u, f'西塔伦被击败，{granted} 名队友获得 {turns} 回合必暴')
+    elif v.hp and _self_support(u):
+        # 1901's formatted description names only the purge. The PP clear
+        # in glossary 346 is also explicit on 1940, not on the base mark.
+        entry = v.entries
+        b.purge(v)
+        if u.soul == 1940 and v.hp and v is b.enemy(u) and v.entries == entry:
+            b.pp(v, -99, [b.rng.choice(tuple(v.skills))])
+        _record(b, u, '星命之愿')
+
+
+def action_end(b, u, v):
+    if (u.soul != 1845 or not active(b, u, MARKS) or not v.hp or v is not b.enemy(u)
+            or not u.acted or not u.temp['行动开始'] or not u.temp['选择技能']
+            or u.temp['选择编号'] not in u.skills or u.temp['使用技能'] or u.temp['德莱赫默追击']):
+        return
+    from . import move_rules
+    # Match Battle._execute's inability test. Empty PP alone is a different
+    # reason for a chosen skill to go unused. A forced switch clears selection.
+    if not (set(CONTROL).intersection(u.status) or u.value('停动') or move_rules.bound(u, v)):
+        return
+    u.temp['德莱赫默追击'] = 1
+    if _structures(u) < 2:
+        b.inflict(u, v, '麻痹')
+        if active(b, u, MARKS):
+            u.shield += 300
+        _record(b, u, '激鸣雷封')
+    else:
+        from .catalog import best_type
+        # Glossaries 320, 331, 489. best_type includes both components.
+        # A provisional typed flat hit, without a second skill or STAB roll.
+        factor = best_type(('电机械',), v.element)
+        extra = Cast(u, v, u.skills[u.temp['选择编号']], b.initiative[0] == u.side, bonus=True)
+        b.damage(u, v, int(300 * factor), '固定', cast=extra, reason='核威强袭')
+        _record(b, u, f'核威强袭，暂按固定伤害 ×{factor:g}')
+
+
+def before_extra_damage(b, u, v, kind, amount):
+    if (u.soul in _STAR_LIMIT and active(b, u, MARKS) and v is b.enemy(u)
+            and kind in ('固定', '百分比') and amount > 0):
+        return amount * (100 - 10 * u.memory['命运晨星']) // 100
+    return amount
+
+
+def blocks_status(b, u, v, status):
+    # Glossary 351. This is a pure query for the engine's immunity check.
+    # 固有免控 would block all ailments, including non-control effects.
+    return bool(u.soul in _STAR_LIMIT and active(b, u, MARKS) and v is b.enemy(u)
+                and u.memory['命运晨星'] > 0 and (status in CONTROL or status == '狂信'))
+
+
+def damage_bonus(b, u, v, c):
+    # The strike knows the critical result. Queries, including previews, may
+    # repeat and must never generate a star or consume the support.
+    if (u.soul == 1940 and active(b, u, MARKS) and v.hp and c.crit
+            and _self_support(u) and b._current_attack(c, u, v)):
+        return .35
+    return 0
 
 
 def priority_bonus(b, u, mid):
@@ -154,6 +274,36 @@ def opponent_used(b, u, c):
         _record(b, u, '流血未触发，缩短自身异常至至少 1 回合')
 
 
+def tangle_hit(b, u, v, c):
+    """Glossary 268. u bears 星芳之缠, v landed this attack. Once per cast."""
+    if (b.rules_version != 5 or not b.experimental or b.done or not u.hp or not v.hp
+            or u.memory['消逝'] or v.memory['消逝'] or not b._current_attack(c, v, u)
+            or getattr(c, '_tangle_checked', False) or c.damage <= 0
+            or c.id not in v.skills):
+        return
+    if not u.value('星芳之缠'):
+        # A later recipient callback must not trigger on this cast's fresh mark.
+        if v.soul == 1847:
+            c._tangle_checked = True
+        return
+    uid, eid, args, *_ = MARKS[1847]
+    owner = next((p for p in members(b, v.side) if p.trial_only and p.soul == 1847
+                  and (p.uid, p.soul_eid) == (uid, eid)), None)
+    if owner is None:
+        return
+    from .soul_terms import _verified
+    _verified(1847, eid, args)
+    c._tangle_checked = True
+    old = u.effects['星芳之缠']
+    pure_fire = v.element == '火'  # The wording does not mention dual types.
+    b.damage(v, u, c.damage * args[5] // 100, '百分比', reason='星芳之缠')
+    if (pure_fire and u.hp and v.hp and b._current_attack(c, v, u)
+            and u.effects.get('星芳之缠') is old):
+        u.effects.pop('星芳之缠')
+        b.damage(v, u, c.damage * args[6] // 100, '真实', reason='星芳之缠解缠')
+        _record(b, owner, '火系攻击解缠')
+
+
 def used(b, c):
     u, v = c.user, c.target
     if not active(b, u, MARKS) or not current_cast(b, c):
@@ -164,18 +314,22 @@ def used(b, c):
         if not u.charges[key]:
             u.charges[key] = 1
             _record(b, u, '德莱赫默获得' + key)
+    elif (u.soul == 1940 and c.crit and c.raw > 0 and _self_support(u)
+          and not getattr(c, '_morning_star_granted', False)
+          and b._current_attack(c, u, v)):
+        # The engine aggregates critical segments onto the original cast.
+        c._morning_star_granted = True
+        u.memory['命运晨星'] += 1
+        _star_bonuses(u)
+        _record(b, u, '天命之耀，命运晨星 +1')
     if not v.hp:
         return
     if u.soul == 1839 and u.value('腐坏吸取'):
         b.drain(u, v, u.value('腐坏吸取'), '固定', skill=False)
     elif u.soul == 1847 and c.move.attack:
-        args = MARKS[1847][2]
-        # Resolve an older mark before this use refreshes it. Glossary 268
-        # agrees with the sixth parameter. The fifth is disputed (25 vs 50).
-        if v.value('星芳之缠') and c.damage > 0 and not c.invalid and not c.missed:
-            b.damage(u, v, c.damage * args[5] // 100, '百分比', reason='星芳之缠')
-        if u.hp and v.hp:
-            v.give('星芳之缠', args[1], removable=False)
+        tangle_hit(b, v, u, c)
+        if u.hp and v.hp and current_cast(b, c):
+            v.give('星芳之缠', MARKS[1847][2][1], removable=False)
             _record(b, u, '使用攻击后附加星芳之缠')
     elif u.soul == 1898 and hit:
         if not v.status:
@@ -187,8 +341,9 @@ def used(b, c):
 
 def turn_end(b, u, v):
     # Glossary 351. Off-field support events need separate engine hooks.
-    if active(b, u, MARKS) and u.soul in (1901, 1940) and u.memory['命运晨星'] > 0:
+    if active(b, u, MARKS) and u.soul in _STAR_LIMIT and u.memory['命运晨星'] > 0:
         u.memory['命运晨星'] -= 1
+        _star_bonuses(u)
         if u.soul == 1940:
             u.temp['晨星递减'] = u.entries
 
@@ -206,5 +361,7 @@ def after_turn(b, u, v):
         if u.low:
             u.give('华光先制', 1, priority, later=True, removable=False)
             _record(b, u, f'下回合技能先制 +{priority}')
+        elif u.hp * 2 > u.maxhp:
+            u.give('华光附伤', 1, 350, later=True, removable=False)
     elif u.soul == 1940 and u.temp.pop('晨星递减', None) == u.entries and u.memory['命运晨星']:
         b.heal(u, 100 * u.memory['命运晨星'], skill=False)

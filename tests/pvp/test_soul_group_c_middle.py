@@ -301,7 +301,7 @@ class WarSpirit(unittest.TestCase):
         self.assertFalse(any(row['residual'] for row in b.ledger.report(b)['net']))
         u.reset_field()
         group.enter(b, u, v)
-        self.assertEqual(u.value('减粉'), .32)
+        self.assertEqual(b.damage(v, u, 100, '固定'), 68)
         self.assertEqual(u.temp['增伤'], .4)
 
     def test_no_true_damage_if_immune_or_expired_and_cap_is_twenty(self):

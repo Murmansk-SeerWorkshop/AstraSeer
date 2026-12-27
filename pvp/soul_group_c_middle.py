@@ -1,32 +1,32 @@
 """Rules 5 trial callbacks for seven verified soulmarks, SeerAPI 4c7b35c4."""
 from .catalog import parts
-from .soul_group_c_common import active, attack_bonus, current_cast, recorder
+from .soul_group_c_common import active, attack_bonus, current_cast, members, recorder
+from .soul_group_c_special import STANCE, marked_attack
+from .state import CONTROL, WEAK
 
 
 # Only read numeric positions corroborated by the descriptions. In particular
 # [1, 0] is an opaque switch pair, not a duration, level or probability.
 MARKS = {
     1745: (4532, 2136, (2, 3, 0, 1, 3, 100, 100, 1),
-           '登场两回合无视正双防，首登附痕。用招后按双方先制和、攻击承伤及技能类别弱化、护队、附伤或回血',
-           '对方先制上限、痕的限制与消耗、阵亡反转与刻、后继异常'),
-    1764: (4554, 2148, (1, 0),
-           '圣谕免异常与固定伤害，邪魇免弱化与百分比伤害。登场或形态改变后下次攻击先制 +1、必中、穿免攻，选招攻击命中叠对应印记',
-           '切换依赖技能写入形态，免消除与吸取、反向附印、印记受击效果与消耗、湮灭'),
+           '登场两回合无视正双防，首登附痕。用招后按双方先制和、攻击承伤及技能类别弱化、护队、附伤或回血。阵亡反转对手强化',
+           '对方先制上限、痕的限制与消耗、刻和后继异常'),
+    1764: STANCE,
     1791: (4586, 2175, (1, 1, 40, 40, 3, 1),
-           '按技能位置结算仐先制与无视正双防、叵命中吸气、卌使用后吸血、卪击败削上限及后续攻防。单方持有且在场时回合初结算空元之录',
-           '仐忽略自身弱化、叵免 PP 限制、乂、卌减伤、卪叠加、场下和双方持有时的消逝、空元之诗与空元之渎'),
+           '按技能位置结算仐先制与无视正双防、叵命中吸气、乂回合初解异常、卌使用后吸血并减对手下次攻击伤害、卪击败削上限及后续攻防。单方持有且在场时回合初结算空元之录',
+           '仐忽略自身弱化、叵免 PP 限制、卌换宠后的减伤、卪叠加、场下和双方持有时的消逝、空元之诗与空元之渎的扣血前入口'),
     1805: (4599, 2193, (2, 2, 4, 0, 1, 40, 1),
-           '命起与魂落各两层起，己方低威力攻击后转层并尝试睡眠，未触发则附伤。未击败按层数回血、回气及护队',
-           '对方用招前的命起与免攻、未解析的随机威力招、出战免疫与击败后状态转移'),
+           '命起与魂落各两层起，对手低威力攻击使用时、己方低威力攻击使用后转层并尝试睡眠，失败分别免本次攻击或附伤。未击败按层数回血、回气及护队',
+           '威力尚未结算的随机招、出战免疫与击败后状态转移'),
     1806: (4600, 2197, (1, 0),
-           '仅首发开局时为其他队友分别授予 3 级未来链接',
-           '非首发初始化、受击系数和消耗、未来奇点与指令、主动下场同步、阵亡清除和补偿'),
+           '首发开局给其他队友各 3 级未来链接。自身被击败清链，存活队友每级恢复 300 体力及全部技能 1 PP',
+           '非首发初始化、受击系数和消耗、未来奇点与指令、主动下场同步、队友阵亡即时清链'),
     1824: (4618, 2216, (300, 100, 1),
-           '自己使用攻击或对方攻击命中后附窥目并固定吸取 300，已有窥目则解放并转诅咒或尝试害怕',
-           '对方龙系及窥目视作龙系时的克制、本系系数与属性技能使用时免异常'),
+           '龙系或有窥目的对手使用属性技时当回合免异常。自己使用攻击或对方攻击命中后附窥目并固定吸取 300，已有窥目则解放并转诅咒或尝试害怕',
+           '龙系及窥目视作龙系时的克制和本系系数'),
     1829: (4622, 2217, (1, 0),
-           '回合初烧伤。回合结束后对仍烧伤的对手按旧战意附真伤，再按场下火系数叠战意。每层攻击增伤 5%、固定及百分比减伤 4%',
-           '烧伤时禁疗、命运庇护与其他减伤的独立叠加'),
+           '回合初烧伤。回合结束后对仍烧伤的对手按旧战意附真伤，再按场下火系数叠战意。每层攻击增伤 5%、固定及百分比减伤 4%，满 10 层已有异常抗性必触发',
+           '烧伤时禁疗、命运庇护失去全免抗性、减伤叠加口径'),
 }
 
 
@@ -86,7 +86,13 @@ def _stance_used(b, c, current):
     # The engine consumes 穿免攻 before accuracy. Do not spend it twice.
     if u.spend('圣邪先制'):
         _drop_passive(u, '必中')
-    if current and u.temp['选择技能'] and not c.invalid and not c.missed:
+    if current and b._current_attack(c, u, v):
+        # Resolve pre-existing marks before this soul's selected-hit grant.
+        # The skill handles 2062/2077/2078 additions and all annihilations.
+        marked_attack(b, v, u, c)
+    if (current and u.hp and v.hp and u.temp['选择技能'] and b._current_attack(c, u, v)
+            and not getattr(c, '_stance_granted', False)):
+        c._stance_granted = True
         key = _SIGILS[u.memory['形态']]
         if v.memory[key] < 3:
             v.memory[key] += 1
@@ -96,12 +102,11 @@ def _stance_used(b, c, current):
 def _resolve_pages(b, u):
     # Glossaries 239 and 240. A bench-wide death hook is still needed for
     # immediate settlement. Do not guess who receives a contested body.
-    if any(p.soul == 1791 and p.hp for p in b.teams[1-u.side]):
+    if any(p.soul == 1791 and p.hp for p in members(b, 1-u.side)):
         return
-    for team in b.teams:
-        for p in team:
-            if (p is b.front(p.side) or not p.out or p.hp or p.reserve
-                    or p.memory['消逝'] or p.maxhp <= 0):
+    for side in (0, 1):
+        for p in members(b, side):
+            if p is b.front(p.side) or not p.out or p.hp or p.reserve or p.maxhp <= 0:
                 continue
             gain = min(p.maxhp, u.maxhp)//10
             p.memory['消逝'] = 1
@@ -121,7 +126,6 @@ def _standing_bonus(u):
         _passive(u, '减伤', .1)
     elif u.soul == 1829 and u.memory['战意']:
         percent = u.memory['战意']*5
-        _passive(u, '减粉', u.memory['战意']*4/100)
     else:
         return
     attack_bonus(u, percent)
@@ -133,6 +137,7 @@ def enter(b, u, v):
     args = MARKS[u.soul][2]
     if u.soul == 1745:
         u.give('无视强化', args[0], removable=False)
+        u.give('迹限先', args[0], args[1], removable=False)
         if u.entries == 1 and v.hp:
             v.memory['痕'] = 1
         _record(b, u, '登场无视强化')
@@ -147,8 +152,8 @@ def enter(b, u, v):
         _record(b, u, '命起与魂落各两层')
     elif u.soul == 1806 and b.turn == 1 and u.entries == 1 and u.slot == 0:
         # An entry hook cannot represent a benched source at initialization.
-        for p in b.teams[u.side]:
-            if p is not u and p.hp and not p.memory['消逝']:
+        for p in members(b, u.side):
+            if p is not u and p.hp:
                 p.memory['未来链接'] = 3
                 _record(b, u, f'为{p.name}附加 3 级未来链接')
 
@@ -160,6 +165,10 @@ def start(b, u, v):
         _form(u, grant=False)
     elif u.soul == 1791:
         _standing_bonus(u)
+        # 335/360. The rune belongs to the equipped third slot. The turn
+        # starts before either command has been selected.
+        if len(u.skills) >= 3 and not tuple(u.skills.values())[2].fifth and b.cleanse(u):
+            _record(b, u, '乂解除异常')
         _resolve_pages(b, u)
     elif u.soul == 1829:
         _standing_bonus(u)
@@ -168,16 +177,90 @@ def start(b, u, v):
 
 
 def after_turn(b, u, v):
-    if not active(b, u, MARKS) or u.soul != 1829:
+    if not active(b, u, MARKS) or b.enemy(u) is not v:
+        return
+    if u.soul == 1791 and u.memory['空元之渎']:
+        b.limit_hp(u, u.maxhp-200, reason='空元之渎')
+        _record(b, u, '空元之渎降低体力上限')
+    if u.soul != 1829:
         return
     old = u.memory['战意']
     if old and v.hp and '烧伤' in v.status:
         b.damage(u, v, old*10, '真实', reason='战意')
     # No living-only qualifier in the source. Vanished members cease to exist.
-    fire = sum('火' in parts(p.element) for p in b.teams[u.side]
-               if p is not u and not p.memory['消逝'])
+    fire = sum('火' in parts(p.element) for p in members(b, u.side) if p is not u)
     u.memory['战意'] = min(20, old+2+fire)
     _record(b, u, f'战意 {u.memory["战意"]} 层')
+    if old < 10 <= u.memory['战意']:
+        # 256, resistance_category 0/1. Only equipped positive resistances
+        # trigger. Neither damage resistances nor attached states qualify.
+        for name, rate in u.resist.items():
+            if rate and (name in CONTROL or name in WEAK or name == '狂信'):
+                u.resist[name] = 100
+        u.memory['命运庇护'] = 1
+        _record(b, u, '命运庇护')
+
+
+def before_extra_damage(b, u, v, kind, amount):
+    # 255. Read current layers once after resistance, before cap and cover.
+    # Do not install a second 减粉 effect or replace another source's timer.
+    if (u.soul == 1829 and active(b, u, MARKS) and b.enemy(u) is v
+            and kind in ('固定', '百分比') and amount > 0):
+        return amount * (100-4*min(20, u.memory['战意'])) // 100
+
+
+def pending_damage(b, u, v, kind, amount, c):
+    """1791. Final pending loss only. incoming_damage precedes shields and conversion."""
+    if u.soul != 1791:
+        return
+    if (not active(b, u, MARKS) or b.enemy(u) is not v or kind not in ('攻击', '固定', '百分比', '属性')
+            or amount < u.hp or (c and (c.target is not u or not current_cast(b, c)))):
+        return amount
+    # 363. A second lethal segment in the same turn is still capped but
+    # neither consumes any newly obtained pages nor grants a second cleanse.
+    # The skill-side poem checks this same nonzero turn number for free use.
+    first = u.memory['空元之渎']
+    if first and first != u.turn:
+        return amount
+    if not first:
+        u.memory['空元之渎'] = u.turn
+        u.memory.pop('空妄诗章', None)
+        b.cleanse(u)
+        _passive(u, '固有免控')
+        _record(b, u, '空元之渎首次致死保留体力')
+    return u.hp - 1
+
+
+def _front(b, u, v):
+    return (u.soul in MARKS and b.rules_version == 5 and b.experimental and u.trial_only
+            and b.front(u.side) is u and b.enemy(u) is v and not u.memory['消逝']
+            and (u.uid, u.soul_eid) == MARKS[u.soul][:2])
+
+
+def leave(b, u, v, reason):
+    if u.soul == 1791 and _front(b, u, v):
+        # Without a bench hook the pending reduction cannot follow a
+        # departing caster. An outgoing target clears its own charges.
+        v.charges.pop('卌', None)
+
+
+def defeated(b, u, v):
+    # Contrary to ordinary active checks this hook needs an actual, final
+    # defeat before choosing a successor, not a transient zero or reserve.
+    if (u.soul not in (1745, 1806) or u.hp or not u.out or u.reserve
+            or u.temp['不触发遗愿'] or u.temp['主动退场'] or not _front(b, u, v)):
+        return
+    if u.soul == 1745:
+        if v.hp and b.reverse_up(v):
+            _record(b, u, '阵亡反转对手强化')
+        return
+    for p in b.teams[u.side]:
+        levels = p.memory.pop('未来链接', 0)
+        if not levels or not p.hp or p.out or p.memory['消逝']:
+            continue
+        b.heal(p, 300*levels, skill=False)
+        b.pp(p, levels)
+        _record(b, u, f'清除{p.name}的 {levels} 级未来链接并补偿')
 
 
 def priority_bonus(b, u, mid):
@@ -214,6 +297,8 @@ def _runes(b, c, current):
             _record(b, u, '叵吸取 PP')
     elif slot == 4 and current:
         b.drain(u, v, v.maxhp*args[2]//100, skill=False)
+        if u.hp and v.hp and current_cast(b, c):
+            v.charges['卌'] = 1
         _record(b, u, '卌吸取体力')
 
 
@@ -241,20 +326,54 @@ def _trace_used(b, c, current):
     _record(b, u, f'先制总和 {n}')
 
 
-def _sleep(b, c):
-    # Glossaries 241/242. 37131 has unknown random power (604) in this engine.
-    u, v = c.user, c.target
-    _, _, _, base, step, power, _ = MARKS[1805][2]
-    n = u.memory['魂落']
-    if c.id == 37131 or n < step or (c.power or c.move.power) > base+n*power:
+def _sleep(b, u, v, c, *, incoming):
+    # 241/242. EID 604 draws only in prepare, after opponent_use. Never
+    # mistake the printed zero for a roll, or draw twice for 37131.
+    if c.id in (32589, 36744, 37131) and not c.power:
         return
-    u.memory['魂落'] -= step
-    u.memory['命起'] += step
-    # Glossary 319 includes immunity and conversion (in particular 星赐).
+    _, _, _, base, step, power, _ = MARKS[1805][2]
+    debit, credit = ('命起', '魂落') if incoming else ('魂落', '命起')
+    n = u.memory[debit]
+    if n < step or (c.power or c.move.power) > base+n*power:
+        return
+    u.memory[debit] -= step
+    u.memory[credit] += step
+    # 319 includes immunity and conversion. On opponent_use the opponent
+    # has already begun its action, even though acted is still false.
     before = v.status.get('星赐')
-    if not b.inflict(u, v, '睡眠') or v.status.get('星赐') != before:
-        b.damage(u, v, v.maxhp//3, '百分比')
-    _record(b, u, '魂落转命起')
+    if not b.inflict(u, v, '睡眠', later=incoming) or v.status.get('星赐') != before:
+        if not incoming:
+            b.damage(u, v, v.maxhp//3, '百分比')
+        elif not u.value('免攻'):
+            # 318. Use the normal invalidation gate (including 穿免攻)
+            # and preserve existing charges for a future, different attack.
+            _for_this_cast(u, c, '免攻', 1)
+    _record(b, u, f'{debit}转{credit}')
+
+
+def _for_this_cast(u, c, key, value):
+    """Scope a guard to every segment of this cast, even if it is pierced."""
+    prior = u.effects.pop(key, None)
+    # An existing purgeable reduction must remain purgeable on this hit.
+    u.give(key, 1, value, removable=bool(prior and prior.removable))
+    c._middle_guard = key, prior, u.effects[key]
+
+
+def opponent_use(b, u, v, c):
+    if (not active(b, u, MARKS) or not v.hp or not current_cast(b, c)
+            or c.user is not v or c.target is not u or c.id not in v.skills):
+        return
+    if u.soul == 1791 and c.move.attack and v.spend('卌'):
+        # 361. Count one use, not each damage segment. A timed reduction
+        # contributes its own rate and retains its normal deadline.
+        _for_this_cast(u, c, '减伤', u.value('减伤') + MARKS[1791][2][3]/100)
+        _record(b, u, '卌降低下次攻击伤害')
+    elif u.soul == 1805 and c.move.attack:
+        _sleep(b, u, v, c, incoming=True)
+    elif (u.soul == 1824 and not c.move.attack
+          and (v.memory['窥目'] or '龙' in parts(v.element))):
+        _passive(u, '固有免控')
+        _record(b, u, '龙系使用属性技时免异常')
 
 
 def _gaze(b, u, v):
@@ -283,7 +402,7 @@ def used(b, c):
     elif u.soul == 1791:
         _runes(b, c, current)
     elif u.soul == 1805 and current and c.move.attack:
-        _sleep(b, c)
+        _sleep(b, u, v, c, incoming=False)
     elif u.soul == 1824 and current and c.move.attack:
         _gaze(b, u, v)
 
@@ -292,8 +411,16 @@ def opponent_used(b, u, c):
     # Glossary 466 requires a hit for the defender. Shielding all damage
     # doesn't invalidate a hit. The attacker's own use is handled separately.
     v = c.user
-    if (active(b, u, MARKS) and u.soul == 1824 and v.hp and current_cast(b, c)
-            and c.target is u and c.move.attack and not c.invalid and not c.missed):
+    if not active(b, u, MARKS) or c.target is not u or c.bonus:
+        return
+    if guard := getattr(c, '_middle_guard', None):
+        key, prior, granted = guard
+        if u.effects.get(key) is granted:
+            del u.effects[key]
+            if prior:
+                u.effects[key] = prior
+    if (u.soul == 1824 and v.hp and current_cast(b, c)
+            and c.move.attack and not c.invalid and not c.missed):
         _gaze(b, u, v)
 
 
