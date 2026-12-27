@@ -2,7 +2,7 @@
 import unittest
 
 from pvp import Battle
-from pvp import attack_rules
+from pvp import attack_rules, registry, soul_group_b as group, trial_souls
 from pvp import soul_group_b_early as souls
 from pvp.soul_terms import _verified
 from pvp.state import Cast
@@ -22,6 +22,13 @@ def duel(soul, seed=1):
 def cast(u, v, attack=True, **kwargs):
     move = next(m for m in u.skills.values() if m.attack == attack)
     return Cast(u, v, move, True, power=move.power, **kwargs)
+
+
+def incoming(b, u, amount, *, kind='攻击', c=None):
+    # Run the actual trial dispatcher at the packet boundary. The engine
+    # keeps the original amount when no listener adjusts this packet.
+    value = registry.trial_event(b, u, 'incoming_damage', kind, amount, c)
+    return amount if value is None else value
 
 
 def advance(b, u, v):
@@ -65,7 +72,8 @@ class EarlySoulMarks(unittest.TestCase):
         b.set_hp(u, 600, '测试')
         u.temp['增伤'] += .25
         souls.prepare(b, c)
-        self.assertEqual(u.temp['增伤'], .75)
+        self.assertEqual(attack_rules.damage_bonus(b, c, u.temp['增伤']), .75)
+        self.assertEqual(u.temp['增伤'], .25)
         souls.used(b, c)
         self.assertEqual(u.temp['增伤'], .25)
         souls.finish(b, u, v)
@@ -81,6 +89,108 @@ class EarlySoulMarks(unittest.TestCase):
         u.reset_field()
         souls.finish(b, u, v)
         self.assertEqual(u.hp, 683)
+
+    def test_1016_pre_use_uses_opening_gate_current_lost_hp_and_one_roll_per_move(self):
+        b, u, v = duel(1016)
+        souls.start(b, u, v)
+        b.set_hp(v, 1000, '测试')
+        rng = b.rng.getstate()
+        group.pre_use(b, u, v, cast(u, v))
+        self.assertEqual(b.rng.getstate(), rng)
+        advance(b, u, v)
+        b.set_hp(u, 500, '测试')
+        b.set_hp(v, 800, '测试')
+        v.cover = 6
+        c = cast(u, v, False)
+        group.pre_use(b, u, v, c)
+        self.assertEqual((v.hp, v.cover), (710, 0))  # 400 × 24%, then cover.
+        c.invalid = True
+        souls.used(b, c)
+        self.assertEqual(v.hp, 710)
+        c = cast(u, v)
+        group.pre_use(b, u, v, c)
+        c.missed = True
+        souls.used(b, c)
+        self.assertEqual(v.hp, 524)  # 490 × 38%, rounded down.
+        self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_1959_pre_use_follows_current_absolute_hp_gap_and_only_an_attack(self):
+        b, u, v = duel(1959)
+        u.hp = 900
+        souls.start(b, u, v)
+        v.hp = 800
+        v.cover = v.shield = 99
+        group.pre_use(b, u, v, cast(u, v, False))
+        self.assertEqual(v.hp, 800)
+        c = cast(u, v)
+        group.pre_use(b, u, v, c)
+        self.assertEqual((v.hp, v.cover, v.shield), (730, 99, 99))
+        c.invalid = True
+        souls.used(b, c)
+        self.assertEqual(v.hp, 730)
+        advance(b, u, v)
+        group.pre_use(b, u, v, cast(u, v))
+        self.assertEqual(v.hp, 730)
+
+    def test_1016_saves_only_direct_lethal_attack_when_ailment_at_start(self):
+        b, u, v = duel(1016)
+        u.status['中毒'] = 3
+        souls.start(b, u, v)
+        b.cleanse(u)
+        u.status['麻痹'] = 4
+        c = cast(v, u)
+        b.set_hp(u, 0, '测试实扣')
+        group.survive_damage(b, u, v, '百分比', 1200, None)
+        group.survive_damage(b, u, v, '攻击', 0, c)
+        group.survive_damage(b, u, v, '攻击', 1200, cast(v, u, bonus=True))
+        self.assertEqual((u.hp, u.status), (0, {'麻痹': 4}))
+        group.survive_damage(b, u, v, '攻击', 1200, c)
+        self.assertEqual((u.hp, u.status), (1, {}))
+        self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+        advance(b, u, v)
+        u.status['烧伤'] = 4
+        u.hp = 0
+        group.survive_damage(b, u, v, '攻击', 1, cast(v, u))
+        self.assertEqual(u.hp, 0)
+        self.assertIn('烧伤', u.status)
+
+    def test_1959_lethal_at_one_hp_retains_only_overclock_even_on_repeat_and_true_damage(self):
+        b, u, v = duel(1959)
+        u.status.update(超频=4, 麻痹=5)
+        for kind in ('攻击', '固定', '百分比', '真实'):
+            u.status['中毒'] = 5
+            u.hp = 0
+            group.survive_damage(b, u, v, kind, 1, cast(v, u) if kind == '攻击' else None)
+            self.assertEqual((u.hp, u.status), (1, {'超频': 4}))
+        b.cleanse(u)
+        u.hp = 0
+        group.survive_damage(b, u, v, '真实', 1, None)
+        self.assertEqual(u.hp, 0)
+
+    def test_pre_use_and_survival_ignore_historical_rules_and_invalid_entries(self):
+        b, u, v = duel(1016)
+        v.hp = 1
+        u.status['烧伤'] = 4
+        souls.start(b, u, v)
+        before = b.rng.getstate()
+        group.pre_use(b, u, v, cast(u, v, bonus=True))
+        stale = cast(u, v)
+        v.entries += 1
+        group.pre_use(b, u, v, stale)
+        for version in range(1, 5):
+            b.rules_version = version
+            group.pre_use(b, u, v, cast(u, v))
+            u.hp = 0
+            group.survive_damage(b, u, v, '攻击', 1200, cast(v, u))
+            self.assertEqual(u.hp, 0)
+            u.hp = 1200
+        self.assertEqual((v.hp, b.rng.getstate()), (1, before))
+        b.rules_version = 5
+        group.pre_use(b, u, v, cast(u, v))
+        self.assertEqual(v.hp, 0)
+        after_ko = b.rng.getstate()
+        group.pre_use(b, u, v, cast(u, v))
+        self.assertEqual(b.rng.getstate(), after_ko)
 
     def test_1120_1620_drain_requires_start_ailment_and_landed_attack(self):
         for sid in (1120, 1620):
@@ -150,10 +260,11 @@ class EarlySoulMarks(unittest.TestCase):
                     for mid in u.skills:
                         self.assertEqual(souls.priority_bonus(b, u, mid), 1)
                     souls.prepare(b, c)
-                    self.assertAlmostEqual(u.temp['增伤'], bonus)
+                    self.assertAlmostEqual(registry.damage_bonus(b, c), bonus)
                     souls.used(b, c)
                     advance(b, u, v)
                     self.assertEqual(souls.priority_bonus(b, u, c.id), 0)
+                    self.assertEqual(registry.damage_bonus(b, c), 0)
 
     def test_1155_1971_ignore_positive_defense_only_then_freeze_remaining_boost(self):
         for sid in (1155, 1971):
@@ -190,6 +301,209 @@ class EarlySoulMarks(unittest.TestCase):
         self.assertFalse(v.status)
         souls.used(b, cast(u, v, hit_muted=True, bypass=True))
         self.assertIn('冰封', v.status)
+
+    def test_muting_skill_effects_preserves_soul_on_proven_hit_even_if_shielded(self):
+        for sid in (1120, 1620, 1155, 1971, 1165):
+            with self.subTest(soul=sid):
+                b, u, v = duel(sid)
+                u.hp = 900
+                v.status['中毒'] = 3
+                v.stages['spe'] = 1
+                souls.start(b, u, v)
+                v.shield = 5000
+                c = cast(u, v, hit_muted=True, checked_crit=True)
+                b.strike(c)
+                self.assertGreater(c.raw, 0)
+                self.assertEqual(c.damage, 0)
+                souls.used(b, c)
+                if sid in (1155, 1971):
+                    self.assertIn('冰封', v.status)
+                else:
+                    self.assertEqual(v.hp, 900 if sid == 1165 else 800)
+
+    def test_1155_each_packet_checks_strict_half_hp_before_its_own_reduction(self):
+        b, u, v = duel(1155)
+        c = cast(v, u)
+        self.assertEqual(incoming(b, u, 601, c=c), 240)
+        self.assertEqual(incoming(b, u, 600, c=c), 600)
+        self.assertEqual(v.hp, 1200)
+        v.resist['百分比'] = 50
+        v.cover = 5
+        self.assertEqual(incoming(b, u, 599, c=c), 599)
+        self.assertEqual((v.hp, v.cover), (906, 0))
+        self.assertEqual(incoming(b, u, 200, c=c), 200)
+        self.assertEqual(v.hp, 806)
+        self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_freeze_failure_on_boost_grants_1155_one_cap_respecting_bypass_and_leave(self):
+        b, u, v = duel(1155)
+        c = cast(u, v)
+        souls.used(b, c)
+        self.assertEqual(incoming(b, u, 600), 600)
+        v.stages['atk'] = 1
+        v.give('免异常', 1)
+        souls.used(b, cast(u, v, missed=True))
+        self.assertEqual(incoming(b, u, 600), 600)
+        souls.used(b, c)
+        v.give('穿限', 1)
+        self.assertEqual(incoming(b, u, 600), 600)
+        v.effects.pop('穿限')
+        self.assertEqual(incoming(b, u, 0), 0)
+        self.assertEqual(incoming(b, u, 600, kind='固定'), 600)
+        self.assertEqual(incoming(b, u, 600), 200)
+        self.assertEqual(incoming(b, u, 600), 600)
+        souls.used(b, c)
+        u.reset_field()
+        self.assertEqual(incoming(b, u, 600), 600)
+        b.purge(v)
+        souls.used(b, c)
+        self.assertIn('冰封', v.status)
+        self.assertEqual(incoming(b, u, 600), 600)
+
+    def test_1155_incoming_ignores_failed_stale_bonus_and_old_rule_packets(self):
+        b, u, v = duel(1155)
+        self.assertEqual(incoming(b, u, 800, c=cast(v, u, ignore_reduction=.5)), 560)
+        v.temp['减伤上限'] = 1
+        self.assertEqual(incoming(b, u, 800), 560)
+        self.assertEqual(incoming(b, u, 800, c=cast(v, u, ignore_reduction=1)), 800)
+        for bad in (cast(v, u, bonus=True), cast(v, u, invalid=True), cast(v, u, missed=True)):
+            self.assertEqual(incoming(b, u, 800, c=bad), 800)
+        stale = cast(v, u)
+        v.entries += 1
+        self.assertEqual(incoming(b, u, 400, c=stale), 400)
+        for version in range(1, 5):
+            b.rules_version = version
+            self.assertEqual(incoming(b, u, 800), 800)
+            self.assertEqual(incoming(b, u, 400), 400)
+        self.assertEqual(v.hp, 1200)
+
+    def test_1971_reduces_only_red_damage_and_settles_each_small_saving_once(self):
+        b, u, v = duel(1971)
+        for kind in ('固定', '百分比', '真实'):
+            self.assertEqual(incoming(b, u, 100, kind=kind), 100)
+        # True damage observations are currently filtered by trial_hooks.
+        # Start fresh so this red-damage check also works once they are routed.
+        b, u, v = duel(1971)
+        self.assertEqual(incoming(b, u, 100), 40)
+        self.assertEqual(incoming(b, u, 105), 42)
+        self.assertEqual(incoming(b, u, 333), 133)  # Exactly 200 saved.
+        self.assertEqual(incoming(b, u, 334), 133)  # No soul yet.
+        self.assertEqual(incoming(b, u, 100, c=cast(v, u, ignore_reduction=1)), 100)
+        self.assertFalse(v.status)
+        self.assertEqual((u.hp, v.hp), (1200, 1200))
+        u.shield = v.cover = 200
+        b.trigger('battle_end', u, v)
+        b.trigger('battle_end', u, v)
+        self.assertEqual((u.hp, v.hp, u.memory['寂杀之魄']), (1077, 1077, 2))
+        self.assertEqual((u.shield, v.cover), (200, 200))
+        report = b.ledger.report(b)
+        self.assertEqual([e['loss'] for e in report['events'] if e['kind'] == '真实'], [60, 60, 63, 63])
+        self.assertTrue(all(row['residual'] == 0 for row in report['net']))
+
+    def test_1971_positive_true_loss_stacks_to_three_and_over_200_freezes_only_with_souls(self):
+        b, u, v = duel(1971)
+        for _ in range(4):
+            incoming(b, u, 100)
+        b.trigger('battle_end', u, v)
+        self.assertEqual(u.memory['寂杀之魄'], 3)
+        b.switch(0, 1)
+        b.switch(0, 0)
+        self.assertEqual(u.memory['寂杀之魄'], 3)
+        incoming(b, u, 333)
+        self.assertFalse(v.status)
+        incoming(b, u, 334)
+        self.assertEqual(v.status['冻伤'], v.turn+3)
+        b.cleanse(v)
+        v.give('免异常', 1)
+        incoming(b, u, 334)
+        self.assertFalse(v.status)
+
+    def test_1971_true_damage_listener_only_observes_positive_packets(self):
+        b, u, v = duel(1971)
+        self.assertIsNone(souls.incoming_damage(b, u, v, '真实', 0, None))
+        self.assertEqual(u.memory['寂杀之魄'], 0)
+        self.assertIsNone(souls.incoming_damage(b, u, v, '真实', 1, None))
+        self.assertEqual(u.memory['寂杀之魄'], 1)
+        self.assertEqual(u.hp, 1200)
+
+    def test_1971_no_false_souls_on_blocked_true_damage_or_cancelled_finish(self):
+        b, u, v = duel(1971)
+        self.assertEqual(incoming(b, u, 100), 40)
+        b.party[u.side]['圣语空心'] = b.turn
+        b.trigger('battle_end', u, v)
+        self.assertEqual((u.hp, u.memory['寂杀之魄']), (1200, 0))
+        b.party[u.side].clear()
+        before = (u.hp, v.hp)
+        incoming(b, u, 100)
+        b.switch(0, 1)
+        b.switch(0, 0)
+        b.trigger('battle_end', u, v)
+        self.assertEqual((u.hp, v.hp), before)
+        incoming(b, u, 100)
+        advance(b, u, v)
+        b.trigger('battle_end', u, v)
+        self.assertEqual((u.hp, v.hp), before)
+
+    def test_1971_sanction_uses_opening_soul_count_but_current_count_for_decay(self):
+        b, u, v = duel(1971)
+        souls.start(b, u, v)
+        u.memory['寂杀之魄'] = 2
+        v.stages['spe'] = 2
+        souls.used(b, cast(u, v, damage=0))
+        self.assertIn('冰封', v.status)
+        self.assertEqual(incoming(b, u, 500), 200)  # No excess.
+        self.assertEqual(incoming(b, u, 700, kind='百分比'), 700)
+        self.assertEqual(incoming(b, u, 700, c=cast(v, u, bonus=True)), 700)
+        v.give('穿限', 1)
+        self.assertEqual(incoming(b, u, 700), 280)
+        b.purge(v)
+        self.assertEqual(incoming(b, u, 700), 200)
+        self.assertEqual(incoming(b, u, 700), 100)
+        self.assertEqual(incoming(b, u, 700), 280)
+
+    def test_1971_with_opening_soul_needs_failed_freeze_on_boosted_enemy(self):
+        b, u, v = duel(1971)
+        u.memory['寂杀之魄'] = 1
+        souls.start(b, u, v)
+        souls.used(b, cast(u, v))
+        self.assertEqual(incoming(b, u, 700), 280)
+        v.stages['spe'] = 2
+        souls.used(b, cast(u, v))
+        self.assertIn('冰封', v.status)
+        self.assertEqual(incoming(b, u, 700), 280)
+        v.give('免异常', 1)
+        for bad in (cast(u, v, missed=True), cast(u, v, invalid=True), cast(u, v, False)):
+            souls.used(b, bad)
+        self.assertEqual(incoming(b, u, 700), 280)
+        souls.used(b, cast(u, v))
+        souls.used(b, cast(u, v))
+        self.assertEqual(incoming(b, u, 700), 200)
+        self.assertEqual(incoming(b, u, 700), 50)
+        self.assertEqual(incoming(b, u, 700), 280)
+
+    def test_1971_sanction_decays_on_switch_clears_on_ko_and_holds_on_expulsion(self):
+        for reason, expected in (('主动', 100), ('阵亡', 280), ('驱逐', 200)):
+            with self.subTest(reason=reason):
+                b, u, v = duel(1971)
+                souls.start(b, u, v)
+                v.stages['atk'] = 1
+                souls.used(b, cast(u, v))
+                u.memory['寂杀之魄'] = 2
+                # Reproduce the post-arrival boundary. The older engine does
+                # not yet emit enemy_entry automatically from switch().
+                if reason == '阵亡':
+                    v.hp = 0
+                    v.out = True
+                b.previous[1], b.index[1] = 0, 1
+                new = b.front(1)
+                new.entries += 1
+                if reason == '主动':
+                    new.temp['已切换'] = 1
+                registry.trial_event(b, u, 'enemy_entry')
+                self.assertEqual(incoming(b, u, 700), expected)
+                b.switch(0, 1)
+                b.switch(0, 0)
+                self.assertEqual(incoming(b, u, 700), 280)
 
     def test_1165_only_two_entries_and_critical_damage_immunity(self):
         b, u, v = duel(1165)
@@ -229,6 +543,20 @@ class EarlySoulMarks(unittest.TestCase):
         souls.enter(b, u, v)
         self.assertEqual(u.charges['抵暴'], 1)
 
+    def test_1959_covers_opposing_opening_effect_before_own_start(self):
+        b, u, v = duel(1959)
+        souls.enter(b, u, v)
+        b.turn += 1
+        u.turn = b.turn
+        u.reset_turn()
+        # Host can weaken the target before its own start() callback.
+        self.assertFalse(b.change(u, -1, ('spe',)))
+        self.assertFalse(b.purge(u))
+        c = cast(v, u, crit=True)
+        b.strike(c)
+        souls.opponent_used(b, u, c)
+        self.assertTrue(b.change(u, -1, ('spe',)))
+
     def test_1959_rearms_only_on_proven_switch_restriction(self):
         for blocked, living in ((False, True), (True, True), (False, False), (True, False)):
             with self.subTest(blocked=blocked, living=living):
@@ -239,6 +567,42 @@ class EarlySoulMarks(unittest.TestCase):
                     b.teams[0][1].hp = 0
                 souls.start(b, u, v)
                 self.assertEqual(u.charges['抵暴'], int(blocked and living))
+
+    def test_1959_cannot_switch_passes_remaining_status_then_cleanses_even_if_immune(self):
+        for immune in (False, True):
+            with self.subTest(immune=immune):
+                b, u, v = duel(1959)
+                u.status.update(凝滞=3, 中毒=5)
+                if immune:
+                    v.give('免异常', 1, later=True)
+                advance(b, u, v)
+                self.assertEqual(u.status, {})
+                self.assertEqual(v.status, {} if immune else {'凝滞': 3, '中毒': 5})
+                self.assertIn('switch:1', b.actions(0))
+                self.assertFalse(b.change(u, -1))
+        b, u, v = duel(1959)
+        u.status['中毒'] = 3
+        souls.start(b, u, v)
+        self.assertEqual((u.status, v.status), ({'中毒': 3}, {}))
+
+    def test_1959_blocked_second_critical_consumes_charge_once(self):
+        b, u, v = duel(1959)
+        souls.enter(b, u, v)
+        u.status['中毒'] = 3
+        first = cast(v, u, hits=2, checked_crit=True)
+        b.strike(first)
+        self.assertGreater(first.damage, 0)
+        second = cast(v, u, crit=True)
+        b.strike(second)
+        self.assertTrue(second.blocked)
+        # _execute ORs crit into the parent Cast, not blocked or invalid.
+        first.crit |= second.crit
+        souls.opponent_used(b, u, first)
+        self.assertEqual(u.status, {'超频': u.turn+3})
+        self.assertTrue(b.change(u, -1))
+        u.status['中毒'] = 5
+        souls.opponent_used(b, u, first)
+        self.assertIn('中毒', u.status)
 
     def test_1165_1959_priority_and_opening_hp_difference(self):
         for sid in (1165, 1959):
@@ -343,7 +707,7 @@ class EarlySoulMarks(unittest.TestCase):
                         souls.used(b, cast(u, v, invalid=True))
                     else:
                         souls.prepare(b, a)
-                        self.assertEqual(u.temp['增伤'], int(active))
+                        self.assertEqual(registry.damage_bonus(b, a), int(active))
                         souls.used(b, a)
                 u.reset_field()
                 u.status['麻痹'] = 10
@@ -360,8 +724,9 @@ class EarlySoulMarks(unittest.TestCase):
                 c = cast(u, v)
                 u.temp['增伤'] = .1
                 souls.prepare(b, c)
-                self.assertEqual(u.temp['增伤'], 1.1)
+                self.assertEqual(attack_rules.damage_bonus(b, c, u.temp['增伤']), 1.1)
                 b.index[1] = 1
+                self.assertEqual(registry.damage_bonus(b, c), 0)
                 souls.used(b, c)
                 self.assertEqual(u.temp['增伤'], .1)
                 if sid == 1241:
@@ -369,3 +734,20 @@ class EarlySoulMarks(unittest.TestCase):
                 u.reset_field()
                 self.assertEqual(souls.priority_bonus(b, u, c.id), 0)
                 self.assertTrue(u.memory['已触发横扫千军'])
+
+    def test_bonus_query_is_repeatable_per_segment_and_ignores_bonus_actions_and_old_rules(self):
+        b, u, v = duel(1016)
+        v.hp -= 1
+        souls.start(b, u, v)
+        c = cast(u, v, hits=3)
+        trial_souls.prepare(b, c)
+        self.assertEqual(u.temp['增伤'], 0)
+        before = b.snapshot(), b.log[:], b.rng.getstate(), dict(u.temp)
+        for segment in (c, c, cast(u, v)):
+            self.assertEqual(registry.damage_bonus(b, segment), .5)
+        for other in (cast(u, v, False), cast(u, v, invalid=True), cast(u, v, bonus=True)):
+            self.assertEqual(registry.damage_bonus(b, other), 0)
+        self.assertEqual(before, (b.snapshot(), b.log, b.rng.getstate(), dict(u.temp)))
+        for old in (1, 2, 3, 4):
+            b.rules_version = old
+            self.assertEqual(registry.damage_bonus(b, c), 0)

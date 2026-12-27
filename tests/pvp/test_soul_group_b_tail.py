@@ -177,6 +177,17 @@ class Totem(unittest.TestCase):
 
 
 class Nyx(unittest.TestCase):
+    def test_pre_use_weakens_once_even_if_attack_is_invalidated_afterwards(self):
+        for invalid, missed in ((True, False), (False, True), (False, False)):
+            b, u, v = fixture(1735)
+            u.give('倪克斯体力上升', 1)
+            c = Cast(u, v, u.skills[35660], True)
+            soul.pre_use(b, u, v, c)
+            c.invalid, c.missed = invalid, missed
+            soul.prepare(b, c)
+            self.assertEqual(v.down, 6)
+            self.assertEqual(c.crit, not (invalid or missed))
+
     def test_first_turn_only_in_both_versions(self):
         for mark in (1555, 1735):
             b, u, v = fixture(mark)
@@ -253,3 +264,249 @@ class RandomStages(unittest.TestCase):
             u.stages = dict.fromkeys(u.stages, 6)
             soul.start(b, u, v)
             self.assertEqual(set(u.stages.values()), {6})
+
+
+def live(mark, *, other=3291, version=5):
+    holder = dict(uid=soul.MARKS[mark][0], soul=mark, panel={'hp': 4000})
+    rival = dict(uid=other, panel={'hp': 4000})
+    b = Battle([holder, 4766, 3586], [rival, 3673, 4903], experimental=True, rules_version=version,
+               audit=True, seed=817)
+    return b, b.front(0), b.front(1)
+
+
+class Executor(unittest.TestCase):
+    def test_bench_executors_start_once_and_do_not_reset_on_switch(self):
+        from pvp import soul_group_b_special as field
+
+        b = Battle([4766, dict(uid=4258, soul=2139)], [3291], experimental=True)
+        u, p = b.teams[0]
+        original = Battle([4258], [3291], experimental=True, rules_version=4).front(0)
+        for _ in range(2):
+            field.team_enter(b, u)
+            field.team_start(b, u)
+        self.assertEqual((p.memory['执行者'], p.base['spe']-original.base['spe']), (4, 32))
+        self.assertTrue(u.value('免固定') and u.value('免百分比'))
+        b.switch(0, 1)
+        self.assertEqual((p.memory['执行者'], p.value('必中')), (4, 1))
+        self.assertFalse(p.value('免固定') or p.value('免百分比'))
+
+    def test_entry_is_idempotent_and_copies_only_known_soul_immunities(self):
+        _, old, _ = live(2139, version=4)
+        self.assertFalse(old.memory['执行者'] or old.value('必中'))
+        for other in (3291, 3550, 3586):
+            with self.subTest(other=other):
+                b, u, v = live(2139, other=other)
+                self.assertEqual(u.memory['执行者'], 5)
+                self.assertEqual(u.base['hp'], old.base['hp'])
+                self.assertTrue(u.value('必中'))
+                for key in ('atk', 'def', 'spa', 'spd', 'spe'):
+                    self.assertEqual(u.base[key], old.base[key]+40)
+                if other == 3586:
+                    v.give('免固定', 2)
+                    b.trigger('start', u)
+                for kind in ('固定', '百分比'):
+                    self.assertEqual(b.damage(v, u, 100, kind), 100 if other == 3586 else 0)
+                b.switch(0, 1)
+                b.switch(0, 0)
+                self.assertEqual((u.memory['执行者'], u.base['spe']-old.base['spe']),
+                                 (5, 40) if other == 3586 else (4, 32))
+                self.assertFalse(u.value('免固定') or u.value('免百分比'))
+
+    def test_spend_once_per_round_and_cooldown_on_replenishment(self):
+        b, u, v = live(2139)
+        initial = u.stat('atk')
+        u.temp['使用技能'] = v.temp['使用技能'] = 1
+        b.trigger('after_turn', u)
+        self.assertEqual((u.memory['执行者'], u.stat('atk')), (4, initial-8))
+        b.trigger('after_turn', u)
+        self.assertEqual(u.memory['执行者'], 4)
+        for turn, expected in ((2, 4), (3, 3), (4, 3), (5, 2), (6, 1), (7, 2)):
+            next_turn(b, u, v)
+            b.trigger('start', u)
+            b.trigger('after_turn', u)
+            self.assertEqual((u.turn, u.memory['执行者']), (turn, expected))
+        self.assertEqual(u.memory['源式阵列冷却'], 3)
+
+    def test_death_transfers_remaining_executors_but_creates_no_team_slot(self):
+        from pvp import soul_group_b_special as field
+
+        b, u, v = live(2139)
+        u.hp = 0
+        b.resolve_ko()
+        self.assertEqual((u.out, u.memory['执行者'], b.party[0]['执行者']), (True, 0, 4))
+        self.assertEqual(len(b.teams[0]), 3)
+        self.assertEqual(b.pending, (0,))
+        b.step('switch:1', 'wait')
+        ally = b.front(0)
+        field.team_start(b, ally)
+        self.assertTrue(ally.value('免固定') and ally.value('免百分比'))
+        self.assertEqual(b.party[0]['执行者'], 3)
+        b.party[0]['执行者'] = 1
+        next_turn(b, ally, v)
+        field.team_start(b, ally)
+        self.assertFalse(ally.value('免固定') or ally.value('免百分比'))
+
+
+class FieldEffects(unittest.TestCase):
+    def test_active_switch_completes_wheel_exactly_once(self):
+        from pvp import registry, soul_group_b_special as field
+
+        for roll in (0, 1):
+            b, u, _ = live(1499, version=4)
+            b.rules_version = 5
+            with patch.object(b.rng, 'randrange', return_value=roll):
+                b.trigger('start', u)
+            b.switch(1, 1)
+            new = b.enemy(u)
+            # With a newer registry the switch already emitted this event.
+            registry.trial_event(b, u, 'enemy_entry')
+            registry.trial_event(b, u, 'enemy_entry')
+            self.assertEqual(set(u.stages.values()), {1})
+            self.assertEqual((u.shield, u.cover), (200, 200))
+            self.assertTrue(new.value('禁疗'))
+            self.assertEqual(list(new.pp.values()).count(0), 1)
+            b.trigger('battle_end', u)
+            self.assertEqual(field.received_damage(b, new, '固定', 100), 100)
+            next_turn(b, u, new)
+            for kind in ('固定', '百分比', '攻击', '真实'):
+                expected = 130 if kind in ('固定', '百分比') else 100
+                self.assertEqual(field.received_damage(b, new, kind, 100), expected)
+            next_turn(b, u, new)
+            self.assertEqual(field.received_damage(b, new, '百分比', 100), 100)
+
+    def test_forced_switch_and_simultaneous_switch_do_not_complete_wheel(self):
+        from pvp import registry
+
+        for active in (False, True):
+            b, u, _ = live(1499)
+            if active:
+                b.switch(0, 1)
+                b._switch_group([(0, 0), (1, 1)])
+            else:
+                b.switch(1, 1, entering=True)
+            registry.trial_event(b, u, 'enemy_entry')
+            self.assertFalse(b.enemy(u).value('禁疗') or u.temp['命运之轮·补恒'])
+
+    def test_totem_remembers_only_cleansed_controls_and_releases_on_fifth_hit(self):
+        from pvp import soul_group_b_special as field
+
+        b, u, v = live(1509)
+        negatives = ('麻痹', '疲惫', '害怕', '冰封', '烧伤')
+        u.status.update(dict.fromkeys(negatives, 3))
+        b.trigger('battle_end', u)
+        self.assertEqual(u.status, {'烧伤': 3})
+        self.assertEqual(sum(field.blocks_status(b, u, s) for s in negatives), 3)
+        self.assertFalse(field.blocks_status(b, u, '烧伤'))
+        self.assertFalse(field.blocks_status(b, u, '失明'))
+        before = u.memory['图腾免控记录']
+        for kwargs in ({'hit_muted': True}, {'invalid': True}, {'missed': True}):
+            soul.used(b, Cast(u, v, u.skills[35442], True, **kwargs))
+            self.assertEqual(u.memory['图腾免控记录'], before)
+        soul.used(b, Cast(u, v, u.skills[35442], True))
+        self.assertFalse(any(field.blocks_status(b, u, s) for s in negatives))
+
+    def test_totem_has_one_expiry_even_with_two_replacements(self):
+        from pvp import soul_group_b_special as field
+
+        b, u, v = live(1509)
+        u.status['疲惫'] = 3
+        u.pp[35439] = 0
+        u.stages['atk'] = -1
+        b.trigger('battle_end', u)
+        b.switch(0, 1)
+        self.assertEqual(u.memory['图腾离场回合'], 1)
+        for turn, slot in ((1, 1), (2, 2), (3, 1)):
+            if turn != 1:
+                b.switch(0, slot)
+                next_turn(b, b.front(0), v)
+            front = b.front(0)
+            front.hp = 100
+            field.team_start(b, front)
+            field.team_finish(b, front)
+            active = turn < 3
+            self.assertEqual((front.shield, front.cover), (300, 300) if active else (0, 0))
+            self.assertEqual(front.hp, min(400, front.maxhp) if active else 100)
+            self.assertEqual(field.blocks_status(b, front, '疲惫'), active)
+            c = Cast(v, front, v.skills[30376], True)
+            self.assertEqual(field.type_cap(b, c), 2 if active else None)
+        u.turn = b.turn
+        b.switch(0, 0)
+        self.assertFalse(any(u.memory[k] for k in soul._BLESSINGS))
+
+    def test_nyx_threshold_and_first_battle_end_only(self):
+        from pvp import soul_group_b_special as field
+
+        for mark, threshold, key in ((1555, 3, '倪克斯结界'), (1735, 12, '谧夜之幕')):
+            for below in (False, True):
+                b, u, v = live(mark)
+                advanced = mark == 1735
+                u.stages['atk'] = min(6, threshold)-int(below)
+                u.stages['spa'] = max(0, threshold-6)
+                u.status['烧伤'] = 10
+                b.pp(u, -99)
+                b.trigger('battle_end', u)
+                self.assertEqual('烧伤' not in u.status, advanced and not below)
+                self.assertEqual(bool(u.value(key)), advanced and not below)
+                full = {k: m.pp for k, m in u.skills.items()}
+                if advanced and not below:
+                    self.assertEqual(u.pp, full)
+                else:
+                    self.assertFalse(any(u.pp.values()))
+                for turn in (2, 3, 4):
+                    next_turn(b, u, v)
+                    u.stages['atk'] = u.stages['spa'] = 6  # No late activation.
+                    b.pp(u, -99)
+                    active = turn < 4 and not below
+                    self.assertEqual(bool(u.value('必中')), active)
+                    self.assertEqual(field.no_priority(b, v, v.skills[30376]), active)
+                    self.assertFalse(field.no_priority(b, v, v.skills[25294]))
+                    b.trigger('battle_end', u)
+                    expected = full if advanced and active else dict.fromkeys(full, int(active))
+                    self.assertEqual(u.pp, expected)
+
+    def test_ghost_begins_after_defeat_and_follows_only_the_affected_entry(self):
+        from pvp import soul_group_b_special as field
+
+        b, u, v = live(1569, other=3586)
+        expected = u.stat('atk')//2
+        b.set_hp(u, 0, '消耗')
+        b.resolve_ko()
+        self.assertTrue(u.out)
+        self.assertFalse(v.value('鬼火缠绕'))
+        b.step('switch:1', 'wait')
+        ally = b.front(0)
+        self.assertEqual(v.value('鬼火伤害'), expected)
+        field.team_finish(b, v)
+        # 3586 keeps the standard 15-point additional resistance.
+        self.assertEqual(v.hp, 4000-expected*85//100)
+        move = next(m for m in ally.skills.values() if m.attack)
+        for kwargs in ({'bonus': True}, {'invalid': True}, {'missed': True}, {'hit_muted': True}):
+            field.attacked(b, Cast(ally, v, move, True, **kwargs))
+        self.assertFalse(v.value('鬼火易伤'))
+        for amount in (100, 150, 200, 250, 250):
+            c = Cast(ally, v, move, True, damage=0, hits=3)
+            for _ in range(3):
+                self.assertEqual(field.received_damage(b, v, '攻击', 100, c), amount)
+            field.attacked(b, c)
+            self.assertEqual(field.received_damage(b, v, '真实', 100, c), 100)
+        b.switch(1, 1)
+        b.switch(1, 0)
+        field.attacked(b, c)
+        self.assertFalse(v.value('鬼火缠绕') or v.value('鬼火易伤'))
+        self.assertFalse(any(r['residual'] for r in b.ledger.report(b)['net']))
+
+    def test_ghost_duration_suppression_and_version(self):
+        from pvp import soul_group_b_special as field
+
+        for version, mode in ((4, ''), (5, '不触发遗愿'), (5, '主动退场'), (5, '')):
+            b, u, v = live(1569, other=3586, version=version)
+            if mode:
+                u.temp[mode] = 1
+            u.hp = 0
+            b.resolve_ko()
+            b.step('switch:2', 'wait')
+            for turn in range(2, 8):
+                old = v.hp
+                field.team_finish(b, v)
+                self.assertEqual(v.hp < old, version == 5 and not mode and turn < 7)
+                next_turn(b, b.front(0), v)
