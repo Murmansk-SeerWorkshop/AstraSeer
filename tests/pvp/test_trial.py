@@ -1432,6 +1432,116 @@ class TrialEmperorV5(unittest.TestCase):
             self.assertEqual(v.hp, 3000)
 
 
+class TrialAngelV5(unittest.TestCase):
+    @staticmethod
+    def setup_cast(version=5, *, attack=True, **flags):
+        b, u, v = TrialV5Souls.battle(4355, 1579, version)
+        mid = next(mid for mid, move in v.skills.items() if move.attack == attack)
+        return b, u, v, Cast(v, u, v.skills[mid], False, **flags)
+
+    @staticmethod
+    def repeat(b, u, v):
+        for unit in (u, v):
+            unit.turn += 1
+            unit.reset_turn()
+        b.turn += 1
+
+    def test_punishment_samples_unboosted_state_at_each_attack_and_spends_just_once(self):
+        b, u, v, c = self.setup_cast()
+        u.hp = 1501
+        u.give('闪避攻击', 3, .25)
+        u.shield, u.cover, v.shield, v.cover = 11, 22, 123, 234
+        v.stages['atk'] = 1
+        trial_souls.original_opponent_use(b, u, v, c)
+        self.assertTrue(c.soul_evasion)
+        self.assertFalse(c.missed)
+        self.assertEqual(u.value('闪避攻击'), .25)
+        self.assertEqual((u.shield, u.cover, v.shield, v.cover), (134, 256, 0, 0))
+        self.assertEqual((v.stages['def'], v.stages['spd'], v.stages['atk']), (-2, -2, 1))
+        v.shield = 65
+        for stage in (1, -1, 0):
+            u.stages['spe'] = stage
+            again = Cast(v, u, c.move, False)
+            trial_souls.original_opponent_use(b, u, v, again)
+            self.assertEqual(bool(getattr(again, 'soul_evasion', False)), stage <= 0)
+        trial_souls.original_finish(b, u, v)
+        self.assertEqual((u.shield, v.shield, v.stages['def']), (134, 65, -2))
+        self.repeat(b, u, v)
+        trial_souls.original_finish(b, u, v)
+        self.assertEqual((u.shield, v.shield, v.stages['def']), (199, 0, -4))
+
+    def test_punishment_only_sets_zero_if_immune_and_an_actual_boost_was_removed(self):
+        for case in ('先于行动', '行动后', '锁强化', '无提升', '双防已达下限'):
+            b, u, v, c = self.setup_cast()
+            v.stages.update(atk=int(case != '无提升'), spa=-1)
+            if case == '双防已达下限':
+                v.stages.update({'def': -6, 'spd': -6})
+            else:
+                v.give('免弱化', 3)
+            if case == '锁强化':
+                v.give('锁强化', 3)
+            v.acted = case == '行动后'
+            if v.acted:
+                trial_souls.original_finish(b, u, v)
+            else:
+                trial_souls.original_opponent_use(b, u, v, c)
+            self.assertEqual((v.stages['atk'], v.stages['spa']), (int(case in ('锁强化', '双防已达下限')), -1))
+            self.assertEqual(v.value('诫罚双攻归零'), int(case == '先于行动'))
+            self.repeat(b, u, v)
+            self.assertEqual(v.value('诫罚双攻归零'), int(case == '行动后'))
+
+    def test_forgiveness_once_on_hit_even_when_zero_and_cures_only_fatigue_and_fear(self):
+        for case in ('命中', '零伤', '未中', '无效', '额外', '属性', '命中效果失效'):
+            b, u, v, c = self.setup_cast(attack=case != '属性', invalid=case == '无效', missed=case == '未中',
+                                         bonus=case == '额外', hit_muted=case == '命中效果失效',
+                                         damage=0 if case == '零伤' else 20)
+            u.hp = 200
+            u.status.update(疲惫=3, 害怕=3, 烧伤=4)
+            u.give('禁疗', 3)
+            trial_souls.original_on_attack(b, u, v, c)
+            early = case in ('命中', '零伤', '命中效果失效')
+            self.assertEqual(u.hp, 1200 if early else 200)
+            self.assertEqual(len(u.status), 1 if early else 3)
+            trial_souls.original_finish(b, u, v)
+            self.assertEqual((u.hp, u.status), (1200, {'烧伤': 4}))
+            u.hp = 1
+            trial_souls.original_on_attack(b, u, v, c)
+            trial_souls.original_finish(b, u, v)
+            self.assertEqual(u.hp, 1)
+
+    def test_angel_strict_half_independent_clocks_and_wrong_owners(self):
+        for case in ('恰好一半', '低半血', '低半血有强化', '低半血对手已死', '旧版', '错映射', '已退场'):
+            b, u, v, c = self.setup_cast(4 if case == '旧版' else 5)
+            u.limit_hp(1500)
+            u.hp = 750 if case == '恰好一半' else 749
+            v.shield = 160
+            if case == '低半血有强化':
+                u.stages['atk'] = 1
+            if case == '错映射':
+                u.soul_eid = 0
+            if case == '已退场':
+                b.switch(0, 1)
+            if case == '低半血对手已死':
+                v.hp = 0
+            trial_souls.original_finish(b, u, v)
+            self.assertEqual(u.shield, 160 if case in ('恰好一半', '低半血') else 0)
+            self.assertEqual(u.hp, 750 if case == '恰好一半' else 1249 if case.startswith('低半血') else 749)
+
+    def test_punishment_does_not_reenter_during_barrier_removal(self):
+        b, u, v, c = self.setup_cast()
+        v.shield = 99
+        clear = b.clear_shield
+
+        def react(target):
+            trial_souls.original_finish(b, u, v)
+            return clear(target)
+
+        with patch.object(b, 'clear_shield', side_effect=react) as remove:
+            trial_souls.original_opponent_use(b, u, v, c)
+            remove.assert_called_once_with(v)
+        self.assertEqual((u.shield, v.shield), (99, 0))
+
+
 class TrialLightV5(unittest.TestCase):
     @staticmethod
     def battle(version=5):

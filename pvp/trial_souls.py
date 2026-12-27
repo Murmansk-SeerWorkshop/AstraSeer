@@ -72,6 +72,8 @@ _V5 = {
                   missing='皮皮一系不在池内，额外减伤叠加、神羽支援时点和零伤触发待核'),
     1810: replace(_V4[1810], active=_V4[1810].active+'。回合开始无弱化时，比对手血低则当回合固定和百分比承伤减 60%，血高则此类输出加 30%',
                   missing='视强化为弱化，固定和百分比减伤叠加次序待核'),
+    1579: replace(_V4[1579], active=_V4[1579].active+'。无强化闪避攻击，诫罚消除并获得双盾，视强化和免弱情况降双防或消强后双攻归零。低半血宽恕回血并解除疲惫、害怕。各每回合一次，可于对手用攻击或命中时提前结算',
+                  missing='闪避与必中、双盾反制顺序和双攻归零时点待核'),
     1848: replace(_V4[1848], active='登场克制对手或使用攻击后附星海之浸，必暴，首次抵挡致死伤害并消强消回合、回复和增加双盾',
                   missing='星海之浸的双系消除、逐段判定与保命和禁疗交互待核'),
     1583: replace(_V4[1583], active=_JETRO+_JETRO_REDUCTION+'。回合开始比较体速、双攻和双防，未触发的项数依次解锁回血、先制和消回合',
@@ -338,10 +340,75 @@ def original_before_extra_damage(b, u, v, kind, amount):
     return amount
 
 
+def _punish(b, u, v, args):
+    # Glossary 439. Both barrier transfers can raise their own notifications.
+    if u.up or not v.hp or u.temp['诫罚之刻'] or v is not b.enemy(u):
+        return
+    u.temp['诫罚之刻'] = 1
+    entries = u.entries, v.entries
+
+    def active():
+        return (u.hp and v.hp and u is b.front(u.side) and v is b.enemy(u)
+                and (u.entries, v.entries) == entries)
+
+    shield = b.clear_shield(v)
+    if not active():
+        return
+    u.shield += shield
+    if hasattr(b, 'clear_cover'):
+        cover = b.clear_cover(v)
+    else:
+        # The rule-four engine lacks the cover notification.
+        cover, v.cover = v.cover, 0
+    if not active():
+        return
+    u.cover += cover
+    zeroed = False
+    if v.up:
+        # Snapshot immunity before a scale could be consumed. A stage at -6
+        # can also reject a reduction and must not cause a dispel.
+        immune = b.immune(v, '弱化')
+        lowered = b.change(v, -args[2], ('def', 'spd'))
+        if not lowered and immune and active() and b.clear_stages(v) and active():
+            v.give('诫罚双攻归零', args[3], later=v.acted)
+            zeroed = True
+    _record(b, u, '诫罚之刻', shield=shield, cover=cover, zeroed=zeroed)
+
+
+def _forgive(b, u, args):
+    # Glossary 440. Any ailment doubles recovery, only these two are cleared.
+    if not u.hp or u is not b.front(u.side) or u.hp*args[1] >= u.maxhp or u.temp['宽恕之刻']:
+        return
+    u.temp['宽恕之刻'] = 1
+    doubled = bool(u.status)
+    amount = u.maxhp*(2 if doubled else 1)//3
+    gain = b.heal(u, amount, skill=False)
+    if doubled and u.hp and u is b.front(u.side):
+        b.cleanse(u, ('疲惫', '害怕'))
+    _record(b, u, '宽恕之刻', recovered=gain, doubled=doubled)
+
+
+def original_on_attack(b, u, v, c):
+    """Glossary 466. A landed zero-damage attack is still a hit."""
+    if (c.user is not v or c.target is not u or not c.move.attack or c.invalid or c.missed
+            or not _same_stay(b, c) or not _valid_slot(b, c) or getattr(c, 'interrupted', False)):
+        return
+    if args := _original_args(b, u, 1579):
+        _forgive(b, u, args)
+
+
 def original_opponent_use(b, u, v, c):
-    """740 guarantees one round. 1030 guarantees one attribute use."""
-    if (c.user is not v or c.target is not u or c.move.attack or not _same_stay(b, c)
-            or not v.hp or not _valid_slot(b, c) or getattr(c, '_trial_oscar_checked', False)):
+    """Sample the attack and attribute conditions at actual use."""
+    if (c.user is not v or c.target is not u or not _same_stay(b, c)
+            or not v.hp or not _valid_slot(b, c)):
+        return
+    if c.move.attack:
+        if (args := _original_args(b, u, 1579)) and not u.up:
+            # This flag is cast-local. The engine checks sure-hit separately.
+            c.soul_evasion = args[0] == 100
+            _punish(b, u, v, args)
+        return
+    if getattr(c, '_trial_oscar_checked', False):
         return
     args = _original_args(b, u, 740, 1030)
     if not args:
@@ -655,7 +722,7 @@ def _canglan_finish(b, u, v, args):
 
 
 def original_finish(b, u, v):
-    args = _original_args(b, u, 881, 1014, 1932, 1583, 1905, 1690)
+    args = _original_args(b, u, 881, 1014, 1932, 1579, 1583, 1905, 1690)
     if not args:
         return
     if u.soul == 881:
@@ -665,6 +732,9 @@ def original_finish(b, u, v):
             _record(b, u, '圣光祝福解除异常并获得攻击增伤', count=args[5], percent=args[6])
     elif u.soul in (1014, 1932):
         _canglan_finish(b, u, v, args)
+    elif u.soul == 1579:
+        _punish(b, u, v, args)
+        _forgive(b, u, args)
     elif u.soul == 1690:
         if not u.up and b.cleanse(u):
             _record(b, u, '无能力提升时解除异常')

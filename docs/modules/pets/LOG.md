@@ -2,6 +2,12 @@
 
 对应分支 `codex/pets`。新进展放在最上方，记录日期、目标、改动和依据、验证结果、剩余风险及需要总控协调的接口。提交编号可在交接回复中给出。
 
+## 2026-12-28 规则 5 候选第三十一批 · 终末大天使的诫罚与宽恕
+
+- 对照 `77e1c01`、SeerAPI `4c7b35c4` [1579](https://api.seerapi.com/v1/soulmark/1579)、[439](https://api.seerapi.com/v1/glossary_entry/439)、[440](https://api.seerapi.com/v1/glossary_entry/440)、[466](https://api.seerapi.com/v1/glossary_entry/466)。对手实际使用攻击时若自身无正段，在这次攻击记录 100% 闪避并提前结算诫罚。消除并获得对方护盾和护罩，叠加到己方当前值。敌方有正段则双防 -2，免弱化则尝试消强，成功才令双攻归零，双防已经 -6 拒绝降低不等同免疫。对方已行动时归零从下一回合算。
+- 低于半血且对手攻击命中时提前宽恕，命中零伤也可。回血为上限的 1/3，有异常则翻倍后取整，仅解除疲惫与害怕。两条各每回合一次，提前未触发时战阶结束再次检查。切换、双盾反制和反应引致的状态变化次序仍待实战。①请为 1579 登记 `original_opponent_use(b,u,v,c)`、`original_on_attack(b,u,v,c)`，战阶结束沿用原接口。②将读 `c.soul_evasion` 区分必中并按 `v.value('诫罚双攻归零')` 计算双攻。
+- Mac 无 `pwsh`，5 项新增、909 项模块、叠② `dcf3c6e` 共 1,000 项通过，4,772 场均实际出招并复算。只读① `afd2926` 进程内临时登记，64 组诫罚与宽恕时点、80 份重存通过。只测闪避和双攻归零的标志授予，②公式待实接，旧规则覆盖不变。
+
 ## 2026-12-28 规则 5 候选第三十批 · 光之惩戒、圣光祝福与转换类型
 
 - 对照 `5540a87`、SeerAPI `4c7b35c4` [881](https://api.seerapi.com/v1/soulmark/881)、[436](https://api.seerapi.com/v1/glossary_entry/436)、[437](https://api.seerapi.com/v1/glossary_entry/437)、[102](https://api.seerapi.com/v1/glossary_entry/102)。英卡洛斯免疫弱化，攻击结束在行动结束时结算，高于 280 附伤并封属，低于 280 吸取并令己方必暴，等于不响应。首次致死的当回合每次致死均保留 1 点，当次战阶结束解除异常并获得下 3 次攻击普通增伤 150%。暂按实际用攻击消耗，未中也耗一次，多段只耗一次，切换清空。战阶中断不延补。①需登记 881 的 `original_immune(b,u,v,kind)`、`original_action_end(b,u,v)`、`original_damage_bonus(b,u,v,c)`、`original_lethal_damage(b,u,v,kind,amount,c)`。②将接克制系数下限 2。
