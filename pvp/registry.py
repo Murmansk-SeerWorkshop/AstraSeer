@@ -48,8 +48,9 @@ def turn_end(b, u):
 
 
 def trial_attack_has(c, eid, *, rules_version):
-    """Rule 4 stat and cap queries are inherent, argument-free attack clauses."""
-    if rules_version < 4 or c is None or not c.user.trial_only or not c.move.attack:
+    """Versioned, argument-free inherent clauses on trial attacks only."""
+    minimum = 5 if eid == 195 else 4
+    if rules_version < minimum or c is None or not c.user.trial_only or not c.move.attack:
         return False
     # Do not accept 36391's parameterized 1767 as a zero-argument clause.
     return (trial_effects.has(c.id, eid, rules_version=rules_version)

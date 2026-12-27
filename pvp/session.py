@@ -61,8 +61,14 @@ def describe(b, side, action):
         p = b.teams[side][int(action[7:])]
         label = '补位' if b.pending else '换入'
         text = f'{label} {p.name}  {p.hp}/{p.maxhp}'
-        if b.rules_version >= 5 and (percent := b.party[side].get('后继体力上限削减')):
-            text += f'  登场时体力上限 −{percent}%'
+        if b.rules_version >= 5:
+            party = b.party[side]
+            if percent := party.get('后继体力上限削减'):
+                text += f'  登场时体力上限 −{percent}%'
+            if divisor := party.get('后继削减分母'):
+                text += f'  登场时体力上限 −1/{divisor}'
+            if divisor := party.get('后继吸取分母'):
+                text += f'  登场时对方吸取最大体力的 1/{divisor}'
         if b.experimental:
             from .trial import soul_note
             note = soul_note(p.uid, p.soul, rules_version=b.rules_version)

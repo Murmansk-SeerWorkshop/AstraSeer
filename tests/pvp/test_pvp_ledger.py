@@ -269,6 +269,98 @@ class AttackReflect(unittest.TestCase):
             self.assertEqual((v.charges['免伤反真'], u.hp), (1, u.maxhp))
 
 
+class HealingReduction(unittest.TestCase):
+    """761 reduces recovery on the recipient, including non-skill recovery."""
+
+    def test_only_rules_five_reads_a_valid_percentage(self):
+        for version in (1, 2, 3, 4, 5):
+            with self.subTest(version=version):
+                b = Battle([4422], [3056], rules_version=version)
+                v = b.front(1)
+                v.hp = 1
+                v.give('受疗降低', 3, 30)
+                self.assertEqual(b.heal(v, 101), 70 if version == 5 else 101)
+                # Multiplying by the binary float 0.7 would round 63 down to 62.
+                self.assertEqual(b.heal(v, 90), 63 if version == 5 else 90)
+                for bad in (True, 0, -1, 101, 50.0, '50'):
+                    v.hp = 1
+                    v.give('受疗降低', 3, bad)
+                    self.assertEqual(b.heal(v, 100), 100)
+                v.give('受疗降低', 3, 1)
+                self.assertEqual(b.heal(v, 100), 99 if version == 5 else 100)
+
+    def test_delayed_start_expiry_purge_and_switch(self):
+        b = Battle([4422], [3056, 4422], rules_version=5)
+        v = b.front(1)
+        v.hp = 1
+        v.acted = True
+        v.give('受疗降低', 1, 100, later=v.acted)
+        self.assertEqual(b.heal(v, 50), 50)
+        b.turn = 2
+        b.start()
+        self.assertEqual(b.heal(v, 50, skill=False), 0)
+        b.turn = 3
+        b.start()
+        self.assertEqual(b.heal(v, 50), 50)
+        v.give('受疗降低', 3, 50)
+        self.assertTrue(b.purge(v))
+        self.assertEqual(b.heal(v, 50), 50)
+        v.give('受疗降低', 3, 50)
+        b.switch(1, 1)
+        b.switch(1, 0)
+        self.assertEqual(b.heal(v, 50), 50)
+
+    def test_standard_half_healing_uses_the_stronger_rate_once(self):
+        # Provisional overlap rule for 761 and the two standard half-heal flags.
+        for key in ('抑疗', '减疗'):
+            with self.subTest(key=key):
+                b = battle(3056)
+                u, v = b.front(0), b.front(1)
+                v.hp = 1
+                u.give(key, 3)
+                for rate, gain in ((30, 50), (50, 50), (100, 0)):
+                    v.give('受疗降低', 3, rate)
+                    self.assertEqual(b.heal(v, 100, skill=False), gain)
+
+    def test_761_stays_with_recipient_if_originator_leaves(self):
+        b = Battle([4422, 3586], [3056], rules_version=5)
+        v = b.front(1)
+        v.hp = 1
+        v.give('受疗降低', 3, 30)
+        b.switch(0, 1)
+        self.assertEqual(b.heal(v, 90), 63)
+        b.set_hp(v, 250, '体力设置')
+        self.assertEqual(v.hp, 250)
+
+    def test_star_redemption_and_passive_adjustment_before_hp_cap(self):
+        b = Battle([4510], [3056], audit=True, rules_version=5)
+        v = b.front(1)
+        v.hp -= 20
+        v.status['星赎'] = 3
+        v.give('受疗降低', 3, 30)
+        self.assertEqual(b.heal(v, 100), 20)
+        event = b.ledger.report(b)['events'][-1]
+        # +30% from 星赎, -30% from 761, then soul 1723 halves the result.
+        self.assertEqual((event['raw'], event['adjusted'], event['recovered']), (100, 45, 20))
+
+    def test_drain_reduces_only_recovery_after_resistance_and_cover(self):
+        b = battle(3056)
+        u, v = b.front(0), b.front(1)
+        u.resist['百分比'], u.cover = 25, 5
+        v.hp = 1
+        v.give('受疗降低', 3, 30)
+        v.give('禁疗', 3)
+        b.ledger = Ledger(b)
+        self.assertEqual(b.heal(v, 100), 0)
+        self.assertEqual(b.drain(v, u, 100, skill=False), 70)
+        report = b.ledger.report(b)
+        blocked, hit, heal = report['events']
+        self.assertEqual(blocked['reason'], '禁疗')
+        self.assertEqual((hit['adjusted'], hit['cover'], hit['loss']), (75, 5, 70))
+        self.assertEqual((heal['raw'], heal['adjusted'], heal['recovered']), (70, 49, 49))
+        self.assertEqual([(r['net_loss'], r['residual']) for r in report['net']], [(70, 0), (-49, 0)])
+
+
 class MultiHit(unittest.TestCase):
     def test_late_overkill_updates_limited_and_counts_nested_revival_once(self):
         # Seed 1, 3056: original hits 24+13+13, HP removed 24+13+12.
