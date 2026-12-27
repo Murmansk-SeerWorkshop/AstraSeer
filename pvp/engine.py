@@ -100,7 +100,8 @@ class Battle(Effects):
                 self.timeline.append(dict(turn=self.turn, phase=self.phase, hook=phase,
                                           side=u.side, slot=u.slot, uid=u.uid, soul=u.soul))
             if u.trial_only and phase != 'opponent_used':
-                return func(self, u, self.enemy(u))
+                payload = args if phase in registry.GROUP_SOUL_PHASES else ()
+                return func(self, u, self.enemy(u), *payload)
             return func(self, u, *args)
 
     def snapshot(self):
@@ -250,6 +251,8 @@ class Battle(Effects):
                 return move_rules.opposed_priority(0, mid, self.enemy(u), against)
             return 0
         value = m.priority + u.value('先制') - u.value('降先制') + u.value('登场先制')
+        if self.rules_version >= 5 and u.charges['后继技能强化']:
+            value += u.marks['后继技能先制']
         value += u.temp['先制'] + ('超频' in u.status) + bool(u.value('觉醒'))
         if m.attack:
             value += u.value('攻击先制') + u.temp['攻击先制']
@@ -414,7 +417,8 @@ class Battle(Effects):
         u.temp['使用技能'] += 1
         u.streak = u.streak + 1 if mid == u.last_move else 1
         u.last_move = mid
-        c = Cast(u, v, m, first, power=m.power, bypass=force)
+        inherited = field_rules.successor_multiplier(self, u, m)
+        c = Cast(u, v, m, first, power=m.power, bypass=force, multiplier=inherited)
         # 574. Reaching actual use spends the first grant even on an invalid
         # move. Its second grant requires a landed attack, possibly much later.
         team_grants = self.rules_version >= 5 and u is self.front(u.side)
@@ -496,7 +500,7 @@ class Battle(Effects):
                 if c.invalid or not u.hp or not v.hp:
                     break
                 segment = Cast(u, v, m, first, power=c.power, crit=next_crit, damage_guard=c.damage_guard,
-                               ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
+                               multiplier=inherited, ignore_defense=c.ignore_defense, reflect_guard=c.reflect_guard,
                                immunity_guard=c.immunity_guard, hit_multiplier=c.hit_multiplier,
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
@@ -585,6 +589,9 @@ class Battle(Effects):
             self.trigger('acted', u)
         field_rules.action_end(self, u)
         registry.action_end(self, u)
+        if self.rules_version >= 5 and u is self.front(u.side) and self.enemy(u).trial_only:
+            # 841 can reset HP before a fall interrupts the second action.
+            self.trigger('opponent_action_end', self.enemy(u))
 
     def end_phase(self, *, interrupted=False):
         # A fall at the first action boundary cancels only the battle-end window.
