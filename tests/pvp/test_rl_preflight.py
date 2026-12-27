@@ -234,8 +234,8 @@ class PreflightRuntime(unittest.TestCase):
         from pvp.rl import preview as module
         original = module.sample_iteration
 
-        def corrupt(*args):
-            result = original(*args)
+        def corrupt(*args, **kwargs):
+            result = original(*args, **kwargs)
             result[3]['reward'][0, 0] += .1
             return result
 

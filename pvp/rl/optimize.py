@@ -5,6 +5,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from .action_stats import ActionCounts
 from .actions import ACTION_COUNT
 from .model import bar_only
 from .observation import WIDTH
@@ -260,6 +261,7 @@ def imitate_epoch(net, optim, games, *, batch, device, outcome_weight=.25, spars
         raise ValueError('模仿只允许经过整局验收的训练分组')
     net.train()
     total, count, correct, stats = 0., 0, 0, []
+    tally = ActionCounts()
     for block in torch.randperm(len(games)).split(batch):
         episodes = [e for index in block.tolist() for e in games[index].episodes]
         tensors = imitation_batch(episodes, device, with_returns=True)
@@ -268,6 +270,10 @@ def imitate_epoch(net, optim, games, *, batch, device, outcome_weight=.25, spars
         if terms is None:
             continue
         loss, actor, critic, nll, accuracy, selected, labels = terms
+        x, _, valid, _, _ = tensors
+        legal = x[..., -ACTION_COUNT:]
+        active = valid & (legal.sum(-1) > 1)
+        tally.add(legal[active].cpu().numpy(), labels.cpu().numpy())
         norm = _update(net, optim, loss)
         total += float(actor.detach()) * len(labels)
         correct += int((selected.argmax(-1) == labels).sum())
@@ -277,4 +283,5 @@ def imitate_epoch(net, optim, games, *, batch, device, outcome_weight=.25, spars
         raise ValueError('示范没有自主决策')
     means = torch.stack(stats).mean(0).cpu().tolist()
     return dict(zip(('outcome_nll', 'outcome_accuracy', 'value_mse', 'grad_norm'), means, strict=True),
-                cross_entropy=total/count, train_agreement=correct/count, actor_steps=count)
+                cross_entropy=total/count, train_agreement=correct/count, actor_steps=count,
+                **tally.report())

@@ -4,7 +4,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from time import perf_counter
 
-from .actions import ACTION_COUNT, DEFAULT_INVENTORY, INVENTORY_MODES, ITEM_START
+from .actions import ACTION_COUNT, DEFAULT_INVENTORY, INVENTORY_MODES
 from .artifacts import canonical, write_json
 from .demonstrations import human_assignments, read_corpus
 from .runtime import Learner, Metrics, config, configure, console_config, read_state, run_lock
@@ -142,7 +142,7 @@ def _opponent(learner):
     return f"snapshot-{entry['update']}", learner.opponent, index
 
 
-def sample_iteration(learner, group, hp):
+def sample_iteration(learner, group, hp, *, action_stats=None):
     """Collect one fresh on-policy batch without changing weights or the score table."""
     from .rollout import play
 
@@ -150,31 +150,34 @@ def sample_iteration(learner, group, hp):
     plan = [(learner.rng.getrandbits(63), (i+learner.updates) % 2) for i in range(hp['episodes'])]
     began = perf_counter()
     scores, data = play(group, learner.policy, plan, opponent, split='train',
-                        inventory=hp['inventory'], sample=True)
+                        inventory=hp['inventory'], sample=True, action_stats=action_stats)
     return label, index, scores, data, perf_counter()-began
 
 
 def _iteration(learner, group, hp):
-    import numpy as np
+    from .action_stats import ActionCounts
     from .optimize import ppo
 
     began = perf_counter()
-    label, index, scores, data, duration = sample_iteration(learner, group, hp)
+    tally = ActionCounts()
+    label, index, scores, data, duration = sample_iteration(learner, group, hp, action_stats=tally)
+    selections = tally.report()
+    n = int(data['valid'].sum())
+    if len(selections['action_counts']) != ACTION_COUNT or sum(selections['action_counts']) != n:
+        raise ValueError('采样动作计数与有效训练步数不符')
     metrics = ppo(learner.policy, learner.optim, data, **{k: hp[k] for k in
                   ('epochs', 'batch', 'device', 'clip', 'entropy',
                    'outcome_weight', 'sparse_weight', 'target_kl')})
     if index is not None:
         learner.history.record(index, scores)
     learner.updates += 1
-    n = int(data['valid'].sum())
     learner.steps += n
     if learner.updates % hp['snapshot'] == 0:
         learner.history.add(learner.policy, learner.updates)
-    counts = np.bincount(data['action'][data['valid']], minlength=ACTION_COUNT)
     return dict(event='ppo', update=learner.updates, opponent=label, steps=learner.steps,
                 games=len(scores), wins=int((scores == 1).sum()), draws=int((scores == 0).sum()),
                 losses=int((scores == -1).sum()), score=float((scores.mean()+1)/2),
-                decisions=n, action_counts=counts.tolist(), item_uses=int(counts[ITEM_START:].sum()),
+                decisions=n, **selections, item_uses=sum(selections['item_selections'].values()),
                 sampling_steps_per_second=round(n/duration, 2),
                 seconds=round(perf_counter()-began, 3), history=learner.history.table(), **metrics)
 

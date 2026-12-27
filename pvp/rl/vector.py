@@ -5,7 +5,8 @@ from traceback import format_exc
 import numpy as np
 
 from training import SPLITS
-from .actions import ACTION_COUNT, DEFAULT_INVENTORY, INVENTORY_MODES
+from ..items import remaining
+from .actions import ACTION_COUNT, DEFAULT_INVENTORY, INVENTORY_MODES, ITEM_IDS, ITEM_START
 from .baselines import BASELINES, choose, reply_rng
 from .env import Arena
 
@@ -29,6 +30,7 @@ class _Games:
 
     def step(self, actions):
         reward = np.zeros(len(self.games), dtype=np.float32)
+        consumed = np.zeros(len(self.games), dtype=bool)
         for i, (env, side, rng) in enumerate(self.games):
             if self.done[i]:
                 continue
@@ -37,7 +39,15 @@ class _Games:
             other = self.rows[i, 1]
             if self.opponent != 'network':
                 reply = choose(self.opponent, other, rng)
+            if action >= ITEM_START:
+                key = ITEM_IDS[action-ITEM_START]
+                stock = remaining(env.battle, side)[key]
             views = env.step(reply, action) if side else env.step(action, reply)
+            if action >= ITEM_START:
+                debit = stock - remaining(env.battle, side)[key]
+                if debit not in (0, 1) or bool(debit) != (env.battle.public.last_item[side] == key):
+                    raise ValueError('本方药剂库存变化与执行消息不一致')
+                consumed[i] = bool(debit)
             if env.battle.done:
                 self.done[i] = True
                 self.scores[i] = env.result()[side]
@@ -48,7 +58,7 @@ class _Games:
             else:
                 self.rows[i] = views[side], views[1-side]
                 reward[i] = GAMMA * env.battle.public.potential(side) - before
-        return self.rows, reward, self.done, self.scores
+        return self.rows, reward, self.done, self.scores, consumed
 
 
 def _worker(pipe):
@@ -127,6 +137,7 @@ class Vector:
         workers = min(len(plan), self.workers)
         self.slices = [slice(i*len(plan)//workers, (i+1)*len(plan)//workers) for i in range(workers)]
         self._network = opponent == 'network'
+        self.last_consumed = None
         rows, = self._map('start', plan, opponent, split, inventory, season)
         self._mask = rows[..., -ACTION_COUNT:].astype(bool)
         return rows
@@ -148,7 +159,9 @@ class Vector:
             raise ValueError('尝试提交掩码外的动作')
         result = self._map('step', indices)
         self._mask = None if result[2].all() else result[0][..., -ACTION_COUNT:].astype(bool)
-        return result
+        # Public receipt after both choices commit. Never an observation or a training label.
+        self.last_consumed = result[4]
+        return result[:4]
 
     def close(self):
         self._closed = True

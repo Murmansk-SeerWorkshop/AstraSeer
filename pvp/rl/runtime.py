@@ -33,7 +33,7 @@ def config(hyperparameters, provenance, *, training_fingerprint=None):
     import torch
 
     modules = ('train', 'runtime', 'optimize', 'artifacts', 'vector', 'rollout',
-               'baselines', 'demonstrations')
+               'baselines', 'demonstrations', 'action_stats')
     # A train-only preview must never pass as an exportable full-version checkpoint.
     version = (dict(fingerprint=fingerprint()) if training_fingerprint is None
                else dict(fingerprint=None, training_fingerprint=training_fingerprint))
@@ -103,6 +103,9 @@ def _check_progress(folder, raw, state):
         if not isinstance(row, dict):
             raise ValueError('已提交的指标行格式不正确')
         event = row.get('event')
+        if event in ('ppo', 'imitation') and 'action_counts' in row:
+            from .action_stats import check_counts
+            check_counts(row)
         if index == 0:
             if event != 'init' or row.get('config') != settings:
                 raise ValueError('指标初始配置和检查点不一致')
