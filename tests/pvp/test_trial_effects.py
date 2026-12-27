@@ -2265,6 +2265,83 @@ class TrialExtraDispatchV5(unittest.TestCase):
         index = references()['skills']['37742'].index([883, [20, 100]])
         self.assertFalse(trial.covered(37742, rules_version=5)[index])
 
+    def test_complete_event_sets_compile_once_without_activating_callbacks(self):
+        from unittest.mock import Mock
+        b, c = TrialTimedEffectsV5.cast(4126, 34594)
+        events = ('enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end',
+                  'defeated', 'enemy_entry', 'used', 'missed', 'after_attack', 'on_attack',
+                  'opponent_use', 'opponent_used', 'damage_bonus', 'incoming_damage',
+                  'shield_broken', 'boosts_cleared', 'purged', 'status_immunity')
+        self.assertEqual(trial.EXTRA_EVENTS, frozenset(events))
+        callbacks = {name: Mock(return_value=True) for name in ('hit', *events)}
+        self.install(self.provider(c.id, 985, ('hit', *events), None, **callbacks))
+        self.assertEqual(trial.covered(c.id, rules_version=5), (True, True, True))
+        self.assertEqual([phase for phase, _ in trial._plan(c.id, 5).events], list(events))
+        before = b.snapshot(), b.rng.getstate()
+        for phase in events:
+            (sid, extra), = trial.listeners(c.user, phase, 5)
+            self.assertEqual((sid, extra.eid, extra.args), (c.id, 985, (2,)))
+            self.assertIs(extra.callback, callbacks[phase])
+            callbacks[phase].assert_not_called()
+        self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+        trial.hit(b, c)
+        callbacks['hit'].assert_called_once_with(b, c, 985, (2,))
+
+    def test_rejects_incomplete_multi_stage_handlers_as_a_whole(self):
+        from unittest.mock import Mock
+        callback = Mock(return_value=True)
+        b, c = TrialTimedEffectsV5.cast(4126, 34594)
+        for spec in ((), ['hit'], ('hit', 'hit'), ('hit', 'used', 'used'),
+                     ('hit', []), ('hit', 'typo'), ('hit', 'invalid'), ('hit', 'leave'),
+                     ('prepare', 'priority'), ('priority', 'used'), ('used',), 'used'):
+            with self.subTest(spec=spec):
+                self.install(self.provider(c.id, 985, spec, callback, hit=callback, prepare=callback,
+                                           priority=callback, invalid=callback, used=callback, typo=callback))
+                self.assertFalse(trial.covered(c.id, rules_version=5)[1])
+                self.assertEqual(tuple(trial.listeners(c.user, 'used', 5)), ())
+                trial.hit(b, c)
+                callback.assert_not_called()
+        self.install(self.provider(c.id, 985, ('hit', 'priority'), None,
+                                   hit=callback, priority=lambda *_: 2))
+        self.assertEqual(trial.priority_bonus(b, c.user, c.id), 2)
+        self.assertEqual(tuple(trial.listeners(c.user, 'priority', 5)), ())
+
+    def test_listeners_obey_slots_then_source_order_and_do_not_filter_departures(self):
+        def callback(*_):
+            self.fail('listeners must only enumerate')
+
+        owner = dict(uid=4125, moves=[34592, 30749, 27344, 34590, 34593])
+        b, c = TrialPhaseCandidates.cast(owner, 34592, version=5)
+        self.install(self.provider(30749, 750, 'used', callback),
+                     self.provider(34592, 1132, ('hit', 'used'), None, hit=callback, used=callback),
+                     self.provider(34592, 1131, ('hit', 'used'), None, hit=callback, used=callback),
+                     self.provider(34592, 1080, 'used', callback))
+        c.user.hp = 0
+        expected = [(34592, 1080), (34592, 1131), (34592, 1132), (30749, 750)]
+        self.assertEqual([(s, item.eid) for s, item in trial.listeners(c.user, 'used', 5)], expected)
+        for version in (1, 2, 3, 4):
+            self.assertFalse(tuple(trial.listeners(c.user, 'used', version)))
+            self.assertFalse(trial._plan(c.id, version).events)
+        _, standard = fixture(34592)
+        standard.user.skills[34592] = c.move
+        self.assertFalse(tuple(trial.listeners(standard.user, 'used', 5)))
+        self.assertFalse(tuple(trial.listeners(c.user, 'unknown', 5)))
+        self.assertFalse(tuple(trial.listeners(b.front(1), 'used', 5)))
+
+    def test_inherent_event_limits_and_compound_tag_keep_unverified_rows_out(self):
+        def callback(*_):
+            return True
+
+        for phase in ('used', 'missed', 'damage_bonus', 'enter', 'after_turn', 'hit'):
+            self.install(self.provider(34592, 1080, phase, callback))
+            accepted = phase in ('used', 'missed', 'damage_bonus', 'enter')
+            self.assertEqual(trial.covered(34592, rules_version=5)[0], accepted)
+            self.assertEqual(trial.has(34592, 1080, rules_version=5), accepted)
+        self.install(self.provider(37087, 2079, ('prepare', 'priority'), None,
+                                   prepare=callback, priority=callback))
+        index = references()['skills']['37087'].index([2079, []])
+        self.assertFalse(trial.covered(37087, rules_version=5)[index])
+
 
 class TrialLatePhasesV5(unittest.TestCase):
     cast = staticmethod(TrialEngineClausesV5.cast)

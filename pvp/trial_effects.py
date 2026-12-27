@@ -617,9 +617,17 @@ def _effect(sid, eid, a):
 # handlers from the file system or trust an EID alone as evidence of coverage.
 EXTRAS = (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
           trial_extra_e, trial_extra_f)
-_EXTRA_PHASES = {'iconHit': ('hit', 'prepare', 'verdict'),
-                 'iconInherent': ('priority', 'invalid', 'prepare'),
-                 'unmarked': ('hit',)}
+EXTRA_EVENTS = frozenset({
+    'enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end', 'defeated',
+    'enemy_entry', 'used', 'missed', 'after_attack', 'on_attack', 'opponent_use', 'opponent_used',
+    'damage_bonus', 'incoming_damage', 'shield_broken', 'boosts_cleared', 'purged', 'status_immunity',
+})
+_HIT_PHASES = frozenset({'hit', 'prepare', 'verdict'})
+_EXTRA_PHASES = {
+    'iconHit': _HIT_PHASES | EXTRA_EVENTS | {'priority'},
+    'iconInherent': {'priority', 'invalid', 'prepare', 'used', 'missed', 'damage_bonus', 'enter'},
+    'unmarked': {'hit'},
+}
 
 
 @dataclass(frozen=True)
@@ -646,18 +654,28 @@ def _extra(sid, index, eid, args, tag, rules_version):
     compile_clause = getattr(owners[0], 'compile_clause', None)
     if not callable(compile_clause):
         return None
-    phase = compile_clause(sid, eid, args)
-    if not isinstance(phase, str) or phase not in _EXTRA_PHASES[tag]:
+    phases = compile_clause(sid, eid, args)
+    if isinstance(phases, str):
+        phases = (phases,)
+    if (not isinstance(phases, tuple) or not phases or any(type(p) is not str for p in phases)
+            or len(set(phases)) != len(phases) or not set(phases) <= _EXTRA_PHASES[tag]):
         return None
-    if phase in ('prepare', 'verdict'):
+    if tag == 'iconHit' and (_HIT_PHASES.isdisjoint(phases)
+                             or ('priority' in phases and 'hit' not in phases)):
+        return None
+    if 'prepare' in phases or 'verdict' in phases:
         panel = trial_table()['skills'].get(str(sid))
         category = panel[1] if panel else combat()['skills'][str(sid)][0]
         if category not in (1, 2):
             return None
-    callback = getattr(owners[0], phase, None)
-    if callable(callback):
-        return phase, _Extra(eid, args, callback)
-    return None
+    # A partial declaration must neither run its first stage nor count as covered.
+    handlers = []
+    for phase in phases:
+        callback = getattr(owners[0], phase, None)
+        if not callable(callback):
+            return None
+        handlers.append((phase, _Extra(eid, args, callback)))
+    return handlers
 
 
 @dataclass(frozen=True)
@@ -675,6 +693,7 @@ class _Plan:
     after_turn: tuple = ()
     receive: tuple = ()
     before_damage: tuple = ()
+    events: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -714,7 +733,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     rules5 = rules_version >= 5 and sid in _trial_moves()
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
     verdicts, per_turn, priority, deferred = [], [], [], []
-    receive, before = [], []
+    receive, before, events = [], [], []
     on_purge = ()
     stage_rows, indices = [], set()
 
@@ -751,9 +770,12 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             extra = _extra(sid, i, eid, a, tag, rules_version)
             if extra is not None:
                 flush()
-                phase, handler = extra
-                {'prepare': prep, 'hit': hits, 'invalid': invalid,
-                 'priority': priority, 'verdict': verdicts}[phase].append(handler)
+                for phase, handler in extra:
+                    if phase in EXTRA_EVENTS:
+                        events.append((phase, handler))
+                    else:
+                        {'prepare': prep, 'hit': hits, 'invalid': invalid,
+                         'priority': priority, 'verdict': verdicts}[phase].append(handler)
                 if tag == 'iconInherent':
                     inherent.add(eid)
                 flags[i] = True
@@ -876,7 +898,18 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
         before.clear()
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
                  tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority),
-                 tuple(deferred), tuple(receive), tuple((eid, a) for _, eid, a in before))
+                 tuple(deferred), tuple(receive), tuple((eid, a) for _, eid, a in before), tuple(events))
+
+
+def listeners(u, phase, rules_version):
+    """Yield equipped clauses in slot and row order. The caller checks event liveness."""
+    if (rules_version < 5 or not u.trial_only or not EXTRAS
+            or type(phase) is not str or phase not in EXTRA_EVENTS):
+        return
+    for sid in u.skills:
+        for event, handler in _plan(sid, rules_version).events:
+            if event == phase:
+                yield sid, handler
 
 
 def covered(sid, *, rules_version=CURRENT_RULES):
