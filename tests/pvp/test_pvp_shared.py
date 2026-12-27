@@ -53,6 +53,54 @@ class TemporaryStages(unittest.TestCase):
             self.assertEqual(v.stages['def'], 0 if crit else 2)
 
 
+class IgnoreDefenseBoost(unittest.TestCase):
+    # Supply only 195. The registry must still verify the move and rule version.
+    def setUp(self):
+        self.enterContext(patch.object(trial_effects, 'has', side_effect=lambda sid, eid, **kw: eid == 195))
+
+    @staticmethod
+    def pair(uid, version=5):
+        moves = {4942: [13178, 38522, 29444, 29445], 3994: [33950, 38676, 29539, 27048]}
+        b = Battle([dict(uid=uid, moves=moves.get(uid))],
+                   [dict(uid=2724, panel={'hp': 10000, 'def': 401, 'spd': 451})],
+                   experimental=True, audit=True, seed=7, rules_version=version)
+        return b, b.front(0), b.front(1)
+
+    def test_195_is_inherent_and_preserves_zero_and_negative_stages(self):
+        for uid, mid, base in [(4942, 13178, 451), (3994, 33950, 401), (4749, 37883, 401)]:
+            for stage in (2, 0, -2):
+                with self.subTest(mid=mid, stage=stage):
+                    b, u, v = self.pair(uid)
+                    v.stages.update({'def': stage, 'spd': stage, 'spe': 1})
+                    before = v.stages.copy()
+                    u.charges['命中失效'] = 1
+                    c = b.execute(u, mid, True)
+                    self.assertTrue(c.hit_muted and not c.crit)
+                    formula = b.ledger.report(b)['events'][0]['formula']
+                    self.assertEqual(formula['defense'], base//2 if stage < 0 else base)
+                    self.assertEqual(v.stages, before)
+
+    def test_195_never_leaks_to_old_rules_or_a_different_move(self):
+        for version in range(1, 6):
+            with self.subTest(version=version):
+                b, u, v = self.pair(3994, version)
+                v.stages['def'] = 2
+                u.charges['命中失效'] = 2
+                b.execute(u, 33950, True)
+                b.execute(u, 38676, True)  # 494 has a different scope.
+                defenses = [e['formula']['defense'] for e in b.ledger.report(b)['events']
+                            if e['kind'] == '攻击']
+                self.assertEqual(defenses, [401 if version == 5 else 802, 802])
+
+    def test_195_does_not_disable_ordinary_critical_hit_reset(self):
+        b, u, v = self.pair(4942)
+        v.stages.update({'def': 2, 'spd': 3, 'spe': 1})
+        u.give('必暴', 1)
+        self.assertTrue(b.execute(u, 13178, True).crit)
+        self.assertEqual(b.ledger.report(b)['events'][0]['formula']['defense'], 451)
+        self.assertEqual((v.stages['def'], v.stages['spd'], v.stages['spe']), (2, 0, 1))
+
+
 class NextAttackDefense(unittest.TestCase):
     @staticmethod
     def pair(uid=2724, version=5):

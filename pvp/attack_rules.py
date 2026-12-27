@@ -83,7 +83,8 @@ def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
               else u.stat(offense, map_stage=attack_stage))
     if c.id == 38484 and u.stages[offense] < 0:
         attack = scaled(u.base[offense], -u.stages[offense])
-    ignore = c.crit or (c.id == 38074 and c.allows(2327)) or u.value('无视强化')
+    ignore = (c.crit or (c.id == 38074 and c.allows(2327)) or u.value('无视强化')
+              or registry.trial_attack_has(c, 195, rules_version=rules_version))
     defense_stat = v.stat(defense, ignore_boost=ignore, map_stage=defense_stage)
     if c.id == 38393 and v.stages[defense] > 0:
         defense_stat = scaled(v.base[defense], -v.stages[defense])

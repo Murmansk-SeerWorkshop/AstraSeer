@@ -54,6 +54,27 @@ class Effects:
         party['后继体力上限削减'] = min(old + percent, cap)
         return True
 
+    def _mark_knockout(self, v, key, divisor):
+        # Glossary 327. Bind to the losing side during verdict, before the
+        # defeated front leaves. A reserve takeover is not a defeat.
+        if (self.rules_version < 5 or self.done or v is not self.front(v.side)
+                or v.hp or v.out or v.reserve or v.temp['主动退场']
+                or type(divisor) is not int or divisor < 2):
+            return False
+        party = self.party[v.side]
+        if key in party and party[key] <= divisor:
+            return False
+        party[key] = divisor
+        return True
+
+    def reduce_next_entry_hp_fraction(self, v, divisor):
+        """67. Reduce the next entrant's maximum HP by one part in divisor."""
+        return self._mark_knockout(v, '后继削减分母', divisor)
+
+    def drain_next_entry(self, v, divisor):
+        """840. The active foe at entry will drain the next entrant once."""
+        return self._mark_knockout(v, '后继吸取分母', divisor)
+
     def pp(self, u, change, ids=None):
         if change < 0 and self.bench_safe(u):
             return 0
@@ -284,7 +305,14 @@ class Effects:
             return 0
         if '星赎' in u.status:
             n *= 1.3
-        if self.enemy(u).value('抑疗') or self.enemy(u).value('减疗'):
+        rival = self.enemy(u)
+        half = rival.value('抑疗') or rival.value('减疗')
+        percent = u.value('受疗降低') if self.rules_version >= 5 else 0
+        if type(percent) is int and 0 < percent <= 100:
+            # 761 belongs to the recipient. Overlap with a standard half-heal
+            # marker provisionally uses the larger reduction just once.
+            n = n * (100 - max(percent, 50 if half else 0)) / 100
+        elif half:
             n *= .5
         n = passives.adjust_healing(self, u, n)
         before = u.hp

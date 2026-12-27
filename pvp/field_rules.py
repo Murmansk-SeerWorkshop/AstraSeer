@@ -68,22 +68,37 @@ def transfer(b, old, entering, replacement):
     if entering or replacement:
         prayer = 0
     stacks = old.memory.pop('荒古之慑', 0)
-    # Bind 883 before either enter hook. A mark created during a double
-    # entry belongs to the following switch, never the other new front.
-    penalty = b.party[old.side].pop('后继体力上限削减', 0) if b.rules_version >= 5 else 0
-    return prayer, stacks, penalty
+    # Bind both teams' old marks before either entry hook. New marks
+    # created by an entry must wait for the following switch.
+    penalties = {}
+    if b.rules_version >= 5:
+        party = b.party[old.side]
+        for key in ('后继体力上限削减', '后继削减分母', '后继吸取分母'):
+            if key in party:
+                penalties[key] = party.pop(key)
+    return prayer, stacks, penalties
 
 
 def switched(b, u, transfer, entering, replacement):
     side = u.side
-    prayer, stacks, penalty = transfer
+    prayer, stacks, penalties = transfer
     if prayer:
         b.heal(u, prayer)
     if n := b.party[side].pop('龙神惩戒', 0):
         b.limit_hp(u, u.maxhp*(10-n)//10, reason='龙神惩戒')
-    if penalty:
+    if penalty := penalties.get('后继体力上限削减'):
         b.limit_hp(u, u.maxhp*(100-penalty)//100, reason='后继体力上限削减')
         b.note(u, f'体力上限降至 {u.maxhp}')
+    if divisor := penalties.get('后继削减分母'):
+        b.limit_hp(u, u.maxhp*(divisor-1)//divisor, reason='击败后削减体力上限')
+        b.note(u, f'体力上限削减 1/{divisor}，降至 {u.maxhp}')
+    if divisor := penalties.get('后继吸取分母'):
+        # 840 and glossaries 323, 356, 386. The user's side owns the
+        # drain, so use the living front after both switches.
+        source = b.enemy(u)
+        if source.hp and u.hp:
+            b.note(source, f'吸取对方出战精灵最大体力的 1/{divisor}')
+            b.drain(source, u, u.maxhp//divisor)
     if stacks:
         b.damage(b.enemy(u), u, max(90*stacks, u.maxhp*9//100), '固定')
     if b.party[side].pop('继任臣服', False):
