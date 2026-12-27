@@ -1,13 +1,17 @@
 """Reviewed rules-5 H clauses. The compiler owns slot order, tags and logging."""
-from . import (trial_extra_h_early as early, trial_extra_h_late as late,
-               trial_extra_h_middle as middle, trial_extra_h_tail as tail)
+from . import (trial_extra_h_early as early, trial_extra_h_events as events, trial_extra_h_late as late,
+               trial_extra_h_middle as middle, trial_extra_h_snapshot as snapshot, trial_extra_h_tail as tail)
+from .state import Cast
 from .trial_extra_h_common import actual_use
 
 
+_AT_USE = {1708: 'total_damage_taken_at_use', 2461: 'user_up_at_use'}
 _CLAUSES = {}
 _HANDLERS = {}
-for _group in (early, middle, late, tail):
+for _group in (early, middle, late, tail, events, snapshot):
     for _eid, _row in _group.CLAUSES.items():
+        if _eid in _AT_USE and _AT_USE[_eid] not in Cast.__dataclass_fields__:
+            continue
         if _eid in _CLAUSES:
             raise ValueError(f'重复的 H 组试验词条 {_eid}')
         _CLAUSES[_eid] = _row
@@ -24,17 +28,26 @@ def compile_clause(sid, eid, args: tuple):
             or any(type(n) is not int for n in args)):
         return None
     row = _CLAUSES.get(eid)
-    return row[1] if row and row[2].get(sid) == args else None
+    if not row or row[2].get(sid) != args:
+        return None
+    if eid == 2388:
+        # Effects imports the registry during startup. Check the capability
+        # at compile time so older engines cannot run only the cleanse/cost.
+        from .effects import Effects
+        if not callable(getattr(Effects, 'element_damage', None)):
+            return None
+    return row[1]
 
 
 def _handler(b, u, sid, eid, args, phase):
-    if (b.rules_version >= 5 and u.trial_only and u.hp and b.front(u.side) is u
+    if (b.rules_version >= 5 and b.experimental and u.trial_only and u.hp and b.front(u.side) is u
             and compile_clause(sid, eid, args) and sid in u.skills):
         return _HANDLERS.get((eid, phase))
 
 
 def _cast(b, c, eid, args, phase, *payload):
     if (c.bonus or c.user.entries != c.user_entry
+            or (phase != 'verdict' and (c.target_entry != c.target.entries or c.target is not b.enemy(c.user)))
             or ((c.invalid or c.missed or c.hit_muted) and not c.bypass)):
         return False
     callback = _handler(b, c.user, c.id, eid, args, phase)
@@ -43,6 +56,10 @@ def _cast(b, c, eid, args, phase, *payload):
 
 def hit(b, c, eid, args):
     return _cast(b, c, eid, args, 'hit')
+
+
+def prepare(b, c, eid, args):
+    return c.move.attack and _cast(b, c, eid, args, 'prepare')
 
 
 def verdict(b, c, eid, args, ko):
@@ -64,6 +81,8 @@ used = _listener('used')
 opponent_use = _listener('opponent_use')
 turn_end = _listener('turn_end')
 damage_bonus = _listener('damage_bonus')
+segment_hit = _listener('segment_hit')
+status_removed = _listener('status_removed')
 
 
 def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):

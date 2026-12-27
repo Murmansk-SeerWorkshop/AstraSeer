@@ -50,11 +50,13 @@ class TrialExtraHLate(unittest.TestCase):
         self.assertFalse(used(b, c, 2035, args, attack))
         self.assertTrue(late.hit(b, c, 2035, args))
         b.purge(u)
+        interrupted = replace(attack)
+        interrupted.interrupted = True
         for wrong in (c, replace(attack, invalid=True), replace(attack, missed=True),
-                      replace(attack, hit_muted=True), replace(attack, bonus=True)):
+                      replace(attack, bonus=True), interrupted):
             self.assertFalse(used(b, c, 2035, args, wrong))
         self.assertEqual(u.pp, before)
-        self.assertTrue(used(b, c, 2035, args, attack))
+        self.assertTrue(used(b, c, 2035, args, replace(attack, hit_muted=True)))
         self.assertEqual(u.pp, {**before, attack.id: 0})
         self.assertEqual(set(v.stages.values()), {-2})
         self.assertFalse(used(b, c, 2035, args, replace(attack, move=u.skills[38389])))

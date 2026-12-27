@@ -35,7 +35,7 @@ class MiddleClauses(unittest.TestCase):
                     slot = references()['skills'][str(sid)].index([eid, list(args)])
                     for version in range(1, 5):
                         self.assertFalse(covered(sid, rules_version=version)[slot])
-        for eid in (714, 746, 910):
+        for eid in (714, 910):
             self.assertNotIn(eid, trial_extra_b.TAGS)
 
     def test_561_first_only_revival_after_opponent_skill_and_before_verdict(self):

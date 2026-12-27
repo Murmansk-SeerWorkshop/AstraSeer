@@ -41,7 +41,7 @@ class MiddleListeners(unittest.TestCase):
                 slot = references()['skills'][str(sid)].index([eid, list(numbers)])
                 for version in range(1, 5):
                     self.assertFalse(covered(sid, rules_version=version)[slot])
-        for missing in (1172, 1393, 1454, 1708, 1725, 1839):
+        for missing in (1393, 1725, 1839):
             self.assertNotIn(missing, h.CLAUSES)
 
     def test_1226_reduces_direct_damage_only_then_checks_actual_loss(self):

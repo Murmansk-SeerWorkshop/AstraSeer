@@ -39,7 +39,6 @@ def attack(c, **options):
 
 class DelayedEffects(unittest.TestCase):
     def test_all_source_signatures_declare_both_activation_and_listeners(self):
-        self.assertNotIn(1139, extra.CLAUSES)  # No status removal event.
         for eid, (tag, phases, sources) in extra.CLAUSES.items():
             self.assertEqual(tag, trigger_tag(eid))
             self.assertIn('hit', phases)
@@ -193,14 +192,21 @@ class UsedEffects(unittest.TestCase):
     def test_584_single_ko_roll_on_valid_attacks_including_zero_damage(self):
         b, c = fixture(4762, 29047)
         self.assertTrue(activate(b, c, 584))
-        with patch.object(b.rng, 'random', side_effect=[.15, .149]) as roll:
+        with patch.object(b.rng, 'random', side_effect=[.15, .149, .149]) as roll:
             self.assertFalse(event(b, c, 584, 'used', c))
             c.user.turn += 1
             self.assertFalse(event(b, c, 584, 'used', attack(c, missed=True)))
+            interrupted = attack(c)
+            interrupted.interrupted = True
+            self.assertFalse(event(b, c, 584, 'used', interrupted))
             self.assertFalse(event(b, c, 584, 'used', attack(c)))
             c.target.shield = 999
+            c.target.give('免秒杀', 1)
+            self.assertFalse(event(b, c, 584, 'used', attack(c)))
+            self.assertEqual(c.target.hp, c.target.maxhp)
+            c.target.turn += 1
             self.assertTrue(event(b, c, 584, 'used', attack(c)))
-            self.assertEqual((c.target.hp, c.target.shield, roll.call_count), (0, 999, 2))
+            self.assertEqual((c.target.hp, c.target.shield, roll.call_count), (0, 999, 3))
 
     def test_923_first_only_drains_fixed_hp_and_delays_when_second(self):
         for first in (False, True):
