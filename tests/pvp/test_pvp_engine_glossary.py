@@ -1,4 +1,4 @@
-"""Rules 6. Each example targets a client glossary boundary, not a replay checksum."""
+"""Rules 6 and 7. Each example targets a client glossary boundary, not a replay checksum."""
 import json
 from pathlib import Path
 import tempfile
@@ -11,7 +11,7 @@ from pvp.session import Match
 class VersionedRules(unittest.TestCase):
     def test_new_matches_use_the_reviewed_resolver(self):
         m = Match([2724], [4468], experimental=True)
-        self.assertEqual(m.setup['rules_version'], 6)
+        self.assertEqual(m.setup['rules_version'], 7)
         self.assertTrue(m.battle.front(0).value('幻影留命'))
         self.assertTrue(m.battle.front(1).charges['永昌玺'])
 
@@ -1310,3 +1310,62 @@ class EntryAndEndHazards(unittest.TestCase):
                 if version == 6:
                     self.assertEqual(loss['loss'], 180)
                     self.assertFalse(b.teams[1][0].memory['荒古之慑'])
+
+
+class HeroesGlory(unittest.TestCase):
+    """299. Five known traits, 90 points between the two attacks, +67 HP."""
+
+    def test_opening_panel_on_either_side_and_in_reserve(self):
+        for side in (0, 1):
+            for slot in (0, 4):
+                with self.subTest(side=side, slot=slot):
+                    team = [2987, 3022, 4677, 5000, 3740]
+                    team.insert(slot, 4800)
+                    left, right = (team, [12]) if side == 0 else ([12], team)
+                    b = Battle(left, right, experimental=True, audit=True)
+                    u = b.teams[side][slot]
+                    self.assertEqual(u.memory['英雄之耀'], 5)
+                    self.assertEqual((u.hp, u.maxhp), (508, 508))
+                    self.assertEqual([u.base[k] for k in ('atk', 'spa', 'def', 'spd', 'spe')],
+                                     [286, 196, 323, 323, 353])
+                    report = b.ledger.report(b)
+                    events = [e for e in report['events'] if e['reason'] == '英雄之耀']
+                    self.assertEqual([(e['phase'], e['kind'], e['net_loss']) for e in events],
+                                     [('开局', '体力上限', 0), ('开局', '增加体力', -67)])
+                    self.assertEqual((events[0]['max_before'], events[0]['max_after']), (441, 508))
+                    self.assertFalse(any(r['residual'] for r in report['net']))
+
+    def test_gain_once_and_no_healing_on_return(self):
+        m = Match([4800, 2724], [12, 2987], experimental=True)
+        u = m.battle.front(0)
+        self.assertEqual((u.hp, u.maxhp), (454, 454))
+        u.hp -= 37
+        m.play('switch:1', 'switch:1')
+        m.play('switch:0', 'switch:0')
+        self.assertEqual((u.hp, u.maxhp), (417, 454))
+
+    def test_custom_panel_and_uncertain_or_zero_layers(self):
+        for allies, spa, layers, cap in (([2724, 4866], 204, 2, 831),
+                                        ([2724, 4866], 100, 2, 800),
+                                        ([dict(uid=3507, soul=817)], 204, 0, 800),
+                                        ([4946], 204, None, 800)):
+            with self.subTest(allies=allies, spa=spa):
+                panel = dict(hp=800, atk=100, spa=spa)
+                b = Battle([dict(uid=4800, panel=panel), *allies], [12], experimental=True, audit=True)
+                u = b.front(0)
+                self.assertEqual(u.memory.get('英雄之耀'), layers)
+                self.assertEqual((u.hp, u.maxhp, panel['hp']), (cap, cap, 800))
+                if cap == 800:
+                    self.assertFalse(any(e['reason'] == '英雄之耀' for e in b.ledger.report(b)['events']))
+
+    def test_version_six_replays_keep_the_old_panel(self):
+        for rules, cap in ((5, 441), (6, 441), (7, 454)):
+            with self.subTest(rules=rules):
+                m = Match([4800, 2724], [12, 2987], experimental=True, rules_version=rules)
+                m.play('switch:1', 'switch:1')
+                with tempfile.TemporaryDirectory() as d:
+                    p = Path(d) / 'replay.json'
+                    m.save(p)
+                    data = json.loads(p.read_text(encoding='utf-8'))
+                u = Match.replay(data, experimental=True).battle.teams[0][0]
+                self.assertEqual((u.hp, u.maxhp), (cap, cap))

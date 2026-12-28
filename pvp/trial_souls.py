@@ -146,6 +146,16 @@ _V6 = {
 }
 
 
+_V7 = {
+    **_V6,
+    2009: replace(_V6[2009],
+                  active='按已核队友计算英雄之耀，开局增加当前体力、体力上限、双防与速度。登场附武诛，'
+                         '在场双方登场砥砺、亮节回气或赋予威怯，穿免攻、无视盾承伤，无武诛时忽略正双防。'
+                         '武诛施加与移除、层数与盾罩增伤、高低血线及降先制',
+                  missing='动态特性分类、后排常驻、亮节禁低概率异常、武诛等级投影和离场后效果待核'),
+}
+
+
 # Openers opt in explicitly. A group-wide dispatcher is not evidence that
 # every owner receives an opening event (the trace must distinguish the two).
 _OPENERS = frozenset((396, 849, 1805, 1806, 1849, 1930, 1972, 1973, 2008, 2009,
@@ -239,6 +249,8 @@ def after_turn(b, u, v):
 
 
 def partial_for(rules_version):
+    if rules_version >= 7:
+        return _V7
     if rules_version >= 6:
         return _V6
     if rules_version >= 5:

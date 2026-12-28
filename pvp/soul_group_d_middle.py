@@ -103,8 +103,13 @@ def initialize(b, u, v):
         gain = abs(u.base['atk'] - u.base['spa']) * 15 * layers // 100
         for stat in ('def', 'spd', 'spe'):
             u.base[stat] += gain
+        # 299. The HP gain is an opening stat change, not a heal on entry.
+        if b.rules_version >= 7 and gain:
+            b.limit_hp(u, u.maxhp + gain, src=u, reason='英雄之耀')
+            b.set_hp(u, u.hp + gain, '增加体力', reason='英雄之耀')
         if layers:
-            _note(b, u, f'英雄之耀 {layers} 层 · 双防和速度 +{gain}')
+            stats = '体力及上限、双防和速度' if b.rules_version >= 7 else '双防和速度'
+            _note(b, u, f'英雄之耀 {layers} 层 · {stats} +{gain}')
     elif u.soul == 2046:
         _open_curtain(b, u)
 
