@@ -8,7 +8,7 @@ from .peak_terms import SOULS
 
 # Shared by Battle and the trial effect compiler. File layout and roster
 # selection are independent of the rules used to resolve each action.
-CURRENT_RULES = 9
+CURRENT_RULES = 10
 
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',

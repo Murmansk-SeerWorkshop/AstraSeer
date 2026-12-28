@@ -149,5 +149,6 @@ def soul_note(uid, soul, *, rules_version=CURRENT_RULES):
         return '无魂印'
     mark = trial_souls.partial_for(rules_version).get(soul)
     if mark and uid == mark.owner:
-        return f'魂印 {soul} 部分接入，{mark.missing}未实现'
+        suffix = '' if rules_version >= 10 and mark.missing.endswith('待核') else '未实现'
+        return f'魂印 {soul} 部分接入，{mark.missing}{suffix}'
     return f'魂印 {soul} 未实现'

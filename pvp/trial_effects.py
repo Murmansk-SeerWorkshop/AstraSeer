@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from . import primitives as fx, skill_terms as shared, trial_owner_terms as owners, trial_souls
-from . import ember, poluo, resonator
+from . import ember, entry_fields, poluo, resonator
 from .trial_hooks import dispatch as events
 from . import (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
                trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
@@ -851,6 +851,15 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             tag = trigger_tag(eid)
         except KeyError:
             tag = None
+        # 2190[11] is a carried-move effect. It is dispatched at 355,
+        # never at the point where the move is selected or used.
+        if (rules_version >= 10 and sid == 29211 and eid == 2190 and a == (11,)
+                and tag == 'iconInherent' and entry_fields.tree_sources(refs)
+                and sum(1 for r in rows if isinstance(r, list) and r and r[0] == 2190) == 1):
+            flush()
+            inherent.add(eid)
+            flags[i] = True
+            continue
         if rules5 and EXTRAS and not native_only:
             extra = _extra(sid, i, eid, a, tag, rules_version)
             if extra is not None:

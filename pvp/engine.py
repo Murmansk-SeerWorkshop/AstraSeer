@@ -6,7 +6,7 @@ from .effects import Effects
 from .ledger import Ledger
 from .trace import TracedRandom
 from .settlement import count_survivors
-from . import attack_rules, conditions, ember, field_rules, items, move_rules, passives, poluo, registry, resonator
+from . import attack_rules, conditions, ember, entry_fields, field_rules, items, move_rules, passives, poluo, registry, resonator
 from . import trial_passives as trial, soul_group_b_special as team_rules
 from .registry import KITS, SOUL_HANDLERS  # Re-export for existing callers.
 
@@ -200,11 +200,19 @@ class Battle(Effects):
             if u.hp and registry.entry_point(u) == '出战后':
                 self.trigger('enter', u)
         self._phase('登场时')
+        # A curtain created by an entrant does not apply retroactively to
+        # the other member of the same arrival group.
+        fields = self.rules_version >= 10 and self.experimental
+        if fields:
+            curtains = [party.get('幕') for party in self.party]
         for u in units:
             if not u.hp or self.front(u.side) is not u:
                 continue
             if registry.entry_point(u) == '登场时':
                 self.trigger('enter', u)
+            if fields:
+                entry_fields.enter_trees(self, u)
+                entry_fields.curtain(self, u, curtains[u.side])
             field_rules.entered(self, u)
             if self.experimental:
                 trial.team_entry(self, u)
@@ -589,7 +597,8 @@ class Battle(Effects):
             self.note(u, f'消耗 {c.cost} 体力')
         attack_rules.pierce_reduction(self, c)
         exposed = c.crit and self.attack_immunity_disabled(v)
-        if c.crit and not exposed and not c.bonus and (v.value('免暴') or v.spend('抵暴')):
+        if (c.crit and not exposed and not c.bonus
+                and (v.value('免暴') or v.value('黄幕抵暴') or v.spend('抵暴'))):
             attack_rules.crit_blocked(self, v)
             c.invalid = c.blocked = True
             trial.invoke(self, v, 'crit_blocked', c)
@@ -936,6 +945,8 @@ class Battle(Effects):
             self.trigger('opponent_used',v,c)
             if not c.bonus and v.entries == c.target_entry:
                 registry.trial_event(self, v, 'opponent_used', c)
+        if self.rules_version >= 10 and self.experimental:
+            entry_fields.opponent_used(self, c)
         move_rules.after_use(self, c)
 
     def action_start(self, u, action):
@@ -980,12 +991,12 @@ class Battle(Effects):
         """Run the status clocks alone, or interleave them with the turn's hooks."""
         for side in self.end_order:
             u = self.front(side)
-            if not u.hp:
-                continue
-            if with_hooks:
+            if with_hooks and u.hp:
                 self.trigger('end', u, self.enemy(u))
                 field_rules.turn_end(self, u)
                 registry.turn_end(self, u)
+            if with_hooks and self.rules_version >= 10 and self.experimental:
+                entry_fields.turn_end(self, u)
             if u.hp and self.rules_version >= 2:
                 conditions.turn_end(self, u)
         if with_hooks:
@@ -1010,6 +1021,8 @@ class Battle(Effects):
                     self.trigger('after_turn', u, self.enemy(u))
                     registry.after_turn(self, u)
                 field_rules.after_turn(self, side)
+                if self.rules_version >= 10 and self.experimental:
+                    entry_fields.after_turn(self, side)
                 if self.experimental and self.rules_version >= 5:
                     trial.team_after_turn(self, side)
 

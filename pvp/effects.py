@@ -2,7 +2,7 @@
 from .catalog import STAGES, NAMES, effectiveness, parts
 from .state import WEAK, bind_faith, is_control
 from .terms import status_name
-from . import conditions, passives, poluo, registry, trial_passives as trial, soul_group_b_special as team_rules
+from . import conditions, entry_fields, passives, poluo, registry, trial_passives as trial, soul_group_b_special as team_rules
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
 _SACRIFICE_ARGS = {574: (), 753: (5,), 754: (2,)}
@@ -320,7 +320,7 @@ class Effects:
         return bool(effect and effect.start <= u.turn < effect.stop
                     and status != status_name(effect.value))
 
-    def inflict(self, src, dst, status, turns=1, chance=1, *, reflected=False, later=False):
+    def inflict(self, src, dst, status, turns=1, chance=1, *, reflected=False, later=False, from_field=False):
         if not dst.hp:
             return False
         if src is not dst and not reflected:
@@ -350,6 +350,8 @@ class Effects:
                 if not reflected:
                     self.inflict(dst, src, as_status or status, turns, reflected=True, later=later)
                 return False
+        # A field can be resisted, but has no attacking pet to reflect onto.
+        if src is not dst or from_field:
             blocked = (self.immune(dst, '异常') or (is_control(self, status) and '凝滞' in dst.status)
                        or (status in WEAK and dst.value('免弱化异常'))
                        or self._conditional_immunity(dst, status)
@@ -651,10 +653,12 @@ class Effects:
         rate = src.value('固定百分比输出降低') if kind in ('固定', '百分比') else 0
         fear = src.value('威怯')
         tangled = kind == '攻击' and src.value('星芳之缠')
-        if not (rate or fear or tangled):
+        black = kind in ('攻击', '固定', '百分比') and src.value('黑幕降伤')
+        if not (rate or fear or tangled or black):
             return amount
         kept = 100-round(100*rate) if type(rate) in (float, int) and 0 < rate <= 1 else 100
-        return amount * kept * (40 if fear else 100) // (20000 if tangled else 10000)
+        divisor = (20000 if tangled else 10000) * (2 if black else 1)
+        return amount * kept * (40 if fear else 100) // divisor
 
     def _damage(self, src, dst, amount, kind, cast, reflected, event=None):
         silent = cast and cast.bonus
@@ -934,6 +938,8 @@ class Effects:
                     trial.after_survival(self, dst, kind, loss)
             elif not dst.hp:
                 dst.temp['不触发遗愿'] = 1
+            if kind == '真实' and not silent and self.experimental and self.rules_version >= 10:
+                entry_fields.true_loss(self, dst)
             if kind == '真实' and '砥砺' in dst.status and not dst.attempts:
                 if self.rules_version < 6:
                     self.heal(dst, loss*8//10, skill=False)

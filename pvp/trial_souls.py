@@ -173,6 +173,14 @@ _V9 = {
 }
 
 
+_V10 = {
+    **_V9,
+    1017: replace(_V9[1017], missing='重生血量和封属起算时点待核。苍茫树海由携带 29211 单独触发，联动技能的独立攻击待核'),
+    2046: replace(_V9[2046], active=_V9[2046].active+'。五色幕按各自登场条件生效',
+                  missing='同批入场新授白幕、免疫与黑幕失败判定、抗性叠加顺序待核'),
+}
+
+
 # Openers opt in explicitly. A group-wide dispatcher is not evidence that
 # every owner receives an opening event (the trace must distinguish the two).
 _OPENERS = frozenset((396, 849, 1805, 1806, 1849, 1930, 1972, 1973, 2008, 2009,
@@ -269,6 +277,8 @@ def after_turn(b, u, v):
 
 
 def partial_for(rules_version):
+    if rules_version >= 10:
+        return _V10
     if rules_version >= 9:
         return _V9
     if rules_version >= 7:

@@ -127,6 +127,8 @@ def status_protection(b, dst, status, blocked):
 
 def status_resistance(b, dst, status):
     value = armor.resistance(b, dst, status)
+    if b.rules_version >= 10 and b.experimental:
+        value = min(100, value + dst.charges['红幕抗性·'+status])
     # 307. Evaluate the effective roll without rewriting the build.
     if b.rules_version >= 6 and dst.memory['曝'] and value <= 50:
         return max(0, value - 20)

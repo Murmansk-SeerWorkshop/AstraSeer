@@ -1,4 +1,4 @@
-"""Rules 6–9. Each example targets a client glossary boundary, not a replay checksum."""
+"""Rules 6–10. Each example targets a client glossary boundary, not a replay checksum."""
 import json
 from pathlib import Path
 import tempfile
@@ -6,6 +6,199 @@ import unittest
 
 from pvp.engine import Battle
 from pvp.session import Match
+
+
+class CurtainEntries(unittest.TestCase):
+    regular = (38225, 38226, 38227, 38228)
+
+    @classmethod
+    def butterfly(cls, first):
+        return dict(uid=4861, moves=[first]+[move for move in cls.regular if move != first])
+
+    def test_white_uses_only_hp_at_each_new_entry_and_has_no_retroactive_tick(self):
+        for seat in (0, 1):
+            teams = [[4861, 12], [12, 3022]][::1 if seat == 0 else -1]
+            b = Battle(*teams, experimental=True, audit=True)
+            u, v = b.front(seat), b.front(1-seat)
+            self.assertEqual((u.hp, u.maxhp), (477, 481))
+            self.assertEqual(v.hp, v.maxhp)
+            b.start()
+            self.assertEqual(u.hp, 477)
+            b.switch(seat, 1)
+            b.set_hp(u, 201, '测试')
+            b.switch(seat, 0)
+            self.assertEqual(u.hp, 199)
+            b.switch(1-seat, 1)
+            other = b.front(1-seat)
+            self.assertEqual(other.hp, other.maxhp-other.maxhp//100)
+            self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+        old = Battle([4861], [12], experimental=True, rules_version=9)
+        self.assertEqual(old.front(0).hp, 481)
+
+    def test_red_uses_only_unique_highest_status_resistance_until_departure(self):
+        from pvp.passives import status_resistance
+        for sleep in (24, 25, 26):
+            lead = dict(uid=12, resist={'睡眠': sleep, '中毒': 25, '固定': 50})
+            b = Battle([lead, self.butterfly(38228)], [12], experimental=True)
+            u = b.front(0)
+            self.assertEqual(status_resistance(b, u, '睡眠'), sleep + 20 * (sleep > 25))
+            self.assertEqual(status_resistance(b, u, '中毒'), 25 + 20 * (sleep < 25))
+            self.assertEqual((u.resist['睡眠'], u.resist['中毒'], u.resist['固定']), (sleep, 25, 50))
+            b.switch(0, 1)
+            self.assertEqual(status_resistance(b, u, '睡眠'), sleep)
+
+    def test_blue_grants_one_turn_of_tempering_before_true_damage(self):
+        b = Battle([12, self.butterfly(38227)], [12], experimental=True)
+        u, v = b.front(0), b.front(1)
+        self.assertIn('砥砺', u.status)
+        b.damage(v, u, 100, '真实')
+        self.assertEqual(u.hp, u.maxhp - 20)
+        b.finish_conditions(with_hooks=True)
+        self.assertNotIn('砥砺', u.status)
+
+    def test_yellow_blocks_critical_hits_for_two_turns_only(self):
+        b = Battle([dict(uid=12, panel={'hp': 2000}), self.butterfly(38226)],
+                   [12], experimental=True, seed=6)
+        u, v = b.front(0), b.front(1)
+        v.give('必暴', 3, removable=False)
+        for turn in (1, 2, 3):
+            b.start()
+            c = b.execute(v, 10008, True)
+            self.assertTrue(c.crit)
+            self.assertEqual(c.blocked, turn < 3)
+            self.assertEqual(bool(c.damage), turn == 3)
+            b.finish_conditions(with_hooks=True)
+            b._finish_turn()
+
+    def test_black_failure_halves_only_three_kinds_even_if_other_effects_apply(self):
+        for blocked in (False, True):
+            b = Battle([12, 3022], [dict(uid=12, panel={'hp': 2000})], experimental=True)
+            b.party[0]['幕'] = 5
+            u, v = b.teams[0][1], b.front(1)
+            if blocked:
+                u.charges['免异常'] = 1
+            b.switch(0, 1)
+            self.assertEqual('狂暴' in u.status, not blocked)
+            for kind in ('攻击', '固定', '百分比'):
+                self.assertEqual(b.damage(u, v, 50, kind), 25 if blocked else 50)
+            self.assertEqual(b.damage(u, v, 50, '真实'), 50)
+            self.assertEqual(b._outgoing_amount(u, 50, '属性'), 50)
+            if blocked:
+                u.give('固定百分比输出降低', 1, .5)
+                self.assertEqual(b.damage(u, v, 50, '固定'), 12)
+                self.assertEqual(u.effects['黑幕降伤'].stop, u.turn + 3)
+
+
+class SeaOfTrees(unittest.TestCase):
+    def test_source_arguments_and_missing_linked_skills_fail_closed(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        from pvp import trial_effects as effects
+        for change, new in (
+            ('29211', [[2190, [9]]]), ('29211', [[2190, [11]], [2190, [11]]]),
+            ('22517', [[5, [4, 100, -1]]]), ('19461', []),
+        ):
+            refs = deepcopy(effects.references())
+            refs['skills'][change] = new
+            try:
+                effects._plan.cache_clear()
+                with patch.object(effects, 'references', return_value=refs):
+                    self.assertFalse(effects.has(29211, 2190))
+                    b = Battle([3739], [12], experimental=True)
+                    self.assertEqual(b.front(0).maxhp, 491)
+            finally:
+                effects._plan.cache_clear()
+
+    def test_blocked_recovery_does_not_remove_the_cap_until_after_the_turn(self):
+        b = Battle([12, 3739], [12], experimental=True, audit=True)
+        u = b.teams[0][1]
+        u.give('湮灭', 1)
+        b.switch(0, 1)
+        self.assertEqual((u.hp, u.maxhp), (491, 594))
+        b.finish_conditions(with_hooks=True)
+        self.assertEqual((u.hp, u.maxhp), (491, 491))
+        b.switch(0, 0)
+        b.switch(0, 1)
+        self.assertEqual((u.hp, u.maxhp), (594, 594))
+        self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_saved_state_and_explicit_pending_labels_are_versioned(self):
+        from pvp.trial import soul_note
+        for uid, mark in ((3739, 1017), (4861, 2046)):
+            self.assertIn('待核', soul_note(uid, mark))
+            self.assertNotIn('待核未实现', soul_note(uid, mark))
+        for rule in (9, 10):
+            game = Match([3739, 12], [4861, 12], experimental=True, rules_version=rule)
+            game.play("switch:1", "switch:1", switch_first=1)
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "fields.json"
+                game.save(path)
+                record = json.loads(path.read_bytes())
+                replay = Match.replay(record, experimental=True)
+                self.assertEqual(bool(replay.battle.party[0].get('苍茫树海')), rule == 10)
+                self.assertEqual(replay.battle.front(0).hp, 308 if rule == 10 else 311)
+
+    def test_carrying_the_move_on_entry_grants_temporary_cap_once(self):
+        from pvp.trial import missing
+        regular = dict(uid=3739, moves=[32662, 26426, 32664, 22517])
+        for unit, version, hp in ((3739, 9, 491), (regular, 10, 491), (3739, 10, 594)):
+            b = Battle([unit, 12], [12], experimental=True, audit=True, rules_version=version)
+            u = b.front(0)
+            self.assertEqual((u.hp, u.maxhp), (hp, hp))
+            b.switch(0, 1)
+            b.switch(0, 0)
+            self.assertEqual((u.hp, u.maxhp), (hp, hp))
+            self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+        self.assertIn('2190', missing(3739, 29211, rules_version=9))
+        self.assertNotIn('2190', missing(3739, 29211, rules_version=10))
+
+    def test_true_damage_and_expiry_use_distinct_windows(self):
+        b = Battle([3739, 12], [12], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        b.change(v, 1)
+        v.give('必中', 3)
+        b.pp(u, -3)
+        b.damage(v, u, 3, '固定')
+        self.assertTrue(v.up and v.value('必中'))
+        b.damage(v, u, 100, '真实')
+        self.assertFalse(v.up or v.value('必中'))
+        self.assertEqual((u.hp, u.maxhp), (491, 594))
+        b.finish_conditions(with_hooks=True)
+        self.assertEqual((u.hp, u.maxhp), (491, 491))
+        self.assertNotIn('苍茫树海', b.party[0])
+        self.assertTrue(all(u.pp[m] == sk.pp - 1 for m, sk in u.skills.items()))
+        self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_bench_owner_pays_skill_power_but_only_active_ally_can_purge(self):
+        b = Battle([3739, 12], [12], experimental=True, audit=True)
+        owner, ally = b.teams[0]
+        v = b.front(1)
+        self.assertTrue(b.party[0].get('苍茫树海'))
+        b.switch(0, 1)
+        b.start()
+        v.give('必中', 2)
+        b.change(v, 1)
+        c = b.execute(v, 10008, True)
+        self.assertEqual(owner.hp, 594 - c.move.power)
+        self.assertTrue(v.up and v.value('必中'))
+        b.damage(v, ally, 10, '真实')
+        self.assertFalse(v.up or v.value('必中'))
+        self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_full_210_blocks_repeat_the_linked_effects_without_spending_pp(self):
+        for hp, layers in ((999, 0), (1000, 1), (2000, 2)):
+            b = Battle([dict(uid=3739, panel={'hp': hp})],
+                       [dict(uid=12, panel={'hp': 3000})], experimental=True, audit=True)
+            b.start()
+            u, v = b.front(0), b.front(1)
+            before = dict(u.pp)
+            b.execute(v, 10008, True)
+            self.assertEqual((v.stages['spd'], v.stages['spe']), (-2*layers, -layers))
+            original = v.hp
+            b.finish_conditions(with_hooks=True)
+            self.assertTrue(100*layers <= original-v.hp <= 200*layers)
+            self.assertEqual(u.pp, before)
+            self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
 
 
 class OpeningPanels(unittest.TestCase):
@@ -267,7 +460,7 @@ class FinalWings(unittest.TestCase):
 class VersionedRules(unittest.TestCase):
     def test_new_matches_use_the_reviewed_resolver(self):
         m = Match([2724], [4468], experimental=True)
-        self.assertEqual(m.setup['rules_version'], 9)
+        self.assertEqual(m.setup['rules_version'], 10)
         self.assertTrue(m.battle.front(0).value('幻影留命'))
         self.assertTrue(m.battle.front(1).charges['永昌玺'])
 
