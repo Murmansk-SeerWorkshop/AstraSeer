@@ -538,9 +538,8 @@ dialog.addEventListener("close",()=>{
   const f=manualAction;manualAction=null;if(f)f();
 });
 function showHelp(msg=""){
-  const launch=demo?`<h3>在这台 Mac 上接入实战</h3><p>打开项目目录，双击「战局看板.command」，或在终端运行以下命令。</p>
-    <pre><code>cd "$HOME/seer-pvp-ai"
-python3 -B liveboard/server.py</code></pre>`:"";
+  const launch=demo?`<h3>在这台 Mac 上接入实战</h3><p>在 AstraSeer 项目的 tools/macos 目录中双击「战局看板.command」，或在项目根目录打开终端运行以下命令。</p>
+    <pre><code>python3 -B -m liveboard.server</code></pre>`:"";
   openBox(demo?"从截图预览切换到实时看板":"使用看板",`
     ${msg?`<p class="top-note">${esc(msg)}</p>`:""}
     ${demo?"<p>这是附件的单帧分析。可以校对、推算体力、导出或打开侧栏。读屏需要本机识别服务。</p>":""}

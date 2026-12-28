@@ -12,7 +12,7 @@ _IGNORE_CLASSES = {
 }
 _IGNORE_TITLES = re.compile(
     r'看板|攻略|贴吧|百科|搜索|哔哩哔哩|记事本|资源管理器|聊天|微信|'
-    r'seer-pvp-ai|visual studio|pycharm|powershell|terminal|codex|chatgpt', re.I)
+    r'astraseer|seer-pvp-ai|visual studio|pycharm|powershell|terminal|codex|chatgpt', re.I)
 _ENGLISH = re.compile(r'seer(?:\.61\.com)?(?:\s*[-—–|]\s*(?:Google Chrome|Microsoft Edge|Mozilla Firefox))?', re.I)
 _LAUNCHER = re.compile(r'登录器|登陆器|登入器|登錄器|啟動器|启动器|launcher', re.I)
 

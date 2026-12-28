@@ -9,9 +9,9 @@ import unicodedata
 
 BRANCHES = {'main', 'codex/engine', 'codex/pets', 'codex/liveboard'}
 DESTINATIONS = {
-    'https://github.com/yozakur4/seer-pvp-ai',
-    'git@github.com:yozakur4/seer-pvp-ai',
-    'ssh://git@github.com/yozakur4/seer-pvp-ai',
+    'https://github.com/yozakur4/astraseer',
+    'git@github.com:yozakur4/astraseer',
+    'ssh://git@github.com/yozakur4/astraseer',
 }
 TAGS = re.compile(r'refs/tags/v\d{4}\.\d{2}\.\d{2}-\d{4}', re.ASCII)
 TEXT = {'.py', '.md', '.js', '.cjs', '.html', '.css', '.svg', '.json', '.jsonl', '.csv',

@@ -104,10 +104,16 @@ class GitObjects(unittest.TestCase):
     def test_ref_and_destination_rules(self):
         self.put('readme.txt', b'safe\n')
         tip = self.commit()
-        public = 'https://github.com/Yozakur4/seer-pvp-ai.git'
+        public = 'https://github.com/Yozakur4/AstraSeer.git'
         update = f'refs/heads/main {tip} refs/heads/main {self.base}\n'
-        self.check('pre-push', 'origin', public, updates=update, ok=True)
-        self.check('pre-push', 'origin', public + '/extra', updates=update)
+        for url in (public, 'git@github.com:Yozakur4/AstraSeer.git',
+                    'ssh://git@github.com/yozakur4/astraseer'):
+            with self.subTest(url=url):
+                self.check('pre-push', 'origin', url, updates=update, ok=True)
+        for url in (public.replace('AstraSeer', 'seer-pvp-ai'), public + '/extra',
+                    public.replace('Yozakur4', 'someone-else')):
+            with self.subTest(url=url):
+                self.check('pre-push', 'origin', url, updates=update)
         self.check('pre-push', 'origin', public, updates=update.replace('main', 'codex/rl-paused'))
         self.check('pre-push', 'origin', public, updates=update.replace(tip, '0' * 40))
         self.check('pre-push', 'origin', public, updates=update.replace(tip, self.base).replace(

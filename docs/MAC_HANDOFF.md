@@ -4,11 +4,22 @@
 
 ## 取得当前公开版
 
-已有克隆先运行 `git status -sb`、`git branch --show-current` 和 `git remote -v`。如果保留了旧的私有研发草稿，先留在原处，在另一个目录全新克隆以免混入。干净的公开主线可运行 `git fetch --prune origin` 和 `git merge --ff-only origin/main`。不要强推或重置未提交的工作。
+已有克隆先运行 `git status -sb`、`git branch --show-current` 和 `git remote -v`。如果保留了旧的私有研发草稿，先留在原处，在另一个目录全新克隆以免混入。不要强推或重置未提交的工作。
+
+如果当前在干净的公开 `main` 分支，且 `origin` 指向本项目改名前的公开仓库，可在原目录更新地址并同步推送检查。使用 SSH 时将下方 URL 换成 `git@github.com:Yozakur4/AstraSeer.git`。
 
 ```sh
-git clone https://github.com/Yozakur4/seer-pvp-ai.git
-cd seer-pvp-ai
+git remote set-url origin https://github.com/Yozakur4/AstraSeer.git
+git remote -v
+git fetch origin
+git merge --ff-only origin/main
+```
+
+检查 `git remote -v` 列出的拉取和推送地址均指向 `Yozakur4/AstraSeer`。首次下载请执行下面的命令。
+
+```sh
+git clone https://github.com/Yozakur4/AstraSeer.git
+cd AstraSeer
 git config --local core.hooksPath .githooks
 git config --get core.hooksPath
 git remote get-url --push origin

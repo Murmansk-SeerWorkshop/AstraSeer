@@ -22,7 +22,8 @@ class GameWindows(unittest.TestCase):
                            ('赛尔号 - Visual Studio Code', 'Chrome_WidgetWin_1'),
                            ('巅峰看板 · 赛尔号', ''), ('赛尔号战局看板', ''),
                            ('赛尔号 - 百度搜索', ''), ('赛尔号攻略 - Google Chrome', ''),
-                           ('seer-pvp-ai', ''), ('Overseer', ''), ('', '')]:
+                           ('GitHub - Yozakur4/AstraSeer · 赛尔号 PvP', 'Chrome_WidgetWin_1'),
+                           ('赛尔号 · seer-pvp-ai', ''), ('Overseer', ''), ('', '')]:
             with self.subTest(title=title, cls=cls):
                 self.assertIsNone(windows._kind(title, cls))
 
