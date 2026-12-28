@@ -27,7 +27,11 @@ def _index():
 
 
 def name(actor):
-    return _index()[0].get(actor, '对手未辨明')
+    # Display new opponents without admitting extra actors to the evidence set.
+    if actor in _index()[0]:
+        return _index()[0][actor]
+    from .terms import expansion
+    return expansion()['pets'].get(str(actor), {}).get('name', '对手未辨明')
 
 
 def move(actor, skill):

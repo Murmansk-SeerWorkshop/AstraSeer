@@ -11,6 +11,9 @@ from . import trial_passives as trial, soul_group_b_special as team_rules
 from .registry import KITS, SOUL_HANDLERS  # Re-export for existing callers.
 
 
+TRIAL_NOTICE = '165 精灵试验对战 · 未实现的词条跳过，不计入正式评测。'
+
+
 class Battle(Effects):
     # Optional observer for an isolated, audited replay. Never serialized or
     # called on the unaudited forks used to rank candidate moves.
@@ -65,7 +68,7 @@ class Battle(Effects):
         self.timeline = []
         self._phase('开局')
         if experimental:
-            self.log.append('120 精灵试验对战 · 未实现的词条跳过，不计入正式评测。')
+            self.log.append(TRIAL_NOTICE)
         for side in self.order:
             for u in self.teams[side]:
                 self.trigger('initialize', u)
@@ -143,7 +146,9 @@ class Battle(Effects):
             u.give('失先', 1, removable=False)
         self.note(u, '登场' + (f'，{u.lead}主位' if u.lead else ''))
         if u.trial_only:
-            if self.rules_version == 1:
+            if u.soul is None:
+                self.note(u, '无魂印')
+            elif self.rules_version == 1:
                 # Opening and switch text is part of strict replay verification.
                 self.note(u, f'试验 · 魂印 {u.soul}（EID {u.soul_eid}）未实现')
             else:

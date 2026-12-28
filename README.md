@@ -21,6 +21,7 @@
 git clone https://github.com/Yozakur4/AstraSeer.git
 cd AstraSeer
 python -B -m pvp --list
+python -B -m pvp --choose
 ```
 
 在仓库根目录运行下面的 Python 示例。帝皇之戎使用「御·幻羽神涤」，天奔流·东辉使用「静默」。双方的精灵与技能都用图鉴编号指定。
@@ -88,14 +89,16 @@ assert events[1]["side"] == "me" and events[1]["amount"] == 204
 | 调用回合结算、换人和补位 | [`Battle`](pvp/engine.py) · [`Match`](pvp/session.py) | [文字模拟器](pvp/README.md) |
 | 追踪技能和魂印的生效顺序 | [结算账本](pvp/ledger.py) · [事件记录](pvp/trace.py) | [结算依据与保留假设](pvp/README.md#结算依据与保留假设) |
 | 核对精灵、技能和效果词条 | [图鉴](pvp/catalog.py) · [词条](pvp/terms.py) · [SeerAPI 本地数据](data/roster/ranked120/) | [双榜 120 覆盖清单](pvp/双榜120覆盖.md) |
-| 查看 165 只储备精灵与赛季分组 | [储备名单](data/roster/reserve.csv) · [离线查询](tools/roster_pool.py) | [接入进度和核验顺序](data/roster/README.md) |
+| 查看 165 只可选精灵与赛季分组 | [完整名单](data/roster/reserve.csv) · [离线查询](tools/roster_pool.py) | [机制缺项和核验顺序](data/roster/README.md) |
 | 处理读屏和阵容记录 | [OCR 解析](liveboard/reader.py) · [对局记录](liveboard/session.py) | [对局助手](liveboard/README.md) |
 | 按公开榜单和手填阵容分析禁选 | [BP 模块](pvp/draft/) · [赛季限制表](data/rules/draft/peak_pool.json) | [评分依据](docs/BP.md) |
 | 回归测试、逐招演练与实战复核 | [测试集](tests/) · [实战核对](tools/audit_field.py) | [逐招演练](docs/EXERCISE_ROSTER.md) |
 
 ## 覆盖范围与研究边界
 
-标准池支持 24 只精灵。添加 `--experimental` 可启用双榜 120 只试验池，未实现的效果会在记录中标出并跳过。两种模式的回放分开校验。试验结果不用于正式评测。
+文字模拟器默认可选 **165 只精灵**。桌面版点击「阵容与配招」，命令行使用 `--choose` 或直接运行 `python -B -m pvp --both --left 3665 --right 4762`。使用 `--standard` 可限定原 24 只。
+
+Python 接口保留严格校验。要使用全部精灵，请显式调用 `Match([3665], [4762], experimental=True)` 或 `catalog.data(experimental=True)`。试验对局会标出并跳过未实现的效果，单独校验回放，不用于正式评测。完整缺项可用 `python -B -m tools.audit_trial` 查看。
 
 需要记录回放时用 `Match.play()`，只需要引擎事件时可直接调用 `Battle.step()`。两者都会推进对局，同一步只选一个入口。
 

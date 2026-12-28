@@ -18,15 +18,15 @@ class RosterExercise(TestCase):
         trial = data(experimental=True)
         all_cases = ex.combinations()
         defaults = ex.combinations(default_only=True)
-        self.assertEqual((len(all_cases), len(defaults)), (3145, 2386))
-        self.assertEqual(set(all_cases), {(uid, s['id'], m['id']) for uid, p in trial.items()
-                                         for s in p['souls'] for m in p['skills']})
-        self.assertEqual(set(defaults), {(uid, p['souls'][-1]['id'], m['id'])
+        self.assertEqual((len(all_cases), len(defaults)), (4329, 3261))
+        self.assertEqual(set(all_cases), {(uid, s, m['id']) for uid, p in trial.items()
+                                         for s in ([m['id'] for m in p['souls']] or [None]) for m in p['skills']})
+        self.assertEqual(set(defaults), {(uid, p['souls'][-1]['id'] if p['souls'] else None, m['id'])
                                         for uid, p in trial.items() for m in p['skills']})
         self.assertIn((4861, 2046, 38237), all_cases)
         self.assertNotIn((4861, 2046, 38236), all_cases)  # Conflicting source titles.
         self.assertEqual(ex.probe(4861, 2046, 38236, 10390)['failure']['stage'], 'setup')
-        self.assertEqual((len(data()), len(trial)), (24, 120))
+        self.assertEqual((len(data()), len(trial)), (24, 165))
         self.assertNotIn(2724, data())
 
     def test_unlock_uses_two_real_setup_steps_in_a_trial_replay(self):
@@ -67,7 +67,14 @@ class RosterExercise(TestCase):
         self.assertEqual((summary['unavailable'], summary['opponent_drained'], summary['executed']), (1, 1, 1))
 
     def test_reversal_rule_and_inventory_debit_count_as_one_item(self):
-        row = ex.team_game(5, seed=17, with_items=True, steps=6)
+        # Pin the moves, not an accidental sample from a particular roster size.
+        teams = ([dict(uid=3724, soul=1756)], [dict(uid=4532, soul=1745)])
+        with patch.object(ex, '_teams', return_value=teams), \
+                patch.object(ex, '_team_command', side_effect=[28381, 28383, 'item:300751', 28383]), \
+                patch.object(Match, 'replay', wraps=Match.replay) as replay:
+            row = ex.team_game(5, seed=17, with_items=True, steps=2)
+        events = replay.call_args.args[0]['steps'][1]['events']
+        self.assertTrue(any('体力药剂反转' in line for line in events))
         self.assertIsNone(row['failure'])
         self.assertTrue(row['replay_ok'])
         self.assertEqual(row['items']['300751'], 1)
@@ -147,7 +154,7 @@ class RosterExercise(TestCase):
         result = json.loads(out.getvalue())
         counts, probes = result['catalog'], result['probes']
         self.assertEqual([counts[k] for k in ('pets', 'skills', 'souls', 'pairs', 'combinations')],
-                         [120, 1972, 155, 2386, 3145])
+                         [165, 2618, 213, 3261, 4329])
         self.assertGreater(probes['executed'], 0)
         self.assertEqual(probes['cases'], 2 * result['selected']['combinations'])
         self.assertLess(probes['cases'], 2 * counts['combinations'])

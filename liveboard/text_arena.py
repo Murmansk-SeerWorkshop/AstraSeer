@@ -94,7 +94,11 @@ class Loadout(QDialog):
             self.soul.addItem(f"{entry['name']}    {entry['id']}", entry['id'])
             if experimental:
                 annotate(self.soul, self.soul.count()-1, soul_note(self.uid, entry['id']))
-        self.soul.setCurrentIndex(self.soul.findData(u.soul))
+        if row['souls']:
+            self.soul.setCurrentIndex(self.soul.findData(u.soul))
+        else:
+            self.soul.addItem('无魂印', None)
+            self.soul.setEnabled(False)
         self.soul_note = self.add_row(grid, 0, '魂印', self.soul)
         self.slots, self.move_notes = [], []
         skills = [skill(self.uid, raw['id'], **self.options) for raw in row['skills']]
@@ -142,7 +146,7 @@ class Loadout(QDialog):
     def refresh_notes(self):
         from pvp.trial import skill_note, soul_note
         self.soul_note.setText(soul_note(self.uid, self.soul.currentData()))
-        self.soul.setToolTip(self.soul.currentData(Qt.ItemDataRole.ToolTipRole))
+        self.soul.setToolTip(self.soul.currentData(Qt.ItemDataRole.ToolTipRole) or '无魂印')
         for select, note in zip(self.slots, self.move_notes):
             note.setText(skill_note(self.uid, select.currentData()))
             select.setToolTip(select.currentData(Qt.ItemDataRole.ToolTipRole))
@@ -153,7 +157,7 @@ class Loadout(QDialog):
         self.active_soul = self.soul.currentData()
         moves = self.soul_moves.get(self.active_soul)
         if moves is None:
-            advanced = self.active_soul == self.row['souls'][-1]['id']
+            advanced = self.active_soul is not None and self.active_soul == self.row['souls'][-1]['id']
             moves = [m.id for m in loadout(self.uid, advanced=advanced, **self.options)]
         for select, mid in zip(self.slots, moves):
             with QSignalBlocker(select):
@@ -226,7 +230,7 @@ class Formation(QDialog):
         self.mode = QComboBox()
         self.mode.setObjectName('pool')
         self.mode.addItem('标准版 · 24 只', False)
-        self.mode.addItem('试验版 · 120 只', True)
+        self.mode.addItem('试验版 · 165 只', True)
         self.mode.setCurrentIndex(int(bool(setup.get('experimental'))))
         tools.addWidget(self.mode)
         self.search = QLineEdit()
@@ -416,6 +420,9 @@ class TermView(QDialog):
         if not isinstance(uid, int):
             self.kind.setCurrentIndex(self.kind.findData('soul'))
             uid = arena.match.battle.front(side).soul
+            if uid is None:
+                self.content.setPlainText(f'{arena.match.battle.front(side).name} 没有魂印。')
+                return
         else:
             self.kind.setCurrentIndex(self.kind.findData('skill'))
         self.code.setValue(uid)
@@ -452,7 +459,7 @@ class Arena(QDialog):
         bar.addWidget(button('打开回放', self.load))
         self.save_btn = button('保存回放', self.save)
         bar.addWidget(self.save_btn)
-        self.trial_banner = warning_line('试验版 · 120 只    未实现的技能效果和魂印会跳过。对战结果不可用于正式评测。')
+        self.trial_banner = warning_line('试验版 · 165 只    未实现的技能效果和魂印会跳过。对战结果不可用于正式评测。')
         box.addWidget(self.trial_banner)
         teams = layout(horizontal=True, spacing=12)
         box.addLayout(teams)
@@ -520,7 +527,7 @@ class Arena(QDialog):
         self.advance = button('结算本回合', self.step, 'primary')
         controls_row.addWidget(self.undo)
         controls_row.addWidget(self.advance)
-        self.rebuild()
+        self.rebuild(experimental=True)
 
     def configure(self):
         dialog = Formation(self.match.setup, self)
@@ -559,7 +566,7 @@ class Arena(QDialog):
     def update_match(self):
         b = self.match.battle
         experimental = b.experimental
-        title = '巅峰文字模拟器 · ' + ('试验版 120 只' if experimental else '离线练习')
+        title = '巅峰文字模拟器 · ' + ('试验版 165 只' if experimental else '离线练习')
         if b.rules_version < CURRENT_RULES:
             title += f' · 旧版规则 {b.rules_version}'
         self.setWindowTitle(title)

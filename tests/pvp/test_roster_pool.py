@@ -1,4 +1,4 @@
-"""Source-only checks for the reserve list. No new entries in either battle mode."""
+"""Source-only consistency between the approved list and simulator picks."""
 from collections import Counter
 import json
 from pathlib import Path
@@ -20,42 +20,45 @@ class ReserveRoster(unittest.TestCase):
         cls.pools = {k: set(v) for k, v in report['views'].items()}
         cls.report = report
 
-    def test_union_does_not_expand_the_engine(self):
+    def test_union_matches_the_full_simulator_without_changing_standard(self):
         pools = self.pools
         standard = set(catalog.data())
         trial = set(catalog.data(experimental=True))
-        self.assertEqual((len(standard), len(trial)), (24, 120))
+        self.assertEqual((len(standard), len(trial)), (24, 165))
         self.assertEqual(len(self.members), 165)
         self.assertEqual(len(self.report['members']), len(self.members))
-        self.assertEqual(pools['reserve'], trial | pools['pending'])
-        self.assertFalse(trial & pools['pending'])
-        self.assertEqual(len(pools['pending']), 45)
+        self.assertEqual(pools['reserve'], trial)
+        self.assertEqual(pools['pending'], set())
+        self.assertEqual(len(pools['expanded']), 45)
+        self.assertEqual(pools['expanded'], {u for u, r in self.members.items()
+                                             if r['source'] in ('DeepSee-R', '圣皇榜补充')})
         self.assertEqual(Counter(r['source'] for r in self.members.values()),
                          {'双榜及DeepSee-R': 113, '双榜': 7, 'DeepSee-R': 44, '圣皇榜补充': 1})
         self.assertEqual({i for i, r in self.members.items() if r['mode'] == '标准'}, standard)
-        self.assertEqual({i for i, r in self.members.items() if r['mode'] == '试验'}, trial - standard)
+        self.assertEqual({i for i, r in self.members.items() if r['mode'] == '试验'}, trial - standard - pools['expanded'])
+        self.assertEqual({i for i, r in self.members.items() if r['mode'] == '扩展试验'}, pools['expanded'])
 
     def test_two_forms_keep_their_own_id_and_status(self):
         pet = self.members[3665]
         self.assertEqual((pet['name'], pet['element']), ('厉魇魔王·咤克斯', '邪灵神秘'))
         self.assertEqual((pet['appearance_rank'], pet['ban_rank']), (92, 75))
         self.assertIn(3665, self.pools['onboard'])
-        self.assertNotIn(3665, self.pools['playable'])
+        self.assertIn(3665, self.pools['playable'])
         self.assertEqual(self.members[4762]['name'], '湮灭之主·咤克斯')
         self.assertIn(4762, self.pools['playable'])
-        for experimental in (False, True):
-            with self.assertRaises(ValueError):
-                DraftState(available=(3665,), experimental=experimental)
+        with self.assertRaises(ValueError):
+            DraftState(available=(3665,))
+        self.assertEqual(DraftState(available=(3665,), experimental=True).available, (3665,))
 
     def test_season_is_an_empty_lineup_not_a_team(self):
         p = self.pools
         self.assertEqual(p['banned'], {4186, 4800, 4000})
         self.assertEqual(p['season'], p['reserve'] - p['banned'])
         self.assertEqual(p['playable'], p['season'] & catalog.data(experimental=True).keys())
-        self.assertEqual(len(p['playable']), 117)
+        self.assertEqual(len(p['playable']), 162)
         self.assertEqual(Counter(r['cap'] for r in self.members.values()),
                          {0: 3, 2: 12, 3: 25, None: 125})
-        self.assertIn(4496, p['season'] & p['pending'])
+        self.assertIn(4496, p['season'] & p['expanded'])
         self.assertEqual(self.members[4496]['cap'], 3)
 
     def test_priority_covers_the_public_monthly_top_100(self):
@@ -64,7 +67,7 @@ class ReserveRoster(unittest.TestCase):
         self.assertEqual(list(map(len, groups)), [87, 13, 62, 3])
         self.assertEqual(set().union(*groups), p['reserve'])
         self.assertTrue(p['verify'] <= p['playable'])
-        self.assertTrue(p['onboard'] <= p['pending'])
+        self.assertTrue(p['onboard'] <= p['expanded'])
         rankings = json.loads(roster_pool.RANKINGS.read_text(encoding='utf8'))
         king = [g for g in rankings['by_tier'] if g['tier_name'] == '圣皇']
         for group in king:
@@ -84,6 +87,14 @@ class ReserveRoster(unittest.TestCase):
                                     + extra + '\n', encoding='utf8')
                     with self.assertRaises(ValueError):
                         roster_pool.read_reserve(path)
+
+    def test_plain_summary_includes_the_current_season_and_expansion(self):
+        root = Path(__file__).resolve().parents[2]
+        run = subprocess.run([sys.executable, '-B', '-S', '-X', 'utf8', '-m', 'tools.roster_pool'],
+                             cwd=root, capture_output=True, encoding='utf8', check=True)
+        self.assertIn(self.report['season'], run.stdout)
+        self.assertIn('扩展试验 45 只', run.stdout)
+        self.assertIn('尚不可选 0 只', run.stdout)
 
     def test_json_output_is_scoped_and_ranked(self):
         root = Path(__file__).resolve().parents[2]

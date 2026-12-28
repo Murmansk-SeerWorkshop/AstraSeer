@@ -302,8 +302,9 @@ class TrialClauses(unittest.TestCase):
 
     def test_v1_replay_keeps_historical_coverage_and_inherent_effects(self):
         from pvp.catalog import data, DEFAULT
+        from pvp.terms import trial_table
         ids = {m['id'] for uid, row in data(experimental=True).items()
-               if uid not in DEFAULT for m in row['skills']}
+               if uid not in DEFAULT and str(uid) in trial_table(ranked_only=True)['pets'] for m in row['skills']}
         # Verified against the v2026.12.27-1620 ordinary effect table.
         self.assertEqual(sum(sum(trial.covered(s, rules_version=1)) for s in ids), 1748)
         self.assertTrue(trial.has(36998, 2086))
@@ -745,7 +746,7 @@ class TrialPhaseCandidates(unittest.TestCase):
         from pvp.terms import trial_table, trigger_tag
         rows = {1821: set(), 433: set(), 2302: set()}
         shared = set()
-        for key, pet in trial_table()['pets'].items():
+        for key, pet in trial_table(ranked_only=True)['pets'].items():
             uid = int(key)
             if uid in DEFAULT:
                 continue
@@ -1501,7 +1502,7 @@ class TrialInherentV4(unittest.TestCase):
         from pvp.trial import missing
 
         counts = {697: 0, 1767: 0, 1874: 0}
-        for key, pet in trial_table()['pets'].items():
+        for key, pet in trial_table(ranked_only=True)['pets'].items():
             uid = int(key)
             if uid in DEFAULT:
                 continue
@@ -1567,7 +1568,7 @@ class TrialTimedEffectsV5(unittest.TestCase):
         from pvp.terms import trial_table, trigger_tag
 
         counts = dict.fromkeys((60, 164, 582, 1044, 1154, 1709), 0)
-        for key, pet in trial_table()['pets'].items():
+        for key, pet in trial_table(ranked_only=True)['pets'].items():
             uid = int(key)
             if uid in DEFAULT:
                 continue
@@ -1737,7 +1738,7 @@ class TrialConditionalHitsV5(unittest.TestCase):
         from pvp.trial import missing
 
         counts = dict.fromkeys((405, 453, 485, 723, 906, 963, 1010, 1066, 1209, 1327, 1450), 0)
-        for key, pet in trial_table()['pets'].items():
+        for key, pet in trial_table(ranked_only=True)['pets'].items():
             uid = int(key)
             if uid in DEFAULT:
                 continue

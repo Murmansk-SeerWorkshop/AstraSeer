@@ -5,7 +5,7 @@ from pathlib import Path
 
 from pvp.catalog import DEFAULT, data, loadout
 from pvp.state import CURRENT_RULES
-from pvp.terms import references
+from pvp.terms import references, trial_table
 from pvp.trial import missing
 from pvp.trial_effects import PHASE_EFFECTS, covered
 from pvp.trial_souls import PARTIAL, partial_for
@@ -132,8 +132,11 @@ def version_review(trial, owners, fifths, moves, version):
     return lines
 
 
-def report():
+def report(*, ranked_only=False):
     pool = data(experimental=True)
+    if ranked_only:
+        original = trial_table(ranked_only=True)['pets']
+        pool = {uid: row for uid, row in pool.items() if str(uid) in original}
     trial = {uid: p for uid, p in pool.items() if uid not in DEFAULT}
     moves = {m['id'] for p in trial.values() for m in p['skills']}
     defaults = {uid: loadout(uid, experimental=True) for uid in trial}
@@ -147,10 +150,12 @@ def report():
             owners[m.id].add(uid)
             if m.fifth:
                 fifths.add(m.id)
+    title = '双榜 120' if ranked_only else f'{len(pool)} 只精灵'
+    intro = ('名单采用项目内 2026-12-25 全段位竞技快照。' if ranked_only else
+             '名单包含双榜和扩展精灵。波克尔没有魂印，波克尔和幻影蝶都没有独立第五。')
     lines = [
-        '# 双榜 120 试验版覆盖清单', '',
-        '名单采用项目内 2026-12-25 全段位竞技快照。标准池仍为原 24 只，'
-        '其余 96 只仅用于试验。各范围按技能编号去重，默认配招包含第五技能。'
+        f'# {title} 试验版覆盖清单', '',
+        intro + f'标准池仍为原 24 只，其余 {len(trial)} 只仅用于试验。各范围按技能编号去重，默认配招包含第五技能。'
         '同一技能内重复的效果编号逐条计数。空数组没有可统计的普通效果。', '',
         '| 新增精灵范围 | 不同技能 | 已接入普通效果 | 未实现普通效果 | 接入率 |', '|---|---:|---:|---:|---:|']
     for title, ids in [('默认配招', owners), ('默认第五技能', fifths), ('全部可选招式', moves)]:
@@ -164,9 +169,12 @@ def report():
               '| 效果编号 | 缺失次数 | 其中第五技能 | 涉及精灵数 |', '|---|---:|---:|---:|']
     for eid, count, fifth, pets in frequent_missing(owners, fifths):
         lines.append(f'| [{eid}](https://api.seerapi.com/v1/skill_effect_type/{eid}) | {count} | {fifth} | {pets} |')
-    lines += phase_review(owners, fifths, moves)
-    for version in (4, 5):
-        lines += version_review(trial, owners, fifths, moves, version)
+    if ranked_only:
+        lines += phase_review(owners, fifths, moves)
+        for version in (4, 5):
+            lines += version_review(trial, owners, fifths, moves, version)
+    else:
+        lines += ['', '历史版本对照仅统计当时的双榜名单，可用 `--ranked120` 查看。']
     lines += ['', '## 试验魂印', '',
               f'新增 {len(souls)} 个魂印中，{len(PARTIAL)} 个仅部分接入，{len(souls)-len(PARTIAL)} 个未实现。'
               '魂印单列，不计入普通技能效果。攻击后分支仅在造成正数攻击伤害时判定。零伤、溢出治疗、'
@@ -183,7 +191,7 @@ def report():
     for uid, p in trial.items():
         pet = f"[{uid} {p['name']}](https://api.seerapi.com/v1/pet/{uid})"
         marks = '、'.join(f'[{sid}](https://api.seerapi.com/v1/soulmark/{sid})'
-                         + ('（部分接入）' if sid in PARTIAL else '') for sid in (s['id'] for s in p['souls']))
+                         + ('（部分接入）' if sid in PARTIAL else '') for sid in (s['id'] for s in p['souls'])) or '无魂印'
         notes = []
         for m in defaults[uid]:
             detail = '、'.join(missing(uid, m.id)) or '无缺项'
@@ -197,8 +205,9 @@ def report():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--ranked120', action='store_true', help='仅统计原双榜 120 只并对照历史版本')
     args = parser.parse_args()
-    text = report()
+    text = report(ranked_only=args.ranked120)
     if args.output:
         args.output.write_text(text, encoding='utf8')
     else:

@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 from .catalog import data, loadout, profile, skill
-from .session import Match, LABELS, check_setup, describe, summary, lineup, resolve, outcome
+from .session import LEFT, RIGHT, Match, LABELS, check_setup, describe, summary, lineup, resolve, outcome
 from .trace import details
 
 
@@ -16,7 +16,7 @@ def _soul_label(uid, soul):
 def roster(*, experimental=False):
     for uid, row in data(experimental=experimental).items():
         if experimental:
-            souls = ' / '.join(_soul_label(uid, s['id']) for s in row['souls'])
+            souls = ' / '.join(_soul_label(uid, s['id']) for s in row['souls']) or '无魂印'
         else:
             souls = '魂印 ' + '/'.join(str(s['id']) for s in row['souls'])
         print(uid, row['name'], row['element'], '  '+souls, '  可选技能', len(row['skills']))
@@ -28,6 +28,8 @@ def moves(uid, *, experimental=False):
     print(uid, row['name'], '  ★ 为默认配招')
     if experimental:
         from .trial import skill_note
+        if not row['souls']:
+            print('无魂印')
         for soul in row['souls']:
             print(_soul_label(uid, soul['id']))
         if 'trial_presets' in row:
@@ -41,6 +43,27 @@ def moves(uid, *, experimental=False):
         print('★' if m.id in defaults else ' ', m.id, m.name, '第五' if m.fifth else '',
               m.element, kind, m.power, f'先制{m.priority:+d}', 'PP', m.pp,
               ('必中' if m.sure else f'命中 {m.accuracy:.0%}') + (f'  【{note}】' if note else ''))
+
+
+def choose_team(label, default, *, experimental):
+    pool = data(experimental=experimental)
+    names = '、'.join(pool[uid]['name'] for uid in default)
+    while True:
+        value = input(f'{label}阵容，回车使用 {names} > ').strip()
+        if not value:
+            return list(default)
+        if value.lower() == 'q':
+            return None
+        if value == '?':
+            roster(experimental=experimental)
+            continue
+        try:
+            ids = lineup(value.replace('、', ','), experimental=experimental)
+            if not 1 <= len(ids) <= 6 or len(set(ids)) != len(ids):
+                raise ValueError('同队需要 1 至 6 只不同的精灵。')
+            return ids
+        except ValueError as exc:
+            print(exc)
 
 
 def select(b, side):
@@ -112,8 +135,12 @@ def main(argv=None):
     mode.add_argument('--auto', action='store_true', help='固定演示，每次取双方合法动作列表首项')
     mode.add_argument('--both', action='store_true', help='手动选择双方动作（默认）')
     mode.add_argument('--replay', type=Path, help='重新结算并核对本地回放')
-    parser.add_argument('--experimental', action='store_true',
-                        help='启用双榜 120 试验版，技能和魂印可能不完整，使用独立回放格式')
+    mode.add_argument('--choose', action='store_true', help='先输入双方阵容，再手动选招')
+    pool = parser.add_mutually_exclusive_group()
+    pool.add_argument('--experimental', action='store_true',
+                      help='使用 165 只试验池及独立回放格式，读取试验配置和回放时须指定')
+    pool.add_argument('--standard', action='store_true', help='限定原 24 只标准精灵')
+    parser.epilog = '查表和新对战默认可选 165 只。只有标准精灵时沿用标准格式。'
     parser.add_argument('--left', help='我方精灵名或编号，逗号分隔，第一位首发')
     parser.add_argument('--right', help='对方精灵名或编号，逗号分隔')
     parser.add_argument('--seed', type=int, help='随机种子，默认 1')
@@ -127,12 +154,14 @@ def main(argv=None):
     parser.add_argument('--trace', action='store_true', help='展开逐击扣血、护盾、回血和效果判定')
     args = parser.parse_args(argv)
     try:
-        if args.experimental:
-            if args.audit or args.examples is not None:
-                parser.error('试验版不能用于实战核对或录像评测，请移除 --experimental。')
-            print('【双榜 120 试验版】部分技能效果和魂印尚未实现，推演结果仅供离线试验。')
+        full_pool = not args.standard
+        notice = '【165 只试验版】未实现的技能效果和魂印会跳过。试验回放请用 --experimental 读取。'
+        if args.experimental and (args.audit or args.examples is not None):
+            parser.error('试验版不能用于实战核对或录像评测，请移除 --experimental。')
+        if args.experimental or (full_pool and (args.list or args.skills)):
+            print(notice)
         if args.list:
-            return roster(experimental=args.experimental)
+            return roster(experimental=full_pool)
         if args.terms:
             from .terms import explain
             print(explain(args.terms[0], int(args.terms[1])))
@@ -150,7 +179,7 @@ def main(argv=None):
                     return
             parser.error('该精灵暂无录像出招记录。')
         if args.skills:
-            return moves(resolve(args.skills, experimental=args.experimental), experimental=args.experimental)
+            return moves(resolve(args.skills, experimental=full_pool), experimental=full_pool)
         if args.replay:
             m = Match.replay(json.loads(args.replay.read_text(encoding='utf-8-sig')),
                              experimental=args.experimental)
@@ -174,11 +203,28 @@ def main(argv=None):
         if args.experimental:
             config.setdefault('experimental', True)
         check_setup(config, experimental=args.experimental)
-        for key in ('left','right','seed','limit','host','tie_break','turn_end_order'):
-            value = getattr(args, key)
-            if value is not None:
-                config[key] = (lineup(value, experimental=args.experimental)
-                               if key in ('left', 'right') else value)
+        if args.choose:
+            if args.setup or args.left is not None or args.right is not None:
+                parser.error('--choose 不能与 --setup、--left、--right 同用。')
+            print(f'可选 {len(data(experimental=full_pool))} 只。输入名称或编号，用逗号分隔，首位首发。? 查看名单，q 退出。')
+        for key, label, default in zip(('left', 'right'), LABELS, (LEFT, RIGHT)):
+            if args.choose:
+                ids = choose_team(label, default, experimental=full_pool)
+                if ids is None:
+                    return
+            elif getattr(args, key) is not None:
+                ids = lineup(getattr(args, key), experimental=full_pool)
+            else:
+                continue
+            if 'experimental' not in config and any(uid not in data() for uid in ids):
+                if args.setup:
+                    parser.error('含试验精灵的配置须显式启用 --experimental。')
+                config['experimental'] = True
+                print(notice)
+            config[key] = ids
+        for key in ('seed', 'limit', 'host', 'tie_break', 'turn_end_order'):
+            if getattr(args, key) is not None:
+                config[key] = getattr(args, key)
         m = Match(**config)
         play(m, args.auto, args.trace)
         if args.save:

@@ -16,22 +16,27 @@ from .seerapi_snapshot import COMMANDS, TARGET, triggered_effects
 
 # Representative cases, including the four-slot pet, gated fifth, zero PP,
 # multiple souls, missing clauses and the non-conflicting copy of 混色.
-SMOKE = {(2724, 23975), (4500, 28328), (3711, 38319), (4358, 38358),
+SMOKE = {(12, 10001), (3665, 32300), (2724, 23975), (4500, 28328), (3711, 38319), (4358, 38358),
          (4950, 38568), (3896, 26810), (4861, 38237), (4861, 29242)}
 FLAGS = ('entered', 'legal', 'executed', 'successful', 'invalid', 'blocked', 'prevented', 'all_skipped',
          'missed', 'hit_muted', 'bypass', 'replay_ok')
 
 
+def _souls(pet):
+    # One actual no-soul build. None is not counted as a soul in the report.
+    return [s['id'] for s in pet['souls']] or [None]
+
+
 def combinations(*, default_only=False):
     """Catalogue candidates, before checking the actual in-battle action list."""
-    return [(uid, soul['id'], move['id'])
+    return [(uid, soul, move['id'])
             for uid, p in sorted(trial.roster().items())
-            for soul in (p['souls'][-1:] if default_only else p['souls'])
+            for soul in (_souls(p)[-1:] if default_only else _souls(p))
             for move in sorted(p['skills'], key=lambda m: m['id'])]
 
 
 def _counts(cases):
-    return dict(pets=len({u for u, _, _ in cases}), souls=len({s for _, s, _ in cases}),
+    return dict(pets=len({u for u, _, _ in cases}), souls=len({s for _, s, _ in cases if s is not None}),
                 skills=len({m for _, _, m in cases}), pairs=len({(u, m) for u, _, m in cases}),
                 combinations=len(cases))
 
@@ -46,7 +51,7 @@ def _setup(uid, soul, sid, foe, version, seed):
     refs = terms.references()
     _require(not refs['skills'][str(foe)] and str(foe) not in refs['hidden'], '对手招式有额外效果')
     pet = trial.roster()[uid]
-    advanced = soul == pet['souls'][-1]['id']
+    advanced = soul is not None and soul == _souls(pet)[-1]
     moves = [m.id for m in catalog.loadout(uid, advanced=advanced, experimental=True)]
     if sid not in moves:
         moves[4 if catalog.skill(uid, sid, experimental=True).fifth else 0] = sid
@@ -213,7 +218,7 @@ def _teams(index, rng):
         return ([dict(uid=2724, moves=TARGET['moves'], panel={'hp': 1}), 4358, 3432, 4586, 4422, 3711],
                 [4950, 4766, 3896, 4861, 4500, 3437])
     pool = trial.roster()
-    return [[dict(uid=u, soul=rng.choice(pool[u]['souls'])['id'])
+    return [[dict(uid=u, soul=rng.choice(_souls(pool[u])))
              for u in rng.sample(sorted(pool), 6)] for _ in range(2)]
 
 
@@ -326,7 +331,7 @@ def _summary(args, candidates, probes, teams):
     pool = trial.roster()
     partial = trial_souls.partial_for(args.rules_version)
     activated = {(r['uid'], r['soul'], r['skill']) for r in probes if r['executed']}
-    defaults = [r for r in probes if r['soul'] == pool[r['uid']]['souls'][-1]['id']]
+    defaults = [r for r in probes if r['soul'] == _souls(pool[r['uid']])[-1]]
     triggered = {(r['skill'], eid) for r in probes for eid in r['triggered']}
     status = Counter('standard' if uid in catalog.DEFAULT else
                      'partial' if s['id'] in partial and partial[s['id']].owner == uid else 'unimplemented'

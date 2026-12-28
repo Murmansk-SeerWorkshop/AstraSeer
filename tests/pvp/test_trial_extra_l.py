@@ -22,7 +22,7 @@ def isolated(uid, sid, *, opponent=4422, hp=1500, enemy_panel=None, soul=None, *
 
 class Provider(unittest.TestCase):
     def test_real_trial_sources_have_exact_parameters_and_complete_phases(self):
-        trial = {sid for uid, pet in trial_table()['pets'].items() if int(uid) not in DEFAULT
+        trial = {sid for uid, pet in trial_table(ranked_only=True)['pets'].items() if int(uid) not in DEFAULT
                  for sid, *_ in pet['moves']}
         bound = set()
         for key, rows in references()['skills'].items():

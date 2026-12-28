@@ -110,7 +110,7 @@ class TrialDesktop(unittest.TestCase):
         self.assertNotIn('experimental', cfg.settings())
         self.assertTrue(all(q.count() == 25 for team in cfg.rows for q in team))
         cfg.mode.setCurrentIndex(cfg.mode.findData(True))
-        self.assertTrue(all(q.count() == 121 for team in cfg.rows for q in team))
+        self.assertTrue(all(q.count() == 166 for team in cfg.rows for q in team))
         q = cfg.rows[0][1]
         for search, count in (('艾欧丽娅', 3), ('3437', 2)):
             cfg.search.setText(search)
@@ -212,10 +212,34 @@ class TrialDesktop(unittest.TestCase):
         select.setCurrentIndex(original)
         self.assertEqual(note.text(), skill_note(4712, select.currentData()))
 
+    def test_default_arena_finds_both_forms_and_uses_the_actual_soulless_slots(self):
+        ui = self.ui
+        game = self.dialog(ui.Arena)
+        cfg = self.dialog(ui.Formation, game.match.setup, game)
+        self.assertTrue(cfg.mode.currentData())
+        self.assertEqual(len(cfg.pool), 165)
+        self.assertIn('165', cfg.count.text())
+        cfg.search.setText('咤克斯')
+        q = cfg.rows[0][0]
+        self.assertTrue(all(q.findData(uid) >= 0 for uid in (3665, 4762)))
+        q.setCurrentIndex(q.findData(3665))
+        cfg.search.setText('波克尔')
+        q = cfg.rows[1][0]
+        q.setCurrentIndex(q.findData(12))
+        editor = self.dialog(ui.Loadout, 12, None, experimental=True)
+        self.assertFalse(editor.soul.isEnabled())
+        self.assertEqual(editor.soul.currentText(), '无魂印')
+        self.assertEqual(len(editor.slots), 4)
+        game.rebuild(**cfg.settings())
+        self.assertEqual(game.match.battle.front(0).uid, 3665)
+        self.assertEqual(game.soul_notes[1].text(), '无魂印')
+        game.step()
+        self.assertEqual(len(game.match.steps), 1)
+
     def test_all_trial_loadout_editors_round_trip_each_available_soul(self):
         ui = self.ui
         rows = ui.data(experimental=True)
-        self.assertEqual(len(rows), 120)
+        self.assertEqual(len(rows), 165)
         for uid in rows:
             editor = ui.Loadout(uid, None, experimental=True)
             try:
@@ -235,7 +259,8 @@ class TrialDesktop(unittest.TestCase):
         from pvp.trial import skill_detail, skill_note, soul_note
         ui = self.ui
         game = self.dialog(ui.Arena)
-        self.assertTrue(game.trial_banner.isHidden())
+        self.assertFalse(game.trial_banner.isHidden())
+        self.assertIn('165', game.windowTitle())
         game.rebuild(left=[3437], right=[4364], experimental=True, seed=2)
         self.assertFalse(game.trial_banner.isHidden())
         self.assertIn('试验', game.windowTitle())
@@ -341,6 +366,8 @@ class TrialDesktop(unittest.TestCase):
         view = game.findChild(Playback)
         self.assertIsNotNone(view)
         self.addCleanup(view.close)
+        self.assertEqual(view.source.currentData(), 'auto')
+        view.source.setCurrentIndex(view.source.findData('demo'))
         self.assertEqual(view.source.currentData(), 'demo')
         self.assertIn('规则 4', view.notice.text())
         self.assertIn('试验', view.notice.text())
@@ -469,7 +496,7 @@ class TrialDesktop(unittest.TestCase):
                 game.load()
                 warning.assert_called_once()
         self.assertIs(game.match, previous)
-        self.assertTrue(game.trial_banner.isHidden())
+        self.assertEqual(game.trial_banner.isHidden(), not previous.battle.experimental)
 
     def test_compact_layouts_preserve_controls(self):
         ui = self.ui

@@ -1,4 +1,4 @@
-"""Coverage and isolation of the opt-in 120-pet catalogue."""
+"""Coverage and isolation of the 165-pet catalogue and its original 120-pet comparison set."""
 import json
 import unittest
 from unittest.mock import patch
@@ -15,7 +15,7 @@ from tools import audit_trial
 
 class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
-        report = audit_trial.report()
+        report = audit_trial.report(ranked_only=True)
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
         for row in ('默认配招 | 898 / 1682 | 1563 / 1682 | +665',
                     '默认第五技能 | 160 / 352 | 307 / 352 | +147',
@@ -36,6 +36,7 @@ class TrialReport(unittest.TestCase):
         moves = {m['id'] for uid, pet in data(experimental=True).items() if uid not in DEFAULT
                  for m in pet['skills']}
         changed = []
+        baseline = {sid for pet in trial_table(ranked_only=True)['pets'].values() for sid, *_ in pet['moves']}
         for key in references()['skills']:
             sid = int(key)
             previous, candidate = (covered(sid, rules_version=v) for v in (4, 5))
@@ -45,11 +46,14 @@ class TrialReport(unittest.TestCase):
                     if old != new:
                         self.assertTrue(new)
                         changed.append((sid, eid))
-        self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
+        original = [(s, e) for s, e in changed if s in baseline]
+        self.assertEqual((len(original), len({s for s, _ in original}), len({e for _, e in original})),
                          (1155, 742, 773))
+        self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
+                         (1185, 770, 773))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
-        report = audit_trial.report()
+        report = audit_trial.report(ranked_only=True)
         self.assertEqual('实际伤害和消回合回调待联调' in report, CURRENT_RULES < 4)
         for eid, expected in ((697, (4, 1, 8)), (1874, (5, 0, 6)), (1767, (3, 0, 3)),
                               (1304, (5, 1, 5)), (1400, (4, 0, 5))):
@@ -57,7 +61,7 @@ class TrialReport(unittest.TestCase):
             self.assertEqual(tuple(map(int, line.split('|')[2:5])), expected)
 
     def test_rules_four_delta_excludes_pending_clauses_and_unreleased_totals(self):
-        report = audit_trial.report()
+        report = audit_trial.report(ranked_only=True)
         self.assertEqual('规则 4 候选待联调' in report, CURRENT_RULES < 4)
         self.assertIn('| 默认配招 | 802 / 1682 | 898 / 1682 | +96 |', report)
         self.assertIn('| 默认第五技能 | 123 / 352 | 160 / 352 | +37 |', report)
@@ -100,7 +104,7 @@ class TrialReport(unittest.TestCase):
             trial_effects._plan.cache_clear()
 
     def test_phase_counts_are_separate_from_current_totals_until_dispatch(self):
-        report = audit_trial.report()
+        report = audit_trial.report(ranked_only=True)
         self.assertEqual('规则 3 候选待联调' in report, CURRENT_RULES < 3)
         for phase, counts in (('击败判定', (28, 18, 34)), ('回合结束', (5, 1, 10)), ('先制计算', (11, 3, 14))):
             row, = (line for line in report.splitlines() if line.startswith(f'| {phase} |'))
@@ -110,7 +114,9 @@ class TrialReport(unittest.TestCase):
             self.assertFalse(covered(sid, rules_version=3)[index])
 
     def test_historical_coverage_repeats_without_leaking_newer_skill_or_soul_notes(self):
-        pool = {uid: p for uid, p in data(experimental=True).items() if uid not in DEFAULT}
+        original = trial_table(ranked_only=True)['pets']
+        pool = {uid: p for uid, p in data(experimental=True).items()
+                if uid not in DEFAULT and str(uid) in original}
         defaults = {m.id: m for uid in pool for m in loadout(uid, experimental=True)}
         groups = (defaults, {s for s, m in defaults.items() if m.fifth},
                   {m['id'] for p in pool.values() for m in p['skills']})
@@ -135,7 +141,7 @@ class TrialReport(unittest.TestCase):
 
     def test_partial_souls_are_identified_separately_from_skill_coverage(self):
         from pvp.trial_souls import PARTIAL
-        report = audit_trial.report()
+        report = audit_trial.report(ranked_only=True)
         self.assertIn(f'{len(PARTIAL)} 个仅部分接入', report)
         self.assertEqual(report.count('（部分接入）'), len(PARTIAL))
         for sid, mark in PARTIAL.items():
@@ -558,7 +564,7 @@ class TrialPool(unittest.TestCase):
         with self.assertRaises(ValueError):
             Unit(4586, 0, 0)
         self.assertEqual(len(data()), 24)
-        self.assertEqual(len(data(experimental=True)), 120)
+        self.assertEqual(len(data(experimental=True)), 165)
         self.assertEqual(set(data()), set(DEFAULT))
         self.assertNotIn(4586, DEFAULT)
 
@@ -566,8 +572,9 @@ class TrialPool(unittest.TestCase):
         chart = json.loads((ROOT / 'facts.json').read_text(encoding='utf8'))
         table = trial_table()
         pool = data(experimental=True)
-        self.assertEqual(list(pool), [r['id'] for r in chart])
-        self.assertEqual(sum(len(p['souls']) for p in pool.values()), 155)
+        self.assertEqual(list(pool)[:len(chart)], [r['id'] for r in chart])
+        self.assertEqual(set(pool), set(map(int, table['pets'])))
+        self.assertEqual(sum(len(p['souls']) for p in pool.values()), 213)
         self.assertFalse(set(combat()['skills']) & set(table['skills']))
         known = set()
         for uid, row in pool.items():
@@ -587,7 +594,7 @@ class TrialPool(unittest.TestCase):
                 for eid, _ in raw:
                     self.assertIn(trigger_tag(eid), ('iconHit', 'iconInherent', 'iconComp', 'unmarked'))
                 self.assertEqual(bool(skill_note(uid, sid)), bool(skill_detail(uid, sid)))
-        self.assertEqual(len(known), 1972)
+        self.assertEqual(len(known), 2618)
         self.assertIn('冲突', explain('skill', 38236))
         with self.assertRaises(ValueError):
             skill(4861, 38236, experimental=True)

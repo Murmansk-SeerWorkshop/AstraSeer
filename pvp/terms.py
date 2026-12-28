@@ -7,8 +7,29 @@ ROOT = Path(__file__).resolve().parents[1] / 'data/roster' / 'ranked120'
 
 
 @lru_cache(None)
+def expansion():
+    """The original ranked120 snapshot remains independently reproducible."""
+    return json.loads((ROOT.parent / 'expansion.json').read_text(encoding='utf8'))
+
+
+def _append(target, extra, kind):
+    if target.keys() & extra.keys():
+        raise ValueError(f'扩展精灵池的{kind}与原表冲突')
+    target.update(extra)
+
+
+@lru_cache(None)
 def references():
-    return json.loads((ROOT / 'effect_refs.json').read_text(encoding='utf8'))
+    refs = json.loads((ROOT / 'effect_refs.json').read_text(encoding='utf8'))
+    extra = expansion()
+    if (any(extra['resource_hash'].get(k) != v for k, v in refs['resource_hash'].items())
+            or extra['effects'].keys() != extra['skills'].keys()
+            or extra['skills'].keys() & refs['conflicts'].keys()):
+        raise ValueError('扩展精灵池的技能、效果或魂印版本不一致')
+    _append(refs['skills'], extra['effects'], '技能效果')
+    _append(refs['souls'], extra['souls'], '魂印')
+    _append(refs['hidden'], extra['hidden'], '隐藏效果')
+    return refs
 
 
 @lru_cache(None)
@@ -58,10 +79,23 @@ def tag_label(eid):
 
 
 @lru_cache(None)
-def trial_table():
+def trial_table(*, ranked_only=False):
     table = json.loads((ROOT / 'trial.json').read_text(encoding='utf8'))
     if any(table['resource_hash'].get(k) != v for k, v in references()['resource_hash'].items()):
         raise ValueError('试验池的 SeerAPI 技能或魂印版本不一致')
+    if ranked_only:
+        return table
+    extra = expansion()
+    if table['resource_hash'] != extra['resource_hash']:
+        raise ValueError('扩展精灵池与双榜资料的 SeerAPI 版本不一致')
+    for key in ('pets', 'skills', 'hints'):
+        _append(table[key], extra[key], key)
+    tags = {eid: tag for tag, ids in table['effect_tags'].items() for eid in ids}
+    for tag, ids in extra['effect_tags'].items():
+        for eid in ids:
+            if tags.setdefault(eid, tag) != tag:
+                raise ValueError(f'技能效果 {eid} 的触发标签与原表冲突')
+        table['effect_tags'][tag] = sorted(set(table['effect_tags'][tag]).union(ids))
     return table
 
 
@@ -157,6 +191,7 @@ def _names():
     skills = {s['id']:s['name'] for row in rows for s in row['skills']}
     skills.update({int(sid): panel[0] for sid, panel in trial_table()['skills'].items()})
     souls = {s['id']:row['name'] for row in rows for s in row['souls']}
+    souls.update({sid: p['name'] for p in expansion()['pets'].values() for sid in p['souls']})
     return skills, souls
 
 

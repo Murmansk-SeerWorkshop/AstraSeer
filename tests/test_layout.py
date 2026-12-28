@@ -29,7 +29,7 @@ class Layout(TestCase):
         with patch('builtins.input', side_effect=['1', '', 'q']), patch('builtins.print'), \
                 patch.object(start, 'run') as run:
             start.main()
-        run.assert_called_once_with('pvp/__main__.py', '--both')
+        run.assert_called_once_with('pvp/__main__.py', '--choose')
 
     def test_source_menu_uses_package_names_and_frozen_menu_uses_allowlist(self):
         with patch.object(start.subprocess, 'run') as run:

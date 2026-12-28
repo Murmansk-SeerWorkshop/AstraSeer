@@ -2,7 +2,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-from .engine import Battle, CURRENT_RULES
+from .engine import Battle, CURRENT_RULES, TRIAL_NOTICE
 from .catalog import data, NAMES
 from .trace import capture, verify
 from .terms import source_versions, status_name
@@ -214,7 +214,16 @@ class Match:
         # Never retry a failed verification under another rule version.
         setup.setdefault('rules_version', 1)
         m = cls(**setup)
-        verify(data.get('opening'), m.battle.opening, '初始状态', 'opening')
+        opening = data.get('opening')
+        # The old pool size was part of the public notice in saved trial logs.
+        # Only that literal header may differ. Every event and draw stays strict.
+        old_notice = '120 精灵试验对战 · 未实现的词条跳过，不计入正式评测。'
+        if trial and isinstance(opening, list) and opening[:1] == [old_notice]:
+            from .terms import expansion
+            if any(str(u.uid) in expansion()['pets'] for team in m.battle.teams for u in team):
+                raise ValueError('旧 120 只试验回放包含扩展精灵。')
+            opening = [TRIAL_NOTICE, *opening[1:]]
+        verify(opening, m.battle.opening, '初始状态', 'opening')
         if not legacy:
             verify(canonical(data.get('opening_trace')), canonical(m.opening_trace), '开局', 'opening_trace')
         for i, step in enumerate(data['steps'], start=1):

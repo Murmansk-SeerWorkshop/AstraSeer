@@ -49,6 +49,19 @@ def _preset(entries, advanced):
     return tuple(selected)
 
 
+def _expanded_rows():
+    names, _ = terms._names()
+    for key, p in terms.expansion()['pets'].items():
+        souls = [dict(id=sid, name='进阶魂印' if sid == p.get('advanced_soul') else '魂印',
+                      effect_id=terms.references()['souls'][str(sid)][0]) for sid in p['souls']]
+        skills = [dict(id=sid, name=names[sid]) for sid, *_ in p['moves']]
+        # These additions have no all-tier ranking in the pinned two-list chart.
+        ranks = {k: dict(appearance_rank=None, ban_rank=None, appearances=None, bans=None)
+                 for k in ('season', 'month')}
+        yield dict(id=int(key), name=p['name'], skills=skills, souls=souls, ranks=ranks,
+                   base_total=sum(p['stats']), total=sum(p.get('advanced', p['stats'])))
+
+
 @lru_cache(None)
 def roster():
     table = terms.trial_table()
@@ -56,7 +69,8 @@ def roster():
     standard = catalog.data()
     panels = {**terms.combat()['skills'], **{k: v[1:] for k, v in table['skills'].items()}}
     rows = {}
-    for row in json.loads((terms.ROOT / 'facts.json').read_text(encoding='utf8')):
+    chart = json.loads((terms.ROOT / 'facts.json').read_text(encoding='utf8'))
+    for row in (*chart, *_expanded_rows()):
         uid = row['id']
         if uid in standard:
             rows[uid] = standard[uid]
@@ -87,8 +101,8 @@ def roster():
         catalog.apply_panels(row, panels)
         row['trial_presets'] = tuple(_preset(row['skills'], advanced) for advanced in (False, True))
         rows[uid] = row
-    if set(map(str, rows)) != set(table['pets']) or len(rows) != 120:
-        raise ValueError('试验池与双榜 120 的名单不一致')
+    if set(map(str, rows)) != set(table['pets']) or len(rows) != len(chart) + len(terms.expansion()['pets']):
+        raise ValueError('试验池与双榜及扩展名单不一致')
     return rows
 
 
@@ -131,6 +145,8 @@ def skill_detail(uid, sid, *, rules_version=CURRENT_RULES):
 def soul_note(uid, soul, *, rules_version=CURRENT_RULES):
     if uid in catalog.DEFAULT:
         return ''
+    if soul is None:
+        return '无魂印'
     mark = trial_souls.partial_for(rules_version).get(soul)
     if mark and uid == mark.owner:
         return f'魂印 {soul} 部分接入，{mark.missing}未实现'

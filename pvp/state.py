@@ -45,14 +45,17 @@ class Unit:
         self.trial_only = uid not in DEFAULT
         self.side, self.slot, self.uid = side, slot, uid
         self.name, self._element = row['name'], row['element']
-        self.soul = soul if soul is not None else row['souls'][-1]['id']
-        if type(self.soul) is not int or self.soul not in {s['id'] for s in row['souls']}:
+        default_soul = row['souls'][-1]['id'] if row['souls'] else None
+        self.soul = soul if soul is not None else default_soul
+        if self.soul is None and self.trial_only:
+            self.soul_eid = None  # 波克尔没有魂印，不能借用其他精灵的编号。
+        elif type(self.soul) is not int or self.soul not in {s['id'] for s in row['souls']}:
             raise ValueError(f'{self.name} 没有该魂印。')
-        if self.trial_only:
+        elif self.trial_only:
             self.soul_eid = next(s['effect_id'] for s in row['souls'] if s['id'] == self.soul)
         else:
             self.soul_eid = SOULS[self.soul][1]
-        self.advanced = self.soul == row['souls'][-1]['id'] if advanced is None else advanced
+        self.advanced = (self.soul == default_soul and self.soul is not None) if advanced is None else advanced
         self.skills = {s.id: s for s in loadout(uid, moves, advanced=self.advanced, experimental=experimental)}
         base = stats(uid, advanced=self.advanced, experimental=experimental, **training)
         self.base = unit_rules.base_panel(uid, base)

@@ -20,8 +20,8 @@ class Suggestion:
     element: str
     score: float
     points: dict[str, float]
-    appearance_rank: int
-    ban_rank: int
+    appearance_rank: int | None
+    ban_rank: int | None
     example: Matchup | None
     new_targets: tuple[int, ...]
     reasons: tuple[str, ...]
@@ -65,11 +65,13 @@ def _suggest(mode, uid, targets, covered, experimental):
     # Cap at ×2 for scoring only. Raw, including zero, is retained for the explanation.
     attack = sum(min(p.outgoing, 2) / 2 for p in pairs) / n if n else 0
     guard = sum(1 - min(p.incoming, 2) / 2 for p in pairs) / n if n else 0
-    values = dict(appearance=10/(9+appearance), ban=10/(9+ban), attack=attack, guard=guard,
+    values = dict(appearance=10/(9+appearance) if appearance is not None else 0,
+                  ban=10/(9+ban) if ban is not None else 0, attack=attack, guard=guard,
                   gain=len(new)/n if n else 0, priority=min(3, max(0, priority))/3)
     points = {key: round(values[key] * weight, 2) for key, weight in _WEIGHTS[mode].items()}
     score = round(sum(points.values()), 2)
-    summary = f'出场第 {appearance} · 禁用第 {ban}'
+    summary = (f'出场第 {appearance}' if appearance is not None else '出场无总榜名次')
+    summary += (f' · 禁用第 {ban}' if ban is not None else ' · 禁用无总榜名次')
     if pairs:
         summary += f' · 克制 {len(strong)}/{n}'
         if mode == 'pick':

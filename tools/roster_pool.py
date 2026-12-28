@@ -4,15 +4,13 @@ import csv
 import json
 from pathlib import Path
 
-from pvp import catalog
-from pvp.draft.rules import SEASON, restrictions
-
 DATA = Path(__file__).resolve().parents[1] / 'data'
 RESERVE = DATA / 'roster/reserve.csv'
 RANKINGS = DATA / 'rankings/竞技精灵池.json'
 VIEWS = {
-    'reserve': '完整储备', 'season': '赛季候选', 'playable': '赛季已接入', 'pending': '全部待接入',
-    'verify': '优先核验', 'onboard': '优先接入', 'later': '后续观察', 'banned': '本季限 0',
+    'reserve': '完整储备', 'season': '赛季候选', 'playable': '赛季已接入', 'pending': '尚不可选',
+    'expanded': '扩展试验',
+    'verify': '优先核验', 'onboard': '优先补效果', 'later': '后续观察', 'banned': '本季限 0',
 }
 
 
@@ -36,9 +34,13 @@ def read_reserve(path):
 
 
 def build_pool():
+    from pvp import catalog, terms
+    from pvp.draft.rules import SEASON, restrictions
+
     reserve = read_reserve(RESERVE)
     standard = catalog.data()
     trial = catalog.data(experimental=True)
+    expanded = set(map(int, terms.expansion()['pets']))
     snapshot = json.loads(RANKINGS.read_text(encoding='utf8'))
     monthly, = (g for g in snapshot['by_tier'] if g['tier_name'] == '圣皇' and g['seasonMode'] == 1)
     ranks = {row['id']: row for row in monthly['members']}
@@ -58,10 +60,12 @@ def build_pool():
         if uid in trial and trial[uid]['element'] != pet['属性']:
             raise ValueError(f'储备名单与图鉴的属性不一致 {uid} {name}')
         mode = '标准' if uid in standard else '试验' if uid in trial else '待接入'
+        if uid in expanded:
+            mode = '扩展试验'
         if uid not in eligible:
             queue = 'banned'
         elif uid in top:
-            queue = 'verify' if uid in trial else 'onboard'
+            queue = 'verify' if uid in trial and uid not in expanded else 'onboard'
         else:
             queue = 'later'
         rank = ranks.get(uid, {})
@@ -76,6 +80,8 @@ def build_pool():
         uid = row['id']
         views['reserve'].append(uid)
         views[row['queue']].append(uid)
+        if uid in expanded:
+            views['expanded'].append(uid)
         if uid not in trial:
             views['pending'].append(uid)
         if uid in eligible:
@@ -99,7 +105,7 @@ def main():
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return
-    print(f"赛季快照 {SEASON}　圣皇月榜 {report['ranking_date']}")
+    print(f"赛季快照 {report['season']}　圣皇月榜 {report['ranking_date']}")
     for key, ids in report['views'].items():
         print(f'{key:10} {VIEWS[key]} {len(ids)} 只')
     if args.view:
