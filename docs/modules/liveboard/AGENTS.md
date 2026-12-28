@@ -2,6 +2,12 @@
 
 在 `codex/liveboard` 工作。读根目录 `AGENTS.md`、本目录[开发日志](LOG.md)和[看板说明](../../../liveboard/README.md)。
 
+## 公开发布边界
+
+只展示读屏、人工校对、事实记录和规则推演。不得加入出招推荐、模型加载、胜率接口、模型专用开关、采样面板或包含上述内容的打包资源。 本窗口受根目录 [AGENTS.md](../../../AGENTS.md) 的公开仓库边界和 [LICENSE](../../../LICENSE) 约束。
+
+开始前核对分支、公开 origin 和 .githooks 配置。只暂存本模块的公开文件，运行模块测试、python -B -m tools.check_public 和 git diff --cached --check。只向 origin 推送本窗口同名分支。禁止上传 AI 出招、训练代码、权重、私有数据与日志，禁止导入私有分支或跳过钩子。遇到混入先停止推送并交总控核对。
+
 ## 范围
 
 - 维护 `liveboard/`、`windows_app.py` 及读屏、窗口、阵容和界面测试。`liveboard/session.py` 是实战记录，`pvp/session.py` 是离线对局。文字模拟器界面 `liveboard/text_arena.py` 和实战对照 `liveboard/reference.py` 使用现有接口，跨模块需求交总控。

@@ -40,9 +40,7 @@ def render(dirs):
     if not timeline:raise ValueError('没有可核对的时间线。')
     main=dirs==[ROOT,ROOT/'holdout']
     doc=dict(parts=parts,games=games,timeline=timeline,units=units,skills={k:skills[k] for k in sorted(used) if k in skills},
-          test=read(ROOT/'validation.json') if main else None,
-          transfer=read(ROOT/'holdout/结果.json') if main else None,
-          pool=read(ROOT/'观察名单.json') if main else None,probe=read(ROOT/'头像变化检验.json') if main else None)
+          pool=read(ROOT/'观察名单.json') if main else None)
     template=(ROOT/'viewer.html.in').read_text(encoding='utf8')
     content=json.dumps(doc,ensure_ascii=False,allow_nan=False,separators=(',',':'))
     for src,dst in [('<',r'\u003c'),('>',r'\u003e'),('&',r'\u0026')]:content=content.replace(src,dst)

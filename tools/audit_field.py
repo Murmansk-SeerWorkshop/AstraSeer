@@ -14,7 +14,6 @@ from pvp.catalog import STAGES
 from pvp.engine import Battle
 from pvp.state import CURRENT_RULES
 from pvp.terms import references
-from training import resistance_percentages
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'replays' / 'field' / 'alpha_opening.json'
@@ -74,8 +73,7 @@ def capacity_history(rows):
 
 def panel_groups():
     groups = {}
-    for line in (ROOT / 'training/data/core.jsonl').read_text(encoding='utf8').splitlines():
-        row = json.loads(line)
+    for row in json.loads((ROOT / 'replays/field/reference_panels.json').read_text(encoding='utf8')):
         if row['sprite_id'] in (4950, 4422):
             groups[row['reference_share_id']] = row
     return groups
@@ -123,7 +121,7 @@ def member(row, hp):
     s, d = row['base_snapshot'], row['damage_reduction_pp']
     panel = {'hp': hp, 'atk': s['attack'], 'def': s['defense'], 'spa': s['specialAttack'],
              'spd': s['specialDefense'], 'spe': s['speed']}
-    resist = resistance_percentages(row)
+    resist = row['resist'].copy()
     resist.update(暴击=d['critical'], 固定=d['fixed'], 百分比=d['percent'])
     return dict(uid=row['sprite_id'], panel=panel, resist=resist)
 

@@ -8,7 +8,6 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout,
                                QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QSpinBox)
 from pvp import items as supplies, session
-from pvp.advice import rank
 from pvp.catalog import data, loadout, NAMES, profile, skill
 from pvp.session import Match, LABELS, describe, outcome, summary
 from pvp.state import CURRENT_RULES, Unit
@@ -453,7 +452,7 @@ class Arena(QDialog):
         bar.addWidget(button('打开回放', self.load))
         self.save_btn = button('保存回放', self.save)
         bar.addWidget(self.save_btn)
-        self.trial_banner = warning_line('试验版 · 120 只    未实现的技能效果和魂印会跳过。建议与对战结果不可用于正式评测。')
+        self.trial_banner = warning_line('试验版 · 120 只    未实现的技能效果和魂印会跳过。对战结果不可用于正式评测。')
         box.addWidget(self.trial_banner)
         teams = layout(horizontal=True, spacing=12)
         box.addLayout(teams)
@@ -500,11 +499,11 @@ class Arena(QDialog):
         self.details.toggled.connect(self.show_log)
         strip.addWidget(self.details)
         self.visual = button('可视化推演', self.open_playback, 'compact')
-        self.visual.setToolTip('分阶段回放本局，或让双方在独立副本中自动推演')
+        self.visual.setToolTip('分阶段回放本局，或在副本中按合法动作列表首项演示')
         strip.addWidget(self.visual)
         strip.addWidget(button('查词条', self.open_terms, 'flat'))
-        self.advice = label('', 12, DIM)
-        strip.addWidget(self.advice)
+        self.action_hint = label('', 12, DIM)
+        strip.addWidget(self.action_hint)
         strip.addStretch()
         self.seed = label('', 12, DIM)
         strip.addWidget(self.seed)
@@ -567,7 +566,7 @@ class Arena(QDialog):
         if hasattr(self, 'term_view') and self.term_view.rules_version != b.rules_version:
             self.term_view.refresh()
         self.trial_banner.setVisible(experimental)
-        self.advice.setText('★ 试验建议，悬停查看缺失项。' if experimental else '★ 推演首选，可手动改选。')
+        self.action_hint.setText('手动选招，悬停查看缺失项。' if experimental else '请手动选择双方动作。')
         if experimental:
             from pvp.trial import skill_detail, skill_note, soul_note
         if getattr(self, 'ref_view', None) and self.ref_view.isVisible():
@@ -594,7 +593,6 @@ class Arena(QDialog):
             bench = [f'{p.name} {p.hp}' for p in b.teams[side] if p is not u]
             self.bench[side].setText('后备   '+('  /  '.join(bench) or '无'))
             q = self.move[side]
-            ranked = rank(b, side)
             with QSignalBlocker(q):
                 q.clear()
                 for action in b.actions(side):
@@ -611,12 +609,10 @@ class Arena(QDialog):
                     # visible below it, and in the tooltip for each candidate.
                     if note:
                         text = text.removesuffix(f'  【{note}】')
-                    q.addItem(('★  ' if action == ranked[0].command else '     ') + text, action)
+                    q.addItem(text, action)
                     annotate(q, q.count()-1, note, detail)
                     q.setItemData(q.count()-1, note, Qt.ItemDataRole.UserRole+1)
-                if ranked:
-                    q.setCurrentIndex(q.findData(ranked[0].command))
-                else:
+                if not q.count():
                     q.addItem('本局结束')
             self.update_move_note(side)
             q.setEnabled(not b.done and (not b.pending or side in b.pending))

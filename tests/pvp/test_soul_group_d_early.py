@@ -4,7 +4,7 @@ from itertools import permutations
 from unittest.mock import patch
 
 from pvp import Battle, soul_group_d as group, soul_group_d_early as souls
-from pvp.advice import fork
+from pvp.snapshot import fork
 from pvp.state import Cast
 from pvp.terms import references
 

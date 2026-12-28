@@ -1,4 +1,4 @@
-"""按榜单 ID 校验并构建离线练习包。所有结果写入新目录。"""
+"""按榜单 ID 校验并构建离线图鉴核对页。所有结果写入新目录。"""
 import argparse
 import csv
 import json
@@ -12,14 +12,13 @@ from collections import Counter
 from pathlib import Path
 
 if __package__:
-    from .roster_profiles import profiles, KEYS
     from .roster_report import render
     from .wiki_data import parse, plain, HOST, AGENT, read_url, url_for
 else:
-    from roster_profiles import profiles, KEYS
     from roster_report import render
     from wiki_data import parse, plain, HOST, AGENT, read_url, url_for
 
+KEYS = ("攻击", "防御", "特攻", "特防", "速度", "体力")
 BASE=Path(__file__).resolve().parent
 BUNDLE=BASE/'ranked120'
 
@@ -110,17 +109,16 @@ def online(records, cache, ids):
 
 def build(records, out):
     date=validate(records)
-    rules, summary=profiles(records)
+    excluded=[r['id'] for r in records if not all(r['stats'].values())]
+    summary=dict(total_records=len(records), eligible=len(records)-len(excluded), excluded_zero=excluded,
+                 skills=sum(len(r['skills']) for r in records), souls=sum(len(r['souls']) for r in records))
     summary.update(date=date,distinct_skills=len({s['id'] for r in records for s in r['skills']}),
                    source_skills=Counter(s['source'] for r in records for s in r['skills']),
                    source_souls=Counter(s['tag_source'] for r in records for s in r['souls']),
                    unverified_bonus=[r['id'] for r in records if r.get('bonus_source') is None])
-    practice={u['source_id']:dict(name=u['name'],trait=u['trait'],moves=u['moves'],
-        selected=[rules['moves'][k]['source_skill_id'] for k in u['moves'] if 'source_skill_id' in rules['moves'][k]])
-        for u in rules['units']}
-    report=render(records,dict(summary,practice=practice))
+    report=render(records,summary)
     out.mkdir(parents=True,exist_ok=False)
-    for file,data in [('facts',records),('profiles',rules),('summary',summary)]:
+    for file,data in [('facts',records),('summary',summary)]:
         (out/(file+'.json')).write_text(json.dumps(data,ensure_ascii=False,allow_nan=False,indent=2)+'\n',encoding='utf8')
     (out/'双榜资料核对.html').write_text(report,encoding='utf8')
     print(f"校验通过，共 {len(records)} 份资料，{summary['skills']} 条技能记录，{summary['souls']} 个魂印版本。")

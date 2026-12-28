@@ -93,56 +93,6 @@
     }
     return count?{lo,hi,min,max,count}:null;
   }
-  // Predictions have a separate lifetime from the OCR loop. A correction can
-  // arrive while the previous request is still in flight, even after abort().
-  class OddsSync {
-    constructor(send,notify) {
-      this.send=send;this.notify=notify;
-      this.game=null;this.pending=null;this.rows=[];this.points=[];this.error="";
-    }
-    clear() {
-      const old=this.game;
-      this.pending?.abort();
-      this.game=null;this.pending=null;this.rows=[];this.points=[];this.error="";
-      if(old)this.send({game:old,rows:[]}).catch(()=>{});
-      this.notify();
-    }
-    async sync(rows,retry=false) {
-      let prefix=0;
-      while(prefix<rows.length&&prefix<this.rows.length&&
-            JSON.stringify(rows[prefix])===JSON.stringify(this.rows[prefix]))prefix++;
-      if(!retry&&prefix===rows.length&&prefix===this.rows.length)return;
-      if(!rows.length){this.clear();return;}
-      this.pending?.abort();
-      const request=new AbortController();
-      this.pending=request;this.error="";this.rows=rows;
-      this.points=this.points.slice(0,prefix);
-      this.notify();
-      try {
-        if(!this.game)this.game=Array.from(crypto.getRandomValues(new Uint8Array(16)),
-          v=>v.toString(16).padStart(2,"0")).join("");
-        const result=await this.send({game:this.game,rows},request.signal);
-        if(request!==this.pending)return;
-        if(result?.ready===false){
-          this.error=result.message||"暂时无法估计胜平负";
-          return;
-        }
-        if(!result?.ready||!Array.isArray(result.points)||result.points.length!==rows.length)throw Error();
-        result.points.forEach((p,i)=>{
-          if(p.turn!==rows[i].turn)throw Error();
-          const values=[p.win,p.draw,p.loss];
-          if(values.every(n=>n===null))return;
-          if(!rows[i].me||!["baseline","model"].includes(p.source)||
-            !values.every(n=>valid(n)&&n>=0&&n<=1)||Math.abs(p.win+p.draw+p.loss-1)>1e-5)throw Error();
-        });
-        this.points=result.points;
-      }catch(_){
-        if(request===this.pending)this.error="胜平负估计暂不可用";
-      }finally{
-        if(request===this.pending){this.pending=null;this.notify();}
-      }
-    }
-  }
   const actionFields=["skill_events","damage_events","heal_events","item_events","switch_events"];
   const inRange=(x,lo,hi)=>Number.isInteger(x)&&x>=lo&&x<=hi;
   function settled(s) {
@@ -182,7 +132,7 @@
        s.enemy.percent_conflict||!valid(s.enemy.pct)||s.enemy.pct<=0||s.enemy.pct>100)return null;
     return {turn:s.turn,me:{...me,hp:s.me.hp,max:s.me.max},enemy:{...enemy,pct:s.enemy.pct}};
   }
-  function oddsRows(readings) {
+  function openingRows(readings) {
     const result=[];
     for(const row of readings) {
       const turn=row?.turn;
@@ -362,7 +312,7 @@
     }
   }
   const api={blank,slots,copy,valid,identified,samePet,confirmName,signature,changes,possible,estimate,Stable,Journal,
-    choiceRow,oddsRows,OddsSync};
+    choiceRow,openingRows};
   if(typeof module!=="undefined")module.exports=api;
   else root.Battle=api;
 })(globalThis);

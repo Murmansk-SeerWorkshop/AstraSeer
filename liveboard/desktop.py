@@ -3,7 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import ctypes
 from ctypes import wintypes
-from importlib import import_module
 import json
 import math
 import os
@@ -219,14 +218,13 @@ class Board(QWidget):
         options.addSeparator()
         options.addAction('导入对战截图', self.open_image)
         options.addAction('BP 建议', self.open_draft)
-        if not getattr(sys, 'frozen', False):
-            options.addAction('战报胜率与回放', self.open_odds)
         options.addAction('巅峰文字模拟器', self.open_pvp)
         options.addAction('圣皇实战对照', self.open_reference)
-        options.addAction('离线练习与训练', lambda: self.launch('--menu'))
+        options.addAction('离线核对与工具', lambda: self.launch('--menu'))
         options.addAction('打开网页版 · 录屏与校对', lambda: self.launch('--web'))
         options.addSeparator()
         options.addAction('使用说明', self.help)
+        options.addAction('非商业使用许可', self.license_info)
         more.setMenu(options)
         top.addWidget(more)
         top.addSpacing(8)
@@ -680,8 +678,6 @@ class Board(QWidget):
 
     def _render(self):
         last = self.session.last
-        if getattr(self, 'odds_view', None) and self.odds_view.isVisible():
-            self.odds_view.follow(self.session.rows)
         if getattr(self, 'ref_view', None) and self.ref_view.isVisible():
             from .reference import current
             self.ref_view.refresh(current(last))
@@ -832,17 +828,6 @@ class Board(QWidget):
         self.draft_view.raise_()
         self.draft_view.activateWindow()
 
-    def open_odds(self):
-        # The frozen Windows app deliberately excludes the source-only RL stack.
-        if getattr(sys, 'frozen', False):
-            return
-        if not getattr(self, 'odds_view', None):
-            self.odds_view = import_module('.odds_panel', __package__).OddsPanel(self)
-        self.odds_view.showNormal()
-        self.odds_view.follow(self.session.rows)
-        self.odds_view.raise_()
-        self.odds_view.activateWindow()
-
     def open_pvp(self):
         from .text_arena import Arena
         if not getattr(self, 'arena_view', None):
@@ -858,6 +843,14 @@ class Board(QWidget):
         # The console application must outlive the GUI's temporary bundle.
         env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT='1')
         subprocess.Popen([*cmd, mode], env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
+
+    def license_info(self):
+        box = QMessageBox(self)
+        box.setWindowTitle('非商业使用许可')
+        box.setText('赛尔号文字模拟器与对局助手  ·  仅限非商业使用')
+        box.setInformativeText('© 2026 Yozakur4 及相应贡献者。第三方内容依各自授权使用。展开下方详情查看许可全文。')
+        box.setDetailedText((Path(__file__).resolve().parents[1] / 'LICENSE').read_text(encoding='utf8'))
+        box.exec()
 
     def help(self):
         QMessageBox.information(self, '使用说明',
@@ -877,14 +870,12 @@ class Board(QWidget):
             '请保持名称、回合、血条和技能栏完整可见。\n\n'
             '「更多」中的「BP 建议」可手动填入禁选和候选，查看首发与补位依据。排序分不代表胜率。'
             '「巅峰文字模拟器」可离线组队、选招、回退或保存回放。'
-            '点击「可视化推演」可分阶段观看本局、规则 4 示例或当前阵容的自动推演。'
-            '「实战对照」可查归山老犬的出招片段和复测结果，不会自动替你选招。'
-            '也可以导入截图、打开离线训练菜单，或使用网页版导入录屏并校对。')
+            '点击「可视化推演」可分阶段观看本局、规则 4 示例或当前阵容的固定动作演示。'
+            '「实战对照」可查归山老犬的出招片段和局部核对结果。'
+            '也可以导入截图、打开离线工具菜单，或使用网页版导入录屏并校对。')
 
     def closeEvent(self, event):
         self.closing = True
-        if getattr(self, 'odds_view', None):
-            self.odds_view.close()
         self.tick.stop()
         self.discovery.stop()
         self.disconnect_game()

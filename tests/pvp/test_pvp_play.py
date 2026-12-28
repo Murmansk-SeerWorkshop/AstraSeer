@@ -10,35 +10,30 @@ from unittest.mock import patch
 from pvp import Battle
 
 
-class Policy(TestCase):
-    def test_preview_leaves_state_entropy_and_previous_log_untouched(self):
-        from pvp.advice import rank
+class ManualActions(TestCase):
+    def test_listing_leaves_state_entropy_and_previous_log_untouched(self):
         b = Battle([4950, 4766], [3432, 4946], seed=4)
         before = b.snapshot(), b.rng.getstate(), b.log[:]
-        a = rank(b, 0)
-        self.assertEqual({x.command for x in a}, set(b.actions(0)))
+        original = list(b.actions(0))
+        self.assertIn('switch:1', original)
         self.assertEqual(before, (b.snapshot(), b.rng.getstate(), b.log))
         b.rng.random()
-        self.assertEqual(a, rank(b, 0))
-        self.assertEqual(len(b.teams[1]), 2)
+        self.assertEqual(original, list(b.actions(0)))
 
-    def test_does_not_choose_disabled_skills_or_steal_switches(self):
-        from pvp.advice import rank
+    def test_no_disabled_skill_or_blocked_switch(self):
         b = Battle([4950, 4766], [3432, 4946])
         u = b.front(0)
         u.pp.update(dict.fromkeys(u.pp, 0))
         u.give('禁换', 1)
-        self.assertEqual([r.command for r in rank(b, 0)], [38568])
+        self.assertEqual(list(b.actions(0)), [38568])
 
-    def test_only_terminal_options_really_finish_the_match(self):
-        from pvp.advice import rank
-        b = Battle([4950], [3432])
-        v = b.front(1)
-        v.hp = 1
-        v.pp.update(dict.fromkeys(v.pp, 0))
-        best = rank(b, 0)[0]
-        self.assertIn(best.command, (38566, 29467, 38567, 38568))
-        self.assertGreater(best.score, 100)
+    def test_default_prompts_both_sides_in_engine_order(self):
+        from pvp.cli import main
+        with patch('builtins.input', side_effect=['', '1']) as ask, redirect_stdout(io.StringIO()) as out:
+            main(['--limit', '1'])
+        self.assertEqual(ask.call_count, 2)
+        self.assertIn('请手动选择双方动作', out.getvalue())
+        self.assertNotIn('★', out.getvalue())
 
 
 class Play(TestCase):

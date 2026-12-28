@@ -4,7 +4,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QHeaderView, QLineEdit, QMessageBox, QPlainTextEdit, QTabWidget,
                                QTableWidget, QTableWidgetItem, QWidget)
-from pvp import imitation as im
+from pvp import observations as im
 from pvp.evidence import audit, stamp
 from .panels import AQUA, DIM, GOLD, STYLE, button, label, layout
 
@@ -84,7 +84,7 @@ def put_row(t,i,values,highlight):
 class Reference(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
-        self.model = im.history()
+        self.archive = im.history()
         self.scene = None
         self.links = []
         self.setWindowTitle('圣皇实战对照')
@@ -107,7 +107,7 @@ class Reference(QDialog):
         stack.addSpacing(3)
         stack.addLayout(bar)
         self.actor = QComboBox()
-        for uid in sorted(self.model.actions,key=lambda u:(u!=4950,im.name(u))):
+        for uid in sorted(self.archive.actions,key=lambda u:(u!=4950,im.name(u))):
             self.actor.addItem(im.name(uid),uid)
         bar.addWidget(self.actor)
         self.focus = button('跟随我方',self.follow)
@@ -136,20 +136,7 @@ class Reference(QDialog):
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setPlainText(audit())
-        tabs.addTab(self.report,'实机核对和复测')
-        d = im.corpus()
-        self.misses = table(['分段 / 回合','我方精灵','录像横幅','首选预测','常用招基线'])
-        self.misses.setRowCount(len(d.test))
-        for i,x in enumerate(d.test):
-            uid = x.scene.actor
-            counts = self.model.observed(uid)
-            choices = self.model.compare(x.scene)
-            baseline = min(counts,key=lambda k:(-counts[k],k)) if counts else None
-            desc = [f'{x.segment} / {x.scene.turn}',im.name(uid),im.move(uid,x.skill),
-                    im.move(uid,choices[0].skill) if choices else '缺样本',
-                    im.move(uid,baseline) if baseline else '缺样本']
-            put_row(self.misses,i,desc,3 if desc[2]==desc[3] else 2)
-        tabs.addTab(self.misses,'留出回合复算')
+        tabs.addTab(self.report,'实机核对')
         note = label('只展示录像中读到的出招。可能有误读，不代表本回合可用、最优或由 AI 自动选择。',12,GOLD)
         note.setWordWrap(True)
         box.addWidget(note)
@@ -161,7 +148,7 @@ class Reference(QDialog):
     def refresh(self, scene, opening=False):
         previous = self.scene
         self.scene = scene
-        self.focus.setEnabled(bool(scene and scene.actor in self.model.actions))
+        self.focus.setEnabled(bool(scene and scene.actor in self.archive.actions))
         if self.focus.isEnabled() and (opening or previous is None or self.actor.currentData()==previous.actor):
             self.follow()
         else:
@@ -178,22 +165,20 @@ class Reference(QDialog):
     def populate(self):
         actor = self.actor.currentData()
         scene = self.scene
-        rows = list(self.model.actions[actor])
-        pairs = {x.frame:x for x in self.model.pairs if x.scene.actor==actor}
-        counts = self.model.observed(actor)
+        rows = list(self.archive.actions[actor])
+        pairs = {x.frame:x for x in self.archive.pairs if x.scene.actor==actor}
+        counts = self.archive.observed(actor)
         summary = '   /   '.join(f'{im.move(actor,k)} ×{n}' for k,n in counts.most_common())
-        self.counts.setText(f'学习段共 {len(rows)} 条，局面清楚 {len(pairs)} 条    ·    '+summary)
+        self.counts.setText(f'录像共 {len(rows)} 条，局面清楚 {len(pairs)} 条    ·    '+summary)
         if not self.all_rows.isChecked():
             rows = [r for r in rows if r['frame'] in pairs]
         if scene and scene.actor==actor:
             self.context.setText(f'第 {scene.turn} 回合   ·   我方 {scene.hp}%   对   {im.name(scene.foe)} '
-                                 f'{scene.foe_hp}%    /    按局面相似程度排列')
-            rows.sort(key=lambda r: -im.similarity(scene,pairs[r['frame']].scene)
-                      if r['frame'] in pairs else 0)
-        elif scene and scene.actor not in self.model.actions:
+                                 f'{scene.foe_hp}%    /    按录像时间排列')
+        elif scene and scene.actor not in self.archive.actions:
             self.context.setText(f'{im.name(scene.actor)}暂无样本，当前浏览 {im.name(actor)}。')
         else:
-            self.context.setText('浏览学习段   ·   按录像时间排列，体力由画面估读，回合为估计值')
+            self.context.setText('浏览录像   ·   按录像时间排列，体力由画面估读，回合为估计值')
         self.links = []
         self.table.setRowCount(0)
         self.table.setRowCount(len(rows))

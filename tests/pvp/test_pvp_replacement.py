@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from pvp import Battle, trial_effects
 from pvp.session import Match, outcome, describe
-from pvp.advice import fork, rank
+from pvp.snapshot import fork
 
 
 def sacrifice():
@@ -870,7 +870,7 @@ class Replacement(unittest.TestCase):
         self.assertEqual(b.actions(0), ['wait'])
         self.assertIn('补位', describe(b, 1, 'switch:2'))
         before = b.snapshot(), b.rng.getstate(), b.log[:]
-        self.assertEqual({op.command for op in rank(b, 1)}, {'switch:1', 'switch:2'})
+        self.assertEqual(set(b.actions(1)), {'switch:1', 'switch:2'})
         for args in [(38567, 'switch:2'), ('wait', 'switch:0'), ('wait', 'wait')]:
             with self.assertRaises(ValueError):
                 m.play(*args)
@@ -941,13 +941,12 @@ class Replacement(unittest.TestCase):
         self.assertEqual(b.winner, 1)
         self.assertEqual(b.teams[1][1].entries, 0)
 
-    def test_draw_has_neutral_value_despite_unequal_hp(self):
-        from pvp.advice import evaluate
+    def test_draw_is_terminal_despite_unequal_hp(self):
         b = Battle([3586, 4950], [3586, 3432])
         b.turn = 50
         b.step(26056, 26056)
         self.assertIsNone(b.winner)
-        self.assertEqual([evaluate(b, s) for s in (0, 1)], [0, 0])
+        self.assertTrue(b.done)
 
     def test_golden_mark_counts_only_one_fallen_poet_for_scoring(self):
         # Score an observed lineup, including a species outside the playable 24.

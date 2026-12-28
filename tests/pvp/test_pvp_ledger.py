@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from pvp import Battle
 from pvp import rong, trial_effects
-from pvp.advice import fork
+from pvp.snapshot import fork
 from pvp.catalog import base_damage
 from pvp.ledger import Ledger
 from pvp.state import Cast

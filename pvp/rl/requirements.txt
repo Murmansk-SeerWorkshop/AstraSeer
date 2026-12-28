@@ -1,3 +1,0 @@
-# Source-only offline policy tools. Install a matching PyTorch wheel for the host.
-numpy>=1.26,<3
-torch>=2.6,<3

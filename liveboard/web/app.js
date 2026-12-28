@@ -46,7 +46,6 @@ let info={engine:"",key:"",roster:[]},mode="idle",source=null,stream=null,rect=R
 let frozen=false,latest=null,activeURL=null,session=0,busy=false,loopTimer=null,paintToken=0,toastTimer=0;
 let floatWindow=null,manualAction=null,noticeText="",waiting=false,floatCache="";
 let waitingForRead=false,seekTurn=null;
-const odds=new B.OddsSync(sendOdds,drawOdds);
 const isMoving=()=>mode==="live"||mode==="video";
 const isSampling=()=>mode==="live"||(mode==="video"&&!video.paused);
 function toast(message) {
@@ -191,72 +190,6 @@ function renderGraph() {
   });
   return svg+"</svg>"+(n<2?`<span class="center-note">${n?"已记录 1 个回合":"等待首个回合"}</span>`:"");
 }
-async function sendOdds(payload,signal){
-  const abort=new AbortController(),limit=setTimeout(()=>abort.abort(),15000);
-  const cancel=()=>abort.abort();
-  signal?.addEventListener("abort",cancel,{once:true});
-  try{
-    const res=await fetch("/api/odds",{method:"POST",signal:abort.signal,
-      headers:{"X-Hud-Key":info.key,"Content-Type":"application/json"},body:JSON.stringify(payload)});
-    if(!res.ok)throw Error();
-    return await res.json();
-  }finally{
-    clearTimeout(limit);signal?.removeEventListener("abort",cancel);
-  }
-}
-const outcomes=[["win","胜"],["draw","平"],["loss","负"]];
-function score(p,k){return pct(p[k]*100);}
-function oddsGraph(points,turn){
-  const first=Math.max(points[0]?.turn??turn,turn-15);
-  const recent=points.filter(p=>p.turn>=first&&B.valid(p.win));
-  if(!recent.length||first===turn)return "";
-  const step=260/(turn-first),x=p=>20+(p.turn-first)*step;
-  let lines='<svg viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path style="--tone:#32353f" stroke-dasharray="3 4" d="M0 20H300"/>';
-  for(const [k] of outcomes){
-    const y=p=>4+32*(1-p[k]);
-    // Keep isolated points visible. Never bridge a missing or rejected turn.
-    const path=recent.map((p,i)=>(recent[i-1]?.turn===p.turn-1?"L":"M")+x(p)+" "+y(p)).join("");
-    lines+=`<g class="${k}"><path d="${path}"/>${recent.map(p=>
-      `<circle cx="${x(p)}" cy="${y(p)}" r="${p.turn===turn?3:2}"/>`).join("")}</g>`;
-  }
-  for(const p of recent){
-    const label=outcomes.map(([k,n])=>n+" "+score(p,k)).join(" · ");
-    lines+=`<rect x="${x(p)-step/2}" width="${step}" height="40"><title>第 ${p.turn} 回合 · ${label}</title></rect>`;
-  }
-  return lines+`</svg><div class="row"><span>第 ${first} 回合</span><span>第 ${turn} 回合</span></div>`;
-}
-function drawOdds(){
-  const panel=$("odds"),note=$("oddsNote"),values=$("oddsValues"),chart=$("oddsChart");
-  panel.hidden=!!demo;
-  if(demo)return;
-  const turn=journal.last?.turn, point=odds.points.at(-1);
-  values.replaceChildren();chart.replaceChildren();
-  panel.title=info.odds?.message||"需要支持胜平负估计的本机服务";
-  if(!info.odds?.ready)note.textContent=info.odds?.message||"等待本机估计服务";
-  else if(waitingForRead)note.textContent="当前画面待确认";
-  else if(!turn)note.textContent="等待读取选招前画面";
-  else if(turn>50)note.textContent="仅估计前 50 回合";
-  else {
-    const opening=journal.readings.find(r=>r.turn===turn);
-    chart.innerHTML=oddsGraph(odds.points,turn);
-    if(odds.pending)note.textContent="正在更新选招前估计…";
-    else if(odds.error)note.innerHTML=esc(odds.error)+' <button class="small quiet" data-do="retryOdds">重试</button>';
-    else if(point?.turn!==turn||!B.valid(point.win)){
-      note.textContent=odds.rows.at(-1)?.me&&point?.message?point.message:
-        opening?.choiceConflict?"早期画面不一致 · 暂停估计":"选招前读数待确认 · 可校对首条";
-    }else{
-      const timing=opening?.choiceConfirmed?"已核选招前":"推定选招前";
-      note.textContent=`${timing} · ${point.source==="baseline"?"模拟基线":"模型估计"} · ${point.calibrated?"仅离线校准":"未校准"}`;
-      panel.title=point.message||panel.title;
-      values.innerHTML=outcomes.map(([k,n])=>`<span class="${k}">${n}<b>${score(point,k)}</b></span>`).join("");
-    }
-  }
-  syncFloat();
-}
-function updateOdds(retry=false){
-  if(!demo&&info.odds?.ready&&info.key)odds.sync(B.oddsRows(journal.readings),retry);
-  drawOdds();
-}
 function skillItem(sk){
   const known=B.valid(sk.pp)&&B.valid(sk.max_pp), n=known?Math.min(20,sk.max_pp):5;
   const title=[sk.raw_name&&"原文 "+sk.raw_name,sk.kind, B.valid(sk.power)&&"图鉴威力 "+sk.power,
@@ -296,9 +229,9 @@ function render() {
   $("sidebar").querySelector(".float-header").innerHTML=`<h2>${icon("pulse")}巅峰看板</h2><span>${esc(noticeText)}</span>`;
   // Keep the opener editable even if many later frames arrived in this game.
   const recent=journal.readings.map((r,index)=>({r,index,first:journal.readings[index-1]?.turn!==r.turn}))
-    .filter(({r,index,first})=>index>=journal.readings.length-100||first&&r.turn<=50&&info.odds?.ready).reverse();
+    .filter(({r,index,first})=>index>=journal.readings.length-100||first&&r.turn<=50).reverse();
   $("records").innerHTML=recent.length?recent.map(({r,index,first})=>{
-    const mark=first&&r.turn<=50&&info.odds?.ready?(B.choiceRow(r)?r.choiceConfirmed?"已核":"推定":"首条"):"";
+    const mark=first&&r.turn<=50?(B.choiceRow(r)?r.choiceConfirmed?"已核":"推定":"首条"):"";
     const label=`校对第 ${r.turn} 回合${first?"首条":""}读数`;
     let events=r.events;
     if(events.length===1&&events[0].side==="neutral"){
@@ -308,7 +241,7 @@ function render() {
     return `<div class="record"><span class="list-no">${r.turn}<small>${mark}</small></span><div class="record-main">${events.map(e=>`<div class="event ${e.side==="me"?"mine":e.side==="enemy"?"theirs":""}"><span>${esc(e.text)}</span><b>${esc(e.value)}</b></div>`).join("")}</div>
       <button class="quiet small" data-do="correct" data-index="${index}" title="${label}" aria-label="${label}">${icon("edit")}</button></div>`;
   }).join(""):'<p class="missing">识别到回合后，这里会显示体力、PP 和场上精灵的变化。</p>';
-  updateOdds();buttons();
+  buttons();
 }
 function syncFloat(){
   if(!floatWindow||floatWindow.closed)return;
@@ -350,7 +283,6 @@ async function showFloat(){
       if(btn.dataset.do==="correct"){
         floatWindow.close();window.focus();correct(btn);
       } else if(btn.dataset.do==="export")exportFile();
-      else if(btn.dataset.do==="retryOdds")updateOdds(true);
     });
     floatWindow.addEventListener("pagehide",()=>{floatWindow=null;},{once:true});
     syncFloat();
@@ -365,15 +297,13 @@ function commit(s,pics,replace=false) {
   const wasStable=journal.last?.choiceStable;
   const result=journal.store(s,pics,replace);
   if(result==="restart") {
-    waitingForRead=true;drawOdds();
+    waitingForRead=true;
     frozen=isMoving();buttons();
     status("回合倒退，请核对读数或点「新一局」","warn");return false;
   }
   if(result==="invalid"){status("缺少有效回合","warn");return false;}
-  const held=waitingForRead;
   waitingForRead=false;
   if(result==="added"||result==="same"&&wasStable!==journal.last?.choiceStable)render();
-  else if(held)drawOdds();
   return true;
 }
 function paint(){
@@ -432,7 +362,7 @@ async function scan(single=true) {
       else seekTurn=null;
     }
     if((!state.usable||state.turn!==journal.last?.turn)&&!waitingForRead){
-      waitingForRead=true;drawOdds();
+      waitingForRead=true;
     }
     stable.observe(state);
     latest=state;
@@ -455,7 +385,7 @@ async function scan(single=true) {
   }catch(err){
     if(token!==session)return;
     if(isMoving())frozen=true;
-    waitingForRead=true;drawOdds();
+    waitingForRead=true;
     status(["TimeoutError","AbortError"].includes(err.name)?"本机 OCR 超时，请重试":err instanceof TypeError?"连接已中断，请重新启动本机看板":err.message,"warn");
   }finally{
     clearTimeout(slow);busy=false;buttons();
@@ -478,7 +408,7 @@ function stop(){
 }
 function clearGame(){
   waitingForRead=false;seekTurn=null;
-  journal.clear();latest=null;stable.clear();odds.clear();
+  journal.clear();latest=null;stable.clear();
 }
 function setSource(obj,type,append=false){
   if(!append)clearGame();
@@ -490,7 +420,7 @@ function setSource(obj,type,append=false){
   if(isSampling())nextScan(20);else scan(true);
 }
 function changeSource(next,canAppend=false){
-  openBox("切换画面",`<p>切换后将重新记录阵容、体力和胜平负走势。需要保留当前记录时，请先导出。</p>
+  openBox("切换画面",`<p>切换后将重新记录阵容和体力走势。需要保留当前记录时，请先导出。</p>
     ${canAppend?'<p>若截图来自同一局，选择「加入本局」即可继续记录。</p>':""}
     <div class="dialog-actions"><button class="quiet left" data-do="export">先导出</button>
     <button data-do="close">取消</button><button id="replaceSource" class="${canAppend?"":"gold"}">切换并清局</button>
@@ -565,7 +495,7 @@ function updateTime(){
 }
 $("position").addEventListener("input",e=>{
   if(mode!=="video")return;
-  seekTurn=0;waitingForRead=true;drawOdds();
+  seekTurn=0;waitingForRead=true;
   invalidate();frozen=false;video.currentTime=Number(e.target.value);updateTime();
 });
 video.addEventListener("timeupdate",()=>{if(mode==="video")updateTime();});
@@ -615,13 +545,13 @@ python3 -B liveboard/server.py</code></pre>`:"";
     ${msg?`<p class="top-note">${esc(msg)}</p>`:""}
     ${demo?"<p>这是附件的单帧分析。可以校对、推算体力、导出或打开侧栏。读屏需要本机识别服务。</p>":""}
     ${launch}
+    <p class="note">本项目仅限非商业使用。完整条款见项目根目录的 LICENSE 或离线菜单中的许可全文。</p>
     <ol>
       <li>点击「选择窗口」，只共享游戏。也可粘贴或导入截图、录屏。</li>
       <li>如果画面包含黑边或直播侧栏，点击「校准区域」，框住游戏本体，从上方名字到下方技能栏。</li>
       <li>对战时打开「悬浮窗」。浏览器支持画中画时会置顶，否则使用独立小窗口。</li>
       <li>「校对」可修正 OCR 和标注本回合状态。已确认受控或免控时，可点选对应图标供当前页面参考。「推算体力」需要实际净扣血及前后读数。</li>
-      <li>胜平负只参考选招前的双方名称和血条。连续画面用本回合最早的稳定读数及可见技能栏判断时点，可能有误。截图需点回合记录旁的笔，核对首条并确认时点。请勿以结算画面补填。</li>
-      <li>断线表示缺少有效读数。更正首条后从该回合重算。估计仅供模拟参考，离线校准不代表实战准确率。</li>
+      <li>每回合首条读数可用笔形按钮核对。请按实际画面确认选招时点，避免误用结算后的血量。</li>
       <li>同一局连续导入截图时请选「加入本局」。换局点「新一局」。关闭页面后清空记录，可提前导出本地 JSONL。</li>
     </ol><p class="note">实时模式需要连续两次读取一致才更新。技能右侧小点表示经过图鉴匹配。体力走势只展示已观察到的场上精灵，换宠或跳过回合时断线。先制为图鉴基础值。</p>
     <div class="dialog-actions">${!demo&&journal.last?'<button class="left quiet" data-do="reset">新一局</button>':""}<button data-do="close" class="gold">知道了</button></div>`);
@@ -682,10 +612,10 @@ function correct(btn){
     ${["me","enemy"].filter(side=>s[side].name&&!["ocr","manual"].includes(s[side].source)).map(side=>
       `<label class="check"><input type="checkbox" id="confirm-${side}">已核对${side==="me"?"我方":"对方"}名称「${esc(s[side].name)}」</label>`).join("")}
     <div class="fieldrow trio">${field("hpNow","剩余体力",s.me.hp,num)}${field("hpMax","体力上限",s.me.max,num)}${field("pctEdit","对方体力 %",B.valid(s.enemy.pct)?s.enemy.pct.toFixed(s.enemy.digits??1):"",'inputmode="decimal" maxlength="6" placeholder="—"')}</div>
-    ${!demo&&info.odds?.ready?(first&&!s.choiceConflict?
-      `<label class="check"><input type="checkbox" id="choiceConfirmed" ${B.choiceRow(s)?"checked":""}>确认此条为选招前的读数，用于胜平负估计</label>
+    ${!demo?(first&&!s.choiceConflict?
+      `<label class="check"><input type="checkbox" id="choiceConfirmed" ${B.choiceRow(s)?"checked":""}>确认此条为选招前的读数</label>
       <p class="note">双方名称和血条须完整。已出招、结算或时点不明时请取消勾选。</p>`:
-      `<p class="note">${first?"同回合早期画面不一致，暂停估计。":"胜平负仅使用本回合首条读数。此条仅校对记录。"}</p>`):""}
+      `<p class="note">${first?"同回合早期画面不一致，请核对原画面。":"此条仅校对记录，选招时点请在本回合首条读数上确认。"}</p>`):""}
     <h3>技能栏</h3>
     <div class="skill-inputs note"><span></span><span>技能名称</span><span>剩余 PP</span><span>上限</span></div>
     ${s.skills.map((v,i)=>`<div class="skill-inputs"><span class="order ${v.slot===5?"fifth":""}">${v.slot===5?"Ⅴ":"0"+v.slot}</span>
@@ -748,7 +678,7 @@ function correct(btn){
       data.locked=historical&&original!==current?s.locked:$("lockTurn").checked;
       data.edited=true;data.source=data.source||"manual";
       data.choiceConfirmed=$("choiceConfirmed")?.checked===true;
-      if(data.choiceConfirmed&&!B.choiceRow(data))throw Error("请先核对双方名称、非零体力和选招时点，或取消用于胜平负估计。");
+      if(data.choiceConfirmed&&!B.choiceRow(data))throw Error("请先核对双方名称、非零体力和选招时点，或取消确认。");
       data.observed=[n,name,other,hp,p,...data.skills.flatMap(a=>[a.name,a.pp])].filter(x=>x!==null).length;
       const pending=templates.slice();
       if(!$("badgeArea").hidden&&$("learnIcon").checked) {
@@ -881,7 +811,7 @@ function reset(){
 }
 const actions={help:()=>showHelp(),file:()=>$("file").click(),share:()=>share(),stop,pause,reset,
   play:()=>video.paused?video.play():video.pause(),float:showFloat,
-  correct,estimate:estimation,crop:calibrate,read:()=>scan(true),retryOdds:()=>updateOdds(true),
+  correct,estimate:estimation,crop:calibrate,read:()=>scan(true),
   close:()=>dialog.close(),export:exportFile,pet:petInfo,raw:showRaw};
 document.addEventListener("click",e=>{
   const b=e.target.closest("button[data-do]");

@@ -2,7 +2,6 @@
 import argparse
 import json
 from pathlib import Path
-from .advice import rank
 from .catalog import data, loadout, profile, skill
 from .session import Match, LABELS, check_setup, describe, summary, lineup, resolve, outcome
 from .trace import details
@@ -44,21 +43,19 @@ def moves(uid, *, experimental=False):
               ('必中' if m.sure else f'命中 {m.accuracy:.0%}') + (f'  【{note}】' if note else ''))
 
 
-def select(b, side, ranked):
+def select(b, side):
     options = b.actions(side)
     if b.pending and len(options) == 1:
         return options[0]
     print('\n' + LABELS[side] + ('选择补位' if b.pending else '选招'))
-    scores = {item.command: item.score for item in ranked}
     for i, command in enumerate(options, 1):
-        star = '★' if command == ranked[0].command else ' '
-        print(f'{star} {i}. {describe(b, side, command)}   推演 {scores[command]:+.1f}')
+        print(f'  {i}. {describe(b, side, command)}')
     while True:
-        answer = input('输入编号，直接回车采用建议，q 结束本局 > ').strip().lower()
+        answer = input('输入编号，回车选第 1 项，q 结束本局 > ').strip().lower()
         if answer == 'q':
             return None
         if answer == '':
-            return ranked[0].command
+            return options[0]
         if len(answer) <= 2 and answer.isdecimal() and 1 <= int(answer) <= len(options):
             return options[int(answer)-1]
         print(f'请输入 1 至 {len(options)} 的编号。')
@@ -73,12 +70,13 @@ def show_step(step, trace=False):
             print(line)
 
 
-def play(m, auto, both, trace=False):
+def play(m, auto, trace=False):
     b = m.battle
     print(f'离线文字对战  ·  种子 {b.seed}  ·  上限 {b.limit} 回合')
     print(LABELS[b.order[0]] + '房主，先制和速度相同则' + ('房主先手' if b.tie_break == 'host' else '随机先手') +
           '，回合结束时' + ('先手方优先' if b.turn_end_order == 'initiative' else '房主优先'))
-    print('按公开机制推演，默认面板未含刻印等装备。★ 为一回合推演首选，分数仅供排序。')
+    print('按公开机制推演，默认面板未含刻印等装备。')
+    print('固定演示，每次取合法动作列表首项。' if auto else '请手动选择双方动作。')
     for side in (0,1):
         print(LABELS[side], ' / '.join(u.name for u in b.teams[side]))
     for event in b.opening:
@@ -90,13 +88,10 @@ def play(m, auto, both, trace=False):
         print(f'\n—— 第 {b.turn} 回合' + (' · 阵亡补位（不消耗出招）' if b.pending else '') + ' ——')
         for side in (0, 1):
             print(LABELS[side], summary(b.front(side)))
-        # Lock the opponent's choice before reading human input.
-        right = rank(b, 1)
-        left = rank(b, 0)
-        a = left[0].command if auto else select(b, 0, left)
+        a = b.actions(0)[0] if auto else select(b, 0)
         if a is None:
             break
-        d = select(b, 1, right) if both else right[0].command
+        d = b.actions(1)[0] if auto else select(b, 1)
         if d is None:
             break
         m.play(a, d)
@@ -110,12 +105,12 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--list', action='store_true', help='查看可用精灵')
     mode.add_argument('--skills', help='列出指定精灵的技能编号')
-    mode.add_argument('--audit', action='store_true', help='显示实战局部核对与录像留出复测')
+    mode.add_argument('--audit', action='store_true', help='显示实战局部核对与录像统计')
     mode.add_argument('--terms', nargs=2, metavar=('类型', '编号'),
                       help='查技能 skill、技能效果 effect、魂印 soul、魂印效果 eid 或术语链接 glossary')
-    mode.add_argument('--examples', help='按名称或编号查看学习段的实战出招和视频时间点')
-    mode.add_argument('--auto', action='store_true', help='双方自动推演')
-    mode.add_argument('--both', action='store_true', help='手动选择双方动作')
+    mode.add_argument('--examples', help='按名称或编号查看录像的实战出招和视频时间点')
+    mode.add_argument('--auto', action='store_true', help='固定演示，每次取双方合法动作列表首项')
+    mode.add_argument('--both', action='store_true', help='手动选择双方动作（默认）')
     mode.add_argument('--replay', type=Path, help='重新结算并核对本地回放')
     parser.add_argument('--experimental', action='store_true',
                         help='启用双榜 120 试验版，技能和魂印可能不完整，使用独立回放格式')
@@ -148,12 +143,12 @@ def main(argv=None):
             return
         if args.examples:
             from .evidence import examples
-            from .imitation import history, name
+            from .observations import history, name
             for actor in history().actions:
                 if args.examples.strip() in (str(actor),name(actor)):
                     print(examples(actor))
                     return
-            parser.error('该精灵暂无学习段出招记录。')
+            parser.error('该精灵暂无录像出招记录。')
         if args.skills:
             return moves(resolve(args.skills, experimental=args.experimental), experimental=args.experimental)
         if args.replay:
@@ -185,7 +180,7 @@ def main(argv=None):
                 config[key] = (lineup(value, experimental=args.experimental)
                                if key in ('left', 'right') else value)
         m = Match(**config)
-        play(m, args.auto, args.both, args.trace)
+        play(m, args.auto, args.trace)
         if args.save:
             m.save(args.save)
             print('已保存', args.save)

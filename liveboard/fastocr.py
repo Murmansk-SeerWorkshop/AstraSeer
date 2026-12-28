@@ -177,7 +177,7 @@ def _contrast(tile,i):
 
 def _banner(tile, right):
     """Inspect the cyan underline at 480x270 replay scale, read the native title."""
-    # replays/preview/vision.py locates the same strip on both sides.
+    # The name strip appears on both sides of the HUD.
     # Mirror the color probe only. The right-hand text reads left-to-right.
     probe = np.asarray(tile.resize((138,36), Image.Resampling.BILINEAR).convert('RGB'),dtype=np.float32)
     if right:

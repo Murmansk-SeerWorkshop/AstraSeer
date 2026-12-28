@@ -52,8 +52,7 @@ def _panels():
             or e['souls']['1639'] != [2025, [3, 100, 20, 1, 3, 1]]):
         raise ValueError('技能或魂印参数已变化，请复核计算条件。')
     groups = {4950: {}, 4422: {}}
-    for line in (ROOT / 'training/data/core.jsonl').read_text(encoding='utf8').splitlines():
-        r = json.loads(line)
+    for r in json.loads((ROOT / 'replays/field/reference_panels.json').read_text(encoding='utf8')):
         if r['sprite_id'] in groups:
             if r['level'] != 100 or any(r['damage_reduction_pp'][k] != RESIST
                                         for k in ('critical', 'fixed', 'percent')):

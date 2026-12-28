@@ -104,7 +104,7 @@ def enter(b, u, v):
         # effects as 28886. Keep its action/PP key and the shared Skill intact.
         # Glossary 357. The opaque (1, 0) does not encode either attack panel.
         fifth = u.skills[28886]
-        # advice.fork shares this lookup with the original until a form changes.
+        # snapshot.fork shares this lookup with the original until a form changes.
         u.skills = u.skills.copy()
         u.skills[28886] = replace(fifth, attack=True, special=True, element=u.element,
                                   power=160 if u.soul == 1940 else 0, crit=.0625)

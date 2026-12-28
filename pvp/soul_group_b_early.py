@@ -358,7 +358,7 @@ def _chill(b, u, v, kind, amount, c):
     saved = amount-adjusted
     _record(b, u, '寂杀额外减伤', saved, kind=kind, prevented=saved)
     if 0 < saved < 200:
-        # Keep a packet per segment. Immutable values also survive advice.fork
+        # Keep a packet per segment. Immutable values also survive snapshot.fork
         # without a preview adding packets to the real battle.
         u.temp['寂杀待结算'] = u.temp.get('寂杀待结算', ()) + (saved,)
     elif saved > 200 and u.memory['寂杀之魄'] and v.hp:

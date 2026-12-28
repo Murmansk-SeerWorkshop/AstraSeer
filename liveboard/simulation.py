@@ -1,7 +1,6 @@
 """Read-only phase views of a verified Match. No capture or game-window input."""
 from dataclasses import dataclass
 
-from pvp.advice import rank
 from pvp.session import LABELS, STATS, Match, outcome
 from pvp.trace import verify
 
@@ -110,7 +109,7 @@ class Timeline:
         """Play one more legal decision on our copy, only in automatic mode."""
         b = self.match.battle
         if not b.done:
-            self._play([rank(b, s)[0].command for s in (0, 1)])
+            self._play([b.actions(s)[0] for s in (0, 1)])
 
     def _play(self, commands):
         b = self.match.battle

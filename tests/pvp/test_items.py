@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from pvp.advice import fork, rank
+from pvp.snapshot import fork
 from pvp.engine import Battle
 from pvp.session import Match, describe
 
@@ -91,7 +91,7 @@ class BattleItems(TestCase):
         b = make([{'300750': 1}, {}])
         original, state = b.snapshot(), b.rng.getstate()
         self.assertNotIn('item:300750', b.actions(1))
-        self.assertIn('item:300750', [r.command for r in rank(b, 0)])
+        self.assertIn('item:300750', b.actions(0))
         clone = fork(b, 204)
         clone.step('item:300750', 'switch:1')
         self.assertEqual(remaining(clone, 0)[300750], 0)

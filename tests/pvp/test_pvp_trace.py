@@ -8,7 +8,6 @@ from unittest.mock import patch
 from pvp import Battle, trial_effects
 from pvp.session import Match
 from pvp.state import CURRENT_RULES
-from pvp.advice import rank
 
 
 def record(m):
@@ -243,7 +242,7 @@ class Trace(unittest.TestCase):
         self.assertEqual(m.battle.rng.getstate(), b.rng.getstate())
         self.assertEqual(m.battle.snapshot(), b.snapshot())
         saved = record(m)
-        rank(m.battle, 0)
+        m.battle.actions(0)
         self.assertEqual(record(m), saved)
         self.assertIn('trace', saved['steps'][0])
         phases = [x['phase'] for x in m.steps[0]['trace']['timeline'] if 'hook' not in x]

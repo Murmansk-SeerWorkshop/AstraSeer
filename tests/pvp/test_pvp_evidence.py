@@ -133,9 +133,12 @@ class Observations(unittest.TestCase):
     def test_audit_reports_limits_and_no_auto_recommendation(self):
         from pvp.evidence import audit, examples
         report=audit()
-        for s in ('局部','0/12','5/12','7/12','14/37','未核实','基线','归山老犬','换人'):
+        for s in ('局部','横幅候选 117 条','辨出 88 条','局面可用 29 条','未核实','归山老犬','排除原因'):
             self.assertIn(s,report)
+        self.assertNotIn('首选命中', report)
+        self.assertNotIn('常用招基线', report)
         sample=examples(4950)
+        self.assertIn('t=11031', sample)
         self.assertIn('钺·破夜黎明',sample)
         self.assertIn('天奔流·东辉',sample)
         self.assertIn('https://www.bilibili.com/video/BV12BS3zSEg2/?t=69',sample)

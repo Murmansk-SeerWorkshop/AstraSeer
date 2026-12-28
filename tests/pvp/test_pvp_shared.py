@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 from pvp import Battle, trial_effects
-from pvp.advice import fork
+from pvp.snapshot import fork
 from pvp.catalog import data, DEFAULT, skill
 from pvp.session import describe, summary
 from pvp.state import Cast

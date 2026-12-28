@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from pvp import registry, soul_group_c as group, trial_souls
-from pvp.advice import fork
+from pvp.snapshot import fork
 from pvp.engine import Battle
 from pvp.state import Cast
 

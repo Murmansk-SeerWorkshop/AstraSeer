@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from pvp import Battle, registry, trial_effects, trial_souls
-from pvp.advice import fork
+from pvp.snapshot import fork
 from pvp.catalog import loadout, skill
 from pvp.state import Cast
 

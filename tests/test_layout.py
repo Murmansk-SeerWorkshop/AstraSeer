@@ -1,6 +1,4 @@
 """Check the source checkout and packaged offline menu use the same files."""
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -20,27 +18,23 @@ class Layout(TestCase):
             self.assertCountEqual(installed, CORE_TESTS + DESKTOP_TESTS + SOURCE_ONLY_TESTS)
             self.assertTrue(set(SOURCE_ONLY_TESTS).isdisjoint(start.TESTS))
 
-    def test_default_resources_and_existing_training_records(self):
-        with TemporaryDirectory() as folder, patch.object(start, 'RECORDS', Path(folder)):
-            for name, select, files in (
-                ('双榜120', start.current_profile, ('profiles.json', 'weights.json')),
-                ('事件实验', start.current_effects, ('profiles.json', 'weights.json', 'audit.json')),
-            ):
-                default = select()
-                for path in files:
-                    self.assertTrue((default / path).is_file(), default / path)
-                previous = Path(folder) / '20261227' / name
-                previous.mkdir(parents=True)
-                for path in files:
-                    (previous / path).touch()
-                self.assertEqual(select(), default)
-                (previous / '训练完成.txt').touch()
-                self.assertEqual(select(), previous)
+    def test_application_resources(self):
+        for name in ('LICENSE', 'data/roster/ranked120/双榜资料核对.html',
+                     'replays/逐回合核对.html', 'liveboard/web/index.html',
+                     'data/rules/draft/peak_pool.json'):
+            self.assertTrue((start.ROOT / name).is_file(), name)
+        self.assertIn('非商业', (start.ROOT / 'LICENSE').read_text(encoding='utf8'))
+
+    def test_default_text_menu_selects_both_actions_manually(self):
+        with patch('builtins.input', side_effect=['1', '', 'q']), patch('builtins.print'), \
+                patch.object(start, 'run') as run:
+            start.main()
+        run.assert_called_once_with('pvp/__main__.py', '--both')
 
     def test_source_menu_uses_package_names_and_frozen_menu_uses_allowlist(self):
         with patch.object(start.subprocess, 'run') as run:
-            start.run('legacy/play.py', '--auto')
+            start.run('pvp/__main__.py', '--both')
         args = run.call_args.args[0][1:]
-        expected = ['--tool', 'legacy/play.py'] if start.FROZEN else ['-B', '-m', 'legacy.play']
-        self.assertEqual(args, [*expected, '--auto'])
+        expected = ['--tool', 'pvp/__main__.py'] if start.FROZEN else ['-B', '-m', 'pvp.__main__']
+        self.assertEqual(args, [*expected, '--both'])
         self.assertEqual(run.call_args.kwargs['cwd'], start.ROOT)

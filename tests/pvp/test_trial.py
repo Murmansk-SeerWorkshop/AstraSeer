@@ -4,7 +4,6 @@ import unittest
 from unittest.mock import patch
 
 from pvp import Battle, trial_effects, trial_souls
-from pvp.advice import rank
 from pvp.catalog import DEFAULT, data, loadout, profile, skill
 from pvp.session import Match, canonical
 from pvp.state import CURRENT_RULES, Cast, Unit
@@ -646,7 +645,7 @@ class TrialPool(unittest.TestCase):
         self.assertIsNone(sand.fifth_factor(u, v))
         self.assertEqual(blade.pp_gap(v, u), 0)
         snapshot = canonical([b.snapshot(), b.ledger.report(b), b.rng.draws, b.timeline])
-        self.assertTrue(rank(b, 0))
+        self.assertTrue(b.actions(0))
         self.assertEqual(snapshot, canonical([b.snapshot(), b.ledger.report(b), b.rng.draws, b.timeline]))
         with self.assertRaises(ValueError):
             loadout(2724, (*u.skills, 38567), experimental=True)

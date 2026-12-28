@@ -2,7 +2,7 @@
 import unittest
 
 from pvp import catalog, soul_group_c as group, trial, trial_souls
-from pvp.advice import fork
+from pvp.snapshot import fork
 from pvp.engine import Battle
 from pvp.soul_terms import _verified
 from pvp.state import Cast
@@ -97,7 +97,7 @@ class GroupCContracts(unittest.TestCase):
         group.after_turn(b, u, v)
         self.assertEqual(u.hp, 450)
 
-    def test_ophelia_transformation_cannot_leak_out_of_an_advice_fork(self):
+    def test_ophelia_transformation_cannot_leak_out_of_a_snapshot(self):
         for mark, power in ((1901, 0), (1940, 160)):
             with self.subTest(mark=mark):
                 b, u, _ = arena(mark)

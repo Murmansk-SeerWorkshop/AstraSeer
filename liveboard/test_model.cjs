@@ -2,53 +2,6 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const B=require("./web/model.js"),R=require("./web/vision.js");
 
-test("odds preserves the unchanged prefix and discards late replies after edits and reset",async()=>{
-  const calls=[];
-  const client=new B.OddsSync((body,signal)=>new Promise(done=>{
-    calls.push({body,signal,reply:win=>done({ready:true,points:body.rows.map(r=>({
-      turn:r.turn,win,draw:0,loss:1-win,source:"baseline"}))})});
-  }),()=>{});
-  const start={turn:1,me:{hp:800}},second={turn:2,me:{hp:650}};
-  const first=client.sync([start,second]);
-  calls[0].reply(.4);await first;
-  await client.sync(B.copy([start,second]));
-  assert.equal(calls.length,1);
-  const early=client.sync([start,{turn:2,me:{hp:470}}]);
-  assert.deepEqual(client.points.map(x=>x.turn),[1]);
-  const latest=client.sync([{turn:1,me:{hp:700}},second]);
-  assert.equal(client.points.length,0);
-  assert.ok(calls[1].signal.aborted);
-  calls[2].reply(.3);await latest;
-  calls[1].reply(.6);await early;
-  assert.deepEqual(client.points.map(x=>x.win),[.3,.3]);
-  const stale=client.sync([start]);
-  client.clear();
-  assert.deepEqual(calls[4].body,{game:calls[0].body.game,rows:[]});
-  calls[4].reply(.5);
-  const next=client.sync([start]);
-  assert.match(calls[5].body.game,/^[0-9a-f]{32}$/);
-  assert.notEqual(calls[5].body.game,calls[0].body.game);
-  calls[5].reply(.8);await next;
-  calls[3].reply(.1);await stale;
-  assert.equal(client.points[0].win,.8);
-});
-test("odds refuses malformed replies and predictions for unconfirmed turns, then retries",async()=>{
-  const rows=[{turn:1}],point={turn:1,win:.5,draw:.1,loss:.4,source:"model"};
-  let result={ready:true,points:[point]};
-  const client=new B.OddsSync(async()=>result,()=>{});
-  await client.sync(rows);
-  assert.ok(client.error);assert.deepEqual(client.points,[]);
-  const next=[{turn:1,me:{hp:333}}];
-  for(const bad of [{turn:2},{win:-.1},{win:.6},{draw:null},{source:"unknown"}]){
-    result={ready:true,points:[{...point,...bad}]};
-    await client.sync(next,true);
-    assert.ok(client.error);assert.deepEqual(client.points,[]);
-  }
-  result={ready:true,points:[point]};
-  await client.sync(next,true);
-  assert.equal(client.error,"");assert.deepEqual(client.points,[point]);
-});
-
 function snapshot(turn=1,hp=800,pct=100,pp=5,enemy="乙"){
   const s=B.blank();
   Object.assign(s,{turn,usable:true,source:"test"});
@@ -184,24 +137,24 @@ test("a decision exposes only visible names and bars, even after export",()=>{
   const rows=book.exportLines().trim().split("\n").map(JSON.parse),before=B.copy(rows);
   const expect=[{turn:1,me:{name:"帝皇之戎",id:4950,source:"ocr",hp:800,max:1000},
     enemy:{name:"天奔流·东辉",id:4422,source:"ocr",pct:100}}];
-  assert.deepEqual(B.oddsRows(rows),expect);
-  assert.deepEqual(B.oddsRows(book.readings),expect);
+  assert.deepEqual(B.openingRows(rows),expect);
+  assert.deepEqual(B.openingRows(book.readings),expect);
   assert.deepEqual(rows,before);
-  const output=B.oddsRows(rows);output[0].me.name="别名";
+  const output=B.openingRows(rows);output[0].me.name="别名";
   assert.deepEqual(rows,before);
 });
 test("live and playing video need stable observations and two different visible PP counters",()=>{
   for(const source of ["live","video"]){
     const s=choice();s.source=source;
-    assert.equal(B.oddsRows([s])[0].me.hp,800);
+    assert.equal(B.openingRows([s])[0].me.hp,800);
     for(const patch of [{choiceStable:false},{choiceStable:1},{usable:false},{edited:true},
                         {choiceConfirmed:false},{choiceConfirmed:"yes"},{skills:[]}]){
-      assert.deepEqual(B.oddsRows([{...s,...patch}]),[{turn:1}]);
+      assert.deepEqual(B.openingRows([{...s,...patch}]),[{turn:1}]);
     }
     for(const patch of [{slot:1},{slot:"5"},{slot:6},{pp:null},{pp:1.2},{pp:-1},{pp:6},
                         {max_pp:null},{max_pp:0},{max_pp:100},{max_pp:"5"}]){
       const row=B.copy(s);Object.assign(row.skills[0],patch);
-      assert.deepEqual(B.oddsRows([row]),[{turn:1}]);
+      assert.deepEqual(B.openingRows([row]),[{turn:1}]);
     }
   }
 });
@@ -212,7 +165,7 @@ test("export blocks desktop HUD replay from using a later or unconfirmed frame",
   journal.store(choice(2));
   const rows=journal.exportLines().trim().split("\n").map(JSON.parse);
   assert.deepEqual(rows.map(row=>row.phase),["unknown","unknown",undefined]);
-  assert.deepEqual(B.oddsRows(rows),B.oddsRows(journal.readings));
+  assert.deepEqual(B.openingRows(rows),B.openingRows(journal.readings));
   assert.equal(journal.readings[0].phase,undefined);
 });
 test("unstable same-turn evidence survives temporary pauses but clears for a new game",()=>{
@@ -227,7 +180,7 @@ test("unstable same-turn evidence survives temporary pauses but clears for a new
     assert.equal(stable.accept(choice()),false);
     assert.equal(stable.accept(next),true);
     assert.equal(next.choiceConflict,true);
-    assert.deepEqual(B.oddsRows([next]),[{turn:1}]);
+    assert.deepEqual(B.openingRows([next]),[{turn:1}]);
     const fresh=choice(2);stable.observe(fresh);
     assert(B.choiceRow(fresh));
     stable.clear();
@@ -246,32 +199,32 @@ test("an unchanged paused video frame can become stable but never overwrite a co
     paused.source=moving.source="video";paused.choiceStable=false;paused.media_time=1;moving.media_time=2;
     if(change)change(paused);
     j.store(paused);
-    assert.deepEqual(B.oddsRows(j.readings),[{turn:1}]);
+    assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
     assert.equal(j.store(moving),"same");
     assert.equal(j.readings.length,1);
     assert.equal(j.last.media_time,1);
-    assert.equal(Boolean(B.oddsRows(j.readings)[0].me),!change);
+    assert.equal(Boolean(B.openingRows(j.readings)[0].me),!change);
   }
   const j=new B.Journal(),paused=choice(),moving=choice();
   paused.source=moving.source="video";paused.choiceStable=false;moving.me.hp--;
   j.store(paused);j.store(moving);
-  assert.deepEqual(B.oddsRows(j.readings),[{turn:1}]);
+  assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
 });
 test("single images and independent manual entries require explicit confirmation",()=>{
   for(const source of ["image","manual"]){
     const s=choice();s.source=source;s.edited=true;
     for(const flag of [undefined,false,1,"true"]){
       s.choiceConfirmed=flag;
-      assert.deepEqual(B.oddsRows([s]),[{turn:1}]);
+      assert.deepEqual(B.openingRows([s]),[{turn:1}]);
     }
     s.choiceConfirmed=true;s.skills=[];s.usable=false;
     for(const side of ["me","enemy"])s[side]=B.confirmName(s[side],s[side].name);
     delete s.me.id;
-    const row=B.oddsRows([s])[0];
+    const row=B.openingRows([s])[0];
     assert.deepEqual(row.me,{name:"帝皇之戎",hp:800,max:1000,source:"manual"});
     assert.equal(row.enemy.source,"manual");
   }
-  assert.deepEqual(B.oddsRows([{...choice(),source:"image"}]),[{turn:1}]);
+  assert.deepEqual(B.openingRows([{...choice(),source:"image"}]),[{turn:1}]);
 });
 test("the original unreadable frame itself can be repaired, but not replaced by a later frame",()=>{
   const gate=new B.Stable(),j=new B.Journal(),first=choice();
@@ -282,7 +235,7 @@ test("the original unreadable frame itself can be repaired, but not replaced by 
   assert(!B.choiceRow(newer));
   const correction=B.copy(first);correction.me.hp=700;correction.choiceConfirmed=true;
   assert.equal(j.correctAt(0,correction),"added");
-  assert.equal(B.oddsRows(j.readings)[0].me.hp,700);
+  assert.equal(B.openingRows(j.readings)[0].me.hp,700);
 });
 test("incomplete, ambiguous, impossible or already settled inputs remain breaks",()=>{
   for(const change of [
@@ -301,7 +254,7 @@ test("incomplete, ambiguous, impossible or already settled inputs remain breaks"
     const s=choice();s.edited=true;s.choiceConfirmed=true;
     if(change.me||change.enemy)Object.assign(change.me?s.me:s.enemy,change.me||change.enemy);
     else Object.assign(s,change);
-    assert.deepEqual(B.oddsRows([s]),[{turn:1}],JSON.stringify(change));
+    assert.deepEqual(B.openingRows([s]),[{turn:1}],JSON.stringify(change));
   }
 });
 test("later readings cannot backfill a choice after an uncertain opening or settlement",()=>{
@@ -312,24 +265,24 @@ test("later readings cannot backfill a choice after an uncertain opening or sett
     const s=choice();mutate(s);
     const later=choice();later.me.hp=550;later.skills[1].pp=4;
     later.enemy=B.confirmName(later.enemy,"艾夏拉");later.choiceConfirmed=true;
-    assert.deepEqual(B.oddsRows([s,later,choice()]),[{turn:1}]);
+    assert.deepEqual(B.openingRows([s,later,choice()]),[{turn:1}]);
   }
 });
 test("journal deltas and a later correction cannot erase a typed settlement event",()=>{
   const j=new B.Journal();
   j.store({...choice(),events:[{kind:"damage",side:"me",amount:25}]});
-  assert.deepEqual(B.oddsRows(j.readings),[{turn:1}]);
+  assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
   assert.equal(j.correctAt(0,{...choice(),choiceConfirmed:true}),"added");
-  assert.deepEqual(B.oddsRows(j.readings),[{turn:1}]);
+  assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
 });
 test("one immutable decision per turn, including missing turns, cross-turn changes and the cap",()=>{
   const j=new B.Journal(),later=choice();later.me.hp=375;later.skills[1].pp=3;
   j.store(choice());j.store(later);
   const next=choice(2);next.me.hp=320;next.skills[1].pp=2;
   j.store(next);j.store({...choice(4),choiceStable:false});j.store(choice(50));j.store(choice(51));
-  const out=B.oddsRows(j.readings);
+  const out=B.openingRows(j.readings);
   assert.deepEqual(out.map(r=>[r.turn,r.me?.hp]),[[1,800],[2,320],[4,undefined],[50,800]]);
-  assert.deepEqual(B.oddsRows([null,{},choice("2"),choice(0),choice(1.5),choice(51)]),[]);
+  assert.deepEqual(B.openingRows([null,{},choice("2"),choice(0),choice(1.5),choice(51)]),[]);
 });
 test("historical correction retains the suffix, snapshot time, evidence and surviving portraits",()=>{
   const j=new B.Journal(),first=choice(),second=choice(2),last=choice(3);
@@ -337,12 +290,12 @@ test("historical correction retains the suffix, snapshot time, evidence and surv
   second.me.hp=750;last.me.hp=700;
   j.store(first,["old","enemy"]);j.store(second,["new"]);j.store(last);
   j.saveEstimate(last.enemy.name,[],"round",1200);
-  assert.deepEqual(B.oddsRows(j.readings)[0],{turn:1});
+  assert.deepEqual(B.openingRows(j.readings)[0],{turn:1});
   const edit=B.copy(first);
   edit.me=B.confirmName(edit.me,first.me.name);edit.me.hp=900;
   edit.at="2027-01-01T01:00:00Z";edit.choiceConfirmed=true;
   assert.equal(j.correctAt(0,edit),"added");
-  assert.deepEqual(B.oddsRows(j.readings).map(r=>r.me.hp),[900,750,700]);
+  assert.deepEqual(B.openingRows(j.readings).map(r=>r.me.hp),[900,750,700]);
   assert.equal(j.readings[0].at,first.at);
   assert.equal(j.readings[1].events[0].value,"−150");
   assert.equal(j.last.events[0].value,"−50");
@@ -370,7 +323,7 @@ test("correction rebuilds side identities and inherited status, without deduplic
   assert.equal(j.pictures.size,2);
   assert.equal(j.picture("enemy",first.enemy),undefined);
   assert.equal(j.last.events[0].text,"已记录");
-  assert.deepEqual(B.oddsRows(j.readings),[{turn:1}]);
+  assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
 });
 test("invalid historical edits are atomic; a same-turn correction keeps later observations",()=>{
   const j=new B.Journal();
@@ -389,9 +342,9 @@ test("retiming a reading never promotes a former mid-turn row to an opening",()=
   const j=new B.Journal(),later=choice(2);later.me.hp=400;
   j.store(choice(2));j.store(later);j.store(choice(4));
   assert.equal(j.correctAt(0,{...choice(1),choiceConfirmed:true}),"added");
-  assert.deepEqual(B.oddsRows(j.readings).map(r=>r.me?.hp),[800,undefined,800]);
+  assert.deepEqual(B.openingRows(j.readings).map(r=>r.me?.hp),[800,undefined,800]);
   assert.equal(j.correctAt(1,{...later,turn:3,choiceConfirmed:true}),"added");
-  assert.deepEqual(B.oddsRows(j.readings).map(r=>r.me?.hp),[800,undefined,800]);
+  assert.deepEqual(B.openingRows(j.readings).map(r=>r.me?.hp),[800,undefined,800]);
 });
 test("an explicit unknown status also clears inherited annotations on the suffix",()=>{
   const j=new B.Journal(),s=choice();s.status="controlled";

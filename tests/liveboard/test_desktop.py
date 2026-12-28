@@ -428,26 +428,6 @@ class Desktop(unittest.TestCase):
         self.assertEqual(panel.result.team[0], 4950)
         self.assertIsNone(self.view.target)
 
-    @unittest.skipIf(getattr(sys, 'frozen', False), 'Source-only odds viewer')
-    def test_odds_panel_follows_active_board_only_when_open(self):
-        board = self.view
-        board.open_odds()
-        panel = board.odds_view
-        self.addCleanup(panel.close)
-        self.assertTrue(panel.isWindow() and panel.isVisible())
-        self.assertIs(panel._live, board.session.rows)
-        with patch.object(panel, 'follow', wraps=panel.follow) as called:
-            board._render()
-            called.assert_called_once_with(board.session.rows)
-            panel.close()
-            board._render()
-            called.assert_called_once()
-        self.assertIsNone(panel._live)
-        board.open_odds()
-        self.assertIs(board.odds_view, panel)
-        self.assertIs(panel._live, board.session.rows)
-        self.assertIsNone(board.target)
-
     def test_text_arena_is_offline_and_playable(self):
         self.view.open_pvp()
         game = self.view.arena_view
@@ -455,6 +435,10 @@ class Desktop(unittest.TestCase):
         self.assertIn('帝皇之戎', game.names[0].text())
         self.assertIn('柯尔霍德', game.names[1].text())
         self.assertEqual(game.move[0].count(), 7)
+        for side, combo in enumerate(game.move):
+            self.assertEqual([combo.itemData(i) for i in range(combo.count())],
+                             list(game.match.battle.actions(side)))
+            self.assertNotIn('★', combo.currentText())
         self.assertIsNone(self.view.target)
         game.advance.click()
         self.assertEqual(len(game.match.steps), 1)
@@ -532,10 +516,10 @@ class Desktop(unittest.TestCase):
         self.addCleanup(dialog.close)
         self.assertIsNone(self.view.target)
         self.assertEqual(dialog.actor.currentData(),4950)
-        self.assertEqual(dialog.table.rowCount(),4)
-        self.assertIn('0/12',dialog.report.toPlainText())
+        self.assertEqual(dialog.table.rowCount(),5)
+        self.assertIn('实机局部核对',dialog.report.toPlainText())
         dialog.all_rows.setChecked(True)
-        self.assertEqual(dialog.table.rowCount(),10)
+        self.assertEqual(dialog.table.rowCount(),17)
         row = dict(turn=6,me=dict(id=4950,source='ocr',pct=73.04),
                    enemy=dict(id=4422,source='manual',pct=100))
         self.assertEqual(current(row).foe,4422)
@@ -563,10 +547,15 @@ class Desktop(unittest.TestCase):
         dialog = game.ref_view
         self.addCleanup(dialog.close)
         dialog.actor.setCurrentIndex(dialog.actor.findData(4661))
-        self.assertEqual(dialog.table.rowCount(),0)
-        self.assertFalse(dialog.copy.isEnabled())
+        self.assertEqual(dialog.table.rowCount(), 2)
+        self.assertEqual([dialog.table.item(i, 0).text() for i in (0, 1)], ['02:39:32', '02:40:20'])
+        with patch.object(dialog.archive, 'pairs', ()):
+            dialog.populate()
+            self.assertEqual(dialog.table.rowCount(), 0)
+            self.assertFalse(dialog.copy.isEnabled())
+            self.assertEqual(dialog.link.text(), '')
         dialog.all_rows.setChecked(True)
-        self.assertEqual(dialog.table.rowCount(),5)
+        self.assertEqual(dialog.table.rowCount(), 8)
         self.assertEqual(before,game.match.battle.snapshot())
         self.assertEqual(actions,[m.currentData() for m in game.move])
 

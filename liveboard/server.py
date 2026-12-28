@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import csv
 import io
 import json
-import re
 import secrets
 import shutil
 import struct
@@ -21,15 +20,14 @@ HERE = Path(__file__).resolve().parent
 if not __package__:
     # Support python liveboard/server.py as well as python -m liveboard.server.
     sys.path.insert(0, str(HERE.parent))
-from liveboard import reader, web_odds, windows
+from liveboard import reader, windows
 
 ASSETS = {'/': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js',
           '/model.js': 'model.js', '/vision.js': 'vision.js', '/mark.svg': 'mark.svg'}
 MIME = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml'}
 MAX_BYTES = 4 * 1024 * 1024
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-_UTF8_JSON = re.compile(r'application/json(?:[ \t]*;[ \t]*charset[ \t]*=[ \t]*(?:utf-8|"utf-8"))?[ \t]*',
-                        re.ASCII | re.IGNORECASE)
+
 
 
 def is_montage(data):
@@ -134,9 +132,6 @@ class Handler(BaseHTTPRequestHandler):
     def host_ok(self):
         return self.headers.get_all('Host') == [self.server.authority]
 
-    def odds(self):
-        return getattr(self.server, 'odds', None) or web_odds.WebOdds()
-
     def do_GET(self):
         if not self.host_ok():
             return self.reply(403, {'error': '仅支持本机访问。'})
@@ -144,39 +139,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, windows.detect())
         if self.path == '/api/info':
             return self.reply(200, {'engine': self.server.engine.label, 'error': self.server.engine.error,
-                                    'odds': self.odds().info(),
                                     'gameWindow': windows.detect(), 'key': self.server.key, 'roster': list(reader.roster())})
         if self.path not in ASSETS:
             return self.reply(404, {'error': '无此资源。'})
         asset = HERE / 'web' / ASSETS[self.path]
         return self.reply(200, asset.read_bytes(), MIME[asset.suffix])
 
-    def post_odds(self):
-        lengths = self.headers.get_all('Content-Length', [])
-        if (len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal()
-                or len(lengths[0]) > 6 or not 1 <= int(lengths[0]) <= web_odds.MAX_BYTES
-                or 'Transfer-Encoding' in self.headers):
-            return self.reply(413, {'error': '胜率读数长度不合法。'})
-        types = self.headers.get_all('Content-Type', [])
-        if len(types) != 1 or not _UTF8_JSON.fullmatch(types[0]) or 'Content-Encoding' in self.headers:
-            return self.reply(415, {'error': '仅接收 UTF-8 JSON 读数。'})
-        size = int(lengths[0])
-        try:
-            raw = self.rfile.read(size)
-            if len(raw) != size:
-                raise ValueError
-            game, rows = web_odds.decode(raw)
-        except (ValueError, RecursionError, OSError):
-            return self.reply(400, {'error': '请检查回合顺序和双方血条读数。'})
-        return self.reply(200, self.odds().sync(game, rows))
-
     def do_POST(self):
-        if (not self.host_ok() or self.path not in ('/api/read', '/api/odds') or
+        if (not self.host_ok() or self.path != '/api/read' or
                 self.headers.get_all('Origin') != ['http://' + self.server.authority] or
                 self.headers.get_all('X-Hud-Key') != [self.server.key]):
             return self.reply(403, {'error': '请在本机看板中操作。'})
-        if self.path == '/api/odds':
-            return self.post_odds()
         try:
             size = int(self.headers.get('Content-Length', ''))
         except ValueError:
@@ -208,17 +181,16 @@ class Handler(BaseHTTPRequestHandler):
             engine.lock.release()
 
 
-def make_server(engine, port=0, *, odds=None):
+def make_server(engine, port=0):
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     server.authority = '127.0.0.1:' + str(server.server_port)
     server.engine = engine
-    server.odds = web_odds.load() if odds is None or getattr(sys, 'frozen', False) else odds
     server.key = secrets.token_urlsafe(24)
     return server
 
 
 @contextmanager
-def board(port=0, open_browser=True, *, odds_model=None, no_odds=False):
+def board(port=0, open_browser=True):
     game = windows.detect()
     if game['state'] == 'ok':
         print(f"检测到 {game['count']} 个赛尔号候选窗口，其中 {game['minimized']} 个已最小化。"
@@ -230,8 +202,7 @@ def board(port=0, open_browser=True, *, odds_model=None, no_odds=False):
     with tempfile.TemporaryDirectory(prefix='liveboard-') as scratch:
         engine = Engine(scratch)
         reader.roster()
-        odds = web_odds.load(odds_model, enabled=not no_odds)
-        with make_server(engine, port, odds=odds) as server:
+        with make_server(engine, port) as server:
             url = 'http://' + server.authority + '/'
             print('战局看板 ·', engine.label or engine.error, flush=True)
             print('浏览器打开', url, flush=True)
@@ -245,11 +216,8 @@ def main():
     parser = argparse.ArgumentParser(description='在本机浏览器中启动战局看板')
     parser.add_argument('--port', type=int, default=0, help='默认自动选择空闲端口')
     parser.add_argument('--no-open', action='store_true', help='只打印网址')
-    models = parser.add_mutually_exclusive_group()
-    models.add_argument('--odds-model', type=Path, help='本地血条基线 .json 或可信模型 .pt')
-    models.add_argument('--no-odds', action='store_true', help='关闭胜率估计')
     args = parser.parse_args()
-    with board(args.port, not args.no_open, odds_model=args.odds_model, no_odds=args.no_odds) as server:
+    with board(args.port, not args.no_open) as server:
         try:
             server.serve_forever()
         except KeyboardInterrupt:
