@@ -1,45 +1,121 @@
-# 赛尔号巅峰文字模拟器与对局助手
+> [!IMPORTANT]
+> **项目声明**　本项目由玩家独立开发，与《赛尔号》官方无关，仅限非商业使用。游戏名称、角色、素材及第三方数据的权利归各自权利人所有。
+>
+> 对局助手只读取游戏画面，所有游戏操作由玩家完成。模拟结果可能与正式服存在差异。
 
-面向个人研究和对局复盘的非官方工具。支持 Windows 实时看板、离线文字对战、逐击结算、公开图鉴和录像核对。看板只读取画面，游戏内操作由玩家完成。
+# AstraSeer（星海）
 
-**仅限非商业使用。** 本项目按[非商业使用许可](LICENSE)提供源码。允许在许可范围内学习、修改和免费分享，禁止售卖、付费服务、商业代练和其他营利用途。第三方内容与依赖分别遵循其权利人的授权。公开版不包含 AI 出招、模型训练、权重或胜率预测。
+**赛尔号 PvP 模拟与 AI 研究平台**
 
-## 快速开始
+用 Python 离线复现对战，追踪伤害、回血和魂印的触发顺序，再用对局助手记录的可见战报核对模拟结果。
 
-| 需要的功能 | 入口 |
-| --- | --- |
-| Windows 实时读屏 | 打开本机构建的 `dist\赛尔号战局看板.exe`，游戏切到窗口模式后点击「接入游戏」。见[看板说明](liveboard/README.md) |
-| 离线文字对战 | 「更多 → 巅峰文字模拟器」。选择双方精灵、面板和配招，每回合手动选择双方动作，可撤销、保存、复算 |
-| 可视化推演 | 回合记录旁选择「可视化推演」，播放已结算步骤、固定规则示例或副本演示。见[模拟器说明](pvp/README.md#可视化推演) |
-| BP 参考 | 「更多 → BP 建议」按公开榜单、属性及配招排序。见[计算依据](docs/BP.md) |
-| 录屏与校对 | 「更多 → 打开网页版」选择本地录屏，或打开[逐回合核对页](replays/逐回合核对.html)的本地副本 |
-| macOS | 见[独立环境与启动器](docs/MAC_HANDOFF.md)，支持文字模拟器、BP 和本机网页看板 |
+当前公开版包含文字模拟器、对局助手和实战核对工具。AI 出招策略、训练代码和模型权重暂不公开。
 
-EXE 支持 `--menu` 打开离线工具、`--pvp` 进入文字对战、`--web` 打开网页看板、`--no-open` 只启动本机网页服务。许可全文可在「更多 → 非商业使用许可」中查看。个人导出留在本机，发布包和个人录像不入库。
+[复现一个回合](#复现一个回合) · [读取可见战报](#读取可见战报) · [模块导航](#模块导航) · [研究边界](#覆盖范围与研究边界) · [参与开发](#参与开发)
 
-## 命令行
+## 复现一个回合
 
-在项目根目录使用 Python 3.12。以下操作只使用 Python 标准库。
+推荐使用 Python 3.12。以下示例只依赖 Python 标准库和仓库内的数据。
 
 ```sh
+git clone https://github.com/Yozakur4/seer-pvp-ai.git
+cd seer-pvp-ai
 python -B -m pvp --list
-python -B -m pvp --both --items --trace
-python -B -m pvp --experimental --both --left 4950,4000 --right 4422,3432
-python -B -m pvp --skills 4950
-python -B -m pvp --terms effect 2588
-python -B -m pvp --audit
-python -B -m tools.audit_field --sweep 32 --html
 ```
 
-默认启用[标准 24 只](pvp/README.md)。通过 `--experimental` 使用[双榜 120 只试验池](pvp/双榜120覆盖.md)，未接入效果会标出并跳过。新对局使用规则 5，旧回放按记录的规则版本复算。`--auto` 仅按合法动作列表的首项做固定演示。
+在仓库根目录运行下面的 Python 示例。帝皇之戎使用「御·幻羽神涤」，天奔流·东辉使用「静默」。双方的精灵与技能都用图鉴编号指定。
 
-模拟器使用[本地 SeerAPI 资料](data/roster/ranked120/)、可核实的实战证据及项目内的规则实现。测试通过说明当前实现可复现。正式服差异、未确定项和来源见[帝皇之戎对东辉八回合核对](replays/field/README.md)、[战报记录](docs/VISIBLE_REPORTS.md)和[逐招验证](docs/EXERCISE_ROSTER.md)。
+```python
+from pvp.session import Match
 
-## 开发与发布
+match = Match(left=[4950], right=[4422], seed=7)
+battle = match.battle
 
-每个新克隆先运行 `git config --local core.hooksPath .githooks`。公开贡献请先阅读[协作约定](AGENTS.md)、[四窗口操作](docs/modules/README.md)与[开发日志](docs/CHANGELOG.md)。只暂存经检查的公开文件。执行 `python -B -m tools.check_public` 核对暂存区，提交与推送钩子会再次检查。向上游贡献可通过 GitHub 的 Pull Request 提交。
+assert 38566 in battle.actions(0)  # 我方
+assert 36141 in battle.actions(1)  # 对方
 
-Windows x64 推荐 64 位 CPython 3.12、系统 .NET Framework 编译器、WinMetadata、简体中文 OCR 和支持 `node --test` 的 Node.js。以下命令在 PowerShell 中执行。
+for event in match.play(38566, 36141):
+    print(event)
+
+trace = match.steps[-1]["trace"]
+for row in trace["net"]:
+    print(row["uid"], row["role"] or "—", "净扣血", row["net_loss"])
+```
+
+最后三行给出各自的净扣血量。
+
+```text
+4950 御 净扣血 0
+4950 钺 净扣血 304
+4422 — 净扣血 0
+```
+
+在规则 5 的默认面板下（未计装备），东辉受到 **174 点攻击伤害**，随后恢复 **174 点体力**，最终净扣血为 **0**。只看回合结束时的血条就会漏掉这次受击。帝皇之戎的「御」和「钺」共用一个队伍位置，账本会分别记录两个形态的体力变化。
+
+要追查某次结算，先看 `trace["timeline"]` 中的执行顺序，再看 `trace["rules"]` 中的条件判定，最后用 `trace["net"]` 核对体力收支。
+
+### 保存与复算
+
+```sh
+python -B -m pvp --left 4950 --right 4422 --seed 7 --limit 1 --auto --save opener.json
+python -B -m pvp --replay opener.json --trace
+```
+
+`--auto` 每次取双方合法动作列表的第一项。改用 `--both` 可手动选择双方动作。保存时请使用新文件名，回放留在本地即可。复算会按回放记录的规则版本、初始阵容、种子和操作重新结算，遇到差异时报告第一个不一致的字段。详见[回放格式](pvp/README.md#逐击记录和回放)。
+
+## 读取可见战报
+
+研究单侧决策时，请将裁判掌握的完整信息与玩家能看到的信息分开。模拟器的 `Battle`、`state` 和 `trace` 可用于调试结算。它们可能包含对方尚未暴露的状态，直接用作单侧输入会泄露信息。
+
+下面用一条示例战报解析对手的技能和我方受到的伤害。这个例子独立于上面的模拟对局。
+
+```python
+from liveboard.battle_report import parse_report
+
+events = parse_report("第4回合 对方天奔流·东辉释放静默，我方红伤−204")
+assert events[0]["skill_id"] == 36141
+assert events[1]["side"] == "me" and events[1]["amount"] == 204
+```
+
+[可见战报接口](docs/VISIBLE_REPORTS.md)也能接收看板导出的记录和连续识别帧。用 [`BattleReport`](liveboard/battle_report/) 按回合收集事件，换局时调用 `reset()`。`observed` 表示从输入读到，`candidate` 表示仍需核对。
+
+用录像验证机制时，每回合从独立读数重新开始，避免上一回合的模拟偏差影响下一回合。可参考[戎对东辉的八回合实战对照](replays/field/README.md)。
+
+## 模块导航
+
+| 开发目标 | 代码入口 | 说明 |
+| --- | --- | --- |
+| 调用回合结算、换人和补位 | [`Battle`](pvp/engine.py) · [`Match`](pvp/session.py) | [文字模拟器](pvp/README.md) |
+| 追踪技能和魂印的生效顺序 | [结算账本](pvp/ledger.py) · [事件记录](pvp/trace.py) | [结算依据与保留假设](pvp/README.md#结算依据与保留假设) |
+| 核对精灵、技能和效果词条 | [图鉴](pvp/catalog.py) · [词条](pvp/terms.py) · [SeerAPI 本地数据](data/roster/ranked120/) | [双榜 120 覆盖清单](pvp/双榜120覆盖.md) |
+| 处理读屏和阵容记录 | [OCR 解析](liveboard/reader.py) · [对局记录](liveboard/session.py) | [对局助手](liveboard/README.md) |
+| 按公开榜单和手填阵容分析禁选 | [BP 模块](pvp/draft/) · [赛季限制表](data/rules/draft/peak_pool.json) | [评分依据](docs/BP.md) |
+| 回归测试、逐招演练与实战复核 | [测试集](tests/) · [实战核对](tools/audit_field.py) | [逐招演练](docs/EXERCISE_ROSTER.md) |
+
+## 覆盖范围与研究边界
+
+标准池支持 24 只精灵。添加 `--experimental` 可启用双榜 120 只试验池，未实现的效果会在记录中标出并跳过。两种模式的回放分开校验。试验结果不用于正式评测。
+
+需要记录回放时用 `Match.play()`，只需要引擎事件时可直接调用 `Battle.step()`。两者都会推进对局，同一步只选一个入口。
+
+单侧对战环境 `BattleEnv` 仍在规划中。当前可以用 `Battle.actions(side)` 查询合法动作，用可见战报构建单侧观测。公开版不提供胜率预测。
+
+## 参与开发
+
+建议从一个能复现的回合开始。提交机制问题时，请附上精灵与技能编号、出招顺序、预期结果和实际结果。能提供公开资料链接、录像时间点或脱敏的最小回放更好。修复时请补充覆盖触发与不触发条件的测试。
+
+```sh
+python -B -m pvp --terms effect 2588
+python -B -m unittest tests.pvp.test_pvp_play tests.pvp.test_pvp_evidence
+python -B -m tools.exercise_roster --smoke --teams 1 --items --steps 12 --repeat 2
+```
+
+欢迎通过 [Issues](https://github.com/Yozakur4/seer-pvp-ai/issues) 报告差异，或从自己的 Fork 提交 Pull Request。请勿提交账号信息、个人录像、运行日志或构建产物。维护者请按[协作说明](AGENTS.md)和[首次配置步骤](docs/modules/README.md#首次使用公开工作树)启用 Git 钩子，暂存后运行 `python -B -m tools.check_public`。版本变更见[更新记录](docs/CHANGELOG.md)。
+
+<details>
+<summary>Windows 桌面版构建与完整测试</summary>
+
+Windows x64 需要 64 位 CPython 3.12、系统 .NET Framework 编译器、WinMetadata、简体中文 OCR 和支持 `node --test` 的 Node.js。在干净的工作树中用 PowerShell 执行以下命令。
 
 ```powershell
 python -m venv build\desktop-venv
@@ -48,4 +124,8 @@ python -m venv build\desktop-venv
 .\build_windows.ps1
 ```
 
-发布前关闭运行中的看板。构建要求已跟踪文件与暂存区一致且没有待核对的未跟踪文件。打包只收录[明确列出的项目资源](tools/public_assets.py)。脚本会检查候选 EXE 的资源与模块，并运行冻结包内置测试。全部通过后替换正式包。版本标签使用 `vYYYY.MM.DD-HHmm`。
+构建前请退出正在运行的看板。脚本会核对[打包资源](tools/public_assets.py)并运行内置测试，全部通过后生成 `dist\赛尔号战局看板.exe`。启动参数包括 `--pvp`、`--web`、`--no-open` 和 `--menu`。
+
+</details>
+
+macOS 可使用[启动器与开发指南](docs/MAC_HANDOFF.md)。图形界面支持[可视化推演](pvp/README.md#可视化推演)，本机网页看板支持[导入录屏与校对](liveboard/README.md#网页版)。
