@@ -334,8 +334,11 @@ def reduce_extra_damage(b, dst, kind, amount):
         percent += 50
     if b.experimental:
         percent += dst.value('固定百分比承伤降低')
-        if kind == '固定' and dst.value('后继攻击固定减伤'):
-            percent += 50
+        if kind == '固定':
+            if dst.value('后继攻击固定减伤'):
+                percent += 50
+            if dst.temp['逆维矩阵减伤']:
+                percent += 50
     if amount > 0 and dst.spend('粉减半'):
         percent += 50
     amount = amount*max(0, 100-percent)//100

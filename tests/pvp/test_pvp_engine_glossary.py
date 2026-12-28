@@ -1,4 +1,4 @@
-"""Rules 6–8. Each example targets a client glossary boundary, not a replay checksum."""
+"""Rules 6–9. Each example targets a client glossary boundary, not a replay checksum."""
 import json
 from pathlib import Path
 import tempfile
@@ -8,10 +8,266 @@ from pvp.engine import Battle
 from pvp.session import Match
 
 
+class OpeningPanels(unittest.TestCase):
+    def test_executors_change_hp_at_full_and_cap_on_loss(self):
+        from pvp import soul_group_b_tail as source
+        for bench in (False, True):
+            b = Battle(([12] if bench else []) + [4258], [12], experimental=True, audit=True)
+            owner = b.teams[0][-1]
+            self.assertEqual((owner.memory['执行者'], owner.maxhp, owner.hp), (5, 525, 525))
+            self.assertEqual(owner.base['hp'], 485)
+            source._executors(b, owner, 4)
+            self.assertEqual((owner.hp, owner.maxhp), (517, 517))
+            source._executors(b, owner, 4)
+            self.assertEqual((owner.hp, owner.maxhp), (517, 517))
+            b.set_hp(owner, 180, '测试')
+            source._executors(b, owner, 3)
+            source._executors(b, owner, 4)
+            self.assertEqual((owner.hp, owner.maxhp), (180, 517))
+            if bench:
+                b.switch(0, 1)
+                self.assertEqual(owner.maxhp, 517)
+            self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+        old = Battle([4258], [12], experimental=True, rules_version=8)
+        self.assertEqual(old.front(0).maxhp, 485)
+
+    def test_executors_do_not_revive_or_restore_a_vanished_unit(self):
+        from pvp import soul_group_b_tail as source
+        b = Battle([4258, 12], [12], experimental=True)
+        u = b.front(0)
+        u.hp = 0
+        b.resolve_ko()
+        self.assertEqual((u.hp, u.maxhp, u.memory['执行者']), (0, 485, 0))
+        u.maxhp = 0
+        u.memory['消逝'] = 1
+        source._executors(b, u, 2)
+        self.assertEqual((u.hp, u.maxhp), (0, 0))
+
+    def test_tortoise_opening_is_once_and_does_not_use_raised_defenses(self):
+        for side in (0, 1):
+            teams = [[12], [12, 4995]][::1 if side else -1]
+            b = Battle(*teams, experimental=True, audit=True)
+            u = b.teams[side][1]
+            self.assertEqual((u.hp, u.maxhp, u.base['spe']), (473, 473, 216))
+            self.assertEqual([u.base[k] for k in ('atk', 'spa', 'def', 'spd')], [318, 308, 358, 358])
+            b.trigger('initialize', u)
+            b.switch(side, 1)
+            self.assertEqual((u.hp, u.maxhp), (473, 473))
+        for version, hp in ((8, 1000), (9, 1046)):
+            b = Battle([dict(uid=4995, panel={'hp': 1000, 'def': 103, 'spd': 204})],
+                       [12], experimental=True, rules_version=version)
+            self.assertEqual(b.front(0).hp, hp)
+
+
+class MatrixAndExchange(unittest.TestCase):
+    @staticmethod
+    def setup_matrix(rules=9):
+        b = Battle([4333, 12], [12, 3022], experimental=True, rules_version=rules, audit=True)
+        u, v = b.front(0), b.front(1)
+        for mid in v.pp:
+            v.pp[mid] = v.skills[mid].pp
+        return b, u, v
+
+    def test_enemy_entry_fires_once_per_arrival(self):
+        for side in (0, 1):
+            teams = [[4333], [12, 3022]][::1 if not side else -1]
+            b = Battle(*teams, experimental=True)
+            u, v = b.front(side), b.front(1-side)
+            self.assertEqual((list(v.pp.values()).count(0), u.charges['个人下次必暴']), (1, 2))
+            u.charges['个人下次必暴'] = 1
+            b.switch(1-side, 1)
+            self.assertEqual((list(b.front(1-side).pp.values()).count(0), u.charges['个人下次必暴']), (1, 2))
+        old = Battle([4333], [12], experimental=True, rules_version=8)
+        self.assertNotIn(0, old.front(1).pp.values())
+
+    def test_attack_and_attribute_thresholds_are_independent(self):
+        for attack, buff in ((10, 7), (10, 8), (11, 7), (11, 8)):
+            b, u, v = self.setup_matrix()
+            v.pp[10008], v.pp[20017] = attack, buff
+            b.start()
+            for sid, skill in v.skills.items():
+                v.pp[sid] = skill.pp
+            b.set_hp(u, 400, '测试')
+            expected = 50 if attack == 10 else 100
+            self.assertEqual(b.damage(v, u, 100, '攻击'), expected)
+            self.assertEqual(b.damage(v, u, 100, '固定'), expected)
+            self.assertEqual(b.damage(v, u, 40, '百分比'), 40)
+            self.assertEqual(b.damage(v, u, 40, '真实'), 40)
+            before = u.hp
+            b.finish_conditions(with_hooks=True)
+            self.assertEqual(u.hp-before, u.maxhp//3 if buff == 7 else 0)
+            self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_only_hit_effects_at_low_pp_are_muted(self):
+        for pp in (10, 11):
+            b, u, v = self.setup_matrix()
+            v.pp[10008] = pp
+            b.start()
+            c = b.execute(v, 10008, True)
+            self.assertFalse(c.invalid or c.missed)
+            self.assertGreater(c.damage, 0)
+            self.assertEqual(c.hit_muted, pp == 10)
+        b, u, v = self.setup_matrix()
+        b.switch(0, 1)
+        v.pp[10008] = 1
+        self.assertFalse(b.execute(v, 10008, True).hit_muted)
+
+    def test_critical_and_normal_hits_take_separate_paths(self):
+        for guaranteed in (False, True):
+            b = Battle([4333], [dict(uid=12, panel={'hp': 1100, 'def': 400, 'spd': 400})],
+                       seed=3, experimental=True, audit=True)
+            u, v = b.front(0), b.front(1)
+            b.start()
+            if not guaranteed:
+                u.charges.pop('个人下次必暴')
+            b.set_hp(u, 100, '测试')
+            for mid, skill in v.skills.items():
+                v.pp[mid] = skill.pp
+            c = b.execute(u, 35684, True)
+            self.assertEqual(c.crit, guaranteed)
+            self.assertEqual(u.charges['个人下次必暴'], int(guaranteed))
+            self.assertEqual(list(v.pp.values()).count(0), int(guaranteed))
+            # 35684 drains 198 on its own. Only a non-critical hit adds the soul drain.
+            self.assertEqual(1100 - v.hp - c.damage, 198 + (0 if guaranteed else 1100//3))
+            self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_owner_departure_clears_matrix_even_on_same_turn_reentry(self):
+        b, u, v = self.setup_matrix()
+        v.pp[10008] = v.pp[20017] = 0
+        b.start()
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 50)
+        b.switch(0, 1)
+        b.switch(0, 0)
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 100)
+        self.assertEqual(b.damage(v, u, 100, '固定'), 100)
+        before = u.hp
+        b.finish_conditions(with_hooks=True)
+        self.assertEqual(u.hp, before)
+
+    def test_fear_only_when_exchange_gives_the_entrant_more_hp(self):
+        for side in (0, 1):
+            for seed, fear in ((1, True), (2, False)):
+                teams = [[12, 4972], [12]][::-1 if side else 1]
+                b = Battle(*teams, seed=seed, experimental=True, audit=True)
+                u, v = b.teams[side][1], b.front(1-side)
+                b.set_hp(u, 80, '测试')
+                b.set_hp(v, 240, '测试')
+                b.switch(side, 1)
+                self.assertEqual((u.hp, v.hp), (240, 80))
+                self.assertEqual('害怕' in v.status, fear)
+                self.assertFalse(v.value('封属'))
+                self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+
+    def test_direct_exchange_uses_two_original_values_no_heal_or_damage(self):
+        for version in (8, 9):
+            b = Battle([12, 4972], [dict(uid=12, panel={'hp': 600})],
+                       experimental=True, audit=True, rules_version=version)
+            entrant = b.teams[0][1]
+            b.set_hp(entrant, 310, '测试')
+            b.set_hp(b.front(1), 180, '测试')
+            b.switch(0, 1)
+            if version == 8:
+                self.assertEqual((entrant.hp, b.front(1).hp), (310, 180))
+                continue
+            self.assertEqual((entrant.hp, b.front(1).hp), (180, 310))
+            self.assertTrue(b.front(1).value('封属'))
+            self.assertTrue(all(row['residual'] == 0 for row in b.ledger.report(b)['net']))
+        b = Battle([4972], [dict(uid=12, panel={'hp': 600})], experimental=True)
+        self.assertEqual((b.front(0).hp, b.front(1).hp), (381, 381))
+        self.assertFalse(b.front(1).value('封属') or b.front(1).status)
+
+
+class FinalWings(unittest.TestCase):
+    """413 can restore HP without reversing the loss of a whole team."""
+
+    @staticmethod
+    def two_turns(rules, wing_side, *, limit=50):
+        teams = [[dict(uid=4950, panel={'atk': 500})],
+                 [dict(uid=12, panel={'hp': 50}), dict(uid=2987, panel={'hp': 70})]]
+        if wing_side == 0:
+            teams.reverse()
+        m = Match(*teams, seed=1, limit=limit, experimental=True, rules_version=rules)
+        for move in (10008, 19100):
+            pair = [38566, 38566]
+            pair[wing_side] = move
+            m.play(*pair)
+        return m
+
+    def test_no_reopening_after_last_ko_in_either_seat(self):
+        for side in (0, 1):
+            for limit in (2, 50):
+                with self.subTest(side=side, limit=limit):
+                    m = self.two_turns(9, side, limit=limit)
+                    b = m.battle
+                    self.assertEqual((b.done, b.winner, b.finish_reason), (True, 1-side, '阵亡'))
+                    self.assertEqual(b.pending, ())
+                    self.assertEqual((b.actions(0), b.actions(1)), ([], []))
+                    ally, wing = b.teams[side]
+                    self.assertIs(b.front(side), wing)
+                    self.assertEqual((ally.hp, ally.entries), (50, 1))
+                    self.assertEqual(m.steps[-1]['state']['settlement_alive'], [side, 1-side])
+                    self.assertTrue(any('复活波克尔' in row for row in b.log))
+                    self.assertTrue(any('胜负已锁定' in row for row in b.log))
+                    self.assertTrue(all(r['residual'] == 0 for r in m.steps[-1]['trace']['net']))
+                    with tempfile.TemporaryDirectory() as folder:
+                        path = Path(folder) / 'wing.json'
+                        m.save(path)
+                        raw = json.loads(path.read_text(encoding='utf8'))
+                        fresh = Match.replay(raw, experimental=True)
+                        self.assertEqual(fresh.battle.winner, 1-side)
+                        raw['steps'][-1]['state']['settlement_alive'][side] = 1
+                        with self.assertRaises(ValueError):
+                            Match.replay(raw, experimental=True)
+
+    def test_both_teams_gone_is_independent_of_owner_order(self):
+        for host in (0, 1):
+            b = Battle([2987, 12], [2987, 12], host=host, experimental=True)
+            for wing, reserve in b.teams:
+                wing.hp = reserve.hp = 0
+                reserve.out = True
+            b.resolve_ko()
+            self.assertTrue(b.done)
+            self.assertIsNone(b.winner)
+            self.assertEqual(b.snapshot()['settlement_alive'], [0, 0])
+            self.assertTrue(all(team[1].hp for team in b.teams))
+
+    def test_ko_with_a_survivor_keeps_the_real_choice(self):
+        b = Battle([2987, 12, 3022], [12], experimental=True)
+        wing, fallen, live = b.teams[0]
+        wing.hp = fallen.hp = 0
+        fallen.out = True
+        b.resolve_ko()
+        self.assertFalse(b.done)
+        self.assertNotIn('settlement_alive', b.snapshot())
+        self.assertEqual(b.actions(0), ['switch:1', 'switch:2'])
+        b.step('switch:1', 'wait')
+        self.assertIs(b.front(0), fallen)
+        self.assertGreater(live.hp, 0)
+
+    def test_reserve_body_is_not_a_wipe(self):
+        for host in (0, 1):
+            b = Battle([4950], [2987, 12], host=host, experimental=True)
+            b.front(0).hp = 0
+            wing, ally = b.teams[1]
+            wing.hp = ally.hp = 0
+            ally.out = True
+            b.resolve_ko()
+            self.assertEqual((b.done, b.winner), (True, 0))
+            self.assertGreater(b.front(0).hp, 0)
+            self.assertIsNone(b.front(0).reserve)
+            self.assertEqual(b.snapshot()['settlement_alive'], [1, 0])
+
+    def test_rule_eight_keeps_the_previous_return_to_play(self):
+        m = self.two_turns(8, 1)
+        self.assertFalse(m.battle.done)
+        self.assertEqual(m.battle.front(1).uid, 12)
+        self.assertNotIn('settlement_alive', m.steps[-1]['state'])
+
+
 class VersionedRules(unittest.TestCase):
     def test_new_matches_use_the_reviewed_resolver(self):
         m = Match([2724], [4468], experimental=True)
-        self.assertEqual(m.setup['rules_version'], 8)
+        self.assertEqual(m.setup['rules_version'], 9)
         self.assertTrue(m.battle.front(0).value('幻影留命'))
         self.assertTrue(m.battle.front(1).charges['永昌玺'])
 

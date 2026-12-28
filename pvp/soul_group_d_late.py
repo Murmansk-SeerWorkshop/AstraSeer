@@ -52,6 +52,13 @@ def _opening_panel(b, u):
             u.base[key] += cost
         u.memory['极龙记录'] = u.maxhp
         _record(b, u, '消耗体力上限提升五项能力', amount=cost)
+    elif b.rules_version >= 9 and u.soul == 2144 and '双防提升' not in u.memory:
+        gain = (u.base['def'] + u.base['spd']) * 15 // 100
+        u.memory['双防提升'] = gain
+        for key in ('atk', 'spa', 'def', 'spd'):
+            u.base[key] += gain
+        b.adjust_hp_stat(u, gain, '镇世神岳')
+        _record(b, u, '双防提升速度外的能力值', amount=gain)
     elif u.soul == 2128 and '正邪' not in u.memory:
         u.memory['正邪'] = (u.base['atk'] > u.base['spa']) - (u.base['atk'] < u.base['spa'])
 

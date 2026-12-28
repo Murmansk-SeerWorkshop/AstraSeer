@@ -411,6 +411,15 @@ class Effects:
         if self.ledger is not None:
             self.ledger.direct(self, src or u, u, kind, before, reason=reason, raw=abs(before-value))
 
+    def adjust_hp_stat(self, u, delta, reason, *, raise_current=True):
+        # Opening changes are not healing. A later cap loss can clamp HP,
+        # but neither a fallen nor a vanished unit may be revived here.
+        if not delta or not u.maxhp or u.memory['消逝']:
+            return
+        self.limit_hp(u, u.maxhp + delta, src=u, reason=reason)
+        if delta > 0 and u.hp and raise_current:
+            self.set_hp(u, u.hp + delta, '增加体力', reason=reason)
+
     def limit_hp(self, u, cap, *, src=None, reason=''):
         if self.ledger is None:
             u.limit_hp(cap)
@@ -770,6 +779,8 @@ class Effects:
                     ordinary += .5
                 if self.rules_version >= 5 and self.experimental:
                     ordinary += dst.value('后继攻击固定减伤')
+                    if dst.temp['逆维矩阵减伤']:
+                        ordinary += .5
                 reduction = min(ceiling, ordinary) * (1-ignore)
                 if cast and not cast.move.special and dst.value('免物攻伤害'):
                     reduction = min(ceiling, 1) * (1-ignore)

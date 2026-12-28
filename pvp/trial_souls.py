@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 
 from . import (soul_group_a, soul_group_a_special, soul_group_b, soul_group_c,
                soul_group_d, soul_group_d_special)
-from . import ember, poluo, resonator, trial_owner_terms as owners
+from . import ember, poluo, resonator, soul_entries, trial_owner_terms as owners
 from .catalog import effectiveness
 from .soul_terms import _verified
 from .state import CURRENT_RULES
@@ -156,6 +156,23 @@ _V7 = {
 }
 
 
+_V9 = {
+    **_V7,
+    1851: Partial(4333, 2245, (1, 0),
+                  '登场两回合低 PP 封命中效果，对手登场清气并获得两次必暴。回合初逆维矩阵分判攻击与属性，'
+                  '攻击及固定减伤或回合结束后恢复。命中后暴击清气、未暴击吸取',
+                  '清气能否选空槽、低 PP 取用前后、失效攻击与连续出手的结算待核'),
+    2173: Partial(4972, 2576, (1, 0), '登场交换当前体力，按换后高低尝试害怕或当回合封属',
+                  '超过上限时的处理、害怕时长及换血与其他登场效果的先后待核'),
+    2139: replace(_V7[2139],
+                  active=_V7[2139].active.replace('五项能力', '六项能力'),
+                  missing='补架时当前体力、其他免伤来源、阵列冷却及多段残血基数待核'),
+    2144: replace(_V7[2144],
+                  active='开局按双防之和的 15% 提升速度外的能力值。'+_V7[2144].active,
+                  missing=_V7[2144].missing.replace('双防换算', '双防换算取整')),
+}
+
+
 # Openers opt in explicitly. A group-wide dispatcher is not evidence that
 # every owner receives an opening event (the trace must distinguish the two).
 _OPENERS = frozenset((396, 849, 1805, 1806, 1849, 1930, 1972, 1973, 2008, 2009,
@@ -196,7 +213,8 @@ def get_hook(b, u, phase, allow_dead=False):
     if b.rules_version < 5 or not u.trial_only or not b.experimental or (not u.hp and not allow_dead):
         return None
     if phase == 'initialize':
-        if (u.soul not in _OPENERS or b.phase != '开局' or b.turn != 1 or u.entries
+        if ((u.soul not in _OPENERS and not (b.rules_version >= 9 and u.soul == 2144))
+                or b.phase != '开局' or b.turn != 1 or u.entries
                 or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u):
             return None
     elif u is not b.front(u.side):
@@ -213,7 +231,9 @@ def get_hook(b, u, phase, allow_dead=False):
         return None
     if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
         return None
-    if group is None:
+    if b.rules_version >= 9 and u.soul in soul_entries.HOOKS:
+        hook = soul_entries.HOOKS[u.soul].get(phase)
+    elif group is None:
         hook = {'enter': original_enter, 'start': original_start, 'finish': original_finish}.get(phase)
         if (u.soul in _ORIGINAL_PHASES.get(phase, ())
                 or (b.rules_version >= 6 and u.soul == 1482
@@ -249,6 +269,8 @@ def after_turn(b, u, v):
 
 
 def partial_for(rules_version):
+    if rules_version >= 9:
+        return _V9
     if rules_version >= 7:
         return _V7
     if rules_version >= 6:

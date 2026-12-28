@@ -8,7 +8,7 @@ from .peak_terms import SOULS
 
 # Shared by Battle and the trial effect compiler. File layout and roster
 # selection are independent of the rules used to resolve each action.
-CURRENT_RULES = 8
+CURRENT_RULES = 9
 
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
@@ -122,6 +122,8 @@ class Unit:
     def reset_field(self):
         if hasattr(self, 'temp'):
             self.temp.pop('本回合护盾承伤', None)
+            self.temp.pop('逆维矩阵减伤', None)
+            self.temp.pop('逆维矩阵恢复', None)
         for key in ('临时系别', '后继技能先制', '后继攻击倍率', '上次入魅'):
             self.marks.pop(key, None)
         self.stages = dict.fromkeys(STAGES, 0)

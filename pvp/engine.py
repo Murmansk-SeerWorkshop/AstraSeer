@@ -40,6 +40,7 @@ class Battle(Effects):
         self.previous = [None, None]
         self.done, self.winner = False, None
         self.finish_reason = None
+        self.settlement_alive = None
         self.legacy_replay = legacy_replay
         self.pending = ()
         self._at_start = False
@@ -133,10 +134,13 @@ class Battle(Effects):
             return func(self, u, *args)
 
     def snapshot(self):
-        return dict(turn=self.turn, active=list(self.index), previous=self.previous.copy(),
+        state = dict(turn=self.turn, active=list(self.index), previous=self.previous.copy(),
                     teams=[[u.info() for u in team] for team in self.teams],
                     party=[dict(x) for x in self.party], previous_fixed=self.previous_fixed,
                     this_fixed=self.this_fixed, done=self.done, winner=self.winner)
+        if self.settlement_alive is not None:
+            state['settlement_alive'] = list(self.settlement_alive)
+        return state
 
     def _entry_batch(self, sides):
         if self.rules_version >= 5 and self.experimental:
@@ -779,6 +783,8 @@ class Battle(Effects):
         if self.rules_version >= 5 and self.experimental:
             # 2145 mutes hit clauses. 1776 also suppresses attack damage.
             mute_hit |= bool(u.value('技能命中失效'))
+            if self.rules_version >= 9 and v.soul == 1851:
+                mute_hit |= bool(trial.invoke(self, v, 'mute_hit', c))
             if m.attack and u.value('攻击失效'):
                 suppression = suppression or '攻击失效'
         exposed = m.attack and self.attack_immunity_disabled(v)
@@ -1089,6 +1095,13 @@ class Battle(Effects):
 
     def _resolve_falls(self, during_start, victories):
         self._defeated_at()
+        # Lock both sides together before 413. A reserve (581) can still
+        # take over. A later revival can change HP but cannot undo a wipe.
+        if self.rules_version >= 9:
+            counts = tuple(sum(bool(u.hp or (u.reserve and u.reserve.hp)) for u in team)
+                           for team in self.teams)
+            if 0 in counts:
+                self.settlement_alive = counts
         if self.rules_version >= 6 and any(not (u.hp or u.reserve or u.out)
                                            for u in map(self.front, self.order)):
             self._phase('被击败后')
@@ -1132,6 +1145,10 @@ class Battle(Effects):
                     self.trigger('post_ko', winner)
                 trial.soul_group_c.carrier_victory(self, winner, loser)
         live = [any(u.hp for u in team) for team in self.teams]
+        if self.settlement_alive is not None:
+            if live != list(map(bool, self.settlement_alive)):
+                self.log.append('全队阵亡时胜负已锁定，后续复活只记录体力变化。')
+            live = list(map(bool, self.settlement_alive))
         if not all(live):
             self.done = True
             self.finish_reason = '阵亡'
@@ -1166,6 +1183,8 @@ class Battle(Effects):
                 (u.info() for u in team),
                 exclude_marked=self.rules_version >= 6 and self.party[1-side].get('谋死进度') == '无人生还')
                 for side, team in enumerate(self.teams)]
+            if self.rules_version >= 9:
+                self.settlement_alive = tuple(alive)
             self.winner = None if alive[0] == alive[1] else int(alive[1] > alive[0])
             self.log.append(f'第 50 回合结束，存活精灵 {alive[0]} 比 {alive[1]}。')
         else:

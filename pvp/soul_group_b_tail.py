@@ -52,13 +52,14 @@ def _sure_attacks(u, turns, *, later=False):
 
 
 def _executors(b, u, count):
-    # Glossary 556. Adjust the five staged panel stats by the delta only.
-    # Do not touch team slots, stages, HP or the shared species profile.
+    # 556 changes the owner's panel by the difference in executor count.
     old = u.memory['执行者']
     if old == count:
         return
     for key in ('atk', 'def', 'spa', 'spd', 'spe'):
         u.base[key] += (count-old)*8
+    if b.rules_version >= 9:
+        b.adjust_hp_stat(u, (count-old)*8, '执行者', raise_current='执行者' not in u.memory)
     u.memory['执行者'] = count
     _record(b, u, '执行者', previous=old, count=count)
 

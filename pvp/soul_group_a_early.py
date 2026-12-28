@@ -145,7 +145,7 @@ def reflect_extra_damage(b, u, v, kind):
 
 
 def defeated(b, u, v):
-    """Glossary 413. Resolve before testing for a wipe or choosing a successor."""
+    """Glossary 413. Record revivals even when defeat has already been decided."""
     if (u.soul not in (372, 574, 560) or u.hp or not u.out or u.reserve
             or u.temp['不触发遗愿'] or u.memory['消逝'] or u.temp['主动退场']):
         return

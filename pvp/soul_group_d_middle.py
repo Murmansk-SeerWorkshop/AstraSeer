@@ -105,8 +105,7 @@ def initialize(b, u, v):
             u.base[stat] += gain
         # 299. The HP gain is an opening stat change, not a heal on entry.
         if b.rules_version >= 7 and gain:
-            b.limit_hp(u, u.maxhp + gain, src=u, reason='英雄之耀')
-            b.set_hp(u, u.hp + gain, '增加体力', reason='英雄之耀')
+            b.adjust_hp_stat(u, gain, '英雄之耀')
         if layers:
             stats = '体力及上限、双防和速度' if b.rules_version >= 7 else '双防和速度'
             _note(b, u, f'英雄之耀 {layers} 层 · {stats} +{gain}')
