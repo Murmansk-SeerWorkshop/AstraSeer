@@ -8,6 +8,8 @@ from ..state import CURRENT_RULES
 from .actions import ACTION_COUNT, DEFAULT_INVENTORY, INVENTORY_MODES, commands, inventory_for_game
 from .observation import PANEL, Public, report_view
 from .reports import encode_report
+from .accelerator import configured, select
+from .arena_encoder import encode
 from .season import Season
 
 SNAPSHOT = ('hp', 'attack', 'defense', 'specialAttack', 'specialDefense', 'speed')
@@ -54,9 +56,10 @@ class _ObservedBattle(Battle):
 
 class Arena:
     """Referee API. Only encoded arrays cross the policy boundary."""
-    def __init__(self, seed=1, *, split='train', season=None, inventory=DEFAULT_INVENTORY):
+    def __init__(self, seed=1, *, split='train', season=None, inventory=DEFAULT_INVENTORY, backend=None):
         if type(seed) is not int or not 0 <= seed < 2**63 or split not in SPLITS:
             raise ValueError('需要非负 63 位整数种子及 train、validation 或 test 分组')
+        self.backend = configured(backend)
         self.split = split
         if inventory not in INVENTORY_MODES:
             raise ValueError('当前规则不支持该药剂库存模式')
@@ -107,10 +110,14 @@ class Arena:
         return report_view(self.battle, side, self.commands(side))
 
     def observe(self, side):
-        return encode_report(self.report(side))
+        if self.backend == 'reference':
+            return encode_report(self.report(side))
+        return encode(self.battle, ((side, self.commands(side)),), select(self.backend))[0]
 
     def views(self):
-        return self.observe(0), self.observe(1)
+        if self.backend == 'reference':
+            return self.observe(0), self.observe(1)
+        return encode(self.battle, ((0, self.commands(0)), (1, self.commands(1))), select(self.backend))
 
     def result(self):
         b = self.battle

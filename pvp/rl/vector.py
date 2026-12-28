@@ -1,5 +1,6 @@
 """Spawn-safe CPU simulators. No model weights or PyTorch in child processes."""
 import multiprocessing as mp
+import os
 from traceback import format_exc
 
 import numpy as np
@@ -9,21 +10,42 @@ from ..items import remaining
 from .actions import ACTION_COUNT, DEFAULT_INVENTORY, INVENTORY_MODES, ITEM_IDS, ITEM_START
 from .baselines import BASELINES, choose, reply_rng
 from .env import Arena
+from .observation import WIDTH
+from .accelerator import configured
 
 GAMMA = .997
 
 
+# Bounded per-worker scratch space. Larger plans continue to work via the pipe.
+SHARED_GAMES = 32
+TRANSPORTS = ('auto', 'shared', 'pipe')
+
+
+def _allocate(ctx, workers):
+    return [ctx.RawArray('f', SHARED_GAMES * 2 * WIDTH) for _ in range(workers)]
+
+
+def _buffer(raw):
+    if raw is not None:
+        return np.frombuffer(raw, np.float32).reshape(-1, 2, WIDTH)
+
+
 class _Games:
+    def __init__(self, backend, raw=None):
+        self.backend = backend
+        self.buffer = _buffer(raw)
+
     def start(self, plan, opponent, split, inventory, season):
         self.opponent = opponent
         self.games = []
-        pairs = []
-        for seed, side in plan:
-            e = Arena(seed, split=split, inventory=inventory, season=season)
+        self.shared = self.buffer is not None and len(plan) <= len(self.buffer)
+        self.rows = (self.buffer[:len(plan)] if self.shared
+                     else np.empty((len(plan), 2, WIDTH), dtype=np.float32))
+        for i, (seed, side) in enumerate(plan):
+            e = Arena(seed, split=split, inventory=inventory, season=season, backend=self.backend)
             views = e.reset()
             self.games.append((e, side, reply_rng(seed)))
-            pairs.append((views[side], views[1-side]))
-        self.rows = np.asarray(pairs)
+            self.rows[i] = views[side], views[1-side]
         self.done = np.zeros(len(plan), dtype=bool)
         self.scores = np.zeros(len(plan), dtype=np.int8)
         return (self.rows,)
@@ -61,8 +83,8 @@ class _Games:
         return self.rows, reward, self.done, self.scores, consumed
 
 
-def _worker(pipe):
-    local = _Games()
+def _worker(pipe, backend, raw):
+    local = _Games(backend, raw)
     try:
         while True:
             msg = pipe.recv()
@@ -70,7 +92,9 @@ def _worker(pipe):
                 return
             op, args = msg
             try:
-                pipe.send((True, getattr(local, op)(*args)))
+                result = getattr(local, op)(*args)
+                # Send only the completion signal and small receipts after writing both views.
+                pipe.send((True, (None, *result[1:]) if local.shared else result))
             except Exception:
                 pipe.send((False, format_exc()))
                 return
@@ -81,14 +105,20 @@ def _worker(pipe):
 
 
 class Vector:
-    def __init__(self, workers):
+    def __init__(self, workers, *, backend=None, transport=None):
         if type(workers) is not int or workers < 1:
             raise ValueError('进程数必须为正数')
+        self.backend = configured(backend)
+        self._transport = os.environ.get('SEER_TRANSPORT', 'auto') if transport is None else transport
+        if self._transport not in TRANSPORTS:
+            raise ValueError('SEER_TRANSPORT 应为 auto、shared 或 pipe')
+        self.transport = 'local' if workers == 1 else 'pipe'
+        self.buffers = []
         self.workers = workers
         self._mask = None
         self._closed = False
         self.pipes, self.processes = [], []
-        self.local = _Games() if workers == 1 else None
+        self.local = _Games(self.backend) if workers == 1 else None
 
     def __enter__(self):
         if self._closed or self.pipes:
@@ -96,11 +126,24 @@ class Vector:
         if self.local is None:
             ctx = mp.get_context('spawn')
             try:
-                for _ in range(self.workers):
+                raw = [None] * self.workers
+                if self._transport != 'pipe':
+                    try:
+                        raw = _allocate(ctx, self.workers)
+                    except (OSError, ImportError, MemoryError):
+                        if self._transport == 'shared':
+                            raise
+                self.buffers = [_buffer(block) for block in raw]
+                for block in raw:
                     parent, child = ctx.Pipe()
-                    proc = ctx.Process(target=_worker, args=(child,), daemon=True)
-                    proc.start()
-                    child.close()
+                    proc = ctx.Process(target=_worker, args=(child, self.backend, block), daemon=True)
+                    try:
+                        proc.start()
+                    except BaseException:
+                        parent.close()
+                        raise
+                    finally:
+                        child.close()
                     self.processes.append(proc)
                     self.pipes.append(parent)
             except BaseException:
@@ -117,13 +160,17 @@ class Vector:
         for pipe, sl in zip(self.pipes, self.slices):
             pipe.send((op, (rows[sl], *args)))
         parts = []
-        for pipe in self.pipes[:len(self.slices)]:
+        for pipe, sl, buf in zip(self.pipes, self.slices, self.buffers):
             if not pipe.poll(120):
                 raise TimeoutError('对战工作进程响应超时')
             ok, data = pipe.recv()
             if not ok:
                 raise RuntimeError(data)
+            if data[0] is None:
+                data = (buf[:sl.stop-sl.start], *data[1:])
             parts.append(data)
+        # This copy is intentional. No worker receives the next command before it finishes,
+        # and histories saved by the learner never point at a worker's mutable scratch space.
         return tuple(np.concatenate(arrays) for arrays in zip(*parts))
 
     def start(self, plan, *, opponent, split, inventory=DEFAULT_INVENTORY, season=None):
@@ -136,6 +183,10 @@ class Vector:
             raise ValueError('未知的分组或药剂模式')
         workers = min(len(plan), self.workers)
         self.slices = [slice(i*len(plan)//workers, (i+1)*len(plan)//workers) for i in range(workers)]
+        if self.buffers:
+            fits = [buf is not None and sl.stop-sl.start <= len(buf)
+                    for sl, buf in zip(self.slices, self.buffers)]
+            self.transport = 'shared' if all(fits) else 'mixed' if any(fits) else 'pipe'
         self._network = opponent == 'network'
         self.last_consumed = None
         rows, = self._map('start', plan, opponent, split, inventory, season)
@@ -179,6 +230,7 @@ class Vector:
                 proc.join()
         self.pipes.clear()
         self.processes.clear()
+        self.buffers.clear()
 
     def __exit__(self, *exc):
         self.close()

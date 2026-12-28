@@ -76,6 +76,8 @@ Mac 网页 OCR 会尝试用 Apple 命令行开发工具中的 `clang` 编译 [Vi
 .venv/bin/python -B -m pvp.rl.train .cache/plan --updates 2 --episodes 4 --batch 2 --dry-run
 ```
 
+训练采样可选用 C++。在本机执行 `.venv/bin/python -m tools.build_native`，再用 `.venv/bin/python -B -m pvp.rl.compare_rollout --require-cpp` 比对相同种子的双方观测和轨迹。未构建时默认使用 Python。详见[加速训练采样](../pvp/rl/README.md#加速训练采样)。
+
 以上诊断和预演不更新策略。若需要[血条监督基线](PRIOR.md)，另用 `.venv/bin/python -B -m pvp.rl.prior --output .cache/prior/bars.json` 生成本机 JSON，生成后用 `python3 -B -m pvp.rl.prior --check .cache/prior/bars.json` 验收。基线只使用模拟对局与决策前血条，不能提供招式概率。源码或数据变化可能导致旧权重失配，保留旧文件并用新路径重新生成。
 
 ## 本轮实战复核

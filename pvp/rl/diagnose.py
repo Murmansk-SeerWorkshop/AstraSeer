@@ -97,6 +97,7 @@ def _simulate(a, net, arena):
     opponent = net if a.against == 'self' else a.against
     trajectory_time = padding = steps = 0
     workers = min(a.workers, 2*min(a.pairs, a.batch))
+    transports = set()
     with Vector(workers) as group:
         for start in range(0, a.pairs, a.batch):
             plan = schedule(a.seed+start, min(a.batch, a.pairs-start))
@@ -104,6 +105,7 @@ def _simulate(a, net, arena):
             _, data = play(group, net, plan, opponent, split='train', inventory=a.inventory,
                            season=arena.season, sample=True)
             trajectory_time += perf_counter() - started
+            transports.add(group.transport)
             openings.check(plan, data['rows'][0])
             valid = data['valid']
             if not valid[0].all() or (valid[1:] & ~valid[:-1]).any():
@@ -118,6 +120,7 @@ def _simulate(a, net, arena):
     simulation = dict(games_by_side=[a.pairs, a.pairs], against=a.against,
                       full=full.report(), bars=bars.report())
     throughput = dict(workers=workers, batch_pairs=a.batch, steps=steps,
+                      encoder=group.backend, transports=sorted(transports),
                       padding_steps=padding, padding_fraction=round(padding/(steps+padding), 6),
                       seconds=round(trajectory_time, 6), steps_per_second=round(steps/trajectory_time, 2))
     return simulation, openings.report(), throughput

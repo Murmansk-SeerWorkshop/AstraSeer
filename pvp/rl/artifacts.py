@@ -12,10 +12,12 @@ from ..catalog import DEFAULT
 from ..state import CURRENT_RULES
 from ..terms import ROOT, source_versions
 from .actions import ACTION_COUNT, ITEM_IDS
+from .accelerator import SOURCE
 from .observation import ENTITY, GLOBAL, MOVE, WIDTH
 from .season import Season
 
 PACKAGE = Path(__file__).resolve().parent
+ENCODER_SOURCES = (PACKAGE/'accelerator.py', PACKAGE/'arena_encoder.py', SOURCE)
 CLASSES = ('loss', 'draw', 'win')
 
 
@@ -76,6 +78,7 @@ def manifest(*, training_only=False):
              if p.stem not in exclusions and not p.stem.startswith(('trial_', 'soul_group_'))]
     paths += [PACKAGE/name for name in ('actions.py', 'env.py', 'model.py', 'observation.py',
                                        'reports.py', 'season.py')]
+    paths += ENCODER_SOURCES
     paths += [DATA.parent / 'sampler.py', DATA/'abnormal.json',
               ROOT/'combat.json', ROOT/'effect_refs.json']
     # A long-running trainer must re-read files at a version boundary. Existing

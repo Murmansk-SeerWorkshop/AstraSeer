@@ -8,7 +8,7 @@ from training.sampler import DATA
 from ..catalog import DEFAULT, profile
 from ..state import CURRENT_RULES
 from ..terms import combat, references, source_versions
-from .artifacts import CLASSES, PACKAGE, canonical, digest, source_hash, write_json
+from .artifacts import CLASSES, ENCODER_SOURCES, PACKAGE, canonical, digest, source_hash, write_json
 from .prior_features import FEATURES, IDS
 from .prior_fit import L2, PSEUDOCOUNT
 from .season import Season
@@ -39,6 +39,7 @@ def specification():
     paths += [PACKAGE/(name+'.py') for name in (
         'actions', 'baselines', 'env', 'observation', 'reports', 'season', 'calibration',
         'prior', 'prior_io', 'prior_features', 'prior_games', 'prior_train', 'prior_fit')]
+    paths += ENCODER_SOURCES
     paths += [DATA.parent/'sampler.py', DATA/'abnormal.json']
     standard = [profile(uid) for uid in sorted(DEFAULT)]
     refs = references()

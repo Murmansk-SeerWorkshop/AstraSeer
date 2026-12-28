@@ -175,6 +175,7 @@ SOURCE_ONLY_TESTS = (
     "tests.pvp.test_field_constraints",
     "tests.pvp.test_community_cases",
     "tests.pvp.test_rl_env",
+    "tests.pvp.test_rl_encoder",
     "tests.pvp.test_rl_learning",
     "tests.pvp.test_record_demo",
     "tests.pvp.test_merge_demos",

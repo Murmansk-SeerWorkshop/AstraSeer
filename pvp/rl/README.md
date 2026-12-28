@@ -16,6 +16,31 @@ python -X utf8 -B -m pvp.rl.benchmark --workers 1 2 --steps 100
 
 [与 BP 共用的赛季表](../../data/rules/draft/peak_pool.json)摘录自 [SeerAPI 固定分片](https://github.com/SeerAPI/api-data/blob/4c7b35c49228fe433658b2287ccb80e8ae56ad65/data/v1/sharded_data/peak_pool/id/shards/0000.json)，资源版本 `ee1e6bb8`，分片 `73edecd4`，北京时间 2026-12-11 10:00 至 2027-01-08 10:00。按同组最多允许的精灵数筛选，每队独立打乱后依次取合法编号。模拟的是固定版本下的练习分布，未按真实出场率、阵容协同或 BP 流程取样。换赛季时需要显式复核来源及分组。
 
+## 加速训练采样
+
+战斗结算、合法动作、公开事件和随机数仍由 Python 负责。内部模拟直接生成双方各 2,241 个 float32 特征，按精灵、形态、系别和已知招式缓存静态部分。每步根据当前血量、能力、抗性、PP、异常和道具重新编码。对手信息只取公开记录。外部战报仍走原有校验。
+
+使用已安装训练依赖的 CPython 环境。可选扩展需要 setuptools、Python 开发头文件和 C++17 编译器，macOS 可用 Xcode Command Line Tools，Windows 可用 MSVC。每台电脑在仓库根目录单独构建。
+
+```sh
+python -m tools.build_native
+python -m unittest tests.pvp.test_rl_encoder -q
+python -m pvp.rl.compare_rollout --require-cpp --workers 4 --pairs 48 --batch 12 --repeats 3
+```
+
+构建产物只放在本地 `build/native/`，按平台、架构、解释器扩展后缀和 C++ 源码摘要区分。换解释器或更新原生源码后重新构建并重启进程。未编译时省去 `--require-cpp` 仍可比较原版和优化后的 Python。程序启动时不安装依赖、不编译。模型和血条基线的版本核对包含加速源码，不包括二进制产物和本机后端选择。旧断点请留在原版程序中接续。
+
+| 设置 | 默认行为 | 手动选择 |
+| --- | --- | --- |
+| `SEER_ENCODER` | `auto` 优先使用通过布局检查的 C++，缺失或加载失败则用 Python | `reference` 经单侧战报校验，`python` 使用缓存，`cpp` 要求扩展可用 |
+| `SEER_TRANSPORT` | `auto` 多进程优先共享观测，申请失败走管道 | `pipe` 强制管道，`shared` 要求成功申请共享缓冲区 |
+
+也可传入 `Arena(47, backend='python')` 或 `Vector(4, backend='cpp', transport='shared')`。单进程直接在本地运行。每个工作进程的共享区容纳 32 局，分到更多对局的进程在该批改走管道。主进程收到完成信号后拷贝整批，后续回合不会改写训练历史。`pvp.rl.diagnose` 的吞吐统计包含实际编码器及传输方式。
+
+- `python -m pvp.rl.benchmark --backend cpp --workers 1 4 --steps 1600 --seed 47` 只计随机合法动作与环境推进。每个进程独立运行，不计模型和进程间传输。
+- `compare_rollout` 使用未训练的同一份 CPU 策略和相同随机流，每轮反向交替测试顺序。预热后计入重开局、双方推理、采样、结算、通信和轨迹收集。逐批核对双方输入与动作、库存扣减、价值、对数概率、奖励、有效位和终局。比对在计时结束后进行。没有反向传播、参数更新或权重写盘。
+- `steps_per_second` 按一次同时提交算一步，剔除终局填充。`voluntary_both_per_second` 合计双方至少有两项合法选择的次数。每局只采集一个学习方的轨迹。两项均为本地模拟速度，不衡量胜率或实战正确性。
+
 ## 规则环境
 
 ```python
