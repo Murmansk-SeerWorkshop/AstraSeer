@@ -12,11 +12,10 @@ from pvp.catalog import data, loadout, NAMES, profile, skill
 from pvp.session import Match, LABELS, describe, outcome, summary
 from pvp.state import CURRENT_RULES, Unit
 from pvp.trace import details
-from .panels import AQUA, DIM, GOLD, ROSE, STYLE, button, label, layout, panel
+from .panels import ACCENT, DIM, GOLD, ROSE, STYLE, button, label, layout, panel
 
 EXTRA = """
-QPlainTextEdit { background:#101823; color:#d3e3f0; border:1px solid #2a384a;
-                 padding:10px; border-radius:9px; font-size:14px; }
+QPlainTextEdit { color:#d3e3fa; padding:10px; border-radius:9px; font-size:14px; }
 QComboBox { min-height:22px; }
 QLabel { background:transparent; }
 QLabel#trial { background:#302817; border:1px solid #634e24; border-radius:7px;
@@ -76,7 +75,7 @@ class Loadout(QDialog):
         self.soul_moves = {}
         self.setWindowTitle('调整配招与面板' + (' · 试验' if experimental else ''))
         box = layout(self, margin=16, spacing=9)
-        box.addWidget(label(row['name']+'  ·  '+row['element'], 19, AQUA, True))
+        box.addWidget(label(row['name']+'  ·  '+row['element'], 19, ACCENT, True))
         if experimental:
             from pvp.trial import skill_detail, skill_note, soul_note
             self.resize(736, 488)
@@ -246,7 +245,7 @@ class Formation(QDialog):
             grid.setSpacing(6)
             grid.setColumnStretch(1, 1)
             line.addWidget(board, 1)
-            grid.addWidget(label(LABELS[side], 16, (AQUA,ROSE)[side], True), 0, 0, 1, 3)
+            grid.addWidget(label(LABELS[side], 16, (ACCENT, ROSE)[side], True), 0, 0, 1, 3)
             slots = []
             self.rows.append(slots)
             for i in range(6):
@@ -458,7 +457,7 @@ class Arena(QDialog):
         box.addLayout(teams)
         self.names, self.state, self.bench, self.move = [], [], [], []
         self.soul_notes, self.move_notes = [], []
-        for side, color in enumerate((AQUA, ROSE)):
+        for side, color in enumerate((ACCENT, ROSE)):
             card = panel()
             teams.addWidget(card, 1)
             stack = layout(card, margin=12, spacing=5)

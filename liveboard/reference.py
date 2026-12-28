@@ -6,19 +6,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QTableWidget, QTableWidgetItem, QWidget)
 from pvp import observations as im
 from pvp.evidence import audit, stamp
-from .panels import AQUA, DIM, GOLD, STYLE, button, label, layout
+from .panels import ACCENT, DIM, GOLD, STYLE, button, label, layout
 
 EXTRA = """
 QTabWidget::pane { border:0; }
-QTabBar::tab { padding:10px 16px; color:#9fb1c2; border-bottom:2px solid #293544; }
-QTabBar::tab:selected { color:#53e1bf; border-color:#53e1bf; }
-QTableWidget, QPlainTextEdit { background:#101823; alternate-background-color:#151f2c;
-    selection-background-color:#21423f; selection-color:#edfcfa; border:1px solid #293647;
-    border-radius:8px; padding:5px; }
+QTabBar::tab { padding:10px 16px; }
+QTableWidget, QPlainTextEdit { border-radius:8px; padding:5px; }
 QPlainTextEdit { padding:14px; font-size:14px; }
-QHeaderView::section { border:0; color:#a3b8cd; background:#202d3d; padding:8px; }
-QHeaderView { background:#101823; }
-QCheckBox { color:#bfd0e2; }
+QHeaderView::section { padding:8px; }
+QCheckBox { color:#c1d4ef; }
 """
 
 
@@ -77,7 +73,7 @@ def put_row(t,i,values,highlight):
         item.setToolTip(str(value))
         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         if j == highlight:
-            item.setForeground(QColor(AQUA))
+            item.setForeground(QColor(ACCENT))
         t.setItem(i,j,item)
 
 
@@ -115,7 +111,7 @@ class Reference(QDialog):
         bar.addStretch()
         self.all_rows = QCheckBox('包含只有横幅读数的片段')
         bar.addWidget(self.all_rows)
-        self.context = label('',14,AQUA,True)
+        self.context = label('',14,ACCENT,True)
         self.context.setWordWrap(True)
         stack.addWidget(self.context)
         self.counts = label('',13,DIM)

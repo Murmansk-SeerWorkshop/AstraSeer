@@ -2,23 +2,23 @@
   <title>AstraSeer · 星海</title>
   <defs>
     <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="60" y1="14" x2="103" y2="107">
-      <stop stop-color="#79FBE1"/>
-      <stop offset=".48" stop-color="#32DECD"/>
-      <stop offset="1" stop-color="#357BFE"/>
+      <stop stop-color="#ACE4FF"/>
+      <stop offset=".48" stop-color="#59A6FF"/>
+      <stop offset="1" stop-color="#3A5FFF"/>
     </linearGradient>
     <linearGradient id="sea" gradientUnits="userSpaceOnUse" x1="19" y1="113" x2="90" y2="61">
-      <stop stop-color="#3380FA"/>
-      <stop offset=".65" stop-color="#27D9E2"/>
-      <stop offset="1" stop-color="#94FFE2"/>
+      <stop stop-color="#4662FF"/>
+      <stop offset=".65" stop-color="#569FFF"/>
+      <stop offset="1" stop-color="#D9F1FF"/>
     </linearGradient>
     <linearGradient id="star" x2="0" y2="1">
       <stop stop-color="#FFF397"/>
       <stop offset="1" stop-color="#FFAE28"/>
     </linearGradient>
     <linearGradient id="hull" x2="0.15" y2="1">
-      <stop stop-color="#CCFFF7"/>
-      <stop offset=".47" stop-color="#89FFF0"/>
-      <stop offset="1" stop-color="#23CEE5"/>
+      <stop stop-color="#F6FAFF"/>
+      <stop offset=".47" stop-color="#BDE7FF"/>
+      <stop offset="1" stop-color="#5BA4FF"/>
     </linearGradient>
   </defs>
   <path fill="url(#sky)" d="M4 115 50 15Q56 3 62 15L80 49 65 57 56 40 33 95Z"/>

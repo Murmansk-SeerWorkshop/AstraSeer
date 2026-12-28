@@ -10,23 +10,21 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialo
                                QTableWidget, QTableWidgetItem, QTextBrowser, QWidget)
 
 from pvp.session import LABELS, LEFT, RIGHT as DEFAULT_RIGHT
-from .panels import (AQUA, CENTER, DIM, EDGE, GOLD, ROSE, STYLE, WHITE, button,
-                     label, layout, text)
+from .panels import (ACCENT, CENTER, DIM, EDGE, GOLD, HEAL, ROSE, STYLE, WHITE,
+                     button, label, layout, text)
 from .simulation import Timeline, demo
 
-COLORS = (AQUA, ROSE)
+COLORS = (ACCENT, ROSE)
 RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 EXTRA = """
 QLabel { background:transparent; }
-QTableWidget, QTextBrowser { background:#101823; alternate-background-color:#131d2a;
-    padding:4px; border:1px solid #283749; border-radius:9px; selection-color:#ffffff;
-    selection-background-color:#234350; }
+QTableWidget, QTextBrowser { padding:4px; border-radius:9px; }
 QTableWidget::item { padding:3px 4px; border:0; }
-QHeaderView::section { color:#9aabc0; background:#182434; border:0; padding:6px; }
+QHeaderView::section { padding:6px; }
 QTextBrowser { padding:10px; font-size:14px; }
-QSlider::groove:horizontal { border-radius:3px; height:6px; background:#324154; }
-QSlider::sub-page:horizontal { border-radius:3px; background:#48ccb2; }
-QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; background:#afffea; }
+QSlider::groove:horizontal { border-radius:3px; height:6px; background:#243958; }
+QSlider::sub-page:horizontal { border-radius:3px; background:#80b8ff; }
+QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; background:#d6eaff; }
 """
 
 
@@ -81,8 +79,8 @@ class BattleStage(QWidget):
         playing = f.actor == side
         top = h-55
         gradient = QLinearGradient(0, 0, width, top)
-        gradient.setColorAt(0, QColor('#14343b' if side == 0 else '#361f32'))
-        gradient.setColorAt(1, QColor('#121c2a'))
+        gradient.setColorAt(0, QColor('#152f59' if side == 0 else '#321e39'))
+        gradient.setColorAt(1, QColor('#0c1527'))
         p.setPen(QPen(QColor(color if playing else EDGE), 1.5 if playing else 1))
         p.setBrush(gradient)
         p.drawRoundedRect(QRectF(1, 1, width-2, top-2), 12, 12)
@@ -101,10 +99,10 @@ class BattleStage(QWidget):
             change = '主位切换' if self.previous.front(side).uid == u.uid else '新登场'
             text(p, x, hp_y, inner, 26, change, 13, GOLD, True, RIGHT)
         elif delta:
-            text(p, x, hp_y, inner, 26, f'{delta:+d}', 21, AQUA if delta > 0 else ROSE,
+            text(p, x, hp_y, inner, 26, f'{delta:+d}', 21, HEAL if delta > 0 else ROSE,
                  True, RIGHT, True)
         bar_y = hp_y + 30
-        p.fillRect(QRectF(x, bar_y, inner, 9), QColor('#354354'))
+        p.fillRect(QRectF(x, bar_y, inner, 9), QColor('#2a4062'))
         value = inner*u.hp_fraction
         p.fillRect(QRectF(x, bar_y, value, 9), QColor(color))
         if delta and self.fade.state() == QVariantAnimation.State.Running:
@@ -120,8 +118,8 @@ class BattleStage(QWidget):
         for i, member in enumerate(team):
             dx, active = i*(cell+4), i == f.active[side]
             ink = color if active else WHITE if member.hp else DIM
-            p.setPen(QPen(QColor(color if active else '#243041'), 1))
-            p.setBrush(QColor('#1b2a39' if active else '#101824'))
+            p.setPen(QPen(QColor(color if active else EDGE), 1))
+            p.setBrush(QColor('#162947' if active else '#0c1527'))
             p.drawRoundedRect(QRectF(dx+1, top+7, cell-2, 46), 6, 6)
             name = member.name
             if len(name)*12 > cell-8:

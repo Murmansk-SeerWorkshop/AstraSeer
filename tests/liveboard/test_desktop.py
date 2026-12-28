@@ -38,6 +38,32 @@ class Desktop(unittest.TestCase):
                 self.assertGreater(hull.alpha(), 200)
                 self.assertGreater(hull.blue(), hull.red())
 
+    def test_blue_welcome_theme_only_decorates_the_idle_stage(self):
+        from PySide6.QtGui import QColor, QPixmap
+        button = self.view.connect_game.grab().toImage()
+        accent = button.pixelColor(button.width() // 6, button.height() // 2)
+        self.assertGreater(accent.blue(), accent.green())
+        stage = self.d.Stage()
+        stage.resize(640, 400)
+        idle = stage.grab().toImage()
+        self.assertEqual(idle, stage.grab().toImage())
+        x, y = idle.width() // 2, idle.height() // 2
+        space = idle.pixelColor(x, y)
+        self.assertGreater(space.blue(), space.green())
+        stage.occupied = True
+        docked = stage.grab().toImage()
+        self.assertNotEqual(idle, docked)
+        horizon_y = idle.height() * 33 // 40
+        self.assertEqual(docked.pixelColor(x, y), docked.pixelColor(x, horizon_y))
+        stage.picture = QPixmap(400, 400)
+        stage.picture.fill(QColor('#813593'))
+        picture = stage.grab().toImage()
+        self.assertEqual(picture.pixelColor(x, horizon_y), QColor('#813593'))
+        self.assertEqual(picture.pixelColor(x//4, horizon_y), docked.pixelColor(x//4, horizon_y))
+        stage.picture = None
+        stage.occupied = False
+        self.assertEqual(stage.grab().toImage(), idle)
+
     def test_no_automatic_capture(self):
         self.assertTrue(self.view.connect_game.isEnabled())
         self.assertIsNone(self.view.target)

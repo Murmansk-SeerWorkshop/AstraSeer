@@ -10,18 +10,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QComplet
 
 from pvp.catalog import data
 from pvp.draft import DraftState, SEASON, parse_ids, recommend
-from .panels import AQUA, DIM, GOLD, STYLE, button, label, layout
+from .panels import ACCENT, DIM, GOLD, STYLE, button, label, layout
 
 EXTRA = """
-QWidget#draft { background:#0c111a; }
-QTabBar::tab { padding:9px 10px; color:#a3b8cd; border-bottom:2px solid #293544; }
-QTabBar::tab:selected { color:#53e1bf; border-color:#53e1bf; }
-QHeaderView::section { border:0; color:#a3b8cd; background:#202d3d; padding:7px; }
-QHeaderView { background:#101823; }
-QTableWidget, QPlainTextEdit, QTextBrowser, QListView {
-    background:#101823; alternate-background-color:#151f2c;
-    selection-background-color:#21423f; selection-color:#edfcfa;
-    border:1px solid #293647; border-radius:7px; padding:6px; }
+QWidget#draft { background:#050912; }
+QTabBar::tab { padding:9px 10px; }
+QHeaderView::section { padding:7px; }
+QListView { background:#0c1527; alternate-background-color:#111f36;
+    selection-background-color:#204579; selection-color:#edf2fa; border:1px solid #243958; }
+QTableWidget, QPlainTextEdit, QTextBrowser, QListView { border-radius:7px; padding:6px; }
 QPlainTextEdit { padding:9px; font-size:14px; }
 """
 FIELDS = {
@@ -235,7 +232,7 @@ class DraftPanel(QWidget):
                 cell = QTableWidgetItem(value)
                 cell.setToolTip(value)
                 if j == 1:
-                    cell.setForeground(QColor(AQUA))
+                    cell.setForeground(QColor(ACCENT))
                 self.table.setItem(i, j, cell)
         if self.items:
             self.table.setCurrentCell(0, 0)

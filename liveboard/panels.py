@@ -1,57 +1,66 @@
 """Native widgets for the battle area, team rosters and right-hand scoreboard."""
 from html import escape
 from itertools import groupby
+from math import asin, degrees, sqrt
 from pathlib import Path
+from random import Random
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QPainter,
+from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainter,
                            QPen, QPixmap, QRadialGradient)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
                                QSizePolicy, QStyledItemDelegate, QVBoxLayout, QWidget)
 from .session import readiness, STATES
 
-AQUA, GOLD, ROSE = '#53e1bf', '#ffc641', '#ff516c'
-WHITE, DIM, EDGE = '#edf2fa', '#92a3b9', '#2a384a'
+ACCENT, GOLD, ROSE = '#80b8ff', '#ffc641', '#ff516c'
+HEAL = '#63e699'
+WHITE, DIM, EDGE = '#edf2fa', '#99adcc', '#243958'
 CENTER = Qt.AlignmentFlag.AlignCenter
 LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
 STYLE = """
 QWidget { color:#edf2fa; font-family:'Microsoft YaHei UI'; font-size:13px; }
-QWidget#board { background:#090c11; }
-QDialog, QMessageBox { background:#0c111a; }
-QFrame#bar { background:#10141b; border-bottom:1px solid #272d36; }
-QFrame#teams { background:#0a0c11; border-top:1px solid #272d36; }
-QWidget#rail { background:#101318; border-left:1px solid #272d36; }
-QFrame#hairline { background:#262c36; max-height:1px; min-height:1px; }
+QWidget#board { background:#050912; }
+QDialog, QMessageBox { background:#080f1e; }
+QFrame#bar { background:#0b1325; border-bottom:1px solid #203352; }
+QFrame#teams { background:#060b16; border-top:1px solid #203352; }
+QWidget#rail { background:#0a1222; border-left:1px solid #203352; }
+QFrame#hairline { background:#203453; max-height:1px; min-height:1px; }
 QPushButton#compact, QComboBox#compact { padding:4px 7px; font-size:12px; min-height:17px; border-radius:5px; }
-QFrame#panel { background:#161f2c; border:1px solid #273444; border-radius:12px; }
-QFrame#rule { background:#2a384a; }
+QFrame#panel { background:#0c1527; border:1px solid #243958; border-radius:12px; }
+QFrame#rule { background:#243958; }
 QScrollArea, QScrollArea>QWidget>QWidget { background:transparent; border:0; }
 QScrollBar:vertical { width:5px; background:transparent; }
-QScrollBar::handle:vertical { background:#38505e; border-radius:2px; min-height:24px; }
+QScrollBar::handle:vertical { background:#34517c; border-radius:2px; min-height:24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
-QPushButton, QComboBox { background:#202d3d; border:1px solid #334459;
+QPushButton, QComboBox { background:#152643; border:1px solid #2a456f;
     border-radius:7px; padding:6px 13px; min-height:19px; font-weight:500; }
-QPushButton:hover, QComboBox:hover { background:#2c3d4f; border-color:#516d86; }
-QPushButton:pressed { background:#121c2b; }
-QPushButton:disabled { color:#62748b; background:#18222f; border-color:#253343; }
-QPushButton#primary { background:#53e1bf; border:1px solid #53e1bf; color:#082923;
+QPushButton:hover, QComboBox:hover { background:#203c68; border-color:#5384ce; }
+QPushButton:pressed { background:#0f1d36; }
+QPushButton:disabled { color:#778cad; background:#101b30; border-color:#1e3150; }
+QPushButton#primary { background:#80b8ff; border:1px solid #80b8ff; color:#041631;
     font-weight:700; padding:9px 22px; font-size:14px; }
-QPushButton#primary:hover { background:#8ef4da; }
-QPushButton#primary:disabled { color:#749993; background:#1c3a39; border-color:#234947; }
-QPushButton#flat, QPushButton#close { background:transparent; border:0; padding:5px 9px; color:#c2d0e1; }
-QPushButton#flat:hover { background:#263648; color:white; }
+QPushButton#primary:hover { background:#a6d2ff; }
+QPushButton#primary:disabled { color:#849cc3; background:#172e50; border-color:#254573; }
+QPushButton#flat, QPushButton#close { background:transparent; border:0; padding:5px 9px; color:#c5d5ee; }
+QPushButton#flat:hover { background:#183155; color:white; }
 QPushButton#close:hover { background:#b44152; color:white; }
 QComboBox { padding:5px 10px; }
-QComboBox QAbstractItemView, QMenu { background:#1b2635; border:1px solid #37455a;
-    selection-background-color:#235850; padding:5px; color:#edf2fa; }
+QComboBox QAbstractItemView, QMenu { background:#0e1c34; border:1px solid #2e4a73;
+    selection-background-color:#204579; padding:5px; color:#edf2fa; }
 QMenu::item { padding:8px 24px; }
-QMenu::item:selected { background:#275247; }
-QMenu::item:disabled { color:#77849a; }
-QToolTip { background:#203049; color:white; border:1px solid #344661; padding:5px; }
-QLineEdit, QSpinBox { background:#172331; color:#edf2fa; border:1px solid #374960;
+QMenu::item:selected { background:#204579; }
+QMenu::item:disabled { color:#8093b3; }
+QToolTip { background:#14294d; color:white; border:1px solid #365989; padding:5px; }
+QLineEdit, QSpinBox { background:#0c192e; color:#edf2fa; border:1px solid #304e74;
     border-radius:5px; padding:5px; }
+QTabBar::tab { color:#b4c7e5; border-bottom:2px solid #243958; }
+QTabBar::tab:selected { color:#80b8ff; border-color:#80b8ff; }
+QHeaderView::section { border:0; color:#b4c7e5; background:#162947; }
+QHeaderView { background:#0c1527; }
+QTableWidget, QPlainTextEdit, QTextBrowser { background:#0c1527; alternate-background-color:#111f36;
+    selection-background-color:#204579; selection-color:#edf2fa; border:1px solid #243958; }
 """
 
 
@@ -119,6 +128,98 @@ def logo(size=42):
     return pix
 
 
+def _starfield(p, w, h):
+    """Paint only the idle sky. Normalized positions keep the stars still on resize."""
+    sky = QRadialGradient(w*.55, h*.78, max(.66*w, .83*h))
+    sky.setColorAt(0, QColor('#13306d'))
+    sky.setColorAt(.52, QColor('#0a1634'))
+    sky.setColorAt(1, QColor('#020510'))
+    p.fillRect(QRectF(0, 0, w, h), sky)
+    rng = Random(2170)
+    p.setPen(Qt.PenStyle.NoPen)
+    for _ in range(710):
+        x, y, light = rng.random(), rng.random(), rng.random()**3
+        fade = min(1., ((x-.5)*3.6)**2 + ((y-.5)*2.9)**2)
+        p.setBrush(QColor(175, 209, 255, int((68+light*170)*fade)))
+        r = .36 + light*.61
+        p.drawEllipse(QPointF(x*w, y*h), r, r)
+
+    # A distant planet eclipses the far half of the ring.
+    moon = QPointF(.175*w, .258*h)
+    r = min(w, h)*.055
+    p.save()
+    p.translate(moon)
+    p.rotate(-22)
+    band = QRectF(-2*r, -.32*r, 4*r, .64*r)
+    p.setPen(QPen(QColor('#59618aff'), r*.06))
+    p.drawArc(band, 0, 180*16)
+    shade = QRadialGradient(-r*.15, -r*.55, r*1.57)
+    shade.setColorAt(.52, QColor('#04091a'))
+    shade.setColorAt(.84, QColor('#102458'))
+    shade.setColorAt(.96, QColor('#4486ea'))
+    shade.setColorAt(1, QColor('#aad9ff'))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(shade)
+    p.drawEllipse(QPointF(), r, r)
+    p.setPen(QPen(QColor('#b080adff'), r*.06))
+    p.drawArc(band, 0, -180*16)
+    p.restore()
+
+    # A short meteor trail on the opposite side of the empty sky.
+    head, tail = QPointF(.76*w, .29*h), QPointF(.89*w, .12*h)
+    trail = QLinearGradient(head, tail)
+    trail.setColorAt(0, QColor('#c2dfff'))
+    trail.setColorAt(.3, QColor('#6a75a7ff'))
+    trail.setColorAt(1, QColor('#00223c72'))
+    p.setPen(QPen(trail, 1.2))
+    p.drawLine(head, tail)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor('#cee7ff'))
+    p.drawEllipse(head, 1.6, 1.6)
+    _horizon(p, w, h)
+
+
+def _horizon(p, w, h):
+    """Draw the atmosphere around the same arc as the sun and thin rim."""
+    radius = max(w*w/(1.16*h), w)
+    horizon = QPointF(w*.56, h*.825 + radius)
+    sky_edge = radius + h*.23
+    rim = QRadialGradient(horizon, sky_edge)
+    for offset, color in ((-.16,'#01040d'), (-.065,'#030a1e'), (-.026,'#0a214f'),
+                          (0,'#306bcd'), (.024,'#901958de'), (.095,'#301346e5'), (.23,'#001346e5')):
+        rim.setColorAt((radius + offset*h)/sky_edge, QColor(color))
+    p.fillRect(QRectF(0, h*.58, w, h*.42), rim)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    edge = QLinearGradient(0, 0, w, 0)
+    edge.setColorAt(0, QColor('#3c75c3'))
+    edge.setColorAt(.68, QColor('#caecff'))
+    edge.setColorAt(1, QColor('#438bfc'))
+    for width, opacity in ((10, .09), (4, .28), (1.5, .95)):
+        p.setOpacity(opacity)
+        p.setPen(QPen(edge, width))
+        p.drawEllipse(horizon, radius, radius)
+    p.setOpacity(1.)
+    p.save()
+    x = .19*w
+    p.translate(horizon + QPointF(x, -sqrt(radius**2 - x**2)))
+    p.rotate(degrees(asin(x/radius)))
+    p.setPen(Qt.PenStyle.NoPen)
+    flare = QRadialGradient(0, 0, 1)
+    flare.setColorAt(0, QColor('#ffffff'))
+    flare.setColorAt(.08, QColor('#b395cfff'))
+    flare.setColorAt(.32, QColor('#404784ff'))
+    flare.setColorAt(1, QColor('#001b48e7'))
+    p.setBrush(flare)
+    for rx, ry in ((.38, .126), (.23, .024), (.055, .016)):
+        p.save()
+        p.scale(rx*h, ry*h)
+        p.drawEllipse(QPointF(), 1, 1)
+        p.restore()
+    p.setBrush(QColor('#f2faff'))
+    p.drawChord(QRectF(-h*.009, -h*.009, h*.018, h*.018), 0, 180*16)
+    p.restore()
+
+
 class Stage(QWidget):
     """The actual game window occupies a cutout in this area while docked."""
     def __init__(self):
@@ -127,40 +228,28 @@ class Stage(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.picture = None
         self.occupied = False
+        self._sky = None
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        rect = QRectF(1, 1, w-2, h-2)
-        grad = QRadialGradient(w*.5, h*.42, max(w*.56, h*.84))
-        grad.setColorAt(0, QColor('#19363e'))
-        grad.setColorAt(.64, QColor('#111e2d'))
-        grad.setColorAt(1, QColor('#0f1824'))
-        p.setPen(QPen(QColor(EDGE), 1))
-        p.setBrush(QColor('#0a1019') if self.occupied else QBrush(grad))
-        p.drawRoundedRect(rect, 0, 0)
-        if self.picture:
-            sz = self.picture.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
-            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            p.drawPixmap((w-sz.width())//2, (h-sz.height())//2, sz.width(), sz.height(), self.picture)
-        elif not self.occupied:
-            p.setPen(QPen(QColor('#1c3040'), 1))
-            for x in range(28, w-12, 32):
-                for y in range(28, h-12, 32):
-                    p.drawPoint(x, y)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            mid = QPointF(w/2, h/2)
-            r = min(w*.37, h*.43)
-            for k in (1, .91, .72):
-                p.setPen(QPen(QColor('#244147'), 1, Qt.PenStyle.DotLine if k == .91 else Qt.PenStyle.SolidLine))
-                p.drawEllipse(mid, r*k, r*k)
-            p.setPen(QPen(QColor('#476976'), 2))
-            for x, dx in ((22, 1), (w-22, -1)):
-                for y, dy in ((22, 1), (h-22, -1)):
-                    p.drawLine(x, y, x+17*dx, y)
-                    p.drawLine(x, y, x, y+17*dy)
-        p.end()
+        with QPainter(self) as p:
+            if self.occupied or self.picture:
+                self._sky = None
+                p.fillRect(self.rect(), QColor('#02040a'))
+                if self.picture:
+                    sz = self.picture.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
+                    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                    p.drawPixmap((w-sz.width())//2, (h-sz.height())//2, sz.width(), sz.height(), self.picture)
+                return
+            ratio = self.devicePixelRatioF()
+            if (self._sky is None or self._sky.size() != self.size()*ratio
+                    or self._sky.devicePixelRatio() != ratio):
+                self._sky = QPixmap(self.size()*ratio)
+                self._sky.setDevicePixelRatio(ratio)
+                with QPainter(self._sky) as brush:
+                    brush.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    _starfield(brush, w, h)
+            p.drawPixmap(0, 0, self._sky)
 
 
 class Team(QWidget):
@@ -253,17 +342,17 @@ class Team(QWidget):
             box = QRectF(x,top,side,side)
             active = self.active == i+1
             if not pet:
-                p.fillRect(box,QColor('#131820'))
-                p.setPen(QPen(QColor('#373e49'),1,Qt.PenStyle.DashLine))
+                p.fillRect(box,QColor('#0c172c'))
+                p.setPen(QPen(QColor('#30496e'),1,Qt.PenStyle.DashLine))
                 p.drawRect(box)
-                text(p,x,top,side,side,f'0{i+1}',int(min(23,side*.28)),'#526072',True,CENTER,True)
-                p.fillRect(QRectF(x,bar,side,strip),QColor('#202630'))
-                text(p,xx,bar+strip,step,big+6,'—',small,'#46505d',False,CENTER,True)
+                text(p,x,top,side,side,f'0{i+1}',int(min(23,side*.28)),'#6984ad',True,CENTER,True)
+                p.fillRect(QRectF(x,bar,side,strip),QColor('#182946'))
+                text(p,xx,bar+strip,step,big+6,'—',small,'#597298',False,CENTER,True)
                 continue
             cur,cap = self.health(i)
             down = cur == 'KO'
             image = self._images[i]
-            p.fillRect(box,QColor('#19212c'))
+            p.fillRect(box,QColor('#132546'))
             if image:
                 p.save()
                 p.setOpacity(.27 if down else 1.)
@@ -271,16 +360,16 @@ class Team(QWidget):
                 p.restore()
             else:
                 text(p,x,top,side,side,pet['name'][:1],int(side*.4),DIM,True,CENTER)
-            p.setPen(QPen(QColor(self.tone if active else '#303846'),3 if active else 1))
+            p.setPen(QPen(QColor(self.tone if active else '#2f486e'),3 if active else 1))
             p.drawRect(box)
             if down:
                 text(p,x,top,side,side,'KO',int(side*.32),WHITE,True,CENTER,True)
             perc = pet.get('pct')
-            p.fillRect(QRectF(x,bar,side,strip),QColor('#30333a'))
+            p.fillRect(QRectF(x,bar,side,strip),QColor('#21314c'))
             if perc:
                 p.fillRect(QRectF(x,bar,side*min(100,max(0,perc))/100,strip),QColor(self.tone))
             for j in range(1,max(1,int(side/5))):
-                p.fillRect(QRectF(x+side*j/int(side/5),bar,1,strip),QColor('#11151a'))
+                p.fillRect(QRectF(x+side*j/int(side/5),bar,1,strip),QColor('#081225'))
             y = bar+strip
             size = min(big,int((step-1)/(max(2,len(cur))*.63)))
             text(p,xx,y,step,big+5,cur,size,DIM if down else WHITE,True,CENTER,True)
@@ -329,18 +418,18 @@ class Score(QWidget):
         row, w, h = self.row, self.width(), self.height()
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         text(p,0,1,w*.44,22,'当前回合',14,DIM,True)
-        text(p,w*.44,1,w*.56,22,self.state,12,AQUA if row else DIM,True,right)
+        text(p,w*.44,1,w*.56,22,self.state,12,ACCENT if row else DIM,True,right)
         line = min(43,max(27,int(h*.16)))
         base = h-2*line-32
         hero = min(108,int((base-20)*.97))
         value = str(row['turn']).zfill(2) if row else '—'
-        text(p,-2,17,w,base-17,value,hero,WHITE if row else '#46505e',True,LEFT,True)
+        text(p,-2,17,w,base-17,value,hero,WHITE if row else '#445d83',True,LEFT,True)
         labels = [('名称已核','名称待核'),('血条已读','血条待核'),('次数已读','次数待核')]
         for i,((valid,waiting),on) in enumerate(zip(labels,self.checks)):
             title = valid if on else waiting
             x = i*(w+8)/3
             ww = (w-16)/3
-            p.fillRect(QRectF(x,base,ww,3),QColor(GOLD if on else '#343a44'))
+            p.fillRect(QRectF(x,base,ww,3),QColor(GOLD if on else '#2a4164'))
             text(p,x,base+4,ww,25,title,12,WHITE if on else DIM,True)
         for i,(side,team,tone) in enumerate([('me','我方',GOLD),('enemy','对方',ROSE)]):
             y = base+32+i*line
@@ -365,7 +454,7 @@ class Score(QWidget):
             text(p,0,y,34,line,team,12,tone,True)
             width = 84 if '手动' in status else 62
             text(p,37,y,w-37-width,line,name or '—',min(19,int(line*.53)),WHITE,True)
-            color = GOLD if status in ('待校对','阵容已满','扣血待核') else AQUA if '手动' in status else DIM
+            color = GOLD if status in ('待校对','阵容已满','扣血待核') else ACCENT if '手动' in status else DIM
             text(p,w-width,y,width,line,status,12,color,False,right)
         p.end()
 
@@ -375,7 +464,7 @@ class Events(QStyledItemDelegate):
     SKILL_ROLE = Qt.ItemDataRole.UserRole + 2
     CHANGE_ROLE = Qt.ItemDataRole.UserRole + 3
     DAMAGE = {'red': '#ff6b70', 'pink': '#ff9cde', 'true': WHITE}
-    GREEN = '#63e699'
+    GREEN = HEAL
     SIDES = {'me': ('我方', GOLD), 'enemy': ('对方', ROSE)}
     LINE_HEIGHT = 25
 
@@ -511,5 +600,5 @@ class Events(QStyledItemDelegate):
             casts = [b for b in banners if b['side']==side]
             self._side_line(painter,w,4+i*self.LINE_HEIGHT,side,action,casts,
                             damage.get(side,{}),changes.get(side,{}))
-        painter.fillRect(QRectF(0,option.rect.height()-1,w,1),QColor('#242b35'))
+        painter.fillRect(QRectF(0,option.rect.height()-1,w,1),QColor('#1d3050'))
         painter.restore()

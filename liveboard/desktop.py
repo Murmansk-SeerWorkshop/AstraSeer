@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QI
 
 from . import dock, reader, windows
 from .fastocr import FastOCR
-from .panels import (AQUA, CENTER, DIM, GOLD, ROSE, WHITE, STYLE, Events, Score, Stage, Team, TeamCount,
+from .panels import (ACCENT, CENTER, DIM, GOLD, ROSE, WHITE, STYLE, Events, Score, Stage, Team, TeamCount,
                      button, label, layout, logo, panel, pixels)
 from .session import Session, STATES
 
@@ -205,7 +205,7 @@ class Board(QWidget):
         top.addWidget(mark)
         top.addWidget(label('巅峰看板', 17, bold=True))
         top.addSpacing(15)
-        self.badge = label('', 12, AQUA, True)
+        self.badge = label('', 12, ACCENT, True)
         self.badge.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         top.addWidget(self.badge,1)
         top.addWidget(button('新一局', self.reset))
@@ -249,7 +249,7 @@ class Board(QWidget):
         sign.setPixmap(logo(57))
         mid.addWidget(sign, 0, CENTER)
         self.title = label('查找赛尔号窗口', 24, bold=True)
-        self.hint = label('', 13, '#b5c8d3')
+        self.hint = label('', 13, '#c2d3ee')
         mid.addWidget(self.title, 0, CENTER)
         mid.addWidget(self.hint, 0, CENTER)
         self.picker = QComboBox()
@@ -272,7 +272,7 @@ class Board(QWidget):
         self.message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.message.setWordWrap(True)
         self.message.setMinimumHeight(24)
-        self.delay = label('', 12, AQUA)
+        self.delay = label('', 12, ACCENT)
         self.delay.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         self.rate = QComboBox()
         self.rate.setObjectName('compact')
@@ -541,7 +541,7 @@ class Board(QWidget):
         self.setMask(QRegion(self.rect()).subtracted(QRegion(hole)))
         self._sync_cover()
         self._controls()
-        self.status('已接入，等待战斗画面' if not self.paused else '已贴合，点击「继续」恢复识别', AQUA)
+        self.status('已接入，等待战斗画面' if not self.paused else '已贴合，点击「继续」恢复识别', ACCENT)
 
     def _arrange(self, *, preserve_size=False):
         if not self.target or self.closing or self.isMinimized():
@@ -656,7 +656,7 @@ class Board(QWidget):
             elif uncertain:
                 self.status('点击头像可校对精灵名称',GOLD)
             else:
-                self.status('双方名称已确认，正在记录' if self.target else '双方名称已确认',AQUA)
+                self.status('双方名称已确认，正在记录' if self.target else '双方名称已确认',ACCENT)
             if state in ('added','updated'):
                 self._render()
             else:
@@ -710,7 +710,7 @@ class Board(QWidget):
                 for side,value in dialog.values().items():
                     self.session.mark_state(side,value)
                 self._render()
-                self.status('本回合状态已更新',AQUA)
+                self.status('本回合状态已更新',ACCENT)
             dialog.deleteLater()
         finally:
             self.paused = paused if self.target else False
@@ -731,7 +731,7 @@ class Board(QWidget):
                 if row['enemy_drop']['state'] == 'weak':
                     self.status('百分比变化不足，本笔扣血未用于估血', GOLD)
                 elif ok:
-                    self.status('已更新扣血记录',AQUA)
+                    self.status('已更新扣血记录',ACCENT)
                 else:
                     self.status('扣血记录有冲突，已暂停估算',GOLD)
             dialog.deleteLater()
@@ -758,7 +758,7 @@ class Board(QWidget):
             if ok and 0 < len(name) <= 20:
                 if self.session.correct(side, name, index):
                     self._render()
-                    self.status(f'已校对为「{name}」',AQUA)
+                    self.status(f'已校对为「{name}」',ACCENT)
                 else:
                     self.status('阵容已满，请选已有成员或先校对重复的格子',GOLD)
         finally:

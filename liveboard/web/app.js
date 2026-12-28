@@ -167,18 +167,18 @@ function renderGraph() {
   const x=t=>n>1?30+(t-first)/(last-first)*(w-50):w-24;
   let svg=`<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="双方当前出战精灵体力，最近 ${n} 个有读数的回合">`;
   for(let p of [100,50,0]){
-    svg+=`<path d="M26 ${y(p)}H323" stroke="#343741" stroke-dasharray="3 4" /><text x="0" y="${y(p)+4}">${p}</text>`;
+    svg+=`<path d="M26 ${y(p)}H323" stroke="var(--line)" stroke-dasharray="3 4" /><text x="0" y="${y(p)+4}">${p}</text>`;
   }
-  if(n)svg+=`<path d="M${x(last)} 7V72" stroke="#575966" stroke-width="1" stroke-dasharray="2 3"/>`;
+  if(n)svg+=`<path d="M${x(last)} 7V72" stroke="var(--edge)" stroke-width="1" stroke-dasharray="2 3"/>`;
   for(const k of ["me","enemy"]){
-    const color=k==="me"?"#ffcb43":"#ff5774";
+    const color=k==="me"?"var(--blue)":"var(--red)";
     rows.forEach((r,i)=>{
       const p=r[k].pct,prev=rows[i-1];if(!B.valid(p))return;
       const xx=x(r.turn),yy=y(p);
       if(prev&&r.turn===prev.turn+1&&B.valid(prev[k].pct)&&B.samePet(prev[k],r[k]))
         svg+=`<path d="M${x(prev.turn)} ${y(prev[k].pct)}L${xx} ${yy}" fill="none" stroke="${color}" stroke-width="2.3" stroke-linejoin="round"/>`;
       const overlap=k==="me"&&r.me.pct===r.enemy.pct;
-      svg+=`<circle cx="${xx}" cy="${yy}" r="${(i===n-1?4.7:2.7)+(overlap?2.3:0)}" fill="${color}" stroke="#121419" stroke-width="1.5"><title>第 ${r.turn} 回合 · ${esc(r[k].name)} ${pct(p)}</title></circle>`;
+      svg+=`<circle cx="${xx}" cy="${yy}" r="${(i===n-1?4.7:2.7)+(overlap?2.3:0)}" fill="${color}" stroke="var(--card)" stroke-width="1.5"><title>第 ${r.turn} 回合 · ${esc(r[k].name)} ${pct(p)}</title></circle>`;
     });
   }
   let prevLabel=-60;
