@@ -5,6 +5,7 @@ the result. A listener's equipped source alone is never its activation.
 """
 from . import (trial_extra_g_damage, trial_extra_g_early, trial_extra_g_high,
                trial_extra_g_later, trial_extra_g_middle)
+from .trial_bindings import resolve
 
 
 _MODULES = (trial_extra_g_early, trial_extra_g_middle, trial_extra_g_later,
@@ -25,7 +26,7 @@ def compile_clause(sid, eid, args: tuple):
 def _eligible(b, u, sid, eid, args, phase):
     if b.rules_version < 5 or not b.experimental or not u.trial_only or b.front(u.side) is not u:
         return False
-    phases = compile_clause(sid, eid, args)
+    phases = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return (phases == phase or (isinstance(phases, tuple) and phase in phases)) and sid in u.skills
 
 

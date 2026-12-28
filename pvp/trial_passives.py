@@ -19,6 +19,8 @@ def invoke(b, u, phase, *args, allow_dead=False):
 def carrier_leave(b, u, reason):
     from .soul_group_b_early import team_leave
     team_leave(b, u, reason)
+    if b.rules_version>=11 and u.charges['伏尸损失']:
+        b.party[u.side]['伏尸结转'] = u.charges.pop('伏尸损失')
     soul_group_c.carrier_leave(b, u, b.enemy(u), reason)
 
 
@@ -66,9 +68,14 @@ def after_heal(b, target, gain):
 def team_after_turn(b, side):
     u = b.front(side)
     team.team_after_turn(b, u)
+    if b.rules_version >= 11 and u.charges['失心迷阵']:
+        from .soul_lanterns import maze
+        maze(b, u)
     trial_souls.original_team_after_turn(b, u, b.enemy(u))
     for p in b.members(side):
-        if p.soul == 1972:
+        if b.rules_version >= 11 and p.soul == 1258 and p is not u and p.hp:
+            p.memory['蓄力层'] = min(9,p.memory['蓄力层']+1)
+        if p.soul == 1972 or (b.rules_version >= 11 and p.soul in (1605, 1920)):
             invoke(b, p, 'team_after_turn', allow_dead=True)
 
 
@@ -76,8 +83,36 @@ def enter(b, u):
     # Consume each queued effect once, on the actual entrant. An independent
     # reflection timer avoids overwriting a longer (or removable) skill.
     side = b.party[u.side]
+    if b.rules_version >= 11:
+        from .trial_reactions import grants
+        grants(b, u, side)
+        from .trial_rituals import receive
+        receive(b,u)
+        from .soul_variants import successor
+        successor(b,u)
+        if side.pop('狩杀补位',0):
+            from .soul_lanterns import mark
+            mark(b,b.enemy(u),u)
+        from .soul_closing import successor as corpse_successor
+        corpse_successor(b,u,side)
+        if side.pop('极光封属',0):
+            u.charges['封属'] += 1
+        for name, turns in side.pop('预言传递',{}).items():
+            if turns:
+                b.inflict(b.enemy(u), u, name, turns)
+        for key, n in side.pop('圣心交接', {}).items():
+            b.change(u, n, (key,))
+        from .soul_watchers import relay
+        relay(b, u, side)
+        from .trial_corona import recipient
+        recipient(b,u,side)
+    if b.rules_version >= 11 and side.pop('首招附加失效', 0):
+        u.charges['首招附加失效'] = 1
     if side.pop('后继首招必先必中', 0):
         u.charges['首招必先必中'] = 1
+    if b.rules_version >= 11 and ('多维一心' in side or '刹那天迁' in side):
+        from .soul_ryze import successor
+        successor(b, u)
     if turns := side.pop('后继余晖', 0):
         u.give('余晖弹控', turns, removable=False)
         b.note(u, f'余晖 · {turns} 回合反弹异常')
@@ -106,10 +141,18 @@ def pending(b, dst, kind, amount, cast, event):
 def before_survival(b, src, dst, kind, loss, cast):
     if dst is b.enemy(src):
         invoke(b, src, 'dealt_damage', kind, loss, cast)
+    if b.rules_version >= 11 and dst.soul in (1711, 2018, 2074, 2103) and dst.hp and loss:
+        invoke(b, dst, 'received', kind, loss, cast)
+    if b.rules_version >= 11 and dst.soul == 2030 and dst.hp and kind == '真实':
+        from .soul_wings import after_true
+        after_true(b, dst, src)
+    if b.rules_version >= 11 and dst.soul == 2050 and kind == '攻击' and src is b.enemy(dst):
+        invoke(b, dst, 'after_strike', loss, allow_dead=True)
     if kind == '属性' and dst.hp and src is b.enemy(dst):
         invoke(b, dst, 'element_loss', loss)
     if not dst.hp and (dst.soul == 1017 or dst.soul in soul_group_b.MARKS
-                       or (b.rules_version >= 6 and dst.soul == 2099)):
+                       or (b.rules_version >= 6 and dst.soul == 2099)
+                       or (b.rules_version >= 11 and dst.soul in (2030, 2100, 2108))):
         invoke(b, dst, 'survive_damage', kind, loss, cast, allow_dead=True)
 
 

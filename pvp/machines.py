@@ -32,6 +32,8 @@ HITS = {
 def trait(b, u, key):
     if key not in u.traits or u.charges['算力限制']:
         return False
+    if b.rules_version>=11 and u.memory['英雄之诫']:
+        return TRAITS[key][u.traits[key]]>50
     return u.temp['算力乱流'] or b.chance(TRAITS[key][u.traits[key]]/100)
 
 
@@ -147,7 +149,7 @@ def hit(b, c):
     elif sid == 19368:
         threshold, = params(19368, 456)
         if v.hp < threshold:
-            b.ko(u, v)
+            b.ko(u, v, instant=True)
     elif sid == 19369:
         if b.purge(v):
             b.change(u, *stage_change(params(19369, 901)))
@@ -173,7 +175,7 @@ def hit(b, c):
             b.drain(u, v, v.maxhp//divisor)
             b.pp(v, -loss)
         shield, cover = params(29107, 2245)
-        n = sum(p.out and not p.memory['消逝'] for p in b.teams[u.side])
+        n = b.fallen(u.side)
         u.shield += n*shield
         u.cover += n*cover
         u.give('先制', *params(29107, 843), later=True)

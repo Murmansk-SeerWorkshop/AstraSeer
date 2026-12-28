@@ -24,8 +24,14 @@ def begin(b, u, action):
     v = b.enemy(u)
     if '超频' in u.status and action in u.pp:
         b.pp(u, 99, [action])
+    replaced = False
+    if b.rules_version >= 11 and b.experimental and v.hp:
+        from .soul_covenants import tea
+        replaced = tea(b, v)
+        if replaced:
+            b.damage(u, v, v.maxhp//6, '真实', reason='琼花仙荼')
     for key in PERIODIC:
-        if key not in v.status or not v.hp:
+        if (replaced and key == '中毒') or key not in v.status or not v.hp:
             continue
         b.note(v, key + '结算')
         if key == '寄生':
@@ -77,7 +83,9 @@ def turn_end(b, u):
         u.status['烧伤'] += 1
     if '星赐' in u.status:
         b.pp(u, 2)
-    if '星哲' in u.status:
+    # Only 4677 has a documented late renewal. Keep the glossary-276
+    # timing for ordinary recipients and replays of earlier rule versions.
+    if '星哲' in u.status and not (b.rules_version >= 11 and u.soul == 1879):
         b.heal(u, u.maxhp//4, skill=False)
     if '星赎' in u.status:
         for name in u.status:

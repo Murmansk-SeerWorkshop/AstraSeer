@@ -8,12 +8,20 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
+from .oracle import draw as draw_statuses
 from . import primitives as fx, skill_terms as shared, trial_owner_terms as owners, trial_souls
-from . import ember, entry_fields, poluo, resonator
+from . import ember, entry_fields, poluo, resonator, soul_arrivals, trial_bindings
 from .trial_hooks import dispatch as events
+from .trial_signatures import SIGNATURES as _ADDED_11
 from . import (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
                trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
                trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l, trial_extra_timing)
+from . import (
+    trial_actions, trial_formulas, trial_kings, trial_rituals, trial_history, trial_hunts,
+    trial_responses, trial_returns, trial_swords, trial_domains, trial_glyphs, trial_inscriptions,
+    trial_corona, trial_reactions, trial_spans, trial_classic, trial_oaths, trial_forms,
+    trial_intervals,
+)
 from .catalog import DEFAULT, STAGES, effectiveness, parts, skill
 from .peak_terms import stage_change
 from .state import CONTROL, CURRENT_RULES
@@ -66,7 +74,8 @@ _PURGE_4 = {
 _VERDICT_4 = {833: ((3,),), 1040: ((80, 7, 1),), 1962: ((),), 1963: ((),),
               2075: ((1,), (2,)), 2351: ((1, 2),)}
 _INVALID_4 = {1803: (), 2269: ()}
-# 28886 / 2237 [100] is a status move. It never reaches attack preparation.
+# 28886 begins as a status move. Only a battle-local form change can make
+# it reach attack preparation. Earlier replays did not dispatch [100].
 _POWER_4 = {1953: ((50,), (60,)), 2237: ((65,),), 2328: ((60,),)}
 _CAST_4 = {
     200: ((70, 19), (100, 2)), 547: ((35, 4), (27, 2)), 553: ((100, 8),),
@@ -675,9 +684,16 @@ def _effect(sid, eid, a):
 
 # The release integrator explicitly registers reviewed modules. Never discover
 # handlers from the file system or trust an EID alone as evidence of coverage.
+_RULE11_PROVIDERS = (
+    trial_actions, trial_formulas, trial_kings, trial_rituals, trial_history, trial_hunts,
+    trial_responses, trial_returns, trial_swords, trial_domains, trial_glyphs, trial_inscriptions,
+    trial_corona, trial_reactions, trial_spans, trial_classic, trial_oaths, trial_forms,
+    trial_intervals,
+)
 EXTRAS = (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
           trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
-          trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l, trial_extra_timing)
+          trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l, trial_extra_timing,
+          *_RULE11_PROVIDERS)
 EXTRA_EVENTS = frozenset({
     'before_opponent_damage', 'after_damage', 'reflect_status', 'after_ko', 'allow_zero_pp', 'use',
     'enemy_heal', 'segment_hit', 'status_removed',
@@ -701,7 +717,11 @@ class _Extra:
     callback: Callable
 
     def run(self, b, c, label, *tail):
-        if c.user.trial_only and c.id in c.user.skills:
+        echo = False
+        if getattr(c, 'echo_slot', None) is not None:
+            from .trial_echo import verified
+            echo = verified(b, c)
+        if c.user.trial_only and (c.id in c.user.skills or soul_arrivals.converted(b, c) or echo):
             result = self.callback(b, c, self.eid, self.args, *tail)
             _record(b, c, label, self.eid, self.args, result)
 
@@ -709,6 +729,8 @@ class _Extra:
 # These inherent mechanics require every listed clock. Do not relax the
 # whitelist for other skills that use the same equipment icon.
 _INHERENT_SEQUENCES = {
+    (37431, 2197, ()): ('sure_hit',),
+    (38296, 2424, ()): ('start',),
     (37684, 1860, ()): ('priority', 'sure_hit'),
     (37218, 2000, ()): ('priority', 'sure_hit'),
     (36744, 2028, ()): ('sure_hit',),
@@ -722,25 +744,31 @@ _INHERENT_SEQUENCES = {
 
 def _extra(sid, index, eid, args, tag, rules_version):
     """A provider certifies the entire (skill, effect, arguments) or returns None."""
-    if tag not in _EXTRA_PHASES or (sid, eid) == (37742, 883):
+    signed = trial_forms.PHASES.get((sid, eid, args)) if rules_version >= 11 else None
+    if (tag not in _EXTRA_PHASES and not signed) or (sid, eid) == (37742, 883):
         return None
     owners = [m for m in EXTRAS if isinstance(getattr(m, 'TAGS', None), dict) and eid in m.TAGS]
     if len(owners) != 1 or owners[0].TAGS[eid] != tag:
+        return None
+    if rules_version < 11 and owners[0] in _RULE11_PROVIDERS:
         return None
     if _plan(sid, rules_version, native_only=True).flags[index]:
         return None
     compile_clause = getattr(owners[0], 'compile_clause', None)
     if not callable(compile_clause):
         return None
-    phases = compile_clause(sid, eid, args)
+    phases = trial_bindings.resolve(compile_clause, owners[0].TAGS, rules_version, sid, eid, args)
     if isinstance(phases, str):
         phases = (phases,)
-    sequence = _INHERENT_SEQUENCES.get((sid, eid, args)) if tag == 'iconInherent' else None
+    sequence = signed or (_INHERENT_SEQUENCES.get((sid, eid, args)) if tag == 'iconInherent' else None)
+    if sequence is None and rules_version >= 11 and tag == 'iconInherent' and args == ():
+        sequence = {2000: ('priority', 'sure_hit'), 2028: ('sure_hit',),
+                    2006: ('invalid', 'opponent_use', 'opponent_used')}.get(eid)
     if (not isinstance(phases, tuple) or not phases or any(type(p) is not str for p in phases)
             or len(set(phases)) != len(phases)
             or (phases != sequence if sequence else not set(phases) <= _EXTRA_PHASES[tag])):
         return None
-    if tag == 'iconHit' and (_HIT_PHASES.isdisjoint(phases)
+    if not signed and tag == 'iconHit' and (_HIT_PHASES.isdisjoint(phases)
                              or ('priority' in phases and 'hit' not in phases)):
         return None
     if {'prepare', 'verdict', 'before_damage'}.intersection(phases):
@@ -833,6 +861,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             flush()
             continue
         eid, a = row[0], tuple(row[1])
+        added = rules_version >= 11 and a == _ADDED_11.get(eid, {}).get(sid)
         # A verdict purge on 38625 would also undo its own 478, even before
         # the seal becomes active. Keep this interaction pending confirmation.
         if sid == 38625 and eid == 1962:
@@ -851,6 +880,34 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             tag = trigger_tag(eid)
         except KeyError:
             tag = None
+        if rules_version >= 11:
+            # Glossary 544/545 and the twin blades are carried, never on-hit.
+            if (tag == 'iconInherent' and ((sid, eid, a) in (
+                        (29484, 1619, ()), (28767, 1619, ()), (36303, 1894, ()),
+                        (29402, 2545, ()), (28810, 2210, ()), (38272, 2417, ()), (38526, 2561, ()),
+                        (38418, 2142, ()), (38325, 2142, ()),
+                        (37882, 2220, ()), (37665, 2220, ()),
+                        (37462, 1616, ()), (37463, 1616, ()), (37210, 1616, ()), (38424, 1616, ()),
+                        (38549, 2157, ()), (38549, 2422, ()), (38437, 2422, ())) or
+                    (eid == 2190 and a == soul_arrivals.PASSIVE.get(sid)))
+                    and sum(1 for r in rows if isinstance(r, list) and r and r[0] == eid) == 1):
+                flush()
+                inherent.add(eid)
+                flags[i] = True
+                continue
+            if (tag=='iconHit' and (sid,eid,a)==(29484,1673,(10,255))
+                    and sum(1 for r in rows if isinstance(r,list) and r and r[0]==eid)==1):
+                # Attribute source. The echo owns attack floor and hit routing.
+                flush()
+                inherent.add(eid)
+                flags[i] = True
+                continue
+            if tag == 'iconHit' and not a and (
+                    (eid == 2389 and sid in (38462, 38463)) or (eid == 2503 and sid == 38418)):
+                flush()
+                inherent.add(eid)  # attack_rules checks hit suppression at use time
+                flags[i] = True
+                continue
         # 2190[11] is a carried-move effect. It is dispatched at 355,
         # never at the point where the move is selected or used.
         if (rules_version >= 10 and sid == 29211 and eid == 2190 and a == (11,)
@@ -887,22 +944,25 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             continue
         flush()
         try:
-            if not a and (eid in _INHERENT or (rules_version >= 4 and sid in _ATTACK_4.get(eid, ()))
+            if not a and (eid in _INHERENT or (added and (eid in _ATTACK_4 or eid in _ATTACK_5))
+                          or (rules_version >= 4 and sid in _ATTACK_4.get(eid, ()))
                           or (rules5 and (sid in _ATTACK_5.get(eid, ()) or owners.SONGS.get(eid) == sid))):
                 inherent.add(eid)
             elif (_PRIORITY.get(eid) == a or
+                  (rules_version >= 11 and (sid, eid, a) == (30127, 954, (1,))) or
                   (rules_version >= 4 and _PRIORITY_4.get(eid) == a) or
                   (rules5 and _PRIORITY_5.get(eid) == a)):
                 inherent.add(eid)
-            elif (a in _VERDICT.get(eid, ()) or
+            elif (added and (eid in _VERDICT or eid in _VERDICT_4 or eid in _VERDICT_5 or eid in _ENTRY_5)
+                  or a in _VERDICT.get(eid, ()) or
                   (rules_version >= 6 and (sid, eid, a) == (38084, 2341, ())) or
                   (rules_version >= 4 and a in _VERDICT_4.get(eid, ())) or
                   (rules5 and (a in _VERDICT_5.get(eid, ()) or a == _ENTRY_5.get(eid, {}).get(sid)))):
                 if eid == 1709:
                     hits.append((eid, a))
                 verdicts.append((eid, a))
-            elif (eid == 433 and len(a) == 1+len(STAGES) and a[0] in (2, 3)
-                  and any(a[1:]) and set(a[1:]) <= {-1, 0, 1}):
+            elif eid == 433 and (added or (len(a) == 1+len(STAGES) and a[0] in (2, 3)
+                                          and any(a[1:]) and set(a[1:]) <= {-1, 0, 1})):
                 marker = fx.give(_END_MARKERS[eid], a[0], sid)
                 hits.append(replace(marker, terms=((eid, a),)))
                 per_turn.append((eid, a))
@@ -910,31 +970,33 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                   or (rules_version >= 4 and _INVALID_4.get(eid) == a)):
                 inherent.add(eid)
                 invalid.append((eid, a))
-            elif (rules_version >= 4 and a in _POWER_4.get(eid, ()) or
+            elif (rules_version >= 11 and sid in (28886, 37763) and eid == 2237 and a == (100,)
+                  or added and (eid in _POWER_4 or eid in _POWER_5)
+                  or rules_version >= 4 and a in _POWER_4.get(eid, ()) or
                   rules5 and a in _POWER_5.get(eid, ())):
                 if eid == 1395:
                     inherent.add(eid)
                 if eid == 921:
                     hits.append((eid, a))
                 prep.append((eid, a))
-            elif rules5 and a == _OPPONENT_USE_5.get(eid, {}).get(sid):
+            elif rules5 and eid in _OPPONENT_USE_5 and (added or a == _OPPONENT_USE_5[eid].get(sid)):
                 if eid in (663, 2060):
                     status_name(a[2])
                 marker = fx.give(_USE_KEYS[eid], a[0], sid, start=fx.ON_ACTION)
                 hits.append(replace(marker, terms=((eid, a),)))
                 opponent_use.append((eid, a))
-            elif rules5 and a == _DAMAGE_5.get(eid, {}).get(sid):
+            elif rules5 and eid in _DAMAGE_5 and (added or a == _DAMAGE_5[eid].get(sid)):
                 if eid in (1808, 2094):
                     hits.append((eid, a))
                 elif eid == 1686:
                     prep.append((eid, a))
                 damage.append((eid, a))
-            elif rules5 and a == _RECEIVE_5.get(eid, {}).get(sid):
+            elif rules5 and eid in _RECEIVE_5 and (added or a == _RECEIVE_5[eid].get(sid)):
                 status_name(a[1 if eid == 1188 else 2])
                 marker = fx.give(_RECEIVE_KEYS[eid], a[0], sid, start=fx.ON_ACTION)
                 hits.append(replace(marker, terms=((eid, a),)))
                 receive.append((eid, a))
-            elif rules5 and a == _BEFORE_5.get(eid, {}).get(sid):
+            elif rules5 and eid in _BEFORE_5 and (added or a == _BEFORE_5[eid].get(sid)):
                 if eid == 1959:
                     status_name(a[1])
                 elif eid == 2498:
@@ -950,10 +1012,11 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             elif rules_version >= 6 and (sid, eid, a) in (
                     (29485, 2600, ()), (38426, 2506, ()), (29539, 2637, (1, 2))):
                 hits.append((eid, a))
-            elif rules5 and eid == 128 and a == _CONVERT_5.get(sid):
+            elif rules5 and eid == 128 and (added or a == _CONVERT_5.get(sid)):
                 marker = fx.give('攻击转化', a[0], start=fx.ON_ACTION)
                 hits.append(replace(marker, terms=((eid, a),)))
-            elif rules5 and (a == _RETIRE_5.get(eid, {}).get(sid)
+            elif rules5 and (added and (eid in _OWNER_HITS_5 or eid in _HIT_PENALTIES_5)
+                             or a == _RETIRE_5.get(eid, {}).get(sid)
                              or a == _OWNER_HITS_5.get(eid, {}).get(sid)
                              or a == _HIT_PENALTIES_5.get(eid, {}).get(sid)):
                 if eid in (2327, 2355):
@@ -961,32 +1024,34 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                 elif eid == 2383:
                     prep.append((eid, a))
                 hits.append((eid, a))
-            elif rules5 and a == _AFTER_TURN_5.get(eid, {}).get(sid):
+            elif rules5 and eid in _AFTER_TURN_5 and (added or a == _AFTER_TURN_5[eid].get(sid)):
                 if eid == 2068:
                     status_name(a[1])
                 hits.append((eid, a))
                 deferred.append((eid, a))
-            elif rules5 and eid == 761 and a == _HEAL_REDUCTION_5.get(sid):
+            elif rules5 and eid == 761 and (added or a == _HEAL_REDUCTION_5.get(sid)):
                 marker = fx.give('受疗降低', *a, start=fx.ON_ACTION, foe=True)
                 hits.append(replace(marker, terms=((eid, a),)))
-            elif rules_version >= 4 and eid == 1304 and a == _IGNORE_DEFENSE_4.get(sid):
+            elif rules_version >= 4 and eid == 1304 and (added or a == _IGNORE_DEFENSE_4.get(sid)):
                 marker = fx.give('忽略双防', *a, start=fx.NEXT)
                 hits.append(replace(marker, terms=((eid, a),)))
-            elif (rules_version >= 4 and eid == 1400 and a == _PURGE_4.get(sid) or
-                  rules5 and eid == 1886 and a == _PURGE_5.get(sid)):
+            elif (rules_version >= 4 and eid == 1400 and (added or a == _PURGE_4.get(sid)) or
+                  rules5 and eid == 1886 and (added or a == _PURGE_5.get(sid))):
                 if eid == 1400:
                     status_name(a[2])
                 marker = fx.give('消回合反制', a[0], sid, start=fx.ON_ACTION)
                 hits.append(replace(marker, terms=((eid, a),)))
                 on_purge = (eid, a)
-            elif (rules_version >= 4 and a in _CAST_4.get(eid, ()) or
+            elif (added and (eid in _CAST_4 or eid in _CAST_5 or eid in _GRANTS_5)
+                  or rules_version >= 4 and a in _CAST_4.get(eid, ()) or
                   rules5 and (a in _CAST_5.get(eid, ()) or a == _GRANTS_5.get(eid, {}).get(sid))):
                 hits.append((eid, a))
-            elif rules5 and a in _CHAINS_5.get(eid, ()):
+            elif rules5 and (added and eid in _CHAINS_5 or a in _CHAINS_5.get(eid, ())):
                 hits.append(replace(_chain_v5(sid, eid, a), terms=((eid, a),)))
-            elif rules_version >= 4 and a in _CHAINS_4.get(eid, ()):
+            elif rules_version >= 4 and (added and eid in _CHAINS_4 or a in _CHAINS_4.get(eid, ())):
                 hits.append(replace(_chain(eid, a), terms=((eid, a),)))
-            elif (rules_version >= 4 and a in _RECURRING_4.get(eid, ()) or
+            elif (added and (eid in _RECURRING_4 or eid in _RECURRING_5)
+                  or rules_version >= 4 and a in _RECURRING_4.get(eid, ()) or
                   rules5 and a in _RECURRING_5.get(eid, ())):
                 # 470 uses skill_effect_param/18, zero-based indices into 1..6.
                 duration = a[0]+1 if eid == 470 else a[0]
@@ -994,16 +1059,16 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                 hits.append(replace(marker, terms=((eid, a),)))
                 pulses.append((eid, a))
             elif (rules_version >= 4 and eid == 165 and a in ((2, 2), (3, 2)) or
-                  rules5 and a in _TURN_END_5.get(eid, ())):
+                  rules5 and (added and eid in _TURN_END_5 or a in _TURN_END_5.get(eid, ()))):
                 if eid == 448:
                     hits.append((eid, a))
                 else:
                     marker = fx.give(_END_MARKERS[eid], a[0], sid)
                     hits.append(replace(marker, terms=((eid, a),)))
                 per_turn.append((eid, a))
-            elif eid in _PREPARE and _valid(eid, a, _PREPARE):
+            elif eid in _PREPARE and (added or _valid(eid, a, _PREPARE)):
                 prep.append((eid, a))
-            elif eid in _ON_HIT and _valid(eid, a, _ON_HIT):
+            elif eid in _ON_HIT and (added or _valid(eid, a, _ON_HIT)):
                 hits.append((eid, a))
             else:
                 effect = _effect(sid, eid, a)
@@ -1048,18 +1113,22 @@ def has(sid, eid, *, rules_version=CURRENT_RULES):
         return False
     plan = _plan(sid, rules_version)
     if eid == 2327:
-        return (eid, (3, 16)) in plan.hits
+        args = _ADDED_11[2327].get(sid, (3, 16)) if rules_version >= 11 else (3, 16)
+        return (eid, args) in plan.hits
     return eid in plan.inherent or (eid in (1481, 1959, 2498)
                                      and any(code == eid for code, _ in plan.before_damage))
 
 
-def hidden_covered(sid):
-    if type(sid) is not int or sid not in (10367, 10369):
+_HIDDEN = {10367: 1, 10369: 3, 11955: 9}
+
+
+def hidden_covered(sid, *, rules_version=CURRENT_RULES):
+    if type(sid) is not int or sid not in _HIDDEN or (sid == 11955 and rules_version < 11):
         return False
     refs = references()
     hidden = refs['hidden'].get(str(sid))
     return (str(sid) not in refs['conflicts'] and refs['skills'].get(str(sid)) == []
-            and type(hidden) is int and hidden == (1 if sid == 10367 else 3))
+            and type(hidden) is int and hidden == _HIDDEN[sid])
 
 
 def _record(b, c, label, eid, args, triggered):
@@ -1089,6 +1158,8 @@ def priority_bonus(b, u, mid):
     plan = _plan(mid, b.rules_version)
     inherent = plan.inherent
     bonus = trial_souls.priority_bonus(b, u, mid)
+    if b.rules_version >= 11 and u.uid == 3488 and u.charges['黄泉妖偈'] == mid:
+        bonus += 1
     if 2302 in inherent:
         bonus += sum(pp < 3 for pp in v.pp.values())
     if 1002 in inherent and v.status:
@@ -1300,7 +1371,7 @@ def turn_end(b, u, v):
                 changed = False
                 # 28701 lowers the user's speed. Weakness immunity must not
                 # prevent the other positive stages.
-                for amount in (1, -1):
+                for amount in (1, 2, -1):
                     keys = tuple(k for k, n in zip(STAGES, args[1:]) if n == amount)
                     if keys:
                         changed |= b.change(u, amount, keys)
@@ -1386,7 +1457,7 @@ def on_use(b, c):
         if args := _source_hit(b, u, sid, 2016):
             # 36657 carries [5, 100, 1]. Use the engine's ordered random
             # control pool so previews never roll and replays remain stable.
-            changed = b.inflict(u, v, b.rng.choice(CONTROL), chance=args[1]/100)
+            changed = any([b.inflict(u, v, s, chance=args[1]/100) for s in draw_statuses(b, u, CONTROL)])
             _source_record(b, u, '北冥附控', sid, 2016, args, changed)
 
 
@@ -1556,7 +1627,7 @@ def after_turn(b, u, v):
 
 
 def _capture_hp(c, plan):
-    args = _GRANTS_5[972].get(c.id)
+    args = _GRANTS_5[972].get(c.id) or _ADDED_11[972].get(c.id)
     if args is not None and (972, args) in plan.hits:
         c._trial_972_low = c.user.hp < c.target.hp
 
@@ -1599,7 +1670,7 @@ def prepare(b, c):
         elif ((eid == 925 and u.hp == u.maxhp) or (eid == 1953 and v.down)
               or (eid == 2328 and not c.first)):
             c.power = c.power*(100+a[0])//100
-        elif eid == 2237:
+        elif eid == 2237 and c.move.attack:
             c.power += a[0]*max(0, _living(b, v.side)-_living(b, u.side))
         elif (eid == 1048 and v.status) or (eid == 769 and not v.status):
             c.multiplier *= 1 + a[0]/100
@@ -1633,8 +1704,12 @@ def prepare(b, c):
         c.multiplier *= 2
     if u.value('攻击伤害翻倍'):
         c.multiplier *= 2
-    if hidden_covered(c.id) and ((c.id == 10367 and c.first) or (c.id == 10369 and u.low)):
-        c.crit = True
+    if hidden_covered(c.id, rules_version=b.rules_version):
+        if (c.id == 10367 and c.first) or (c.id == 10369 and u.low):
+            c.crit = True
+        elif c.id == 11955 and v.status and (c.bypass or not c.hit_muted):
+            # SeerAPI skill_hide_effect/9 changes base power once, before damage.
+            c.power *= 2
 
 
 def _paint(b, u, target, color):
@@ -1802,7 +1877,7 @@ def _cast_effect(b, c, eid, a):
     if eid == 456:
         if not 0 < v.hp < a[0]:
             return False
-        b.ko(u, v)
+        b.ko(u, v, instant=True)
         return True
     if eid == 921:
         if not getattr(c, '_trial_921_failed', False):
@@ -1861,7 +1936,7 @@ def _cast_effect(b, c, eid, a):
     if eid in (1305, 2245):
         # Same fallen-slot convention as 29107. A removed teammate is neither
         # living nor eligible to contribute a defeat.
-        fallen = sum(p.out and not p.memory['消逝'] for p in b.teams[u.side])
+        fallen = b.fallen(u.side)
         if eid == 1305:
             gained = b.heal(u, _living(b, u.side)*a[0])
             return (fallen and b.damage(u, v, fallen*a[1], '固定')) or gained

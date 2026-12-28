@@ -119,6 +119,10 @@ def _oracle(b, side):
 
 def protects_bench(b, u):
     """1246. Check strict half HP before an attempted decrease."""
+    if b.rules_version >= 11 and b.experimental:
+        from .soul_moons import bench_guard
+        if bench_guard(b, u):
+            return True
     return bool(b.rules_version >= 5 and b.experimental and u is not b.front(u.side)
                 and not u.memory['消逝'] and 0 < 2*u.hp < u.maxhp and _oracle(b, u.side))
 
@@ -127,7 +131,8 @@ def blocks_bench_target(b, src, dst):
     """2098. Both teams' benched units are subject to the targeting restriction."""
     return (b.rules_version >= 5 and b.experimental and src is not b.front(src.side)
             and dst is b.front(dst.side)
-            and any(p.hp and _owner(p, 2098) for side in (0, 1) for p in members(b, side)))
+            and (b.party[dst.side].get('血月') or
+                 any(p.hp and _owner(p, 2098) for side in (0, 1) for p in members(b, side))))
 
 
 def _golden(b, u, v):

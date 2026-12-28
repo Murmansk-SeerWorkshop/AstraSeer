@@ -101,7 +101,7 @@ def used(b, u, v, sid, eid, args, c):
             return False
         # The regular cast cost has already been paid. Spend only what
         # remains, without invoking the separate PP-clearing reaction.
-        spent = -b.pp(u, -u.pp[c.id], (c.id,))
+        spent = -b.pp(u, -u.pp[c.pp_slot], (c.pp_slot,))
         if spent >= args[1] and v.hp:
             b.change(v, -(spent // args[1]) * args[2])
         return True

@@ -59,7 +59,7 @@ def hit(b, c, eid, args):
         c._trial_c_hit_branch = False
         if eid == 1176:
             return bool(b.damage(u, v, args[2], '固定'))
-        b.ko(u, v)
+        b.ko(u, v, instant=True)
         return True
     if eid == 1313:
         return bool(b.damage(u, v, args[0], '固定'))

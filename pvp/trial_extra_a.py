@@ -5,6 +5,7 @@ occurrence. Each entry binds the exact skill, effect and arguments together.
 """
 from . import (trial_extra_a_crit, trial_extra_a_early, trial_extra_a_high,
                trial_extra_a_later, trial_extra_a_middle, trial_extra_a_react, trial_extra_a_tail)
+from .trial_bindings import resolve
 
 
 _MODULES = (trial_extra_a_early, trial_extra_a_middle, trial_extra_a_later,
@@ -31,9 +32,18 @@ def _handler(b, u, mid, eid, args, stage):
     if (b.rules_version < 5 or not b.experimental or not u.trial_only
             or b.front(u.side) is not u or (not u.hp and stage != 'leave')):
         return None
-    phases = compile_clause(mid, eid, args)
+    phases = resolve(compile_clause, TAGS, b.rules_version, mid, eid, args)
     if (phases == stage or (isinstance(phases, tuple) and stage in phases)) and mid in u.skills:
-        return getattr(_HANDLERS[mid, eid], stage)
+        # On new signatures use the per-cast guard, including a 100% roll.
+        module = _HANDLERS.get((mid, eid))
+        if module is None and eid == 525:
+            module = trial_extra_a_react
+        if module is None:
+            matches = [m for m in _MODULES if eid in m.CLAUSES]
+            if len(matches) != 1:
+                return None
+            module = matches[0]
+        return getattr(module, stage)
     return None
 
 

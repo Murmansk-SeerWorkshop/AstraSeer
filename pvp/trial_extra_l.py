@@ -5,6 +5,7 @@ reviewed effect in this group occurs on exactly one trial skill.
 """
 from . import (trial_extra_l_early as early, trial_extra_l_middle as middle,
                trial_extra_l_upper as upper, trial_extra_l_late as late)
+from .trial_bindings import resolve
 
 
 # EID -> source skill, exact arguments, phase(s), implementation
@@ -64,7 +65,7 @@ def compile_clause(sid, eid, args: tuple) -> str | tuple[str, ...] | None:
 def _provider(b, u, sid, eid, args, phase):
     if b.rules_version < 5 or not u.trial_only or not u.hp or u is not b.front(u.side):
         return None
-    stages = compile_clause(sid, eid, args)
+    stages = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     if (stages == phase or isinstance(stages, tuple) and phase in stages) and sid in u.skills:
         return _CLAUSES[eid][3]
     return None

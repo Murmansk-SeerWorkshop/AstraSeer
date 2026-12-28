@@ -50,6 +50,7 @@ def enter(b, u, v):
     _restore_bonus(u)
     if u.soul in (804, 1736):
         u.temp.pop('魔君减伤', None)
+        u.temp.pop('梦中增伤', None)
     elif u.soul == 2093:
         if pairs := u.memory.pop('格劳恩斯·保留组数', 0):
             u.charges['九劫之痕'] = u.charges['百炼之炎'] = pairs
@@ -102,8 +103,12 @@ def start(b, u, v):
         elif u.hp * high > u.maxhp:
             # attack_reductions adds this ordinary temporary slot to 减伤.
             # Replacing the latter would erase 24586 / 599 and its remaining turns.
-            u.temp['魔君减伤'] = percent / 100
-            _record(b, u, f'攻击减伤 {percent}%')
+            if u.charges['梦中转攻']:
+                u.temp['梦中增伤'] = percent / 100
+                _record(b, u, f'反弹睡眠或疲惫后攻击增伤 {percent}%')
+            else:
+                u.temp['魔君减伤'] = percent / 100
+                _record(b, u, f'攻击减伤 {percent}%')
 
 
 def priority_bonus(b, u, mid):
@@ -252,7 +257,7 @@ def on_attack(b, u, v, c):
         if not _apply(b, u, v, '焚烬', 1, later=True):
             b.purge(v)
             _record(b, u, '受击焚烬未触发，尝试消除回合效果')
-    elif u.soul in (804, 1736) and u.temp['魔君减伤'] and 0 < c.raw < MARKS[u.soul][2][4]:
+    elif u.soul in (804, 1736) and (u.temp['魔君减伤'] or u.temp['梦中增伤']) and 0 < c.raw < MARKS[u.soul][2][4]:
         b.inflict(u, v, '睡眠', later=True)
         _record(b, u, '减伤前不足 300，尝试睡眠', raw=c.raw)
 

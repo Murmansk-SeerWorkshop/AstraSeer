@@ -30,6 +30,8 @@ INCAROS_HITS = {
 
 
 def advance(b, u):
+    if '武道' not in u.marks:
+        return
     path = '血天邪' if u.marks['逆转'] else '血邪天'
     pos = path.index(u.marks['武道'])
     u.marks['武道'] = path[(pos+1) % 3]

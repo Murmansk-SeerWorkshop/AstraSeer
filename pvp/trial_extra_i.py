@@ -7,6 +7,7 @@ from . import trial_extra_i_use as reactions
 from .catalog import STAGES
 from .terms import status_name
 from .trial_extra_i_common import acted, active, actual_cast, applied, arm, attack_charge, key
+from .trial_bindings import resolve
 
 
 _GROUPS = (damage, ko, purge, shield, reactions)
@@ -41,7 +42,7 @@ def compile_clause(sid, eid, args: tuple):
 
 
 def _eligible(b, u, v, sid, eid, args, phase):
-    phases = compile_clause(sid, eid, args)
+    phases = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return (b.rules_version >= 5 and b.experimental and u.trial_only and sid in u.skills and u.hp > 0
             and b.front(u.side) is u and b.enemy(u) is v
             and (phases == phase or isinstance(phases, tuple) and phase in phases))

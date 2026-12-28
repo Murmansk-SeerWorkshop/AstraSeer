@@ -65,6 +65,9 @@ def factor(u, v, element, ordinary, chosen=None):
     """489. Opposing optimal-type requests cancel, leaving the original pair."""
     offense = u.temp.get('珀萝最优系别') == u.entries
     defense = v.temp.get('珀萝最优系别') == v.entries
+    if u.rules_version >= 11:
+        offense = offense or u.charges['厄难择系']
+        defense = defense or v.charges['厄难择系']
     if defense:
         if offense or chosen:
             return ordinary

@@ -83,11 +83,14 @@ class TrialSession(unittest.TestCase):
 
     def test_four_move_unit_and_unimplemented_effect_warnings(self):
         from pvp.trial import skill_note, soul_note
-        b = Match([4861, 2724], [4950], experimental=True).battle
+        b = Match([4468, 2724], [4950], experimental=True).battle
         u = b.front(0)
         self.assertEqual(len(b.teams[0][1].skills), 4)
         self.assertFalse(any(m.fifth for m in b.teams[0][1].skills.values()))
-        sid = next(s for s in u.skills if skill_note(u.uid, s))
+        sid = 36391
+        self.assertIn('1767', skill_note(u.uid, sid))
+        covered = Match([4861], [4950], experimental=True).battle.front(0)
+        self.assertFalse(any(skill_note(covered.uid, m) for m in covered.skills))
         text = describe(b, 0, sid)
         self.assertIn(skill_note(u.uid, sid), text)
         self.assertTrue(soul_note(u.uid, u.soul))
@@ -188,7 +191,7 @@ class TrialCli(unittest.TestCase):
         trial = self.run_cli('--list')
         self.assertEqual(trial, self.run_cli('--experimental', '--list'))
         self.assertEqual(sum(s[:1].isdigit() for s in formal.splitlines()), 24)
-        self.assertEqual(sum(s[:1].isdigit() for s in trial.splitlines()), 165)
+        self.assertEqual(sum(s[:1].isdigit() for s in trial.splitlines()), 242)
         self.assertNotIn('幻影蝶', formal)
         self.assertIn('幻影蝶', trial)
         skills = self.run_cli('--experimental', '--skills', '2724')
@@ -206,8 +209,8 @@ class TrialCli(unittest.TestCase):
             path = Path(folder) / '扩展.json'
             run = self.run_cli('--auto', '--left', '厉魇魔王·咤克斯', '--right', '12',
                                '--limit', '1', '--save', str(path))
-            self.assertIn('165 只试验版', run)
-            self.assertIn('魂印 951 未实现', run)
+            self.assertIn('242 只试验版', run)
+            self.assertIn('魂印 951 部分接入', run)
             self.assertIn('校验通过', self.run_cli('--experimental', '--replay', str(path)))
             saved = json.loads(path.read_text(encoding='utf8'))
             self.assertEqual(saved['setup']['left'], [3665])
@@ -219,7 +222,7 @@ class TrialCli(unittest.TestCase):
         from unittest.mock import patch
         with patch('builtins.input', side_effect=['?', '12,12', '12、3665', '月冕', 'q']):
             run = self.run_cli('--choose')
-        self.assertIn('可选 165 只', run)
+        self.assertIn('可选 242 只', run)
         self.assertIn('不同的精灵', run)
         self.assertIn('波克尔 / 厉魇魔王·咤克斯', run)
         self.assertIn('对方 月冕', run)

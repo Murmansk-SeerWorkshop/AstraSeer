@@ -30,7 +30,7 @@ def _gain(b, u):
     if u.memory['告天堂的残灰']:
         _sea(b, u, 2)
     elif not u.memory['渐烬耗尽']:
-        cap = 5 * (1 + sum(p.out for side in (0, 1) for p in b.members(side)))
+        cap = 5 * (1 + sum(b.fallen(side) for side in (0, 1)))
         if u.memory['渐烬'] < cap:
             u.memory['渐烬'] += 1
             _record(b, u, '获得渐烬', layers=u.memory['渐烬'])

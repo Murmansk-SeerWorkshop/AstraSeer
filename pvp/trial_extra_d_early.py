@@ -95,7 +95,10 @@ def hit(b, c, eid, args):
         return True
     if eid == 818:
         # Same 51801 feedback group as 580 and 855. Spend before dispatch.
-        turn, amount = c.__dict__.pop('_trial_818', (None, 0))
+        if b.rules_version >= 11 and not c.move.attack and u.temp[_LOSS_ENTRY] == u.entries:
+            turn, amount = u.turn, u.temp[_LOSS]
+        else:
+            turn, amount = c.__dict__.pop('_trial_818', (None, 0))
         return bool(turn == u.turn and v.hp and amount and b.damage(
             u, v, amount, '百分比', reflected=True, reason='逆流龙叹'))
     # 313. 702 explicitly starts next turn. 1181 includes this use, as on

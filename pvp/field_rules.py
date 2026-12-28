@@ -31,6 +31,14 @@ def successor_defenses(b, u):
 
 def entered(b, u):
     party = b.party[u.side]
+    if b.rules_version >= 11:
+        if pair := party.pop('后继双升', None):
+            from .catalog import STAGES
+            b.change(u, 1, tuple(STAGES[i] for i in pair))
+        if party.pop('后继首攻', False):
+            u.charges['后继首攻'] = 1
+        if healing := party.pop('后继恢复', None):
+            u.give('后继恢复', *healing)
     if b.rules_version >= 5 and (uses := party.pop('后继技能强化', 0)):
         u.charges['后继技能强化'] = uses
         u.marks.update(后继技能先制=party.pop('后继技能先制'), 后继攻击倍率=party.pop('后继攻击倍率'))
@@ -100,6 +108,8 @@ def can_switch(u, v):
 
 
 def unlocked(u, mid):
+    if u.rules_version >= 11 and mid == u.memory.get('解析技能'):
+        return False
     return mid != 28328 or u.memory['第五解封']
 
 
@@ -191,7 +201,7 @@ def gift(b, u):
 
 
 def battle_end(b, u):
-    if u.uid == 4766:
+    if u.uid == 4766 and '武道' in u.marks:
         b.heal(u, u.maxhp*(2 if u.marks['武道'] == '血' else 1)//warriors.GAIA_HEAL, skill=False)
 
 

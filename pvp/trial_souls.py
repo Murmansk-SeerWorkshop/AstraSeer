@@ -3,7 +3,25 @@ from dataclasses import dataclass, replace
 
 from . import (soul_group_a, soul_group_a_special, soul_group_b, soul_group_c,
                soul_group_d, soul_group_d_special)
-from . import ember, poluo, resonator, soul_entries, trial_owner_terms as owners
+from . import soul_observation
+from . import soul_ryze
+from . import soul_prophecy
+from . import soul_loki
+from . import soul_tide
+from . import soul_fracture
+from . import soul_fire
+from . import soul_orders
+from . import soul_watchers
+from . import soul_turns
+from . import soul_moons
+from . import soul_covenants
+from . import soul_scales
+from . import soul_wings
+from . import soul_plumes
+from . import soul_lanterns
+from . import soul_closing
+from . import soul_variants
+from . import ember, poluo, resonator, soul_arrivals, soul_wind, star_dial, soul_entries, trial_owner_terms as owners
 from .catalog import effectiveness
 from .soul_terms import _verified
 from .state import CURRENT_RULES
@@ -181,10 +199,44 @@ _V10 = {
 }
 
 
+_V11_PROVIDERS = (
+    soul_variants,
+    soul_closing,
+    soul_lanterns,
+    soul_plumes,
+    soul_wings,
+    soul_scales,
+    soul_covenants,
+    soul_moons,
+    soul_turns,
+    soul_arrivals, soul_observation, soul_ryze, soul_prophecy, soul_loki,
+    soul_tide, soul_fracture, soul_fire, soul_orders, soul_watchers, soul_wind,
+)
+_V11_HOOKS = {sid: hooks for module in _V11_PROVIDERS for sid, hooks in module.HOOKS.items()}
+if len(_V11_HOOKS) != sum(len(module.HOOKS) for module in _V11_PROVIDERS):
+    raise ValueError('重复的规则 11 魂印实现')
+
+
+_V11 = {
+    **_V10,
+    1806: replace(_V10[1806], active=_V10[1806].active+'。按最低受克制系数消耗链接',
+                  missing='同系并列取样、未来奇点与指令待核'),
+    2097: replace(_V10[2097], active=_V10[2097].active+'。登场决斗解异常，按所选先制转用第五，主动离场或阵亡转落败，双方解除决斗',
+                  missing='落败中途上场计时、同时击败和多种替代出招的优先顺序、速度归零的最后一次保命待核'),
+    **{sid: replace(_V10[sid], active=_V10[sid].active + '。支援失效攻伤下限、首次异常双盾、击败回血和被击败消回合。首次免秒杀给两次免异常'
+                    + ('，暴击增伤支援' if sid == 1940 else ''),
+                    missing='支援叠加与无效补伤时序、吸收类免疫冲突、星命之愿可否翻倍待核')
+       for sid in (1901, 1940)},
+    1879: replace(_V10[1879], active='伤害计算合并双攻、特攻先制、物攻吸取。星启、星盘转动、下回合清次数与回返',
+                  missing='多种异常同时结束的转动刻数、回返末刻免攻终点和覆宙星回的伤害归类待核'),
+    **{sid: Partial(*row) for module in _V11_PROVIDERS for sid, row in module.MARKS.items()},
+}
+
+
 # Openers opt in explicitly. A group-wide dispatcher is not evidence that
 # every owner receives an opening event (the trace must distinguish the two).
 _OPENERS = frozenset((396, 849, 1805, 1806, 1849, 1930, 1972, 1973, 2008, 2009,
-                      2046, 2117, 2128, 2139, 2153, 2162))
+                      2100, 2108, 976, 1809, 2006, 2110, 1547, 1954, 2120, 885, 2169, 2046, 2058, 2117, 2128, 2139, 2153, 2162))
 
 
 # Optional entry points on the original 19 trial marks. Do not call a
@@ -226,8 +278,9 @@ def get_hook(b, u, phase, allow_dead=False):
                 or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u):
             return None
     elif u is not b.front(u.side):
-        if ((phase, u.soul) not in (('team_after_turn', 1972), ('status_attempt', 2038),
-                                      ('team_entry', 849), ('after_heal', 1985))
+        if ((phase, u.soul) not in (('team_after_turn', 1972), ('team_after_turn', 1605), ('team_after_turn', 1920), ('status_attempt', 2038),
+                                      ('team_entry', 849), ('after_heal', 1985),
+                                      ('bench_attack_end', 1586), ('bench_attack_end', 2055))
                 or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u
                 or u.memory['消逝']):
             return None
@@ -239,7 +292,11 @@ def get_hook(b, u, phase, allow_dead=False):
         return None
     if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
         return None
-    if b.rules_version >= 9 and u.soul in soul_entries.HOOKS:
+    if b.rules_version >= 11 and u.soul == 1879:
+        hook = star_dial.HOOKS.get(phase)
+    elif b.rules_version >= 11 and u.soul in _V11_HOOKS:
+        hook = _V11_HOOKS[u.soul].get(phase)
+    elif b.rules_version >= 9 and u.soul in soul_entries.HOOKS:
         hook = soul_entries.HOOKS[u.soul].get(phase)
     elif group is None:
         hook = {'enter': original_enter, 'start': original_start, 'finish': original_finish}.get(phase)
@@ -277,6 +334,8 @@ def after_turn(b, u, v):
 
 
 def partial_for(rules_version):
+    if rules_version >= 11:
+        return _V11
     if rules_version >= 10:
         return _V10
     if rules_version >= 9:

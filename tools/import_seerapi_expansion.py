@@ -28,6 +28,12 @@ def build(root):
         raise ValueError('扩展池与原试验池的 SeerAPI 数据版本不一致')
     if souls.keys() & refs['souls'].keys() or skills.keys() & refs['conflicts'].keys():
         raise ValueError('出现跨池魂印或来源冲突技能，需复核')
+    december = sorted(int(k) for k, row in roster.items() if '12月补充名单' in row['入池依据'].split('、'))
+    added = sorted(int(k) for k, row in roster.items() if row['入池依据'] == '12月补充名单')
+    if (len(december), len(added), len(roster) - len(added)) != (222, 77, 165):
+        raise ValueError('12 月补充名单与原 165 只名单不一致')
+    if not set(added) <= set(map(int, pets)):
+        raise ValueError('新增编号与双榜名单有重叠')
     marks = {}
     for k, s in souls.items():
         e = s['effect']
@@ -74,7 +80,7 @@ def build(root):
     hints = {k: [keywords(e, base['statuses'].values()) for e in s['skill_effect']]
              for k, s in extra.items() if s['skill_effect']}
     return dict(source=f'https://github.com/SeerAPI/api-data/tree/{PIN}/data/v1/sharded_data',
-                resource_hash=hashes, pets=rows, souls=marks, skills=panels, effects=effects,
+                resource_hash=hashes, december=december, added=added, pets=rows, souls=marks, skills=panels, effects=effects,
                 hidden=hidden, hints=hints, effect_tags=effect_tags(skills))
 
 

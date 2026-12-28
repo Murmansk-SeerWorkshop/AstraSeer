@@ -313,7 +313,8 @@ class TrialClauses(unittest.TestCase):
             self.assertTrue(trial.has(sid, eid, rules_version=1))
 
     def test_malformed_packed_stage_is_not_interpreted_as_two_rows(self):
-        self.assertEqual(trial.covered(20269), (True, True, True, True, False))
+        self.assertEqual(trial.covered(20269, rules_version=10), (True, True, True, True, False))
+        self.assertEqual(trial.covered(20269, rules_version=11), (True,)*5)
         b, c = fixture(20269)
         trial.hit(b, c)
         self.assertEqual(tuple(c.user.stages.values()), (1, 1, 1, 1, 0, 0))

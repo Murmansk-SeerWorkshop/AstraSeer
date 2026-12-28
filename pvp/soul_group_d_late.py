@@ -143,7 +143,8 @@ def _spend_faith(b, u):
     amount = u.memory['法之意念']
     if not amount or not u.memory['正邪']:
         return
-    u.memory.pop('法之意念')
+    if not u.value('法念不减'):
+        u.memory.pop('法之意念')
     if u.memory['正邪'] < 0:
         u.charges['意念附伤'] += amount
     else:
@@ -374,12 +375,19 @@ def _oracle(b, u, v, c):
     off_type = not same_type(v.element, c.move.element)
     if not (forced or off_type) or not party.get('天机'):
         return
+    _respond(b, u, v, '洞天机响应' if forced else '天机响应')
+
+
+def _respond(b, u, v, label):
+    party = b.party[u.side]
+    if not party.get('天机'):
+        return
     party['天机'] -= 1
     v.give('天机禁攻伤', 1, removable=False)
     if party['天机']:
         party['天机'] -= 1
         b.inflict(u, v, '害怕', later=True)
-    _record(b, u, '洞天机响应' if forced else '天机响应', remaining=party['天机'])
+    _record(b, u, label, remaining=party['天机'])
 
 
 def _tortoise_guard(u, turns=2):
@@ -433,7 +441,11 @@ def _current_use(b, c, user, target):
 def use(b, u, v, c):
     if not _current_use(b, c, u, v):
         return
-    if u.soul == 2144:
+    if (b.rules_version >= 11 and u.soul == 2172 and u.value('变天机') and c.move.attack
+            and c.pp_slot in u.pp and u.skills[c.pp_slot].attack
+            and u.pp[c.pp_slot] == max(u.pp[m.id] for m in u.skills.values() if m.attack)):
+        _respond(b, u, v, '变天机响应')
+    elif u.soul == 2144:
         _tortoise_first(b, u, v, c)
     elif c.move.attack and u.soul == 2147:
         # 476. This snapshot must precede purges, misses and invalidations.

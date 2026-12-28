@@ -8,7 +8,7 @@ from .peak_terms import SOULS
 
 # Shared by Battle and the trial effect compiler. File layout and roster
 # selection are independent of the rules used to resolve each action.
-CURRENT_RULES = 10
+CURRENT_RULES = 11
 
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
@@ -87,6 +87,7 @@ class Unit:
         self.advanced = (self.soul == default_soul and self.soul is not None) if advanced is None else advanced
         self.skills = {s.id: s for s in loadout(uid, moves, advanced=self.advanced, experimental=experimental)}
         base = stats(uid, advanced=self.advanced, experimental=experimental, **training)
+        self.iv = training.get("iv", 31)
         self.base = unit_rules.base_panel(uid, base)
         self.rival = None
         if isinstance(traits, list):
@@ -103,6 +104,10 @@ class Unit:
         self.resist = Counter(resist or {})
         if any(type(x) is not int or not 0 <= x <= 100 for x in self.resist.values()):
             raise ValueError('抗性为 0 到 100 的百分数。')
+        self.speed_hp = 0
+        if self.soul == 976 and (not panel or 'hp' not in panel):
+            self.speed_hp = ((training.get('effort') or {}).get('spe', 0)//4
+                             + (training.get('extra') or {}).get('spe', 0))
         self.maxhp = self.base['hp']
         lead, reserve = unit_rules.body_roles(uid, slot)
         self.body = self._body(lead)
@@ -124,7 +129,7 @@ class Unit:
             self.temp.pop('本回合护盾承伤', None)
             self.temp.pop('逆维矩阵减伤', None)
             self.temp.pop('逆维矩阵恢复', None)
-        for key in ('临时系别', '后继技能先制', '后继攻击倍率', '上次入魅'):
+        for key in ('临时系别', '咒骸魂契', '后继技能先制', '后继攻击倍率', '上次入魅'):
             self.marks.pop(key, None)
         self.stages = dict.fromkeys(STAGES, 0)
         self.effects = {}
@@ -167,19 +172,25 @@ class Unit:
         self._expired = {}
         self.turn_closed = False
         self.acted = False
+        # Replacements may prepare the next turn before Battle._reset_turn.
+        # Rotate the credited attack loss precisely where the counter resets.
+        previous = getattr(self, 'temp', {}).get('造成攻击伤害', 0) if self.rules_version >= 11 else 0
         self.temp = Counter()
+        if previous:
+            self.temp['上回合攻击伤害'] = previous
         self.attempts = []
         self.effects = {k: e for k, e in self.effects.items() if e.stop > self.turn}
         self.status = {k: n for k, n in self.status.items() if n > self.turn}
 
     @property
     def element(self):
-        return self.marks.get('临时系别', self._element)
+        return self.value('限时系别') or self.marks.get('临时系别', self._element)
 
     @element.setter
     def element(self, value):
         # A later form change (e.g. soul 638 on revival) takes precedence.
         self.marks.pop('临时系别', None)
+        self.effects.pop('限时系别', None)
         self._element = value
 
     @property
@@ -209,9 +220,9 @@ class Unit:
         self.temp['主动退场'] = 1
         self.hp = 0
 
-    def spend_pp(self, mid):
+    def spend_pp(self, mid, *, multiplier=1):
         cost = self.value('耗竭') or (2 if self.value('耗竭双倍') else 1)
-        self.pp[mid] = unit_rules.spend_pp(self, mid, max(1, cost))
+        self.pp[mid] = unit_rules.spend_pp(self, mid, max(1, cost)*multiplier)
 
     @property
     def up(self):
@@ -317,6 +328,8 @@ class Cast:
     personal_crit: bool = False  # A single landed attack, including all of its segments.
     ignore_positive_defense: bool = False
     ignored_positive_defense: bool = False
+    fatal: int = 0
+    prophecy: str | None = None
     before_multiplier: float = 1  # A hit-time factor inherited by later segments.
     interrupted: bool = False  # A pre-impact effect removed a participant.
     original_id: int | None = None  # 297 redirects the move but keeps its original PP slot.

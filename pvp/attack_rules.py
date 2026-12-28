@@ -12,6 +12,12 @@ TYPE_BONUS = with_effect(1616)
 def crit_rate(c):
     u, m = c.user, c.move
     rate = m.crit + u.value('暴击率')
+    if u.rules_version>=11 and u.trial_only and c.id in (36687,35741):
+        eid = 1413 if c.id==36687 else 1429
+        if trial_effects.has(c.id,eid,rules_version=u.rules_version):
+            rate = .5 + u.value('暴击率')
+    if u.rules_version >= 11 and u.temp['噬梦暴击']:
+        rate = u.temp['噬梦暴击']/100 + u.value('暴击率')
     if c.id == 30381:
         rate += min(1, .2*u.uses[c.id])
     if c.id == 32045 and c.allows(696):
@@ -38,12 +44,24 @@ def power_and_type(b, c):
         c.multiplier *= 1.5
     registry.move_hook(b, 'power', c)
     element = '神灵' if c.id in (38634, 38635) and u.element == '神灵' else m.element
+    if b.rules_version>=11 and getattr(c,'deity',False):
+        element='神灵'
     c.factor = effectiveness(element, v.element)
     choosing = b.rules_version >= 6 and (u.temp['珀萝最优系别'] or v.temp['珀萝最优系别'])
+    if b.rules_version >= 11 and (u.charges['厄难择系'] or v.charges['厄难择系']):
+        choosing = True
     if choosing:
         chosen = u.marks['择系'] if u.spend('择系') else None
         c.factor = poluo.factor(u, v, element, c.factor, chosen)
     c.factor = monica.factor(b, c, c.factor)
+    if b.rules_version >= 11 and getattr(c, 'reverse_matchup', False):
+        c.factor = max(effectiveness(u.element, v.element), effectiveness(v.element, u.element))
+    if (b.rules_version >= 11 and v.soul == 2006 and c.factor
+            and effectiveness(v.element, u.element) < 1):
+        c.factor = 1 / c.factor
+    if (b.rules_version >= 11 and u.uid == 3488 and u.up and c.allows(2389)
+            and trial_effects.has(c.id, 2389, rules_version=b.rules_version)):
+        c.factor = max(1, c.factor)
     if c.id in NO_WEAK or (u.trial_only and trial_effects.has(c.id, 760, rules_version=b.rules_version)):
         c.factor = max(1, c.factor)
     c.multiplier *= 1+.08*monica.shelter(u)
@@ -70,10 +88,19 @@ def power_and_type(b, c):
             c.multiplier *= 1 + DAMAGE[c.id][1048][0]/100
     if not choosing and u.spend('择系'):
         c.factor = best_type((m.element, u.marks['择系']), v.element)
+    if b.rules_version>=11 and b.experimental:
+        if v.memory['未来链接'] or hasattr(c,'link_factor'):
+            from .trial_hunts import linked_multiplier
+            c.factor = linked_multiplier(b,c,element)
+        c.factor += getattr(c,'link_bonus',0)
     # Glossary 220. Apply the current weapon's floor before opposing caps.
     if (b.rules_version >= 5 and u.trial_only and (u.uid, u.soul, u.soul_eid) == (4515, 1727, 2116)
             and u.memory['霍光形态'] == 1 and c.id in u.skills and b._current_attack(c, u, v)):
         c.factor = max(c.factor, 2 if u.memory['北冥狂刃截止'] >= b.turn else 1)
+    if b.rules_version >= 11 and getattr(c,'star_floor',0):
+        c.factor = max(c.factor,c.star_floor)
+    if b.rules_version >= 11 and getattr(c, 'orders_floor', False):
+        c.factor = max(1, c.factor)
     if v.uid == 3586:
         c.factor = min(c.factor, warriors.TYPE_CAP)
     if b.experimental and b.rules_version >= 5:
@@ -81,8 +108,18 @@ def power_and_type(b, c):
         cap = type_cap(b, c)
         if cap is not None:
             c.factor = min(c.factor, cap)
-    stab = (same_type(u.element, element) or (m.id in TYPE_BONUS and c.factor > 1)
+    stab = ((b.rules_version >= 11 and u.temp['星烁'] >= 1)
+            or same_type(u.element, element) or (m.id in TYPE_BONUS and c.factor > 1)
             or (u.uid == 4500 and m.element == '龙'))
+    if b.rules_version >= 11 and (u.soul == 1600 or getattr(c,'deity',False)):
+        stab = True
+    if b.rules_version >= 11 and c.factor > 1 and registry.trial_attack_has(c, 1616, rules_version=b.rules_version):
+        stab = True
+    if b.rules_version >= 11 and b.party[u.side].get('混沌魔眼') and '混沌' in m.element:
+        stab = True
+    if b.rules_version >= 11 and c.prophecy == '挫折':
+        c.factor = 1
+        return False
     return stab
 
 
@@ -95,14 +132,26 @@ def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
         attack_stage = abs
     elif registry.trial_attack_has(c, 1750, rules_version=rules_version):
         attack_stage = lambda n: max(0, n)
+    if rules_version >= 11 and getattr(c, 'project_attack', False):
+        attack_stage = lambda n: max(0, n)
+    if registry.trial_attack_has(c, 2157, rules_version=rules_version):
+        bonus = max(0, u.stage(defense))
+        attack_stage = lambda n: min(6, n+bonus)
     defense_stage = (lambda n: -abs(n)) if registry.trial_attack_has(c, 1767, rules_version=rules_version) else None
-    if registry.trial_attack_has(c, 2554, rules_version=rules_version):
+    if ((rules_version >= 11 and u.trial_only and u.uid == 4677 and u.soul == 1879
+         and u.soul_eid == 2272) or registry.trial_attack_has(c, 2554, rules_version=rules_version)):
         # Each attack stat carries its own stage and integer rounding.
         attack = sum(u.stat(k, map_stage=attack_stage) for k in ('atk', 'spa'))
-    elif c.id == 37920:
+    elif c.id == 37920 or (rules_version >= 11 and registry.trial_attack_has(c, 2220, rules_version=rules_version)):
         attack = max(u.stat('atk'), u.stat('spa'))
     else:
         attack = u.stat(offense, map_stage=attack_stage)
+    if rules_version >= 11 and getattr(c, 'foe_offense', False):
+        attack = max(v.stat('atk'), v.stat('spa'))
+    if rules_version >= 11:
+        attack += getattr(c, 'borrow_attack', 0)
+    if registry.trial_attack_has(c, 2422, rules_version=rules_version):
+        attack += u.shield
     if c.id == 38484 and u.stages[offense] < 0:
         attack = scaled(u.base[offense], -u.stages[offense])
     ignore = (c.crit or (c.id == 38074 and c.allows(2327)) or u.value('无视强化')
@@ -112,7 +161,13 @@ def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
     if rules_version >= 5 and u.trial_only and c.ignore_positive_defense:
         c.ignored_positive_defense = v.stages[defense] > 0
         ignore = ignore or c.ignored_positive_defense
+    if rules_version >= 11 and (u.temp['视强化为弱化']==c.id or getattr(c,'review_defense',False)):
+        defense_stage = lambda n: -abs(n)
+    if rules_version >= 11 and u.charges['无尽八荒']>=2:
+        ignore = True
     defense_stat = v.stat(defense, ignore_boost=ignore, map_stage=defense_stage)
+    if rules_version>=11 and getattr(c,'mirage',False):
+        defense_stat = min(u.stat('def'),u.stat('spd'))
     if c.id == 38393 and v.stages[defense] > 0:
         defense_stat = scaled(v.base[defense], -v.stages[defense])
     if u.spend('破防'):
@@ -149,7 +204,7 @@ def damage_bonus(b, c, increase):
         increase += DAMAGE[c.id][1985][0]*(2 if scales else 1)/100
     if c.id == 32519 and not u.up and c.allows(1152):
         increase += DAMAGE[c.id][1152][0]/100
-    if u.uid == 4766:
+    if u.uid == 4766 and '武道' in u.marks:
         increase += warriors.GAIA_BOOST*(2 if u.marks['武道'] == '天' else 1)/100
     if c.id == 37511 and c.allows(2214):
         remaining = sum(1 for sid in v.pp if v.pp[sid] and v.skills[sid].attack)
@@ -179,11 +234,12 @@ def damage_bonus(b, c, increase):
 
 def before_damage(b, c):
     u, v, m = c.user, c.target, c.move
-    if (m.id == 38567 and u.lead == '御') or (m.id == 38020 and u.charges['算力限制']):
+    if ((m.id == 38567 and u.lead == '御') or (m.id == 38020 and u.charges['算力限制'])
+            or (b.rules_version>=11 and u.temp['森语禁伤'])):
         # Absolute prohibition on direct attack damage, including any floor.
         c.raw = 0
     c.ignore_shield = c.ignore_shield or bool(u.reserve) or (c.id in (37911, 38075) and c.allows(1568))
-    if (not c.bonus and v.uid == 4766 and not c.pierce
+    if (not c.bonus and v.uid == 4766 and '武道' in v.marks and not c.pierce
             and (v.marks['逆转'] or not b.attack_immunity_disabled(v))):
         warriors.guard(b, c)
         if c.invalid:
@@ -195,6 +251,14 @@ def before_damage(b, c):
 
 def pierce_reduction(b, c):
     u = c.user
+    if c.ignore_reduction == 1 and b.rules_version >= 11:
+        return
+    if (b.rules_version >= 11 and c.id == 38418 and not c.bonus and c.allows(2503)
+            and trial_effects.has(c.id, 2503, rules_version=b.rules_version)):
+        from .knight import marked
+        if marked(b, c.target):
+            c.ignore_reduction = 1
+            return
     if u.spend('穿伤'):
         c.ignore_reduction = special_args(29467, 2586)[1]/100
     elif armor.active(b, u.side, armor.ROCK):

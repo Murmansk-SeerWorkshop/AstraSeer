@@ -24,19 +24,35 @@ class ReserveRoster(unittest.TestCase):
         pools = self.pools
         standard = set(catalog.data())
         trial = set(catalog.data(experimental=True))
-        self.assertEqual((len(standard), len(trial)), (24, 165))
-        self.assertEqual(len(self.members), 165)
+        self.assertEqual((len(standard), len(trial)), (24, 242))
+        self.assertEqual(len(self.members), 242)
         self.assertEqual(len(self.report['members']), len(self.members))
         self.assertEqual(pools['reserve'], trial)
         self.assertEqual(pools['pending'], set())
-        self.assertEqual(len(pools['expanded']), 45)
+        self.assertEqual(len(pools['expanded']), 122)
         self.assertEqual(pools['expanded'], {u for u, r in self.members.items()
-                                             if r['source'] in ('DeepSee-R', '圣皇榜补充')})
-        self.assertEqual(Counter(r['source'] for r in self.members.values()),
-                         {'双榜及DeepSee-R': 113, '双榜': 7, 'DeepSee-R': 44, '圣皇榜补充': 1})
+                                             if r['source'].split('、')[0] in ('DeepSee-R', '圣皇榜补充', '12月补充名单')})
+        self.assertEqual(Counter(r['source'].split('、')[0] for r in self.members.values()),
+                         {'双榜及DeepSee-R': 113, '双榜': 7, 'DeepSee-R': 44, '圣皇榜补充': 1, '12月补充名单': 77})
         self.assertEqual({i for i, r in self.members.items() if r['mode'] == '标准'}, standard)
         self.assertEqual({i for i, r in self.members.items() if r['mode'] == '试验'}, trial - standard - pools['expanded'])
         self.assertEqual({i for i, r in self.members.items() if r['mode'] == '扩展试验'}, pools['expanded'])
+
+    def test_december_union_preserves_every_old_id_and_separates_forms(self):
+        old, listed, added = (self.pools[k] for k in ('legacy165', 'december', 'added'))
+        self.assertEqual((len(old), len(listed), len(added)), (165, 222, 77))
+        self.assertEqual(old | listed, self.pools['reserve'])
+        self.assertEqual(listed - old, added)
+        self.assertEqual(len(old & listed), 145)
+        self.assertEqual({u for u in added if u in self.pools['banned']}, set())
+        for uid, name in ((4646, '时钟试炼官·极'), (13311, '圣光灵神SP'), (3311, '圣光灵神'),
+                          (4338, '星礼'), (4840, '霞冠·星礼'), (4532, '堕息·迹'),
+                          (4373, '龙焉'), (4712, '龙琰'), (4911, '星光·艾欧丽娅')):
+            self.assertIn(uid, listed)
+            self.assertEqual(self.members[uid]['name'], name)
+        self.assertFalse({3041, 4502, 3437, 4800} & listed)
+        self.assertTrue({4502, 3437, 4800} <= old)
+        self.assertEqual(len(self.pools['reserve']), 242)
 
     def test_two_forms_keep_their_own_id_and_status(self):
         pet = self.members[3665]
@@ -55,16 +71,16 @@ class ReserveRoster(unittest.TestCase):
         self.assertEqual(p['banned'], {4186, 4800, 4000})
         self.assertEqual(p['season'], p['reserve'] - p['banned'])
         self.assertEqual(p['playable'], p['season'] & catalog.data(experimental=True).keys())
-        self.assertEqual(len(p['playable']), 162)
+        self.assertEqual(len(p['playable']), 239)
         self.assertEqual(Counter(r['cap'] for r in self.members.values()),
-                         {0: 3, 2: 12, 3: 25, None: 125})
+                         {0: 3, 2: 12, 3: 25, None: 202})
         self.assertIn(4496, p['season'] & p['expanded'])
         self.assertEqual(self.members[4496]['cap'], 3)
 
     def test_priority_covers_the_public_monthly_top_100(self):
         p = self.pools
         groups = [p[k] for k in ('verify', 'onboard', 'later', 'banned')]
-        self.assertEqual(list(map(len, groups)), [87, 13, 62, 3])
+        self.assertEqual(list(map(len, groups)), [87, 13, 139, 3])
         self.assertEqual(set().union(*groups), p['reserve'])
         self.assertTrue(p['verify'] <= p['playable'])
         self.assertTrue(p['onboard'] <= p['expanded'])
@@ -93,7 +109,7 @@ class ReserveRoster(unittest.TestCase):
         run = subprocess.run([sys.executable, '-B', '-S', '-X', 'utf8', '-m', 'tools.roster_pool'],
                              cwd=root, capture_output=True, encoding='utf8', check=True)
         self.assertIn(self.report['season'], run.stdout)
-        self.assertIn('扩展试验 45 只', run.stdout)
+        self.assertIn('扩展试验 122 只', run.stdout)
         self.assertIn('尚不可选 0 只', run.stdout)
 
     def test_json_output_is_scoped_and_ranked(self):

@@ -1,4 +1,5 @@
 """Reviewed trial rows 516–1078 from SeerAPI 4c7b35c4. Caller checks exact tuples."""
+from .peak_terms import stage_change
 from .trial_extra_g_common import random_statuses
 
 
@@ -53,7 +54,7 @@ def hit(b, c, eid, args):
     if eid == 516:
         return b.change(u, args[0] * (2 if u.hp * args[6] < u.maxhp else 1))
     if eid == 732:
-        return not c.crit and b.change(u, args[0])
+        return not c.crit and b.change(u, *stage_change(args))
     if eid == 695:
         v.give('概率封属', args[0], args[1] / 100, missed_window=v.acted)
     elif eid == 736 and b.clear_stages(v):

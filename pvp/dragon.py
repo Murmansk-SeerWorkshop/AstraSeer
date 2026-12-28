@@ -1,4 +1,5 @@
 """武心婵. The three colored scales persist through a switch, white scales do not."""
+from .oracle import draw as draw_statuses
 from . import primitives as fx
 from .peak_terms import params
 from .state import CONTROL
@@ -67,7 +68,7 @@ def absorb(b, u, kind):
 
 def random_status(b, u, v, n, controls=False, later=False):
     pool = CONTROL if controls else CONTROL+('中毒', '烧伤', '流血', '失明', '混乱', '冻伤', '束缚', '寄生')
-    for k in b.rng.sample(pool, n):
+    for k in draw_statuses(b, u, pool, n):
         b.inflict(u, v, k, later=later)
 
 

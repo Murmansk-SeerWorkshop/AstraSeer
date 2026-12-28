@@ -190,6 +190,15 @@ def report(*, ranked_only=False):
     if CURRENT_RULES >= 10:
         lines += ['', '规则 10 识别浩域森罗携带效果 2190 的参数 11，按术语 306 分开处理登场、受伤、对手用招和回合末。'
                   '涂蝶的五色幕（420 至 425）按每次登场判定。']
+    if CURRENT_RULES >= 11:
+        from pvp.trial_review import CASES
+        lines += ['', '## 规则 11 的待核对照', '',
+                  '以下签名默认跳过。仅在试验对战中按技能编号逐项启用假设，详见[结算说明](../docs/SETTLEMENT.md)。'
+                  '假设不计入接入率。', '',
+                  '| 精灵 | 技能编号 | 普通效果 | 原始参数 |', '|---|---:|---:|---|']
+        for mid, (uid, eid, args) in CASES.items():
+            if uid in trial:
+                lines.append(f"| {trial[uid]['name']} | {mid} | {eid} | {list(args)} |")
     lines += ['', '## 试验魂印', '',
               f'新增 {len(souls)} 个魂印中，{len(partial)} 个仅部分接入，{len(souls)-len(partial)} 个未实现。'
               '魂印单列，不计入普通技能效果。命中与造成正数伤害分开判定。零伤、溢出治疗、'

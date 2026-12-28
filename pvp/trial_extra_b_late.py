@@ -43,6 +43,9 @@ def hit(b, c, eid, args):
         return True
     if eid == 1210:
         return _status(b, u, v, args[0] * (2 if u.hp < v.hp else 1), args[1])
+    if eid == 1235 and c.id != 26244:
+        u.give('概率闪避削次',args[0],args[1]*10+args[2],missed_window=v.acted)
+        return True
     if eid == 1235:
         # move_rules.evade handles exactly 31086's (3, 70, 1). The other
         # trial signature (26921) cannot share 26274's extra on-attack proc.

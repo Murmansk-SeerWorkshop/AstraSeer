@@ -1,4 +1,5 @@
 """帝皇之戎. Slot identity determines the initial leader only at battle creation."""
+from .oracle import draw as draw_statuses
 from . import primitives as fx
 from .skill_terms import special_args
 from .peak_terms import params, stage_change
@@ -144,7 +145,7 @@ def end(b, u, v):
     if u.lead == '御' and u.reserve and v.hp:
         count, u.memory['钺蓄势'] = divmod(u.memory['钺蓄势'], 300)
         pool = [s for s in CONTROL if s != '瘫痪' and s not in v.status]
-        for status in b.rng.sample(pool, min(len(pool), count)):
+        for status in draw_statuses(b, u, pool, min(len(pool), count)):
             b.inflict(u, v, status, later=True)
 
 

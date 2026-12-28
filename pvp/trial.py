@@ -100,6 +100,11 @@ def roster():
             row['skills'].append(m)
         catalog.apply_panels(row, panels)
         row['trial_presets'] = tuple(_preset(row['skills'], advanced) for advanced in (False, True))
+        if uid == 3488:
+            # 黄泉妖偈 2545 + 幽冥鬼甲 -> 幽迹之秘 (545) -> 瑰·伏心命朽.
+            row['trial_presets'] = tuple(
+                (31388, 29402, 25415, 31390, 38463) if bar[-1] == 38463 else bar
+                for bar in row['trial_presets'])
         rows[uid] = row
     if set(map(str, rows)) != set(table['pets']) or len(rows) != len(chart) + len(terms.expansion()['pets']):
         raise ValueError('试验池与双榜及扩展名单不一致')
@@ -115,7 +120,7 @@ def missing(uid, sid, *, rules_version=CURRENT_RULES):
     flags = trial_effects.covered(sid, rules_version=rules_version)
     skipped = [str(eid) for (eid, _), ok in zip(rows, flags, strict=True) if not ok]
     hidden = refs['hidden'].get(str(sid))
-    if hidden is not None and not trial_effects.hidden_covered(sid):
+    if hidden is not None and not trial_effects.hidden_covered(sid, rules_version=rules_version):
         skipped.append(f'隐藏{hidden}')
     return tuple(skipped)
 
@@ -137,7 +142,7 @@ def skill_detail(uid, sid, *, rules_version=CURRENT_RULES):
         if not ok:
             label = hints[i] if i < len(hints) and hints[i] else terms.tag_label(eid)
             lines.append(f'第 {i+1} 条 · {eid}  {label}')
-    if str(sid) in refs['hidden'] and not trial_effects.hidden_covered(sid):
+    if str(sid) in refs['hidden'] and not trial_effects.hidden_covered(sid, rules_version=rules_version):
         lines.append(f"隐藏效果 {refs['hidden'][str(sid)]}")
     return '\n'.join(lines)
 

@@ -128,7 +128,7 @@ def used(b, u, v, sid, eid, args, c):
         # 354. The generic KO operation also serves non-instant-KO effects.
         if b.immune(v, '秒杀'):
             return False
-        b.ko(u, v)
+        b.ko(u, v, instant=True)
         return True
     if eid == 1035:
         return applied(b, u, v, status_name(args[4]), args[3]/100)

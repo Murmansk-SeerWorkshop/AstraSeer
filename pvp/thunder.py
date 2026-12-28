@@ -172,7 +172,7 @@ def used(b, c):
     if c.move.attack:
         if u.marks.get('秒杀对象') == v.slot:
             del u.marks['秒杀对象']
-            b.ko(u, v)
+            b.ko(u, v, instant=True)
         b.damage(u, v, u.temp['雷霆'], '固定')
         if u.hp and v.hp and named(u) and not b.inflict(u, v, '麻痹', chance=u.hp/u.maxhp):
             n = v.hp*7//10

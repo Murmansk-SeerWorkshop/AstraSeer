@@ -341,7 +341,12 @@ def enter(b, u, v):
         _record(b, u, '狂怒之雷与必暴次数')
     elif u.soul == 2098:
         _team_immunity(b, u)
+        if b.rules_version>=11:
+            u.marks.pop('白皑免疫',None)
+            u.charges.pop('白皑入口',None)
         if any(_alive(p) for p in _neighbors(b, u, 2)):
+            if b.rules_version>=11:
+                u.charges['白皑入口']=1
             for p in (u, v):
                 if p.hp:
                     p.memory['重生免异常'] = 1
@@ -531,6 +536,7 @@ def _rage_sources(b, c, *, preparing):
         if b.rules_version >= 6:
             from .trial_extra_j_rage import source_count
             known = source_count(b, c, c._rage_charged, c._rage_source)
+        c._rage_count = known
         c._rage_triple = known >= 3
         if preparing and (c._rage_charged or c._rage_source):
             c.crit = True

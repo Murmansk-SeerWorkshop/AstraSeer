@@ -1,7 +1,7 @@
 """Rules-5 C clauses with an action boundary or a secondary combat event."""
 from .peak_terms import stage_change
 from .terms import status_name
-from .trial_extra_c_common import MALE
+from .trial_extra_c_common import male
 from .trial_extra_i_common import acted, active, arm, key
 
 
@@ -28,7 +28,7 @@ def hit(b, c, eid, args):
         return arm(b, u, c.id, eid, args[0], later=True)
     if eid == 600:
         # Param 5 index 1 is male. Only the other branch rolls at hit.
-        return v.uid not in MALE and b.inflict(u, v, status_name(args[3]), chance=args[2]/100)
+        return not male(b, v) and b.inflict(u, v, status_name(args[3]), chance=args[2]/100)
     if eid in (724, 764):
         return arm(b, u, c.id, eid, args[0], later=acted(v))
     return False
@@ -53,7 +53,7 @@ def after_attack(b, u, v, sid, eid, args, c):
 
 
 def before_damage(b, u, v, sid, eid, args, c):
-    if v.uid not in MALE:
+    if not male(b, v):
         return False
     # Helper 174. Only for 33891, the ordinary rate query is read-only. Add
     # to its existing factor after the veto and leave extra factors alone.

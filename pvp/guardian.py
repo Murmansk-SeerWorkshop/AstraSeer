@@ -67,7 +67,7 @@ def start(b, u):
             v = b.enemy(u)
             b.pp(v, -99, [b.rng.choice(list(v.pp))])
         u.temp['辛弱化'] = bool(u.down)
-    fallen = sum(p.out and not p.memory['消逝'] for p in b.teams[u.side])
+    fallen = b.fallen(u.side)
     u.temp['闪避'] += fallen*SOUL.dodge*(2 if b.enemy(u).name in HEROES else 1)
 
 
@@ -142,7 +142,7 @@ def hit(b, c):
             u.give('锁回合', 2, missed_window=v.acted)
     elif sid == 32910:
         if b.chance(.05):
-            b.ko(u, v)
+            b.ko(u, v, instant=True)
         else:
             b.change(v, -1)
     elif sid == 26543:

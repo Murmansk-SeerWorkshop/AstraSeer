@@ -94,7 +94,9 @@ def describe(b, side, action):
     text = f'{name}  {kind}  先制{b.priority(side,action):+d}  PP {pp}'
     if b.experimental:
         from .trial import skill_note, soul_note
-        for note in (skill_note(u.uid, m.id, rules_version=b.rules_version),
+        from .trial_review import selected
+        candidate = selected(b,u,m.id)
+        for note in (('待核假设 '+candidate if candidate else skill_note(u.uid, m.id, rules_version=b.rules_version)),
                      soul_note(u.uid, u.soul, rules_version=b.rules_version)):
             if note:
                 text += f'  【{note}】'
@@ -147,13 +149,17 @@ def check_setup(setup, *, experimental):
 class Match:
     def __init__(self, left=LEFT, right=RIGHT, seed=1, host=0, limit=50,
                  tie_break='random', turn_end_order='host', legacy_replay=False, *, experimental=False,
-                 rules_version=CURRENT_RULES, inventory=None):
+                 rules_version=CURRENT_RULES, inventory=None, standby=None, review_terms=None):
         if type(seed) is not int:
             raise ValueError('种子需要整数。')
         self.setup = deepcopy(dict(left=list(left), right=list(right), seed=seed, host=host, limit=limit,
                                    tie_break=tie_break, turn_end_order=turn_end_order))
         if legacy_replay:
             self.setup['legacy_replay'] = True
+        if review_terms is not None:
+            self.setup['review_terms'] = deepcopy(review_terms)
+        if standby is not None:
+            self.setup['standby'] = deepcopy(standby)
         if inventory is not None:
             self.setup['inventory'] = items.normalize(inventory)
         if experimental:
@@ -217,14 +223,18 @@ class Match:
         setup.setdefault('rules_version', 1)
         m = cls(**setup)
         opening = data.get('opening')
-        # The old pool size was part of the public notice in saved trial logs.
-        # Only that literal header may differ. Every event and draw stays strict.
-        old_notice = '120 精灵试验对战 · 未实现的词条跳过，不计入正式评测。'
-        if trial and isinstance(opening, list) and opening[:1] == [old_notice]:
-            from .terms import expansion
-            if any(str(u.uid) in expansion()['pets'] for team in m.battle.teams for u in team):
-                raise ValueError('旧 120 只试验回放包含扩展精灵。')
-            opening = [TRIAL_NOTICE, *opening[1:]]
+        # Older trial banners were part of the saved log. Permit only their own rosters.
+        if trial and isinstance(opening, list) and opening:
+            for size in (120, 165):
+                if opening[0] != f'{size} 精灵试验对战 · 未实现的词条跳过，不计入正式评测。':
+                    continue
+                from .terms import expansion
+                extra = expansion()
+                newer = set(map(int, extra['pets'])) if size == 120 else set(extra['added'])
+                if any(u.uid in newer for team in m.battle.teams for u in team):
+                    raise ValueError(f'旧 {size} 只试验回放包含扩展精灵。')
+                opening = [TRIAL_NOTICE, *opening[1:]]
+                break
         verify(opening, m.battle.opening, '初始状态', 'opening')
         if not legacy:
             verify(canonical(data.get('opening_trace')), canonical(m.opening_trace), '开局', 'opening_trace')

@@ -46,7 +46,7 @@ def _bench(b, side):
 
 
 def _fallen(b, u):
-    return sum(p.out for p in members(b, u.side))
+    return b.fallen(u.side)
 
 
 def _formation(b, u):

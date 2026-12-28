@@ -1,4 +1,5 @@
 """天奔流·东辉. Count non-full slots separately from total missing PP."""
+from .oracle import draw as draw_statuses
 from . import primitives as fx
 from .catalog import STAGES
 from .skill_terms import SPECIAL, special_args
@@ -95,11 +96,12 @@ def hit(b, c):
     if sid == 36133:
         b.damage(u,v,v.stat('def'),'固定')
     elif sid == 36134:
-        b.inflict(u,v,b.rng.choice((*CONTROL,*sorted(WEAK))))
+        for status in draw_statuses(b, u, (*CONTROL, *sorted(WEAK))):
+            b.inflict(u, v, status)
     elif sid == 36136 and not v.status:
         b.drain(u, v, v.maxhp//special_args(sid, 1257)[0])
     elif sid == 36139 and b.chance(special_args(sid, 36)[0]/100):
-        b.ko(u,v)
+        b.ko(u, v, instant=True)
     elif sid == 36141:
         if b.purge(v):
             b.inflict(u, v, status_name(*special_args(sid, 889)))

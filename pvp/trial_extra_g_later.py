@@ -51,7 +51,7 @@ def hit(b, c, eid, args):
     u, v = c.user, c.target
     if eid == 1665:
         # One roll, as for the living-slot counterpart 1669.
-        fallen = sum(p.out and not p.memory['消逝'] for p in b.teams[u.side])
+        fallen = b.fallen(u.side)
         double = b.chance(fallen * args[1] / 100)
         return b.change(u, args[0] * (2 if double else 1))
     if eid == 1668:
@@ -95,7 +95,7 @@ def hit(b, c, eid, args):
             return True
         return bool(b.damage(u, v, u.maxhp // args[2], '百分比') or cleared)
     if eid == 2031:
-        remaining = u.pp[c.id]
+        remaining = u.pp[c.pp_slot]
         own = _equalize_pp(b, u, remaining)
         foe = _equalize_pp(b, v, remaining)
         if foe >= args[0]:

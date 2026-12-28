@@ -7,8 +7,9 @@ from . import trial_extra_c_early as early, trial_extra_c_late as late, trial_ex
 from .catalog import STAGES, effectiveness
 from .peak_terms import stage_change
 from .terms import status_name
-from .trial_extra_c_common import MALE
+from .trial_extra_c_common import male
 from .trial_extra_i_common import acted, actual_cast
+from .trial_bindings import resolve
 
 
 # Effect ID -> (trigger icon, phase, original skill ID -> argument tuple).
@@ -76,7 +77,7 @@ def compile_clause(sid, eid, args: tuple):
 
 
 def _eligible(b, u, sid, eid, args, phase):
-    phases = compile_clause(sid, eid, args)
+    phases = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return (b.rules_version >= 5 and b.experimental and u.trial_only and u.hp > 0
             and u is b.front(u.side) and sid in u.skills
             and (phases == phase or isinstance(phases, tuple) and phase in phases))
@@ -159,7 +160,7 @@ def hit(b, c, eid, args):
     u, v = c.user, c.target
     if eid == 36 and v.hp and b.chance(args[0]/100):
         # Glossary 354. The separate 15% accuracy check already ran.
-        b.ko(u, v)
+        b.ko(u, v, instant=True)
         return True
     if eid == 53:
         # Both observed multipliers are exactly two, as on 776.
@@ -169,7 +170,7 @@ def hit(b, c, eid, args):
         # 24184 describes attack damage. Reuse the after-attack marker of 417.
         u.give('吸血', args[0], 1/args[1], later=True)
         return True
-    if eid == 131 and v.uid in MALE:
+    if eid == 131 and male(b, v):
         # Glossaries 322 and 410. True damage is not reducible, and a
         # current-turn grant expires this turn even when moving second.
         for key in ('免攻击', '免固定', '免百分比'):

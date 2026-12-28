@@ -11,6 +11,7 @@ from .catalog import STAGES, effectiveness
 from .state import Cast
 from .terms import status_name
 from .trial_hooks import eligible
+from .trial_bindings import resolve
 
 
 CLAUSES = {
@@ -75,7 +76,7 @@ def compile_clause(sid, eid, args):
 
 
 def _active(b, u, sid, eid, args, phase):
-    plan = compile_clause(sid, eid, args)
+    plan = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return (eligible(b, u, phase) and sid in u.skills
             and (plan == phase or isinstance(plan, tuple) and phase in plan))
 
@@ -108,7 +109,7 @@ def prepare(b, c, eid, args):
         return True
     if eid == 810:
         power = c.power
-        c.power = max(0, power - args[0] * u.memory['怒霆狂劈命中'])
+        c.power = max(0, power - args[0] * u.memory['天叩命中' if c.id == 38272 else '怒霆狂劈命中'])
         return c.power != power
     if eid == 1242:
         chance, multiple, extra, improved = args
@@ -223,7 +224,7 @@ def hit(b, c, eid, args):
         u.give('免控制类异常', args[0], missed_window=v.acted)
     elif eid == 810:
         # A hit reduces subsequent casts, even when a shield took all damage.
-        u.memory['怒霆狂劈命中'] += 1
+        u.memory['天叩命中' if c.id == 38272 else '怒霆狂劈命中'] += 1
     elif eid == 811:
         # Same snapshot as 31896, before any further damage this turn.
         if not u.temp['造成攻击伤害']:
@@ -253,7 +254,10 @@ def hit(b, c, eid, args):
     elif eid in (1265, 1287):
         if eid == 1287 and not b.steal(u, v):
             return False
-        # Both EIDs use the existing attack-only 50% charge.
+        if eid == 1287 and args[1] == 70:
+            u.charges['下次攻击七成'] = args[0]
+            return True
+        # Both original signatures use the existing attack-only 50% charge.
         u.charges['下次攻击减伤'] = max(u.charges['下次攻击减伤'], args[0])
     elif eid == 1469:
         # Same effect as 38391 in blade.py. Starts before the next clause

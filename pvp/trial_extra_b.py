@@ -10,6 +10,7 @@ from . import (soul_group_d_forms as forms, trial_extra_b_clock as clock, trial_
 from .state import Cast
 from .terms import status_name
 from .trial_extra_h_common import applied
+from .trial_bindings import resolve
 
 
 _CLAUSES = {
@@ -53,7 +54,7 @@ def compile_clause(sid, eid, args: tuple):
 
 
 def _active(b, u, sid, eid, args, phase):
-    phases = compile_clause(sid, eid, args)
+    phases = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return (b.rules_version >= 5 and b.experimental and u.trial_only
             and (phases == phase or isinstance(phases, tuple) and phase in phases)
             and sid in u.skills and b.front(u.side) is u)

@@ -1,4 +1,5 @@
 """Multi-phase trial clauses, H 1172–2021. SeerAPI 4c7b35c4."""
+from .oracle import draw as draw_statuses
 from .peak_terms import stage_change
 from .trial_extra_b_middle import _STATUS_POOL
 from .trial_extra_h_common import actual_use, applied, spend_attack
@@ -49,7 +50,7 @@ def hit(b, c, eid, args):
         if v.hp:
             # Like 36134 / 786. One genuine application is enough. The failed
             # branch is nested under a successful clear in the formatted text.
-            results = [applied(b, u, v, s, 1) for s in b.rng.sample(_STATUS_POOL, 2)]
+            results = [applied(b, u, v, s, 1) for s in draw_statuses(b, u, _STATUS_POOL, 2)]
             if not any(results):
                 u.give(_KEYS[eid], 1, c.id, removable=False)
     elif eid == 1378:

@@ -15,7 +15,7 @@ class ExpandedSimulator(unittest.TestCase):
         extra = terms.expansion()
         original = terms.trial_table(ranked_only=True)
         self.assertEqual(extra['resource_hash'], original['resource_hash'])
-        self.assertEqual((len(extra['pets']), len(extra['skills']), len(extra['souls'])), (45, 646, 58))
+        self.assertEqual((len(extra['pets']), len(extra['skills']), len(extra['souls'])), (122, 1696, 146))
         self.assertEqual(set(pool) - set(map(int, original['pets'])), set(map(int, extra['pets'])))
         self.assertFalse(extra['pets'].keys() & original['pets'].keys())
         self.assertEqual({s for pet in extra['pets'].values() for s in pet['souls']}, set(map(int, extra['souls'])))
@@ -36,6 +36,21 @@ class ExpandedSimulator(unittest.TestCase):
                     self.assertEqual(len(u.skills), 4 if uid == 12 else 5)
                     self.assertTrue(any(m.attack and m.power for m in u.skills.values()))
 
+    def test_old_header_rejects_a_new_member_even_on_the_bench(self):
+        old_banner = '165 精灵试验对战 · 未实现的词条跳过，不计入正式评测。'
+        old = Match([3488], [4950], experimental=True, rules_version=10)
+        self.assertEqual(list(old.battle.front(0).skills), [31388, 29402, 25804, 31390, 38463])
+        saved = record(old)
+        saved['opening'][0] = old_banner
+        self.assertEqual(Match.replay(saved, experimental=True).battle.snapshot(), old.battle.snapshot())
+        current = Match([3488, 4646], [4950], experimental=True)
+        self.assertEqual(list(current.battle.front(0).skills), [31388, 29402, 25415, 31390, 38463])
+        self.assertIn('242', current.battle.opening[0])
+        saved = record(current)
+        saved['opening'][0] = old_banner
+        with self.assertRaisesRegex(ValueError, '165'):
+            Match.replay(saved, experimental=True)
+
     def test_forms_advanced_fifths_and_no_invented_soul(self):
         duel = Match([3665, 12], [4762], experimental=True)
         a, b = (duel.battle.front(i) for i in (0, 1))
@@ -45,7 +60,8 @@ class ExpandedSimulator(unittest.TestCase):
         self.assertEqual(terms.soul_args(951, 1241, 8), (3, 3, 20, 20, 15, 10, 10, 3))
         self.assertTrue(a.skills[32300].fifth)
         self.assertIn('违·万劫不复', terms.explain('skill', 32300))
-        self.assertEqual(trial.missing(3665, 32300), ('933', '910'))
+        self.assertEqual(trial.missing(3665, 32300, rules_version=10), ('933', '910'))
+        self.assertEqual(trial.missing(3665, 32300, rules_version=11), ())
         bird = duel.battle.teams[0][1]
         self.assertEqual((bird.soul, bird.soul_eid), (None, None))
         self.assertFalse(any(m.fifth for m in bird.skills.values()))
@@ -66,11 +82,12 @@ class ExpandedSimulator(unittest.TestCase):
                          (31928, 883), (32297, 921)):
             rows = terms.references()['skills'][str(sid)]
             index, = (i for i, (effect, _) in enumerate(rows) if effect == eid)
-            self.assertFalse(covered(sid)[index], (sid, eid))
-        self.assertEqual(covered(32300), (True, False, False))
+            self.assertFalse(covered(sid, rules_version=10)[index], (sid, eid))
+            self.assertTrue(covered(sid, rules_version=11)[index], (sid, eid))
+        self.assertEqual(covered(32300, rules_version=10), (True, False, False))
         extra = terms.expansion()
         ids = {sid for p in extra['pets'].values() for sid, *_ in p['moves']}
-        self.assertEqual(len(ids), 794)
+        self.assertEqual(len(ids), 1959)
         for sid in ids:
             self.assertEqual(len(covered(sid)), len(terms.references()['skills'][str(sid)]))
         for key, p in extra['pets'].items():
@@ -78,7 +95,47 @@ class ExpandedSimulator(unittest.TestCase):
                 flags = covered(sid)
                 rows = terms.references()['skills'][str(sid)]
                 expected = tuple(str(eid) for (eid, _), ok in zip(rows, flags, strict=True) if not ok)
+                if sid == 11955:
+                    self.assertEqual(extra['hidden'][str(sid)], 9)
+                    self.assertEqual(trial.missing(int(key), sid, rules_version=10), ('隐藏9',))
                 self.assertEqual(trial.missing(int(key), sid), expected)
+
+    def test_legacy_disappearance_is_excluded_before_roster_filter(self):
+        # Before rule 5, a disappeared ally was still a roster member but
+        # explicitly excluded from the fallen counts for 3524 and 3788.
+        for version in (3, 4, 5, 10, 11):
+            b = Match([3524, 3788, 4643], [3788], rules_version=version).battle
+            p = b.teams[0][2]
+            p.hp, p.out = 0, True
+            self.assertEqual(b.fallen(0), 1)
+            p.memory['消逝'] = 1
+            self.assertEqual(b.present(p), version < 5)
+            self.assertEqual(b.fallen(0), 0)
+
+    def test_previous_link_note_is_stable_in_openings_and_switches(self):
+        for version in (5, 6, 7, 8, 9, 10, 11):
+            text = trial.soul_note(4600, 1806, rules_version=version)
+            self.assertIn('后备初始化与队友阵亡清链待中央接入' if version < 11 else '同系并列取样、未来奇点与指令待核', text)
+
+    def test_hidden_power_uses_only_enemy_conditions_once(self):
+        from pvp.state import Cast
+        from pvp.trial_effects import prepare
+        for version, negative, muted, expected in [
+            (10, True, False, 70), (11, False, False, 70),
+            (11, True, False, 140), (11, True, True, 70),
+        ]:
+            with self.subTest(version=version, target=negative, muted=muted):
+                unit = dict(uid=4750, moves=[11955, 29015, 29014, 37875, 37876])
+                match = Match([unit], [3788], experimental=True, rules_version=version)
+                b = match.battle
+                u, v = b.front(0), b.front(1)
+                u.status['冻伤'] = 2
+                v.stages['atk'] = -2
+                if negative:
+                    v.status.update({'冻伤': 2, '中毒': 1})
+                c = Cast(u, v, u.skills[11955], True, power=70, hit_muted=muted)
+                prepare(b, c)
+                self.assertEqual(c.power, expected)
 
     def test_legacy_banner_conversion_is_narrow_and_new_games_replay(self):
         old = '120 精灵试验对战 · 未实现的词条跳过，不计入正式评测。'

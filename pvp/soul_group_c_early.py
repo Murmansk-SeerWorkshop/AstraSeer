@@ -52,6 +52,12 @@ def _fifth_pp(u):
 def _ghost(b, u, name):
     # 510–513. 魅 uses the existing damage guard interpretation.
     key = {'魑': '鬼祰·魑', '魅': '免攻击', '魍': '鬼祰·魍', '魉': '穿限'}[name]
+    if b.rules_version >= 11:
+        if not u.value('鬼祰持有'+name):
+            u.marks.pop('鬼祰原效'+name, None)
+            if old := u.effects.get(key):
+                u.marks['鬼祰原效'+name] = (old.start, old.stop, old.value, old.removable)
+        u.give('鬼祰持有'+name, 2, removable=False)
     _grant(u, key, 2)
     _record(b, u, '鬼祰·' + name)
 
@@ -477,6 +483,8 @@ def finish(b, u, v):
                 b.change(u, -2 * stage, (key,))
     elif u.soul == 1678:
         delta = -1 if v.temp['使用技能'] else 1
+        if u.value('玺不耗'):
+            delta = max(0, delta)
         n = max(0, min(6, u.charges['永昌玺'] + delta))
         u.charges['永昌玺'] = n
         _record(b, u, f'永昌玺 {n} 方')

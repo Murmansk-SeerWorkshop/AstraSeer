@@ -96,6 +96,9 @@ def grants_immunity(b, u, kind):
 
 def absorb(b, u, kind):
     """Unlike grants_immunity, this may consume a scale and trigger a reaction."""
+    if b.rules_version >= 11 and u.soul == 875 and kind == '弱化':
+        from .soul_scales import absorb as royal_scale
+        return royal_scale(b, u, kind)
     return dragon.absorb(b, u, kind)
 
 
@@ -119,6 +122,8 @@ def status_protection(b, dst, status, blocked):
     if (status == '臣服' and dst.charges['拥君之盾']) or (status == '麻痹' and dst.charges['绝缘之罩']):
         blocked = True
     if not blocked and dst.memory.pop('重生免异常', 0):
+        if b.rules_version>=11 and dst.soul==2098 and dst.spend('白皑入口'):
+            dst.marks['白皑免疫']=status
         blocked = True
     if dst.uid == 3711 and b.chance(monica.layers(dst)*.25):
         blocked = True
@@ -270,6 +275,8 @@ def cover_broken(b, dst):
 def attack_reductions(b, dst, cast):
     """Return the ordinary and independent reduction rates, in that order."""
     ordinary = dst.value('减伤') + dst.temp['魔君减伤']
+    if b.rules_version >= 11 and dst.soul == 1859:
+        ordinary += dst.temp['霜浮之刃']
     if b.rules_version >= 5:
         ordinary += dst.value('古龙攻击减伤') + (.5 if dst.temp['心盾'] else 0)
     # Glossaries 87, 487 and 488 plus helper 177. Only 琼华之庇
@@ -300,7 +307,10 @@ def charged_reductions(b, src, dst, amount, cast):
     if dst.uid == 3788:
         guards = dst.spend('减半'), False
     else:
-        guards = dst.trial_only and dst.spend('下次攻击减伤'), dst.spend('减半')
+        if b.rules_version >= 11 and dst.trial_only and dst.spend('下次攻击七成'):
+            guards = 70, dst.spend('减半')
+        else:
+            guards = dst.trial_only and dst.spend('下次攻击减伤'), dst.spend('减半')
     if cast:
         cast.half_guards = guards
     return guards

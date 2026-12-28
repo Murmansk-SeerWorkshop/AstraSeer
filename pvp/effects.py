@@ -2,7 +2,7 @@
 from .catalog import STAGES, NAMES, effectiveness, parts
 from .state import WEAK, bind_faith, is_control
 from .terms import status_name
-from . import conditions, entry_fields, passives, poluo, registry, trial_passives as trial, soul_group_b_special as team_rules
+from . import conditions, entry_fields, passives, poluo, registry, soul_arrivals, trial_passives as trial, soul_group_b_special as team_rules
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
 _SACRIFICE_ARGS = {574: (), 753: (5,), 754: (2,)}
@@ -144,19 +144,33 @@ class Effects:
         return self._mark_knockout(v, '后继吸取分母', divisor)
 
     def pp(self, u, change, ids=None):
+        if self.experimental and self.rules_version >= 11 and change > 0 and u is self.front(u.side):
+            from .trial_domains import blocks_pp
+            if blocks_pp(self, u):
+                return 0
         if change < 0 and self.bench_safe(u):
             return 0
         delta = 0
+        cleared = False
         for sid in (ids if ids is not None else u.pp):
             new = min(u.skills[sid].pp, max(0, u.pp[sid] + change))
+            if self.rules_version >= 11 and change < 0 and u.pp[sid] and u.value('保留首气'):
+                new = max(1, new)
             if u.pp[sid] and not new and change <= -99:
                 new = passives.on_pp_clear(self, u, sid)
+                cleared |= not new
             delta += new - u.pp[sid]
             if self.ledger is not None:
                 self.ledger.pp(self, u, sid, u.pp[sid], new, '效果')
             u.pp[sid] = new
         if delta:
             self.note(u, f'技能 PP 合计 {delta:+d}')
+        if cleared and self.rules_version>=11 and self.experimental and u.uid==4000:
+            from .trial_history import stamp
+            stamp(self,u.memory,'清气回合')
+        if cleared and self.rules_version >= 11 and self.experimental and self.party[1-u.side].get('奈落伏尸'):
+            from .soul_closing import consume_corpse
+            consume_corpse(self,u)
         return delta
 
     def purge(self, u):
@@ -171,6 +185,9 @@ class Effects:
         observe = self.rules_version >= 5 and v.trial_only and v.hp and u.hp and u is self.front(u.side)
         entries = u.entries, v.entries
         self.note(u, '消除回合效果 ' + '、'.join(keys))
+        if self.rules_version >= 11 and active and u.charges['消强扣限']:
+            from .trial_corona import remove_cap
+            remove_cap(self,u)
         passives.on_purge(self, u, keys)
         registry.on_purge(self, u, active)
         if observe and entries == (u.entries, v.entries):
@@ -202,6 +219,8 @@ class Effects:
     def clear_stages(self, u, positive=True):
         if positive and trial.invoke(self, u, 'prevent_removal', '强化'):
             return {}
+        if not positive and self.rules_version >= 11 and u is self.front(u.side) and self.enemy(u).charges['厄难封锁']:
+            return {}
         if u.value('锁强化' if positive else '锁弱化'):
             return {}
         gone = {k: v for k, v in u.stages.items() if v > 0} if positive else {
@@ -211,6 +230,9 @@ class Effects:
         if gone:
             self.note(u, '清除强化' if positive else '解除弱化')
             if positive:
+                if self.rules_version >= 11 and u.charges['消强扣限']:
+                    from .trial_corona import remove_cap
+                    remove_cap(self,u)
                 passives.on_boosts_cleared(self, u)
                 if u.trial_only:
                     registry.trial_event(self, u, 'boosts_cleared', gone.copy())
@@ -320,8 +342,14 @@ class Effects:
         return bool(effect and effect.start <= u.turn < effect.stop
                     and status != status_name(effect.value))
 
+    def ghost_prison(self, u):
+        return (self.experimental and self.rules_version >= 11
+                and self.party[u.side].get('四杀鬼囹', 0) >= self.turn)
+
     def inflict(self, src, dst, status, turns=1, chance=1, *, reflected=False, later=False, from_field=False):
         if not dst.hp:
+            return False
+        if self.ghost_prison(src):
             return False
         if src is not dst and not reflected:
             if (src.temp['限制攻效'] or self.party[src.side].get('圣语空心', 0) >= self.turn
@@ -330,8 +358,24 @@ class Effects:
             src.attempts.append((status, turns))
             if self.experimental and self.rules_version >= 5:
                 trial.status_attempt(self, src, dst, status, chance)
-            if passives.blocks_status_attempt(self, src, chance):
+            if (self.rules_version >= 11 and dst.soul == 2058 and self.experimental
+                    and dst is self.enemy(src) and src is self.enemy(dst)):
+                applied = self._apply_status(src, dst, status, turns, chance, reflected, later, from_field)
+                trial.invoke(self, dst, 'after_attempt', chance)
+                return applied
+        return self._apply_status(src, dst, status, turns, chance, reflected, later, from_field)
+
+    def _apply_status(self, src, dst, status, turns, chance, reflected, later, from_field):
+        if (self.rules_version >= 11 and chance <= .5 and self.party[src.side].get('寒月')):
+            return False
+        if self.rules_version >= 11 and status == '诅咒' and src is not dst:
+            if dst.memory['魔眼免咒']:
                 return False
+            if self.party[src.side].get('混沌魔眼'):
+                chance = 0 if src.charges['魔眼已用'] else 1
+                src.charges['魔眼已用'] = 1
+        if src is not dst and not reflected and passives.blocks_status_attempt(self, src, chance):
+            return False
         if not self.chance(chance):
             return False
         if passives.absorb(self, dst, '异常'):
@@ -348,7 +392,10 @@ class Effects:
                 message = '免疫' if reflected and self.rules_version >= 2 else '免疫并反弹'
                 self.note(dst, message + status)
                 if not reflected:
-                    self.inflict(dst, src, as_status or status, turns, reflected=True, later=later)
+                    rebounded = self.inflict(dst, src, as_status or status, turns, reflected=True, later=later)
+                    if self.rules_version >= 11 and rebounded and status in ('睡眠', '疲惫'):
+                        from .trial_inscriptions import wake
+                        wake(dst, as_status or status)
                 return False
         # A field can be resisted, but has no attacking pet to reflect onto.
         if src is not dst or from_field:
@@ -359,32 +406,78 @@ class Effects:
                            and self.trigger('blocks_status', dst, status))
                        or (self.experimental and team_rules.blocks_status(self, dst, status))
                        or dst.spend('免异常'))
+            if self.rules_version>=11 and self.experimental and self.party[dst.side].get('白皑免疫'+status):
+                blocked=True
             blocked = passives.status_protection(self, dst, status, blocked)
+            if not blocked and self.rules_version >= 11 and self.experimental and dst is self.front(dst.side):
+                party = self.party[dst.side]
+                if dst.soul == 1948 and src.memory['狩杀之的'] and src.shield and src.cover:
+                    blocked = True
+                elif party.get('和平对抗',0)>0:
+                    party['和平对抗'] = max(1,party['和平对抗']-1)
+                    blocked = True
+            if not blocked and self.rules_version >= 11 and dst.spend('圣华免疫'):
+                dst.temp['圣华免疫次数'] += 1
+                blocked = True
             if not blocked and self.party[dst.side].get('免异常次数'):
                 self.party[dst.side]['免异常次数'] -= 1
                 blocked = True
-            if blocked or self.chance(passives.status_resistance(self, dst, status) / 100):
+            resisted = not blocked and self.chance(passives.status_resistance(self, dst, status) / 100)
+            if resisted and self.rules_version >= 11 and self.experimental and self.party[dst.side].get('缚神结界'):
+                from .trial_glyphs import convert
+                if convert(self, dst, status):
+                    status, resisted = '诅咒', False
+            if blocked or resisted:
                 self.note(dst, '免疫' + status)
                 if self.experimental:
                     team_rules.status_event(self, dst, status, immune=True)
                 registry.trial_event(self, dst, 'status_immunity', status)
                 return False
+        if (self.rules_version >= 11 and self.experimental and dst.soul in (1586, 2055)
+                and dst.entries and dst.temp['神祇流血'] == dst.entries and dst is self.front(dst.side)):
+            status = '流血'
+        original = status
         status, turns = passives.incoming_status(self, dst, status, turns)
+        if self.rules_version >= 11 and dst.charges['砥砺盾'] and self.effective_shield(dst):
+            status, turns = '砥砺', 3
+        if self.rules_version >= 11 and dst.soul in (1886, 1860):
+            from .soul_covenants import convert as marked_conversion
+            status, turns = marked_conversion(self, dst, status, turns)
+        if self.rules_version >= 11 and dst.soul == 1763 and dst.charges['春啼待录']:
+            dst.charges.pop('春啼待录')
+            dst.marks['春啼记录'] = status
+            status, turns = '混乱', 3
+        if self.rules_version >= 11 and dst.soul == 2019 and status != original:
+            dst.charges['甲虫计数'] = min(4, dst.charges['甲虫计数']+1)
+        convert = (self.rules_version >= 11 and self.experimental and dst.soul == 2062
+                   and dst.charges['劫炎转化'] and dst is self.front(dst.side))
+        if convert:
+            status, turns = '烧伤', 2
         stop = conditions.deadline(self, dst, status, turns, later)
         if dst.status.get(status, 0) >= stop:
             return False
-        if src is not dst and registry.spend_status_guard(self, dst, src, status):
+        if ((src is not dst or from_field) and soul_arrivals.warm_snow(self, dst, status)
+                or src is not dst and registry.spend_status_guard(self, dst, src, status)):
             self.note(dst, '免疫' + status)
             if self.experimental:
                 team_rules.status_event(self, dst, status, immune=True)
             registry.trial_event(self, dst, 'status_immunity', status)
             return False
+        if convert:
+            dst.spend('劫炎转化')
         first = status not in dst.status
         dst.status[status] = stop
         if first and self.rules_version >= 6 and status == '狂信' and not dst.memory['信仰对象']:
             bind_faith(dst, src)
         if first and self.experimental:
             team_rules.status_event(self, dst, status)
+            if self.rules_version >= 11:
+                from .soul_group_c_late import status_support
+                status_support(self, dst)
+                if dst is self.front(dst.side):
+                    for owner in (dst, self.enemy(dst)):
+                        if owner.soul in (2100, 2108):
+                            trial.invoke(self, owner, 'enter_status', dst, status)
         self.note(dst, f'进入{status} {turns} 回合')
         if status in (*conditions.EVOLVE, '诅咒') and dst.spend('终止衍化'):
             conditions.expire(self, dst, status, later=False)
@@ -410,6 +503,13 @@ class Effects:
                                    reason='场下保护', raw=before-value)
             return
         u.hp = value
+        if self.rules_version >= 11 and self.experimental:
+            if kind == '复活' and u.hp:
+                from .soul_covenants import revival
+                revival(self)
+            elif before and not u.hp and u.soul == 1547 and u is not self.front(u.side):
+                from .soul_covenants import forge
+                forge(self, u)
         if self.ledger is not None:
             self.ledger.direct(self, src or u, u, kind, before, reason=reason, raw=abs(before-value))
 
@@ -476,6 +576,11 @@ class Effects:
         # Credit the actual recovery even if its reaction drains HP again.
         if gain and self.experimental and self.rules_version >= 5:
             entry = u.entries
+            if self.rules_version >= 11 and not u.temp['首获治疗']:
+                from .soul_covenants import tea
+                u.temp['首获治疗'] = 1
+                if tea(self, u):
+                    self.inflict(self.enemy(u), u, '中毒', 2)
             trial.after_heal(self, u, gain)
             if gain > 0 and u.hp and u is self.front(u.side) and entry == u.entries:
                 registry.trial_event(self, self.enemy(u), 'enemy_heal', gain)
@@ -495,14 +600,33 @@ class Effects:
     def _heal(self, u, n, skill, event=None, *, lethal=False):
         if not u.hp and not lethal:
             reason = '体力为零'
+        elif self.ghost_prison(u):
+            reason = '四杀鬼囹'
+        elif (self.rules_version >= 11 and skill and self.experimental and u is self.front(u.side)
+              and self.enemy(u).value('次元领域')):
+            reason = '次元领域'
         elif self.annihilated(u):
             reason = '湮灭'
+        elif (self.rules_version >= 11 and u.memory['处决印记'] >= 2
+              and u.memory['处决截止'] >= u.turn and u.memory['处决截止']):
+            reason = '处决'
         elif self.experimental and u is self.front(u.side) and trial.invoke(self, self.enemy(u), 'blocks_opponent_heal'):
             reason = '帝君禁疗'
         elif self.experimental and u is self.front(u.side) and trial.invoke(self, self.enemy(u), 'blocks_heal'):
             reason = '烧伤禁疗'
         elif self.rules_version >= 5 and self.experimental and u.value('星火之灼'):
             reason = '星火之灼'
+        elif (self.rules_version >= 11 and self.experimental and skill and n > 0
+              and (u.value('恢复转伤') or u.value('印记转伤')) and self._healing_sealed(u, skill)):
+            reason = '恢复转伤'
+            if not u.temp.get('恢复转伤中'):
+                u.temp['恢复转伤中'] = 1
+                try:
+                    divisor = u.value('印记转伤') or u.value('恢复转伤')
+                    kind = '真实' if u.value('印记转伤') else '百分比'
+                    self.damage(self.enemy(u), u, int(n)//divisor, kind, reason=reason)
+                finally:
+                    u.temp.pop('恢复转伤中', None)
         elif u.value('禁疗') and self._healing_sealed(u, skill):
             reason = '禁疗'
         else:
@@ -510,6 +634,10 @@ class Effects:
         if reason:
             if event:
                 event['reason'] = reason
+            return 0
+        if self.rules_version>=11 and u.spend('漫雾减疗'):
+            if event:
+                event['reason']='漫雾敛息'
             return 0
         if '星赎' in u.status:
             n *= 1.3
@@ -542,7 +670,8 @@ class Effects:
 
     def shield_disabled(self, u):
         """Glossaries 284 and 371–373. Suspend shield effects, keep its points."""
-        return self.rules_version >= 5 and self.experimental and u.memory['蚀砚之泪'] >= 3
+        return self.rules_version >= 5 and self.experimental and (
+            u.memory['蚀砚之泪'] >= 3 or (self.rules_version >= 11 and bool(u.temp['星烁失盾'])))
 
     def effective_shield(self, u):
         return 0 if self.shield_disabled(u) else u.shield
@@ -569,6 +698,8 @@ class Effects:
             else:
                 passives.cover_broken(self, u)
             registry.trial_event(self, u, 'shield_broken', kind)
+            if self.rules_version >= 11 and kind == '盾' and not u.shield:
+                u.charges.pop('砥砺盾', None)
         finally:
             if previous is None:
                 del self._shield_event
@@ -605,7 +736,11 @@ class Effects:
     def blessing(self, u):
         passives.blessing(self, u)
 
-    def ko(self, src, dst):
+    def ko(self, src, dst, *, instant=False):
+        if instant and self.rules_version >= 11 and self.experimental and dst.hp:
+            from .soul_group_c_late import intercept_instant_ko
+            if self.immune(dst, '秒杀') or intercept_instant_ko(self, dst):
+                return False
         if passives.prevents_bench_loss(self, dst, '归零'):
             return
         if dst.hp:
@@ -618,8 +753,10 @@ class Effects:
             self.blessing(dst)
             if self.ledger is not None:
                 self.ledger.end(event, dst, loss=event['before'])
+            return True
+        return False
 
-    def element_damage(self, src, dst, amount, element, *, reason=''):
+    def element_damage(self, src, dst, amount, element, *, reason='', review_cast=None):
         """Helpers 168/170. Declared points times the current type matchup only."""
         if self.rules_version < 5 or not self.experimental or not src.trial_only:
             return 0
@@ -628,7 +765,7 @@ class Effects:
         element = ''.join(parts(element.replace('•', '·')))
         factor = effectiveness(element, dst.element)
         formula = dict(element=element, base=amount, factor=factor)
-        return self._packet(src, dst, int(amount*factor), '属性', None, False, reason, formula)
+        return self._packet(src, dst, int(amount*factor), '属性', review_cast, False, reason, formula)
 
     def damage(self, src, dst, amount, kind, *, cast=None, reflected=False, reason=''):
         """Return damage credited before survival effects. The ledger also reports net HP."""
@@ -650,6 +787,10 @@ class Effects:
         """2228 and glossary 268/302. Use integer percentages and truncate once."""
         if self.rules_version < 5 or not self.experimental:
             return amount
+        if self.rules_version >= 11:
+            tier = src.value('浪潮减伤')
+            if (tier >= 3 and kind == '攻击') or (tier >= 5 and kind in ('固定', '百分比')):
+                amount = amount*7//10
         rate = src.value('固定百分比输出降低') if kind in ('固定', '百分比') else 0
         fear = src.value('威怯')
         tangled = kind == '攻击' and src.value('星芳之缠')
@@ -667,6 +808,8 @@ class Effects:
                 event['reason'] = '伤害为零' if not amount else '体力为零'
             return 0
         kind = passives.damage_kind(src, kind, event)
+        if self.rules_version >= 11 and kind != '真实' and dst.value('受伤翻倍'):
+            amount *= 2
         if self.party[src.side].get('圣语空心', 0) >= self.turn:
             if event:
                 event['reason'] = '圣语空心'
@@ -683,9 +826,33 @@ class Effects:
                 self.note(src, f'臣服使{kind}伤害归零')
                 return 0
             exposed = kind == '攻击' and self.attack_immunity_disabled(dst)
+            if self.rules_version >= 11 and dst.soul == 875 and kind == '攻击' and not exposed:
+                from .soul_scales import absorb as royal_scale
+                if royal_scale(self, dst, kind, amount):
+                    if event:
+                        event['reason'] = '邪龙龙鳞免疫'
+                    return 0
             if not exposed and passives.absorb(self, dst, kind):
                 if event:
                     event['reason'] = '龙鳞吸收'
+                return 0
+            if self.rules_version >= 11 and kind == '攻击' and self.party[dst.side].get('帽子'):
+                from .soul_closing import hat
+                if hat(self,dst):
+                    if event:
+                        event['reason'] = '帽子'
+                    return 0
+            if self.rules_version >= 11 and kind in ('固定','百分比') and dst.spend('哀霆之声'):
+                if event:
+                    event['reason'] = '哀霆之声'
+                return 0
+            if self.rules_version >= 11 and kind in ('固定', '百分比') and dst.spend('战魂粉伤'):
+                if event:
+                    event['reason'] = '战魂附体'
+                return 0
+            if self.rules_version >= 11 and kind in ('固定','百分比') and src.value('禁粉伤'):
+                if event:
+                    event['reason']='禁粉伤'
                 return 0
             if kind in ('固定', '百分比') and not reflected and not silent:
                 if (dst.value('弹粉') or (self.rules_version >= 5 and dst.trial_only
@@ -704,6 +871,9 @@ class Effects:
                 self.note(dst, f'免疫{kind}伤害')
                 if not silent:
                     trial.invoke(self, dst, 'damage_immunity', kind, amount)
+                    if self.rules_version >= 11 and kind == '攻击' and dst.charges['飞镰专属']:
+                        self.heal(dst, amount)
+                        self.cleanse(dst)
                 return 0
             if self.experimental:
                 amount = team_rules.received_damage(self, dst, kind, amount, cast, src=src, reflected=reflected)
@@ -720,10 +890,19 @@ class Effects:
                     event['adjusted'] = amount
                 amount = passives.share_damage(self, dst, amount, event)
                 return self._lose_hp(src, dst, amount, kind, cast, silent, event, reflected)
+            if self.experimental and self.rules_version >= 11 and kind in ('攻击', '固定', '百分比'):
+                if dst.memory['致命裂痕']:
+                    amount = amount*5//4
+                if src.memory['致命裂痕'] >= 2:
+                    amount = amount*3//4
+            if self.rules_version>=11 and kind=='攻击' and dst.spend('初始抵挡'):
+                amount = amount*(100-dst.charges['初始减伤'])//100
             if dst.value('易伤'):
                 amount *= 2
             # SeerAPI config-sources/unity/helper.json 174–181. Extra damage
             # (fixed/percentage) has separate resistance and cover rules.
+            if self.rules_version >= 11 and kind == '攻击' and dst.value('失心易伤'):
+                amount = amount*11//5
             if kind == '攻击' and dst.spend('下击易伤'):
                 amount *= 2
             if self.rules_version < 5 and kind == '攻击' and dst.spend('古龙减伤'):
@@ -743,6 +922,8 @@ class Effects:
             if kind in ('固定', '百分比'):
                 direct = (not reflected and not silent and src is self.front(src.side) and dst is self.enemy(src))
                 amount = passives.extra_damage(self, src, amount, kind, direct=direct)
+                if self.rules_version >= 11 and direct and src.temp['猎魂增粉']:
+                    amount = amount*14//10
                 if '星哲' in src.status:
                     amount = amount*13//10
                 if (self.rules_version >= 6 and kind == '百分比'
@@ -780,9 +961,11 @@ class Effects:
                     ordinary += .8  # 280 protects the holder's opponent.
                 half, extra_half = passives.charged_reductions(self, src, dst, amount, cast)
                 if half:
-                    ordinary += .5
+                    ordinary += .7 if half == 70 else .5
                 if self.rules_version >= 5 and self.experimental:
                     ordinary += dst.value('后继攻击固定减伤')
+                    if self.rules_version >= 11 and self.party[dst.side].get('时空交错减伤回合') == self.turn:
+                        ordinary += .6
                     if dst.temp['逆维矩阵减伤']:
                         ordinary += .5
                 reduction = min(ceiling, ordinary) * (1-ignore)
@@ -801,6 +984,8 @@ class Effects:
                     if adjusted is not None:
                         amount = adjusted
                 if (not src.value('穿限') and not passives.ignores_caps(cast)
+                        and not (self.rules_version >= 11 and getattr(cast,'ice_pierce',False))
+                        and not getattr(cast, 'uncapped', False)
                         and not registry.trial_attack_has(cast, 697, rules_version=self.rules_version)):
                     if src.value('输出上限'):
                         amount = min(amount, src.value('输出上限'))
@@ -827,6 +1012,9 @@ class Effects:
                     self.note(dst, '免疫攻击伤害')
                     if not silent:
                         trial.invoke(self, dst, 'damage_immunity', kind, amount)
+                    if self.rules_version >= 11 and kind == '攻击' and dst.charges['飞镰专属']:
+                        self.heal(dst, amount)
+                        self.cleanse(dst)
                     return 0
                 if not exposed and cast and passives.blocks_damage(self, dst, cast):
                     if event:
@@ -845,7 +1033,11 @@ class Effects:
             # one-use conversions (including 1314) until a later hit needs one.
             timed = self.rules_version >= 5 and kind == '攻击' and dst.value('攻击转化')
             if not exposed and amount > 0 and (dst.value('转化') or timed or dst.spend('转化')
-                                               or (kind == '攻击' and dst.spend('攻击转化'))):
+                                               or (kind == '攻击' and dst.spend('攻击转化'))
+                                               or (kind == '攻击' and self.rules_version >= 11 and dst.charges['山祇恩怜'])):
+                if (kind == '攻击' and self.rules_version >= 11 and dst.charges['山祇恩怜']
+                        and not timed and not dst.value('转化')):
+                    dst.memory['山祇再临'] = int(dst.charges.pop('山祇恩怜') == self.turn)
                 if event:
                     event['reason'] = '转化为恢复'
                 self.heal(dst, amount)
@@ -882,12 +1074,18 @@ class Effects:
         # Glossaries 363 and 366. Test lethality on actual incoming HP loss,
         # after absorption and sharing. Retention also applies to true damage.
         amount = max(0, int(amount))
+        if kind == '攻击' and getattr(cast, 'mercy', False):
+            amount = min(amount, max(0, dst.hp-1))
         if self.rules_version >= 5 and dst.trial_only and not silent:
             amount = trial.pending(self, dst, kind, amount, cast, event)
         if self.rules_version >= 6 and not silent and self.experimental and dst.marks.get('谋死'):
             amount = poluo.damage(self, src, dst, amount, kind, cast)
             if amount >= dst.hp > 0:
                 poluo.advance(self, dst)
+        if (self.rules_version >= 11 and self.experimental and not silent and amount >= dst.hp > 0
+                and src and src.uid == 3847 and src.side != dst.side):
+            from .relics import lethal
+            lethal(self, src)
         if (self.rules_version >= 6 and not silent and amount >= dst.hp > 0
                 and dst.memory['鸣銮之罚']):
             dst.temp['鸣銮濒死'] = 1
@@ -911,8 +1109,13 @@ class Effects:
         loss = min(dst.hp, amount)
         if loss:
             dst.hp -= loss
+            if self.rules_version >= 11 and not dst.hp and dst.soul == 1547 and dst is not self.front(dst.side):
+                from .soul_covenants import forge
+                forge(self, dst)
             if kind == '攻击':
                 dst.temp['技能承伤'] += amount
+                if self.rules_version >= 11:
+                    dst.charges.pop('魔眼已用', None)
                 dst.memory['上次受击'] = amount
                 if self.rules_version >= 5:
                     # Actual HP lost excludes shields and overkill. Keep the
@@ -926,6 +1129,9 @@ class Effects:
             if dst is not self.front(dst.side):
                 party = self.party[dst.side]
                 party['场下受伤'] = party.get('场下受伤', 0)+loss
+            if self.rules_version>=11 and self.experimental and loss and (kind=='真实' or dst.uid==4000):
+                from .trial_history import last_loss
+                last_loss(self,src,dst,kind,cast)
             src.temp['造成伤害'] += loss
             src.memory['上次伤害'] = loss
             dst.temp['受到伤害'] += loss
@@ -946,6 +1152,10 @@ class Effects:
                 elif dst.hp and not silent:
                     # 300 specifies an HP increase, not a recovery event.
                     self.set_hp(dst, dst.hp + loss*8//10, '增加体力', reason='砥砺')
+            if (self.rules_version >= 11 and self.experimental and kind == '攻击' and cast
+                    and dst.memory['虚饰弧光'] and not silent and self._current_attack(cast, src, dst)):
+                from .soul_loki import arc
+                arc(self, dst)
             passives.after_loss(self, src, dst, loss, kind, silent)
             if self.rules_version >= 5 and dst.trial_only and kind in ('固定', '百分比') and dst.hp and not silent:
                 self.trigger('after_extra_damage', dst, kind, loss)

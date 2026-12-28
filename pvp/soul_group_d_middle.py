@@ -54,6 +54,22 @@ _NO_LOW_CHANCE = frozenset((
 ))
 
 
+
+# Rule 11 extends the reviewed SeerAPI table. An empty soul slot cannot
+# inflict an anomaly. Conditional chance, reflection, multiple rolls and
+# alternate marks are classified only when their behavior is explicit.
+_LOW_CHANCE_11 = _LOW_CHANCE | frozenset((750, 885, 1081, 1091, 1113, 1733, 1867, 1936, 1952, 2173))
+_NO_LOW_CHANCE_11 = _NO_LOW_CHANCE | frozenset((
+    None,
+    393, 697, 744, 777, 796, 836, 856, 871, 875, 912, 921, 951, 969, 976, 1067, 1149, 1229,
+    1258, 1340, 1394, 1427, 1433, 1436, 1458, 1547, 1553, 1564, 1570, 1577, 1580, 1581, 1597,
+    1598, 1600, 1605, 1606, 1612, 1626, 1645, 1660, 1664, 1668, 1685, 1710, 1711, 1713, 1717,
+    1719, 1720, 1722, 1725, 1729, 1738, 1747, 1751, 1761, 1763, 1769, 1781, 1783, 1809, 1816,
+    1819, 1826, 1833, 1836, 1838, 1842, 1846, 1851, 1860, 1863, 1864, 1873, 1881, 1886, 1895,
+    1904, 1912, 1939, 1948, 1951, 1954, 2006, 2008, 2018, 2019, 2024, 2030, 2050, 2055, 2058,
+    2062, 2084, 2099, 2103, 2108, 2110, 2120, 2127, 2145, 2153, 2161, 2168, 2169, 2170, 2175,
+))
+
 def _active(b, u):
     return b.rules_version >= 5 and b.experimental and u.trial_only and u.hp > 0 and b.front(u.side) is u
 
@@ -95,10 +111,11 @@ def initialize(b, u, v):
         return
     if u.soul == 2009 and '英雄之耀' not in u.memory:
         others = [p.soul for p in party_members(b, u.side) if p is not u]
-        if any(mark not in _LOW_CHANCE and mark not in _NO_LOW_CHANCE for mark in others):
+        low, clear = (_LOW_CHANCE_11, _NO_LOW_CHANCE_11) if b.rules_version >= 11 else (_LOW_CHANCE, _NO_LOW_CHANCE)
+        if any(mark not in low and mark not in clear for mark in others):
             b.note(u, '试验 · 队友特性分类待核，跳过英雄之耀')
             return
-        layers = max(0, min(5, sum(-1 if mark in _LOW_CHANCE else 1 for mark in others)))
+        layers = max(0, min(5, sum(-1 if mark in low else 1 for mark in others)))
         u.memory['英雄之耀'] = layers
         gain = abs(u.base['atk'] - u.base['spa']) * 15 * layers // 100
         for stat in ('def', 'spd', 'spe'):

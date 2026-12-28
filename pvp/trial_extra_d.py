@@ -9,6 +9,7 @@ from .peak_terms import stage_change
 from .terms import status_name
 from .trial_extra_a_common import inflict
 from .trial_hooks import eligible
+from .trial_bindings import resolve
 
 
 CLAUSES = {
@@ -84,7 +85,7 @@ def compile_clause(sid, eid, args):
 
 
 def _active(b, u, sid, eid, args, phase):
-    plan = compile_clause(sid, eid, args)
+    plan = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return (eligible(b, u, phase) and sid in u.skills
             and (phase == plan or isinstance(plan, tuple) and phase in plan))
 

@@ -14,11 +14,32 @@ from tools import exercise_roster as ex
 
 
 class RosterExercise(TestCase):
+    def test_carry_only_weapons_are_not_counted_as_casts(self):
+        for sid in (28764, 37429):
+            row = ex.probe(4657, 1859, sid, 10008, seed=991)
+            self.assertIsNone(row['failure'])
+            self.assertTrue(row['replay_ok'] and row['carry_only'])
+            self.assertFalse(row['legal'] or row['executed'])
+
+    def test_exercise_never_credits_automatic_fifth_as_ordinary(self):
+        row = ex.probe(4911, 2097, 38417, 10008)
+        self.assertIsNone(row['failure'])
+        self.assertTrue(row['executed'] and row['replay_ok'])
+        self.assertEqual(row['steps'], 2)
+
+    def test_resonator_needs_fifth_before_verifying_ordinary_moves(self):
+        for foe in ex.COMMANDS:
+            old = ex.probe(4816, 2008, 29148, foe, rules_version=10)
+            self.assertTrue(old['invalid'])
+            row = ex.probe(4816, 2008, 29148, foe, rules_version=11)
+            self.assertIsNone(row['failure'])
+            self.assertEqual((row['steps'], row['successful'], row['replay_ok']), (2, True, True))
+
     def test_all_souls_and_defaults_cover_the_same_pet_move_pairs(self):
         trial = data(experimental=True)
         all_cases = ex.combinations()
         defaults = ex.combinations(default_only=True)
-        self.assertEqual((len(all_cases), len(defaults)), (4329, 3261))
+        self.assertEqual((len(all_cases), len(defaults)), (6074, 4754))
         self.assertEqual(set(all_cases), {(uid, s, m['id']) for uid, p in trial.items()
                                          for s in ([m['id'] for m in p['souls']] or [None]) for m in p['skills']})
         self.assertEqual(set(defaults), {(uid, p['souls'][-1]['id'] if p['souls'] else None, m['id'])
@@ -26,7 +47,7 @@ class RosterExercise(TestCase):
         self.assertIn((4861, 2046, 38237), all_cases)
         self.assertNotIn((4861, 2046, 38236), all_cases)  # Conflicting source titles.
         self.assertEqual(ex.probe(4861, 2046, 38236, 10390)['failure']['stage'], 'setup')
-        self.assertEqual((len(data()), len(trial)), (24, 165))
+        self.assertEqual((len(data()), len(trial)), (24, 242))
         self.assertNotIn(2724, data())
 
     def test_unlock_uses_two_real_setup_steps_in_a_trial_replay(self):
@@ -160,6 +181,24 @@ class RosterExercise(TestCase):
                 self.assertEqual(row['failure']['commands'], [[31056, 10390]])
                 self.assertIn('快照' if field == 'hp' else '随机', row['failure']['message'])
 
+    def test_scoped_exercise_covers_union_and_filters_teams(self):
+        old = ex.roster_ids('legacy165')
+        new = ex.roster_ids('added')
+        december = ex.roster_ids('december')
+        ranked = ex.roster_ids('ranked120')
+        self.assertEqual([len(ids) for ids in (old, new, december, ranked)], [165, 77, 222, 120])
+        self.assertEqual(december - old, new)
+        self.assertEqual(ex.roster_ids('all'), old | new)
+        self.assertEqual(sum(u in ranked for u, _, _ in ex.combinations(default_only=True)), 2386)
+        with redirect_stdout(StringIO()) as out, patch.object(Match, 'replay', wraps=Match.replay) as replay:
+            code = ex.main(['--roster', 'added', '--uid', '4646', '--foe', '10390',
+                            '--teams', '2', '--steps', '4', '--json'])
+        result = json.loads(out.getvalue())
+        self.assertEqual((code, result['selected']['pets'], result['teams']['replay_ok']), (0, 1, 2))
+        for call in replay.call_args_list[-2:]:
+            for side in ('left', 'right'):
+                self.assertTrue(all(row['uid'] in new for row in call.args[0]['setup'][side]))
+
     def test_smoke_limits_battles_without_shrinking_catalog(self):
         with redirect_stdout(StringIO()) as out:
             code = ex.main(['--smoke', '--json'])
@@ -167,7 +206,7 @@ class RosterExercise(TestCase):
         result = json.loads(out.getvalue())
         counts, probes = result['catalog'], result['probes']
         self.assertEqual([counts[k] for k in ('pets', 'skills', 'souls', 'pairs', 'combinations')],
-                         [165, 2618, 213, 3261, 4329])
+                         [242, 3668, 301, 4754, 6074])
         self.assertGreater(probes['executed'], 0)
         self.assertEqual(probes['cases'], 2 * result['selected']['combinations'])
         self.assertLess(probes['cases'], 2 * counts['combinations'])

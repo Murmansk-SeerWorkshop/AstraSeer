@@ -1,4 +1,4 @@
-"""Coverage and isolation of the 165-pet catalogue and its original 120-pet comparison set."""
+"""Coverage and isolation of the 242-pet catalogue and its original 120-pet comparison set."""
 import json
 import unittest
 from unittest.mock import patch
@@ -50,7 +50,7 @@ class TrialReport(unittest.TestCase):
         self.assertEqual((len(original), len({s for s, _ in original}), len({e for _, e in original})),
                          (1155, 742, 773))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (1185, 770, 773))
+                         (1244, 828, 773))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report(ranked_only=True)
@@ -570,7 +570,7 @@ class TrialPool(unittest.TestCase):
         with self.assertRaises(ValueError):
             Unit(4586, 0, 0)
         self.assertEqual(len(data()), 24)
-        self.assertEqual(len(data(experimental=True)), 165)
+        self.assertEqual(len(data(experimental=True)), 242)
         self.assertEqual(set(data()), set(DEFAULT))
         self.assertNotIn(4586, DEFAULT)
 
@@ -580,7 +580,7 @@ class TrialPool(unittest.TestCase):
         pool = data(experimental=True)
         self.assertEqual(list(pool)[:len(chart)], [r['id'] for r in chart])
         self.assertEqual(set(pool), set(map(int, table['pets'])))
-        self.assertEqual(sum(len(p['souls']) for p in pool.values()), 213)
+        self.assertEqual(sum(len(p['souls']) for p in pool.values()), 301)
         self.assertFalse(set(combat()['skills']) & set(table['skills']))
         known = set()
         for uid, row in pool.items():
@@ -600,7 +600,7 @@ class TrialPool(unittest.TestCase):
                 for eid, _ in raw:
                     self.assertIn(trigger_tag(eid), ('iconHit', 'iconInherent', 'iconComp', 'unmarked'))
                 self.assertEqual(bool(skill_note(uid, sid)), bool(skill_detail(uid, sid)))
-        self.assertEqual(len(known), 2618)
+        self.assertEqual(len(known), 3668)
         self.assertIn('冲突', explain('skill', 38236))
         with self.assertRaises(ValueError):
             skill(4861, 38236, experimental=True)

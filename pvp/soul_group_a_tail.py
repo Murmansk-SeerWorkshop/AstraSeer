@@ -1,4 +1,5 @@
 """Rule-5 trial soulmarks for 萨瑞卡、混沌魔尊、混沌·哈肯萨."""
+from .oracle import draw as draw_statuses
 from .catalog import parts
 from .soul_group_a_roster import members
 from .state import CONTROL, WEAK
@@ -35,9 +36,9 @@ def _record(b, u, name, triggered=True, **details):
 
 def _random_ailment(b, u, v, rate, *, controls=False):
     if v.hp:
-        name = b.rng.choice(CONTROL if controls else _AILMENTS)
-        applied = b.inflict(u, v, name, chance=rate/100)
-        _record(b, u, '混沌魔尊随机异常', applied, ailment=name)
+        for name in draw_statuses(b, u, CONTROL if controls else _AILMENTS):
+            applied = b.inflict(u, v, name, chance=rate/100)
+            _record(b, u, '混沌魔尊随机异常', applied, ailment=name)
 
 
 def enter(b, u, v):

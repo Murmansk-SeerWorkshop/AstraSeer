@@ -44,7 +44,7 @@ def hit(b, c, eid, args):
         code, chance = args
         if not v.hp or status_name(code) not in v.status or not b.chance(chance/100):
             return False
-        b.ko(u, v)  # Glossary 354, including normal revival checks.
+        b.ko(u, v, instant=True)  # Glossary 354, including normal revival checks.
         return True
     if eid == 497:
         base, step, cap = args
@@ -75,7 +75,7 @@ def hit(b, c, eid, args):
     if eid == 869:
         # The text counts triggers, unlike the uses in 497 and 1163.
         base, step, cap = args
-        key = '穹·戾临寰宇触发'
+        key = '穹·戾临寰宇触发' if c.id == 34599 else f'速度附伤·{c.id}'
         rate = min(cap, base + step*u.memory[key])
         loss = b.damage(u, v, u.stat('spe')*rate//100, '百分比')
         if loss and rate < cap:

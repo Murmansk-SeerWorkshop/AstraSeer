@@ -100,7 +100,7 @@ def hit(b,c):
             chance, code = params(37460, 1248)
             b.inflict(u, v, status_name(code), chance=chance/100)
         if v.hp < params(37460, 456)[0] or n >= 6:
-            b.ko(u,v)
+            b.ko(u, v, instant=True)
 
 
 def used(b,c):

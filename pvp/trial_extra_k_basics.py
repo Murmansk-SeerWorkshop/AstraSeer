@@ -70,7 +70,7 @@ def hit(b, c, eid, args):
     elif eid == 1101:
         if not v.hp or not b.chance(args[0]/100):
             return False
-        b.ko(u, v)  # Glossary 354, including the usual survival checks.
+        b.ko(u, v, instant=True)  # Glossary 354, including the usual survival checks.
     elif eid == 1299:
         u.give('轮回之狱', 3, c.id, later=v.acted)
     elif eid == 1306:

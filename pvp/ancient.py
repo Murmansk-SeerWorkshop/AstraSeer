@@ -1,4 +1,5 @@
 """乔列尼德, with pre-order skill-type checks and the mark on the next entrant."""
+from .oracle import draw as draw_statuses
 from .state import CONTROL, RESTRICT
 from .soul_terms import _verified
 from .peak_terms import params
@@ -10,7 +11,7 @@ PRIORITY, DIVISOR, SHIELD, GUARDS, REDUCTION, PER_FALLEN, THRESHOLD, _ = _verifi
 
 def enter(b, u):
     live = sum(p.hp > 0 for p in b.teams[u.side])
-    dead = sum(p.out and not p.memory['消逝'] for p in b.teams[u.side])
+    dead = b.fallen(u.side)
     shield = min(600, SHIELD*live) if u.soul == 832 else 100*live
     u.shield += shield
     u.charges['古龙增伤'] = dead
@@ -117,8 +118,12 @@ def hit(b, c):
         threshold, chance, count = params(31569, 1291)
         if c.damage > threshold:
             # The data gives the number of ailments but not their pool.
-            for _ in range(count):
-                b.inflict(u, v, b.rng.choice(CONTROL), chance=chance/100)
+            if b.rules_version >= 11 and b.party[u.side].get('堕灵神谕'):
+                for status in draw_statuses(b, u, CONTROL, count):
+                    b.inflict(u, v, status, chance=chance/100)
+            else:
+                for _ in range(count):
+                    b.inflict(u, v, b.rng.choice(CONTROL), chance=chance/100)
     elif sid == 29142:
         before = sum(u.stages.values())
         u.stages = v.stages.copy()
@@ -142,7 +147,7 @@ def hit(b, c):
         low, turns, _ = params(38075, 793)
         if c.damage > high:
             pool = [k for k in CONTROL if k not in RESTRICT]+['烧伤','冻伤','流血','中毒','寄生']
-            for key in b.rng.sample(pool, count):
+            for key in draw_statuses(b, u, pool, count):
                 b.inflict(u, v, key)
         elif c.damage < low:
             u.give('龙寤', turns, later=True)

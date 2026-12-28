@@ -5,10 +5,11 @@ owners never inherit standard callbacks, even when IDs overlap.
 """
 from math import isfinite
 
+from . import oracle
 from .peak_terms import SOULS
 from .terms import references
 from .trial_hooks import eligible
-from . import trial_passives as trial
+from . import soul_arrivals, trial_passives as trial
 from . import (ancient, armor, basic, blade, captain, chaos, constellation, dragon,
                forest, guardian, ice, machines, monica, mystic, radiance, rong, sand,
                serpent, star, thunder, tide, trial_effects, trial_souls, warriors, wuwei)
@@ -108,6 +109,8 @@ def trial_entries(b, arrivals):
     for u, entry, v, other_entry in pairs:
         if not u.hp or u is not b.front(u.side) or entry != u.entries:
             continue
+        if v is b.enemy(u) and other_entry == v.entries:
+            oracle.enter(b, u, v)
         trial_event(b, u, 'enter')
         if (u.hp and u is b.front(u.side) and entry == u.entries
                 and v is b.enemy(u) and other_entry == v.entries):
@@ -165,6 +168,10 @@ def opponent_use(b, c):
             handler(b, c)
             if not _active_pair(b, c):
                 return False
+    if b.rules_version >= 11 and c.move.attack and c.target.spend('战魂附体'):
+        b.grant_attack_immunity(c.target, 1)
+        if c.pp_before_use == c.move.pp:
+            c.target.charges['战魂粉伤'] = 1
     trial_event(b, c.target, 'opponent_use', c)
     return _active_pair(b, c)
 
@@ -265,6 +272,8 @@ def action_end(b, u):
 def leave(b, u, *, reason):
     """Departure cleanup alone accepts a dead trial owner."""
     if b.experimental and b.rules_version >= 5 and u is b.front(u.side):
+        if b.rules_version >= 11 and any(p.soul == 1819 for p in b.members(u.side)):
+            b.party[u.side]['上只等级'] = (u.slot, u.stages.copy())
         trial.carrier_leave(b, u, reason)
     if b.rules_version >= 5 and u.trial_only and u is b.front(u.side):
         trial_event(b, u, 'leave', reason)
@@ -300,7 +309,8 @@ def before_damage(b, c):
         if eid not in _HIT_MULTIPLIERS or not c.allows(eid):
             continue
         reviewed, factors = _HIT_MULTIPLIERS[eid]
-        if args not in reviewed or not trial_effects.has(c.id, eid, rules_version=b.rules_version):
+        extended = b.rules_version >= 11 and (eid, args) in ((1481, [30]), (1959, [100, 2]))
+        if (args not in reviewed and not extended) or not trial_effects.has(c.id, eid, rules_version=b.rules_version):
             continue
         # Glossary 8. Clear the old sleep before 36696 can inflict a new one.
         b.cleanse(c.target, ['睡眠'])
@@ -315,11 +325,13 @@ def trial_attack_has(c, eid, *, rules_version):
     minimum = 5 if eid in (195, 494, 1508, 1750, 2327, 2382, 2554) else 4
     if rules_version < minimum or c is None or not c.user.trial_only or not c.move.attack:
         return False
-    if c.bonus and eid in (494, 1508, 1750, 2327, 2382, 2554):
+    if c.bonus and eid in (494, 1508, 1616, 1750, 2157, 2220, 2327, 2382, 2422, 2554):
         return False  # Glossary 331. These clauses belong to the original skill.
     # 38055 has [3, 16], distinct from standard 38074's [4, 22]. Never
     # accept a parameterized 1767 in place of a zero-argument clause.
     args = [3, 16] if eid == 2327 else []
+    if rules_version >= 11 and c.id == 38244 and eid == 2327:
+        args = [3, 39]
     return (trial_effects.has(c.id, eid, rules_version=rules_version)
             and [eid, args] in references()['skills'].get(str(c.id), ()))
 
@@ -368,11 +380,22 @@ def on_purge(b, u, removed):
 
 def prepare(b, c):
     (trial_effects if c.user.trial_only else basic).prepare(b, c)
+    if getattr(b,'review_terms',()):
+        from . import trial_review
+        trial_review.prepare(b,c)
 
 
 def hit(b, c):
     u = c.user
     if c.original_id is not None:
+        if getattr(c,'echo_slot',None) is not None:
+            from .trial_echo import verified
+            if verified(b,c) and _active_pair(b,c):
+                return trial_effects.hit(b,c)
+            return
+        if (soul_arrivals.converted(b, c) and b._current_attack(c, u, c.target)
+                and (not c.hit_muted or c.bypass)):
+            return trial_effects.hit(b, c)
         # A standard owner can also be enchanted. The slot still belongs to
         # the original move, but the landed clause is 450 on 13749 only.
         if (b.rules_version >= 5 and b.experimental and c.original_id in u.skills and c.id == 13749
@@ -380,6 +403,9 @@ def hit(b, c):
             return getattr(trial_effects, 'momo_hit', trial_effects.hit)(b, c)
         return
     if u.trial_only:
+        if getattr(b,'review_terms',()):
+            from . import trial_review
+            trial_review.hit(b,c)
         return trial_effects.hit(b, c)
     handler = KITS[u.uid].hit if u.uid in KITS else WARRIOR_HITS[u.uid]
     # None also means handled. Only an explicit False delegates a shared move.
@@ -398,6 +424,9 @@ def move_hook(b, phase, c, *args):
             handler = _trial_handler(b, u, phase)
             if handler:
                 handler(b, c, *args)
+            if getattr(b,'review_terms',()):
+                from . import trial_review
+                trial_review.verdict(b,c,*args)
         # Suppression of a move's hit clauses does not suppress a soulmark.
         # Deferred uses may still need to restore state after displacing a foe.
         if (phase in ('used', 'verdict') and not c.bonus and u.entries == c.user_entry
