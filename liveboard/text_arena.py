@@ -521,6 +521,13 @@ class Arena(QDialog):
         controls_row = layout(horizontal=True)
         box.addLayout(controls_row)
         controls_row.addWidget(label('离线推演  ·  可在「阵容与配招」设置药剂', 12, DIM))
+        self.switch_order = QComboBox()
+        self.switch_order.setAccessibleName('双换登场顺序')
+        self.switch_order.addItem('双换顺序未知', None)
+        self.switch_order.addItem('我方先切换', 0)
+        self.switch_order.addItem('对方先切换', 1)
+        self.switch_order.setToolTip('按战报中实际切换顺序选择。双方都就位后，先切换的一方先触发登场效果。')
+        controls_row.addWidget(self.switch_order)
         controls_row.addStretch()
         controls_row.addWidget(button('重开', self.restart))
         self.undo = button('退回上一步', self.back)
@@ -623,6 +630,9 @@ class Arena(QDialog):
                     q.addItem('本局结束')
             self.update_move_note(side)
             q.setEnabled(not b.done and (not b.pending or side in b.pending))
+        fallback = b.pending[0] if b.pending else b.order[1]
+        self.switch_order.setItemText(0, '未知 · 暂按' + ('我方' if fallback == 0 else '对方') + '先换')
+        self.switch_order.setCurrentIndex(0)
         self.undo.setEnabled(bool(self.match.steps))
         self.save_btn.setEnabled(bool(self.match.steps))
         self.advance.setEnabled(not b.done)
@@ -634,9 +644,15 @@ class Arena(QDialog):
         self.move_notes[side].setVisible(self.match.battle.experimental)
         q.setToolTip(q.currentData(Qt.ItemDataRole.ToolTipRole) or '')
         self.move_notes[side].setToolTip(q.toolTip())
+        both = self.match.battle.rules_version >= 6 and all(
+            str(p.currentData()).startswith('switch:') for p in self.move)
+        self.switch_order.setVisible(both)
+        if not both:
+            self.switch_order.setCurrentIndex(0)
 
     def step(self):
-        self.match.play(*(q.currentData() for q in self.move))
+        self.match.play(*(q.currentData() for q in self.move),
+                        switch_first=self.switch_order.currentData())
         self.show_step(self.match.steps[-1])
         self.update_match()
 
@@ -657,7 +673,7 @@ class Arena(QDialog):
     def back(self):
         m = Match(**self.match.setup)
         for step in self.match.steps[:-1]:
-            m.play(*step['commands'])
+            m.play(*step['commands'], switch_first=step.get('switch_first'))
         self.match = m
         self.show_log()
         self.update_match()

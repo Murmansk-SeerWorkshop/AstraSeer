@@ -75,14 +75,17 @@ class FlowerCarriers(unittest.TestCase):
         b = Battle([4364], [dict(uid=4502, panel={'hp': 3000})], experimental=True)
         u, v = b.front(0), b.front(1)
         u.give('避特攻', 1)
-        self.assertTrue(b.execute(v, 36572, True).missed)
+        c = b.execute(v, 36572, True)
+        self.assertTrue(c.evaded and c.invalid and not c.missed)
         self.assertEqual(v.hp, 2880)
         u.give('闪避攻击', 1)
         v.give('增伤', 1, .2)
-        self.assertTrue(b.execute(v, 36571, True).missed)
+        c = b.execute(v, 36571, True)
+        self.assertTrue(c.evaded and c.invalid and not c.missed)
         self.assertEqual(v.hp, 2640)
         v.give('必中', 1)
-        self.assertFalse(b.execute(v, 36572, True).missed)
+        c = b.execute(v, 36572, True)
+        self.assertFalse(c.invalid or c.evaded or c.missed)
         self.assertEqual(u.charges['群辉闪避'], 2)
 
     def test_first_use_only_for_trial_or_standard_replacement(self):
@@ -209,7 +212,7 @@ class SealSwitchAndAccuracy(unittest.TestCase):
             self.assertEqual(sum('免疫臣服' in line for line in b.log), 2)
 
     def test_integrated_four_seals_blocks_submission_and_control_but_not_weak_status(self):
-        b = Battle([4468], [4502], experimental=True)
+        b = Battle([4468], [dict(uid=4502, panel={'hp': 3000})], experimental=True)
         u, v = b.front(0), b.front(1)
         self.assertFalse(b.inflict(v, u, '臣服'))
         u.charges['永昌玺'] = 4

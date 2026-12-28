@@ -211,6 +211,7 @@ class PeakTiming(unittest.TestCase):
 
     def test_mystic_soul_does_not_inherit_skill_overflow(self):
         b, u, v = pair(4676)
+        b.start()
         v.memory['蚩庸之锁'] = 2
         b.trigger('after_turn', u, v)
         self.assertEqual(v.memory['蚩庸之锁'], 3)

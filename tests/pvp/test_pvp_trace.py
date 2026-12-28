@@ -38,9 +38,16 @@ class Trace(unittest.TestCase):
                 self.assertEqual(saved['setup']['rules_version'], CURRENT_RULES)
                 current = Match.replay(saved, experimental=trial)
                 self.assertEqual(current.battle.front(1).info()['effects']['迷梦']['left'], 2)
+                # Rule 6 records the deployment window before the entry-clock difference.
                 saved['setup']['rules_version'] = 1
-                with self.assertRaisesRegex(ValueError, '迷梦'):
+                with self.assertRaisesRegex(ValueError, '出战时'):
                     Match.replay(saved, experimental=trial)
+                previous = Match([4510, 4676], [3586], seed=42, experimental=trial, rules_version=5)
+                previous.play(28318, 26056)
+                mistagged = record(previous)
+                mistagged['setup']['rules_version'] = 1
+                with self.assertRaisesRegex(ValueError, '迷梦'):
+                    Match.replay(mistagged, experimental=trial)
 
     def test_unknown_rule_version_is_rejected_before_play(self):
         self.assertEqual(Match(rules_version=4).battle.rules_version, 4)
@@ -247,7 +254,9 @@ class Trace(unittest.TestCase):
         self.assertIn('trace', saved['steps'][0])
         phases = [x['phase'] for x in m.steps[0]['trace']['timeline'] if 'hook' not in x]
         self.assertLess(phases.index('战斗阶段结束'), phases.index('回合结束'))
-        self.assertLess(phases.index('击败判定'), phases.index('队伍结算'))
+        self.assertLess(phases.index('回合结束后'), phases.index('被击败时'))
+        self.assertLess(phases.index('被击败时'), phases.index('击败判定'))
+        self.assertNotIn('队伍结算', phases)
 
     def test_no_forged_legacy_record_silently_accepted(self):
         data = record(self.make())

@@ -14,6 +14,7 @@ def _copy_unit(u):
     for key in ('stages', 'memory', 'marks', 'uses', 'charges', 'temp', 'status', 'resist', 'attempts', 'base'):
         setattr(clone, key, getattr(u, key).copy())
     clone.effects = {key: copy(value) for key, value in u.effects.items()}
+    clone._expired = {key: copy(value) for key, value in u._expired.items()}
     clone.rival = None
     return clone
 

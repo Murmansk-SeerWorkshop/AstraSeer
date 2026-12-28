@@ -8,6 +8,13 @@ from unittest.mock import patch
 
 
 class PlaybackTrace(unittest.TestCase):
+    def test_recorded_double_switch_survives_visualization(self):
+        from liveboard.simulation import Timeline
+        from pvp.session import Match
+        m = Match([12, 3740], [4866, 3512], experimental=True)
+        m.play('switch:1', 'switch:1', switch_first=0)
+        self.assertEqual(Timeline(m).match.steps, m.steps)
+
     def test_recorded_phases_are_isolated_and_preserve_the_exact_battle(self):
         from liveboard.simulation import Timeline, demo
         game = demo()
@@ -77,6 +84,28 @@ class TrialDesktop(unittest.TestCase):
         dialog = widget(*args, **kwargs)
         self.addCleanup(dialog.close)
         return dialog
+
+    def test_double_switch_picker_is_per_step_and_survives_undo(self):
+        game = self.dialog(self.ui.Arena)
+        game.rebuild(left=[12, 3740], right=[4866, 3512], experimental=True)
+        self.assertTrue(game.switch_order.isHidden())
+        for q in game.move:
+            q.setCurrentIndex(q.findData('switch:1'))
+        self.assertFalse(game.switch_order.isHidden())
+        game.switch_order.setCurrentIndex(game.switch_order.findData(0))
+        game.step()
+        self.assertTrue(game.switch_order.isHidden())
+        self.assertEqual(game.match.steps[-1]['switch_first'], 0)
+        first = game.match.steps[0]
+        game.step()
+        game.back()
+        self.assertEqual(game.match.steps, [first])
+        game.rebuild(left=[12, 3740], right=[4866, 3512], experimental=True, rules_version=5)
+        for q in game.move:
+            q.setCurrentIndex(q.findData('switch:1'))
+        self.assertTrue(game.switch_order.isHidden())
+        game.step()
+        self.assertNotIn('switch_first', game.match.steps[-1])
 
     def test_inventory_dialog_preserves_sides_and_undo_restores_item(self):
         ui = self.ui

@@ -213,7 +213,7 @@ def hit(b, c, eid, args):
         base, code, step, cap = args
         return _applied(b, u, v, code, _percent(c, base, step, cap))
     if eid == 788 and b.clear_stages(v):
-        u.give('免异常', args[0], later=acted(v))  # Glossary 313.
+        u.give('免异常', args[0], missed_window=acted(v))  # Glossary 313.
         return True
     if eid == 814 and c.first:
         total = u.stat('def') + u.stat('spd')
@@ -221,7 +221,7 @@ def hit(b, c, eid, args):
     if eid == 874:
         # 26331 explicitly names attack damage. Glossary 313 delays the
         # three-turn window when the opponent has finished acting.
-        u.give('免小伤', *args, later=acted(v))
+        u.give('免小伤', *args, missed_window=acted(v))
         return True
     if eid in (916, 1000, 1201):
         if eid == 1201 and not c.first:

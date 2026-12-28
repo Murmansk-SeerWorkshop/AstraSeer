@@ -56,25 +56,25 @@ def power(b, c):
 
 def component(b, u, v, mid):
     if mid == 16684:
-        u.give('免异常', 2, later=v.acted)
+        u.give('免异常', 2, missed_window=v.acted)
         b.clear_stages(v)
     elif mid == 23771:
         u.give('神圣领域', 3)
-        v.give('输出降低', 2, .5, later=v.acted)
+        v.give('输出降低', 2, .5, missed_window=v.acted)
         u.give('失强封属', 3, later=True)
     elif mid == 17908:
         b.damage(u, v, v.memory['上次伤害'], '固定')
         u.give('增伤', 2, 1, later=True)
     elif mid == 17955:
-        u.give('承伤上限', 2, 250, later=v.acted)
+        u.give('承伤上限', 2, 250, missed_window=v.acted)
         b.change(u, 1, b.rng.sample(STAGES, 1))
     elif mid == 30466:
         if b.purge(v):
             turns, extra = params(30466, 1124)
             u.give('额外增伤', turns, extra/100, later=True)
-        u.give('免异常', *params(30466, 48), later=v.acted)
+        u.give('免异常', *params(30466, 48), missed_window=v.acted)
     elif mid == 30469:
-        v.give('禁疗', *params(30469, 679), later=v.acted)
+        v.give('禁疗', *params(30469, 679), missed_window=v.acted)
         if b.legacy_replay:
             b.change(u, 1, ('atk',))
         else:
@@ -93,7 +93,7 @@ def hit(b, c):
         component(b, u, v, sid)
     elif sid == 23685:
         b.steal(u, v)
-        u.give('属惫', 2, .6, later=v.acted)
+        u.give('属惫', 2, .6, missed_window=v.acted)
         u.give('光华', 3)
     elif sid == 16686:
         b.clear_stages(v)
@@ -101,7 +101,7 @@ def hit(b, c):
     elif sid == 23686:
         b.clear_stages(u, False)
         u.give('用招回复', 3, u.maxhp//2)
-        u.give('受击疲惫', 2, .6, later=v.acted)
+        u.give('受击疲惫', 2, .6, missed_window=v.acted)
     elif sid == 16687:
         if b.chance(.1):
             b.damage(u, v, 200, '固定')
@@ -109,20 +109,20 @@ def hit(b, c):
         u.give('必暴', 1, later=True)
         u.give('必中', 1, later=True)
         u.give('攻击先制', 2, 1, later=True)
-        v.give('耗竭', 3, 2, later=v.acted)
+        v.give('耗竭', 3, 2, missed_window=v.acted)
     elif sid == 23800:
         b.purge(v)
-        u.give('闪避攻击', 2, later=v.acted)
+        u.give('闪避攻击', 2, missed_window=v.acted)
         b.change(v, -2, b.rng.sample(STAGES, 2))
     elif sid == 25338:
         b.drain(u, v, params(25338, 894)[0]*(2 if u.hp < v.hp else 1), '固定')
         index, chance, _ = params(25338, 470)  # skill_effect_param/18: index 3 is four turns.
         u.give('攻击疲惫', index+1, chance/100)
         turns, _ = params(25338, 1125)
-        u.give('闪避攻击', turns, later=v.acted)
-        u.give('命中封属', turns, later=v.acted)
+        u.give('闪避攻击', turns, missed_window=v.acted)
+        u.give('命中封属', turns, missed_window=v.acted)
     elif sid == 30467:
-        u.give('承伤上限', 3, 280, later=v.acted)
+        u.give('承伤上限', 3, 280, missed_window=v.acted)
     elif sid == 25339:
         b.change(u, *stage_change(params(25339, 585)))
         u.give('剑定', params(25339, 433)[0])
@@ -143,13 +143,13 @@ def hit(b, c):
         if b.clear_stages(v):
             v.give('降先制', 1, params(38633, 868)[0], later=True)
     elif sid == 29506:
-        u.give('弹控', params(29506, 191)[0], later=v.acted)
+        u.give('弹控', params(29506, 191)[0], missed_window=v.acted)
         chance, code, turns = params(29506, 2616)
         if not b.inflict(u, v, status_name(code), chance=chance/100):
-            v.give('封属', turns, later=v.acted)
+            v.give('封属', turns, missed_window=v.acted)
         turns, dodge, _ = params(29506, 2615)
-        u.give('闪避攻击', turns, dodge/100, later=v.acted)
-        u.give('命中臣服', turns, later=v.acted)
+        u.give('闪避攻击', turns, dodge/100, missed_window=v.acted)
+        u.give('命中臣服', turns, missed_window=v.acted)
         divisor, threshold, party_heal = params(29506, 2613)
         if u.hp == u.maxhp:
             for p in b.teams[u.side]:

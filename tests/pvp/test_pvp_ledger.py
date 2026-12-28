@@ -553,7 +553,8 @@ class DamageLedger(unittest.TestCase):
                                                      f['coefficient'], f['roll']))
 
     def test_absorption_then_shared_loss_and_true_damage_bypass(self):
-        b = battle(3788)
+        # Before 403's immediate immunity, a second packet still spent the cover.
+        b = Battle([4422], [dict(uid=3788, panel={'hp': 30000})], seed=7, audit=True, rules_version=5)
         u, v = b.front(0), b.front(1)
         v.shield, v.cover = 100, 20
         v.resist['固定'] = 25
@@ -669,7 +670,7 @@ class DamageLedger(unittest.TestCase):
         b.step(36147, 36147)
         first = b.ledger
         saved = first.report(b)
-        self.assertTrue(any(e['phase'] in ('先手行动', '后手行动') for e in saved['events']))
+        self.assertTrue(any(e['phase'] == '使用技能时' for e in saved['events']))
         self.assertFalse(b.done)
         b.step(b.actions(0)[0], b.actions(1)[0])
         self.assertIsNot(first, b.ledger)

@@ -105,9 +105,9 @@ def hit(b, c):
         if cleared:
             group, turns = special_args(sid, 2587)
             if cleared >= group:
-                v.give('停动', (cleared//group)*turns, later=v.acted)
+                v.give('停动', (cleared//group)*turns, missed_window=v.acted)
         if u.lead == '钺':
-            v.give('封属', 2 if marked else 1, later=v.acted)
+            v.give('封属', 2 if marked else 1, missed_window=v.acted)
         else:
             b.inflict(u, v, '瘫痪' if marked else '疲惫')
     elif sid == 29467:  # 宇·列卿如阳
@@ -133,7 +133,7 @@ def hit(b, c):
         u.marks['择系'] = '圣灵战斗' if u.lead == '钺' else '战斗自然'
         turns, attack, status = special_args(sid, 2585)
         if v.marks.get('讨'):
-            u.give('免攻', turns, later=v.acted)
+            u.give('免攻', turns, missed_window=v.acted)
         if v.marks.get('连诛'):
             u.charges['免攻'], u.charges['免异常'] = attack, status
     else:
@@ -153,9 +153,16 @@ def after_attack(b, c):
     if u.reserve and v.hp and not c.invalid and not c.missed:
         v.marks['讨'] = 1
         b.note(v, '获得讨')
-    if v.marks.get('讨') and not c.damage and v.hp:
-        b.note(v, '讨触发')
-        b.damage(u, v, v.maxhp//2, '百分比')
+    if b.rules_version < 6 or b._acting is None:
+        attack_end(b, c)
     for p in b.teams[v.side]:
         if p is not v and p.hp and p.marks.get('连诛'):
             b.damage(u, p, p.maxhp*p.marks['连诛']//8, '真实')
+
+
+def attack_end(b, c):
+    """577 and 598. A previously marked target also checks a zero-damage attack."""
+    u, v = c.user, c.target
+    if v.marks.get('讨') and not c.damage and v.hp:
+        b.note(v, '讨触发')
+        b.damage(u, v, v.maxhp//2, '百分比')

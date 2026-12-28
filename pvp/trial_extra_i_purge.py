@@ -1,5 +1,5 @@
 """Trial responses to removed boosts, removed timers and incoming ailments."""
-from .state import CONTROL
+from .state import is_control
 from .terms import combat, status_name
 from .trial_extra_i_common import acted, active, applied, arm, key
 
@@ -32,7 +32,7 @@ def hit(b, c, eid, args):
         if not u.up:
             return False
         if not applied(b, u, u, status_name(args[1]), args[0]):
-            u.give('锁强化', args[2], later=acted(v))
+            u.give('锁强化', args[2], missed_window=acted(v))
         return True
     if eid == 2109:
         # The engine spends 免异常 before notifying us. Remember the balance
@@ -41,7 +41,7 @@ def hit(b, c, eid, args):
         u.charges[key(c.id, eid)] = u.charges['免异常']
         return True
     if eid == 2260:
-        u.give('例外免异常', args[0], args[1], later=acted(v))
+        u.give('例外免异常', args[0], args[1], missed_window=acted(v))
         return True
     return arm(b, u, c.id, eid, args[0], later=acted(v))
 
@@ -51,7 +51,7 @@ def reflect_status(b, u, v, sid, eid, args, status):
     if not active(b, u, sid, eid):
         return False
     if eid == 1687:
-        return status in CONTROL
+        return is_control(b, status)
     return eid == 1932 and status in combat()['statuses'].values() and status != status_name(args[1])
 
 

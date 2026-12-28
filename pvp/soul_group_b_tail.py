@@ -1,6 +1,6 @@
 """Trial owners 4258–4344. Timings and constants from SeerAPI 4c7b35c4."""
 from .catalog import STAGES
-from .state import CONTROL
+from .state import control_names
 
 
 # [1, 0] is opaque. Do not interpret either position as a chance or duration.
@@ -307,17 +307,18 @@ def _totem_start(b, u):
 def _totem_finish(b, u, v):
     # Glossaries 178–181. Test before PP recovery. Each blessing's opening
     # effect fires once, independently of its recurring benefit.
-    meets = (any(key in u.status for key in CONTROL), u.down,
+    controls = control_names(b)
+    meets = (any(key in u.status for key in controls), u.down,
              any(not m.fifth and not u.pp[mid] for mid, m in u.skills.items()))
     opened = [key for key, ok in zip(_BLESSINGS, meets) if ok and not u.memory[key]]
     for key in opened:
         u.memory[key] = 1
         if key == '贤之庇护':
-            active = [s for s in CONTROL if s in u.status]
-            b.cleanse(u, CONTROL)
+            active = [s for s in controls if s in u.status]
+            b.cleanse(u, controls)
             cleared = [s for s in active if s not in u.status]
             chosen = b.rng.sample(cleared, 3) if len(cleared) > 3 else cleared
-            u.memory['图腾免控记录'] = sum(1 << CONTROL.index(s) for s in chosen)
+            u.memory['图腾免控记录'] = sum(1 << controls.index(s) for s in chosen)
         elif key == '威之庇护' and v.hp:
             v.give('降先制', 1, later=True, removable=False)
         elif key == '霸之庇护' and v.hp:

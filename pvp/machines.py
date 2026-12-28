@@ -92,7 +92,8 @@ def lethal(b, u):
         return
     # Direct calls to damage()/execute() from the text simulator run in 选招.
     if not b.legacy_replay and (u is not b.front(u.side) or
-            b.phase not in ('选招', '先手行动', '后手行动', '行动结束', '战斗阶段结束')):
+            b.phase not in ('选招', '先手行动', '后手行动', '行动开始', '使用技能时',
+                            '行动后', '行动结束', '战斗阶段结束')):
         return
     v = b.enemy(u)
     u.temp['已反击'] = 1
@@ -129,7 +130,7 @@ def hit(b, c):
         u.give('增伤', *params(19366, 776), later=True)
     elif sid == 24779:
         u.give('圣甲气魄', *params(24779, 60))
-        v.give('封属', *params(24779, 478), later=v.acted)
+        v.give('封属', *params(24779, 478), missed_window=v.acted)
         amount, = params(24779, 894)
         b.drain(u, v, amount*(2 if u.hp < v.hp else 1), '固定')
     elif sid == 19367:
@@ -152,9 +153,9 @@ def hit(b, c):
         b.convert_status(v, status_name(target), (status_name(source),))
         threshold, turns = params(38018, 2321)
         if c.damage < threshold:
-            v.give('封属', turns, later=v.acted)
+            v.give('封属', turns, missed_window=v.acted)
     elif sid == 29107:
-        u.give('弹控', *params(29107, 191), later=v.acted)
+        u.give('弹控', *params(29107, 191), missed_window=v.acted)
         cost, status, divisor, loss = params(29107, 2303)
         if u.hp == u.maxhp:
             b.set_hp(u, u.hp-u.maxhp//cost, '消耗')

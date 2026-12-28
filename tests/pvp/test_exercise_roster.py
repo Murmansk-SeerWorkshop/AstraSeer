@@ -55,16 +55,29 @@ class RosterExercise(TestCase):
         self.assertIs(ex.probe(3711, 2072, 38319, 10390)['executed'], True)
 
     def test_opening_drain_is_not_a_failed_cast_or_silently_substituted_command(self):
-        row = ex.probe(4275, 1499, 10004, 10008, seed=810)
+        row = ex.probe(4275, 1499, 10004, 10008, seed=810, rules_version=5)
         self.assertIsNone(row['failure'])
         self.assertTrue(row['legal'] and row['replay_ok'])
         self.assertIn('对手指定招式', row['unavailable'])
         self.assertTrue(row['opponent_drained'])
         self.assertEqual((row['steps'], row['executed']), (0, False))
-        other = ex.probe(4275, 1499, 10004, 10390, seed=810)
+        other = ex.probe(4275, 1499, 10004, 10390, seed=810, rules_version=5)
         self.assertTrue(other['executed'] and other['replay_ok'])
         summary = ex._totals([row, other])
         self.assertEqual((summary['unavailable'], summary['opponent_drained'], summary['executed']), (1, 1, 1))
+
+    def test_wheel_can_only_drain_after_selection_under_355(self):
+        from pvp.session import Match
+        setup, _ = ex._setup(4275, 1499, 10004, 10008, 6, 810)
+        match = Match(**setup)
+        self.assertIn(10008, match.battle.actions(1))
+        match.play(10004, 10008)
+        spent = match.battle.ledger.report(match.battle)['pp']
+        self.assertEqual([(e['move'], e['phase'], e['after']) for e in spent if e['target']['side'] == 1],
+                         [(10008, '回合开始', 0)])
+        self.assertTrue(any('技能次数已被清空' in event for event in match.steps[0]['events']))
+        row = ex.probe(4275, 1499, 10004, 10008, seed=810)
+        self.assertTrue(row['executed'] and row['legal'] and row['replay_ok'])
 
     def test_reversal_rule_and_inventory_debit_count_as_one_item(self):
         # Pin the moves, not an accidental sample from a particular roster size.

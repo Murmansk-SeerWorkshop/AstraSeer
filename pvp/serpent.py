@@ -66,7 +66,7 @@ def hit(b, c):
     elif sid == 32341:
         if b.purge(v):
             b.party[u.side]['免异常次数'] = params(32341, 928)[0]
-        v.give('禁疗', *params(32341, 679), later=v.acted)
+        v.give('禁疗', *params(32341, 679), missed_window=v.acted)
         base, increase, cap = params(32341, 1163)
         percent = min(cap, base+increase*max(0, u.uses[sid]-1))
         b.damage(u, v, (u.stat('spa')+u.stat('spe'))*percent//100, '百分比')

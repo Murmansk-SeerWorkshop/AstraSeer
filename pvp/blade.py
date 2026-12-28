@@ -82,15 +82,15 @@ def hit(b, c):
     elif sid == 24170:
         b.change(u, 1)
         u.give('用招回复', 4, u.maxhp//3)
-        v.give('概率封属', 3, .5, later=v.acted)
+        v.give('概率封属', 3, .5, missed_window=v.acted)
     elif sid == 17588:
         b.damage(u, v, b.rng.randint(100,200), '固定')
         b.heal(u, b.rng.randint(100,200))
     elif sid == 32929:
         if not (b.purge(v) and b.inflict(u, v, '疲惫', chance=.5)):
             b.inflict(u, v, '流血')
-        u.give('免暴伤', 2, later=v.acted)
-        u.give('减疗', 2, later=v.acted)
+        u.give('免暴伤', 2, missed_window=v.acted)
+        u.give('减疗', 2, missed_window=v.acted)
     elif sid == 32930:
         if b.chance(.5):
             b.pp(u, 1)
@@ -99,7 +99,7 @@ def hit(b, c):
         u.give('帝灵', 4)
         u.give('先制', 2, 2, later=True)
     elif sid == 29351:
-        u.give('弹控', *params(29351, 191), later=v.acted)
+        u.give('弹控', *params(29351, 191), missed_window=v.acted)
         for _ in range(pp_gap(u, v)):
             for status in b.rng.sample(_STATUSES, _COUNT):
                 if not b.inflict(u, v, status, _DURATION):
@@ -112,7 +112,7 @@ def hit(b, c):
         amount, = params(38393, 2171)
         b.drain(u, v, n*amount*(2 if v.up else 1), '固定')
         if b.clear_stages(u, False):
-            u.give('免弱化', *params(38393, 710), later=v.acted)
+            u.give('免弱化', *params(38393, 710), missed_window=v.acted)
         taken = b.reverse_up(v)
         if taken:
             for k, value in taken.items():

@@ -1,8 +1,8 @@
 """Shared state transitions. Keep ability stages, ailments, counters and timed effects separate."""
 from .catalog import STAGES, NAMES, effectiveness, parts
-from .state import CONTROL, WEAK
+from .state import WEAK, bind_faith, is_control
 from .terms import status_name
-from . import conditions, passives, registry, trial_passives as trial, soul_group_b_special as team_rules
+from . import conditions, passives, poluo, registry, trial_passives as trial, soul_group_b_special as team_rules
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
 _SACRIFICE_ARGS = {574: (), 753: (5,), 754: (2,)}
@@ -80,7 +80,8 @@ class Effects:
             return False
         if not (cast.immunity_guard or cast.reflect_guard):
             # Provisionally prefer plain immunity before reflection.
-            cast.immunity_guard = dst.spend('免攻击')
+            cast.immunity_guard = dst.spend('免攻击') or (
+                self.rules_version >= 6 and poluo.spend(self.party[dst.side], '承免攻击伤害'))
             if not cast.immunity_guard:
                 cast.reflect_guard = dst.spend('免伤反真')
                 if not cast.reflect_guard:
@@ -240,6 +241,17 @@ class Effects:
             self.note(v, '强化被反转')
         return turned
 
+    def feedback_status(self, src, dst):
+        """592. Copy in application order, including through normal resistance gates."""
+        changed = False
+        for status, stop in tuple(src.status.items()):
+            if not dst.hp:
+                break
+            remaining = src.remaining(stop)
+            if remaining and self.inflict(src, dst, status, remaining):
+                changed |= status in dst.status
+        return changed
+
     def status_removed(self, u, status, reason):
         if u.trial_only and self.rules_version >= 5:
             registry.trial_event(self, u, 'status_removed', status, reason)
@@ -298,10 +310,11 @@ class Effects:
         return passives.star_aid(self, u)
 
     def _conditional_immunity(self, u, status):
-        if self.rules_version < 5 or not u.trial_only or u is not self.front(u.side):
-            return False
-        if status in CONTROL and u.value('免控制类异常'):
+        trial_owner = self.rules_version >= 5 and u.trial_only and u is self.front(u.side)
+        if (self.rules_version >= 6 or trial_owner) and is_control(self, status) and u.value('免控制类异常'):
             return True
+        if not trial_owner:
+            return False
         # 2260. Status ID 0 is 麻痹, so a falsy value can be an active exception.
         effect = u.effects.get('例外免异常')
         return bool(effect and effect.start <= u.turn < effect.stop
@@ -337,7 +350,7 @@ class Effects:
                 if not reflected:
                     self.inflict(dst, src, as_status or status, turns, reflected=True, later=later)
                 return False
-            blocked = (self.immune(dst, '异常') or (status in CONTROL and '凝滞' in dst.status)
+            blocked = (self.immune(dst, '异常') or (is_control(self, status) and '凝滞' in dst.status)
                        or (status in WEAK and dst.value('免弱化异常'))
                        or self._conditional_immunity(dst, status)
                        or (self.rules_version >= 5 and dst.trial_only
@@ -366,6 +379,8 @@ class Effects:
             return False
         first = status not in dst.status
         dst.status[status] = stop
+        if first and self.rules_version >= 6 and status == '狂信' and not dst.memory['信仰对象']:
+            bind_faith(dst, src)
         if first and self.experimental:
             team_rules.status_event(self, dst, status)
         self.note(dst, f'进入{status} {turns} 回合')
@@ -440,8 +455,11 @@ class Effects:
         return True
 
     def heal(self, u, n, *, skill=True):
+        return self._recover(u, n, skill=skill)
+
+    def _recover(self, u, n, *, skill, lethal=False):
         event = self.ledger.begin(self, None, u, '恢复', n) if self.ledger is not None else None
-        gain = self._heal(u, n, skill, event)
+        gain = self._heal(u, n, skill, event, lethal=lethal)
         if event is not None:
             self.ledger.end(event, u, recovered=gain)
         # Credit the actual recovery even if its reaction drains HP again.
@@ -456,8 +474,15 @@ class Effects:
         """Glossary 236 blocks skill execution and every form of recovery this turn."""
         return self.rules_version >= 5 and self.experimental and bool(u.value('湮灭'))
 
-    def _heal(self, u, n, skill, event=None):
-        if not u.hp:
+    def _healing_sealed(self, u, skill):
+        # 405 covers the recipient's whole action, regardless of the healer.
+        # Standalone primitives do not open a turn and retain their source hint.
+        if self.rules_version < 6 or (self._acting is None and self.phase == '选招'):
+            return skill
+        return self._acting == (u.side, u.slot, u.entries)
+
+    def _heal(self, u, n, skill, event=None, *, lethal=False):
+        if not u.hp and not lethal:
             reason = '体力为零'
         elif self.annihilated(u):
             reason = '湮灭'
@@ -467,7 +492,7 @@ class Effects:
             reason = '烧伤禁疗'
         elif self.rules_version >= 5 and self.experimental and u.value('星火之灼'):
             reason = '星火之灼'
-        elif skill and u.value('禁疗'):
+        elif u.value('禁疗') and self._healing_sealed(u, skill):
             reason = '禁疗'
         else:
             reason = passives.heal_block(self, u)
@@ -477,6 +502,8 @@ class Effects:
             return 0
         if '星赎' in u.status:
             n *= 1.3
+        if self.rules_version >= 6 and u.temp['鸣銮濒死'] and not u.turn_closed:
+            n = n * 60 / 100
         rival = self.enemy(u)
         half = rival.value('抑疗') or rival.value('减疗')
         percent = u.value('受疗降低') if self.rules_version >= 5 else 0
@@ -636,7 +663,8 @@ class Effects:
                 event['reason'] = '场下保护'
             return 0
         if kind != '真实':
-            if '臣服' in src.status and src.side != dst.side:
+            if ('臣服' in src.status and src.side != dst.side
+                    and (self.rules_version < 6 or kind in ('攻击', '固定', '百分比'))):
                 if event:
                     event['reason'] = '臣服'
                 self.note(src, f'臣服使{kind}伤害归零')
@@ -704,6 +732,9 @@ class Effects:
                 amount = passives.extra_damage(self, src, amount, kind, direct=direct)
                 if '星哲' in src.status:
                     amount = amount*13//10
+                if (self.rules_version >= 6 and kind == '百分比'
+                        and dst.temp['鸣銮濒死'] and not dst.turn_closed):
+                    amount = amount*13//10
                 amount = self._outgoing_amount(src, amount, kind)
                 resist = passives.damage_resistance(self, dst, kind)
                 amount = amount * max(0, 100-resist) // 100
@@ -728,6 +759,12 @@ class Effects:
                 ignore = cast.ignore_reduction if cast else 0
                 ceiling = .3 if src.temp['减伤上限'] else 1
                 ordinary, extra = passives.attack_reductions(self, dst, cast)
+                if self.rules_version >= 6 and dst.soul == 2153:
+                    ordinary += poluo.reduction(self, dst)
+                if self.rules_version >= 6 and dst.temp['迎火减伤'] and not dst.turn_closed:
+                    ordinary += .5
+                if self.rules_version >= 6 and '山神守护' in src.status and dst is self.enemy(src):
+                    ordinary += .8  # 280 protects the holder's opponent.
                 half, extra_half = passives.charged_reductions(self, src, dst, amount, cast)
                 if half:
                     ordinary += .5
@@ -736,7 +773,9 @@ class Effects:
                 reduction = min(ceiling, ordinary) * (1-ignore)
                 if cast and not cast.move.special and dst.value('免物攻伤害'):
                     reduction = min(ceiling, 1) * (1-ignore)
-                amount = int(amount*(1-reduction))
+                adjusted = amount*(1-reduction)
+                # Avoid truncating an exact integer (100 × (1 − 0.8) is 19.999…).
+                amount = int(round(adjusted, 9) if self.rules_version >= 6 else adjusted)
                 if extra:
                     amount = int(amount*(1-min(ceiling, extra)*(1-ignore)))
                 if self.experimental and (rate := trial.invoke(self, dst, 'extra_attack_reduction', cast)):
@@ -830,6 +869,13 @@ class Effects:
         amount = max(0, int(amount))
         if self.rules_version >= 5 and dst.trial_only and not silent:
             amount = trial.pending(self, dst, kind, amount, cast, event)
+        if self.rules_version >= 6 and not silent and self.experimental and dst.marks.get('谋死'):
+            amount = poluo.damage(self, src, dst, amount, kind, cast)
+            if amount >= dst.hp > 0:
+                poluo.advance(self, dst)
+        if (self.rules_version >= 6 and not silent and amount >= dst.hp > 0
+                and dst.memory['鸣銮之罚']):
+            dst.temp['鸣銮濒死'] = 1
         if (self.rules_version >= 5 and dst.trial_only and not silent and amount >= dst.hp > 0
                 and dst is self.front(dst.side)):
             # Resolve the soul first. Only a still-lethal packet reaches an equipped rescue.
@@ -878,7 +924,11 @@ class Effects:
             elif not dst.hp:
                 dst.temp['不触发遗愿'] = 1
             if kind == '真实' and '砥砺' in dst.status and not dst.attempts:
-                self.heal(dst, loss*8//10, skill=False)
+                if self.rules_version < 6:
+                    self.heal(dst, loss*8//10, skill=False)
+                elif dst.hp and not silent:
+                    # 300 specifies an HP increase, not a recovery event.
+                    self.set_hp(dst, dst.hp + loss*8//10, '增加体力', reason='砥砺')
             passives.after_loss(self, src, dst, loss, kind, silent)
             if self.rules_version >= 5 and dst.trial_only and kind in ('固定', '百分比') and dst.hp and not silent:
                 self.trigger('after_extra_damage', dst, kind, loss)

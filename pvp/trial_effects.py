@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from . import primitives as fx, skill_terms as shared, trial_owner_terms as owners, trial_souls
+from . import ember, poluo, resonator
 from .trial_hooks import dispatch as events
 from . import (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
                trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
@@ -885,6 +886,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                   (rules5 and _PRIORITY_5.get(eid) == a)):
                 inherent.add(eid)
             elif (a in _VERDICT.get(eid, ()) or
+                  (rules_version >= 6 and (sid, eid, a) == (38084, 2341, ())) or
                   (rules_version >= 4 and a in _VERDICT_4.get(eid, ())) or
                   (rules5 and (a in _VERDICT_5.get(eid, ()) or a == _ENTRY_5.get(eid, {}).get(sid)))):
                 if eid == 1709:
@@ -936,6 +938,9 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                     hits.pop()
                     before.append((0, 867, (3,)))
                 before.append((i, eid, a))
+            elif rules_version >= 6 and (sid, eid, a) in (
+                    (29485, 2600, ()), (38426, 2506, ()), (29539, 2637, (1, 2))):
+                hits.append((eid, a))
             elif rules5 and eid == 128 and a == _CONVERT_5.get(sid):
                 marker = fx.give('攻击转化', a[0], start=fx.ON_ACTION)
                 hits.append(replace(marker, terms=((eid, a),)))
@@ -1169,6 +1174,8 @@ def verdict(b, c, ko):
         elif eid == 1960 and ko:
             u.give('锁强化', args[0], later=True)
             result = True
+        elif eid == 2341 and not ko and b.rules_version >= 6:
+            result = resonator.activate(b, u)
         elif eid == 2105 and not ko:
             result = _vanish_first(b, c.target.side)
         elif not ko and eid == 1962:
@@ -1514,13 +1521,13 @@ def after_turn(b, u, v):
     if (b.rules_version < 5 or not u.trial_only or not u.hp
             or b.front(u.side) is not u or b.enemy(u) is not v):
         return
-    if u.uid == 4554 and (marker := u.effects.get('圣谕复苏')):
+    if u.uid == 4554 and (marker := u.due_effect('圣谕复苏')):
         sid = marker.value
         if marker.start <= u.turn and marker.stop == u.turn+1 and (args := _source_hit(b, u, sid, 2067)):
             changed = owners.sigil_expire(b, u, args)
             _source_record(b, u, '圣谕复苏', sid, 2067, args, changed)
     for eid, key in _AFTER_KEYS.items():
-        sid = u.value(key)
+        sid = u.due_value(key)
         if type(sid) is not int or sid not in u.skills:
             continue
         args = next((a for code, a in _plan(sid, b.rules_version).after_turn if code == eid), None)
@@ -1532,7 +1539,7 @@ def after_turn(b, u, v):
             changed = bool(b.pp(u, args[2]) or loss)
         else:
             # 1909 and 2068 schedule a single action, not a purgeable buff.
-            u.effects.pop(key)
+            u.consume_due(key)
             changed = _assign_hp(b, u, args[0]) if eid == 1909 else bool(v.hp and b.purge(v))
         if b.ledger is not None:
             b.ledger.rule(b, u, '试验·回合结束后', changed, source_skill=sid,
@@ -1693,7 +1700,7 @@ def _hit_penalty(b, u, v, eid, a):
     if eid == 1776:
         if not b.steal(u, v):
             return False
-        v.give('攻击失效', a[0], later=v.acted)
+        v.give('攻击失效', a[0], missed_window=v.acted)
     elif eid == 2145:
         statuses = tuple((name, stop-u.turn) for name, stop in u.status.items() if stop > u.turn)
         if not statuses or not b.cleanse(u):
@@ -1702,9 +1709,9 @@ def _hit_penalty(b, u, v, eid, a):
         # not on the success of the subsequent application to the opponent.
         for name, turns in statuses:
             b.inflict(u, v, name, turns=turns)
-        v.give('技能命中失效', a[0], later=v.acted)
+        v.give('技能命中失效', a[0], missed_window=v.acted)
     elif eid == 2228:
-        v.give('固定百分比输出降低', a[0], a[1]/100, later=v.acted)
+        v.give('固定百分比输出降低', a[0], a[1]/100, missed_window=v.acted)
     elif eid == 2348:
         # Unlike 972's "when moving", compare current HP after 945's heal.
         if u.hp <= v.hp:
@@ -1715,6 +1722,18 @@ def _hit_penalty(b, u, v, eid, a):
 
 def _cast_effect(b, c, eid, a):
     u, v = c.user, c.target
+    if eid == 2506 and b.rules_version >= 6:
+        return ember.remove_fire(b, u)
+    if eid == 2637 and b.rules_version >= 6:
+        if not v.hp or u.uid != 3994:
+            return False
+        layers = v.memory['鸣銮之罚'] + a[0]
+        v.memory['鸣銮之罚'] = min(3, layers)
+        if layers > 3:
+            u.give('彻霄穿免攻', a[1], later=True)
+        return True
+    if eid == 2600 and b.rules_version >= 6:
+        return poluo.mark(b, u, v)
     if eid in _HIT_PENALTIES_5:
         return _hit_penalty(b, u, v, eid, a)
     if eid in owners.SIGIL_HITS:
@@ -1779,7 +1798,7 @@ def _cast_effect(b, c, eid, a):
     if eid == 921:
         if not getattr(c, '_trial_921_failed', False):
             return False
-        v.give('封属', a[2], later=v.acted)
+        v.give('封属', a[2], missed_window=v.acted)
         return True
     if eid == 1655:
         u.give(_AFTER_KEYS[eid], a[0], c.id)
@@ -1870,7 +1889,7 @@ def _cast_effect(b, c, eid, a):
         return u.hp < v.hp and b.heal(u, u.maxhp//a[1])
     if eid == 1490 and effectiveness(v.element, u.element) > 1:
         if not _applied(b, u, v, status_name(a[1]), a[0]/100):
-            v.give('属性命中失效', a[2], later=v.acted)
+            v.give('属性命中失效', a[2], missed_window=v.acted)
         return True
     if eid == 1530 and effectiveness(v.element, u.element) > 1:
         return b.damage(u, v, a[0], '真实')
@@ -1885,7 +1904,7 @@ def _cast_effect(b, c, eid, a):
         applied = _applied(b, u, v, status_name(a[1]), a[0]/100)
         if not applied or status_name(a[2]) in v.status:
             # Glossary 318 invalidates the attack, including its on-hit effects.
-            u.give('免攻', a[3], later=v.acted)
+            u.give('免攻', a[3], missed_window=v.acted)
         return True
     if eid == 2098:
         bonus = a[3] if u.temp['本招先制'] > a[2] else a[1]
@@ -2055,7 +2074,7 @@ def _on_invalid(b, c, eid, args):
     elif eid == 1803:
         high = u.hp*2 > u.maxhp
         b.heal(u, u.maxhp*(2 if u.low else 1)//3)
-        v.give('属性命中失效', 2+int(high), later=v.acted)
+        v.give('属性命中失效', 2+int(high), missed_window=v.acted)
     elif eid == 2269:
         b.purge(v)
         u.charges['免攻'] = 1
@@ -2073,7 +2092,7 @@ def _recurring(b, c, eid, a):
         if v.hp >= before:  # 吸取后体力未减少 includes an immediate revival.
             # skill_effect_param/23 [100] is the same recipient-side rate
             # as 761, independent of the user's own immunity to healing.
-            v.give('受疗降低', a[3], a[4], later=v.acted)
+            v.give('受疗降低', a[3], a[4], missed_window=v.acted)
         return True
     if eid == 1067:
         if u.hp*a[2] < u.maxhp:

@@ -134,6 +134,9 @@ def version_review(trial, owners, fifths, moves, version):
 
 def report(*, ranked_only=False):
     pool = data(experimental=True)
+    all_owners = {s['id']: uid for uid, p in pool.items() if uid not in DEFAULT for s in p['souls']}
+    if any(all_owners.get(sid) != mark.owner for sid, mark in (partial_for(5) | PARTIAL).items()):
+        raise ValueError('已接入的试验魂印与当前图鉴归属不一致')
     if ranked_only:
         original = trial_table(ranked_only=True)['pets']
         pool = {uid: row for uid, row in pool.items() if str(uid) in original}
@@ -141,8 +144,7 @@ def report(*, ranked_only=False):
     moves = {m['id'] for p in trial.values() for m in p['skills']}
     defaults = {uid: loadout(uid, experimental=True) for uid in trial}
     souls = {s['id']: uid for uid, p in trial.items() for s in p['souls']}
-    if any(souls.get(soul) != mark.owner for soul, mark in (partial_for(5) | PARTIAL).items()):
-        raise ValueError('已接入的试验魂印与当前图鉴归属不一致')
+    partial = {sid: mark for sid, mark in PARTIAL.items() if mark.owner in trial}
     owners = defaultdict(set)
     fifths = set()
     for uid, team in defaults.items():
@@ -175,12 +177,16 @@ def report(*, ranked_only=False):
             lines += version_review(trial, owners, fifths, moves, version)
     else:
         lines += ['', '历史版本对照仅统计当时的双榜名单，可用 `--ranked120` 查看。']
+    if CURRENT_RULES >= 6:
+        lines += ['', '## 规则 6 时点复核', '',
+                  '见[608 条术语与 47 个节点](../docs/SETTLEMENT.md)。此表只统计能分派的效果，'
+                  '同一词条的生效时间、适用条件或反制顺序修正不会使计数增加。']
     lines += ['', '## 试验魂印', '',
-              f'新增 {len(souls)} 个魂印中，{len(PARTIAL)} 个仅部分接入，{len(souls)-len(PARTIAL)} 个未实现。'
-              '魂印单列，不计入普通技能效果。攻击后分支仅在造成正数攻击伤害时判定。零伤、溢出治疗、'
+              f'新增 {len(souls)} 个魂印中，{len(partial)} 个仅部分接入，{len(souls)-len(partial)} 个未实现。'
+              '魂印单列，不计入普通技能效果。命中与造成正数伤害分开判定。零伤、溢出治疗、'
               '效果能否被消除及与随招效果的顺序待实战核实。', '',
               '| 精灵 | 魂印 | EID | 部分接入 | 未实现 |', '|---|---|---|---|---|']
-    for soul, mark in PARTIAL.items():
+    for soul, mark in partial.items():
         lines.append(f"| {trial[mark.owner]['name']} | [{soul}](https://api.seerapi.com/v1/soulmark/{soul}) "
                      f"| {mark.eid} | {mark.active} | {mark.missing} |")
     lines += ['', '## 逐只缺项', '', '招式按图鉴角色、先制和威力等信息推选，可自行改配。'
@@ -191,7 +197,7 @@ def report(*, ranked_only=False):
     for uid, p in trial.items():
         pet = f"[{uid} {p['name']}](https://api.seerapi.com/v1/pet/{uid})"
         marks = '、'.join(f'[{sid}](https://api.seerapi.com/v1/soulmark/{sid})'
-                         + ('（部分接入）' if sid in PARTIAL else '') for sid in (s['id'] for s in p['souls'])) or '无魂印'
+                         + ('（部分接入）' if sid in partial else '') for sid in (s['id'] for s in p['souls'])) or '无魂印'
         notes = []
         for m in defaults[uid]:
             detail = '、'.join(missing(uid, m.id)) or '无缺项'
@@ -209,6 +215,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     text = report(ranked_only=args.ranked120)
     if args.output:
-        args.output.write_text(text, encoding='utf8')
+        args.output.write_text(text, encoding='utf8', newline='\n')
     else:
         print(text)

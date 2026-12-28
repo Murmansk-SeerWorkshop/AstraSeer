@@ -59,7 +59,7 @@ def hit(b, c, eid, args):
         if applied(b, u, v, status_name(args[1]), args[0]/100):
             u.give('狂暴后随招强化', args[2], c.id)
         else:
-            v.give('封属', args[10], later=v.acted)
+            v.give('封属', args[10], missed_window=v.acted)
     elif eid == 2230:
         u.give('随招恢复或沸涌', args[0], c.id)
     elif eid == 2254:

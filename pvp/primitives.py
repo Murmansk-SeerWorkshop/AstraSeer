@@ -244,8 +244,8 @@ def suppress_next_attacks(foe, turns, *, starfire=False):
 def give(b, u, v, key, turns, value=1, start=NOW, foe=False, removable=True):
     if start not in (NOW, NEXT, ON_ACTION):
         raise ValueError(f'未知生效时机 {start}')
-    later = start == NEXT or (start == ON_ACTION and v.acted)
-    (v if foe else u).give(key, turns, value, later=later, removable=removable)
+    (v if foe else u).give(key, turns, value, later=start == NEXT,
+                          missed_window=start == ON_ACTION and v.acted, removable=removable)
     return True
 
 

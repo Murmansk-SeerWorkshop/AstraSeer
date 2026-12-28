@@ -72,7 +72,7 @@ class TrialHitBranches(unittest.TestCase):
                 self.assertEqual(v.stages['spe'], spe if immune else max(-6, spe-1))
                 self.assertEqual('麻痹' in v.status, status)
 
-    def test_1058_failed_control_delays_attack_lock_if_target_already_acted(self):
+    def test_1058_failed_control_extends_attack_lock_if_target_already_acted(self):
         b, c = fixture(28211)
         trial.hit(b, c)
         self.assertIn('臣服', c.target.status)
@@ -84,7 +84,7 @@ class TrialHitBranches(unittest.TestCase):
             v.give('免异常', 1)
             trial.hit(b, c)
             self.assertNotIn('臣服', v.status)
-            self.assertEqual(v.value('封攻'), int(not acted))
+            self.assertEqual(v.value('封攻'), 1)
             v.turn += int(acted) + 1
             self.assertEqual(v.value('封攻'), 1)
             v.turn += 1
@@ -365,7 +365,7 @@ class TrialClauses(unittest.TestCase):
         b, c = fixture(24586)
         c.target.acted = True
         trial.hit(b, c)
-        self.assertFalse(c.user.value('弹控'))
+        self.assertTrue(c.user.value('弹控'))
         self.assertEqual(c.user.effects['弹控'].stop, c.user.turn+5)
 
     def test_recovery_and_extra_damage_follow_distinct_clocks(self):
@@ -516,7 +516,7 @@ class TrialFinishers(unittest.TestCase):
         trial.hit(b, c)
         self.assertFalse(c.user.attempts)
         self.assertNotIn('降先制', c.target.effects)
-        self.assertEqual(c.target.effects['封属'].start, c.target.turn+1)
+        self.assertEqual(c.target.effects['封属'].start, c.target.turn)
 
 
 class TrialConditionalHits(unittest.TestCase):
@@ -621,12 +621,12 @@ class TrialConditionalHits(unittest.TestCase):
 
 
 class TrialDefense(unittest.TestCase):
-    def test_741_large_attack_immunity_starts_after_an_acted_target_and_is_strict(self):
+    def test_741_large_attack_immunity_extends_after_an_acted_target_and_is_strict(self):
         b, c = fixture(38417)
         u, v = c.user, c.target
         v.acted = True
         trial.hit(b, c)
-        self.assertEqual(b.damage(v, u, 401, '攻击'), 401)
+        self.assertEqual(b.damage(v, u, 401, '攻击'), 0)
         u.turn += 1
         self.assertEqual(b.damage(v, u, 401, '攻击'), 0)
         self.assertEqual(b.damage(v, u, 400, '攻击'), 400)

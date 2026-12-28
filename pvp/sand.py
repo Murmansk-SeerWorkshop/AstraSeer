@@ -122,9 +122,9 @@ def hit(b,c):
         b.inflict(u,v,'害怕')
     elif sid == 24930:
         for key in ('免弱化','免异常','地岩装甲'):
-            u.give(key,3,later=v.acted)
+            u.give(key,3,missed_window=v.acted)
     elif sid == 27922:
-        u.give('反暴', params(27922, 692)[0], later=v.acted)
+        u.give('反暴', params(27922, 692)[0], missed_window=v.acted)
         count, stage = params(27922, 626)
         b.change(u, stage, b.rng.sample(STAGES, count))
     elif sid == 35788:
@@ -137,12 +137,12 @@ def hit(b,c):
     elif sid == 35790:
         b.drain(u,v,400 if u.hp<v.hp else 200,'固定')
     elif sid == 27923:
-        u.give('弹控', params(27923, 191)[0], later=v.acted)
+        u.give('弹控', params(27923, 191)[0], missed_window=v.acted)
         turns, chance, _ = params(27923, 1235)
-        u.give('沙尘闪避', turns, chance/100, later=v.acted)
+        u.give('沙尘闪避', turns, chance/100, missed_window=v.acted)
         turns, reduction = params(27923, 1475)
-        u.give('减粉', turns, reduction/100, later=v.acted)
-        u.give('沙尘反制', params(27923, 1786)[0], later=v.acted)
+        u.give('减粉', turns, reduction/100, missed_window=v.acted)
+        u.give('沙尘反制', params(27923, 1786)[0], missed_window=v.acted)
     elif sid == 27924:
         stage, threshold = params(27924, 1014)
         b.change(u, stage*(2 if u.hp*threshold > u.maxhp else 1))
@@ -152,7 +152,7 @@ def hit(b,c):
     elif sid in (35792,38118):
         if b.reverse_down(u):
             turns = params(38118, 1056)[0] if sid == 38118 else params(35792, 1056)[0]
-            v.give('封属', turns, later=v.acted)
+            v.give('封属', turns, missed_window=v.acted)
         if sid == 35792 and not v.status:
             b.damage(u, v, params(35792, 1680)[0], '真实')
         elif sid == 38118:

@@ -1,5 +1,5 @@
 """Trial soulmarks for 3406–3491. The caller binds rules, owner, EID and args."""
-from .state import ATTACHED, WEAK
+from .state import WEAK, attached_names
 
 
 _AIO_PENDING = '吸取是否仅限低体待核，未接无视双防以外的强化'
@@ -331,7 +331,7 @@ def turn_end(b, u, v):
         if u.charges['九劫之痕']:
             b.convert_status(u, '雷解', WEAK, turns=3, later=True)
         if v.hp and u.charges['百炼之炎']:
-            b.convert_status(v, '烧伤', ATTACHED, turns=3, later=True)
+            b.convert_status(v, '烧伤', attached_names(b), turns=3, later=True)
 
 
 def after_turn(b, u, v):

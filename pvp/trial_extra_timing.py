@@ -11,7 +11,7 @@ def compile_clause(sid, eid, args):
 
 
 def hit(b, c, eid, args):
-    c.user.give('属性技反制', args[0], c.id, later=c.target.acted)
+    c.user.give('属性技反制', args[0], c.id, missed_window=c.target.acted)
     return True
 
 

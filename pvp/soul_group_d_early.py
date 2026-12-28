@@ -414,8 +414,8 @@ def after_turn(b, u, v):
         b.heal(u, u.maxhp//3, skill=False)
     elif u.soul == 1972:
         team_after_turn(b, u, v)
-    elif u.soul == 1966 and u.value('雷辰连成'):
-        u.effects.pop('雷辰连成')
+    elif u.soul == 1966 and u.due_value('雷辰连成'):
+        u.consume_due('雷辰连成')
         b.cleanse(u)
         b.clear_stages(u, False)
         turns = MARKS[1966][2][0]

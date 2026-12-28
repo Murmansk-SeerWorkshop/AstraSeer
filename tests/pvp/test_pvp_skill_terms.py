@@ -59,7 +59,7 @@ class SharedTerms(TestCase):
         v.acted = True
         run(b, u, v, '命中', effects[22962])
         self.assertEqual(u.hp, 1+u.maxhp//4)
-        self.assertEqual((u.effects['弹控'].start, u.effects['弹控'].stop), (2, 4))
+        self.assertEqual((u.effects['弹控'].start, u.effects['弹控'].stop), (1, 4))
         run(b, u, v, '命中', effects[10025])
         self.assertNotIn('冻伤', v.status)
 

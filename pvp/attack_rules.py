@@ -1,5 +1,5 @@
 """Special modifiers applied at specific points of the direct-damage formula."""
-from . import ancient, armor, machines, monica, registry, rong, serpent, trial_effects, warriors
+from . import ancient, armor, machines, monica, poluo, registry, rong, serpent, trial_effects, warriors
 from .catalog import best_type, effectiveness, same_type, scaled
 from .peak_terms import params, with_effect
 from .skill_terms import DAMAGE, special_args
@@ -39,6 +39,10 @@ def power_and_type(b, c):
     registry.move_hook(b, 'power', c)
     element = '神灵' if c.id in (38634, 38635) and u.element == '神灵' else m.element
     c.factor = effectiveness(element, v.element)
+    choosing = b.rules_version >= 6 and (u.temp['珀萝最优系别'] or v.temp['珀萝最优系别'])
+    if choosing:
+        chosen = u.marks['择系'] if u.spend('择系') else None
+        c.factor = poluo.factor(u, v, element, c.factor, chosen)
     c.factor = monica.factor(b, c, c.factor)
     if c.id in NO_WEAK or (u.trial_only and trial_effects.has(c.id, 760, rules_version=b.rules_version)):
         c.factor = max(1, c.factor)
@@ -64,7 +68,7 @@ def power_and_type(b, c):
             c.multiplier *= 1 + (base+step*u.memory['弥沦之镜'])/100
         elif c.id == 31091 and v.status and c.allows(1048):
             c.multiplier *= 1 + DAMAGE[c.id][1048][0]/100
-    if u.spend('择系'):
+    if not choosing and u.spend('择系'):
         c.factor = best_type((m.element, u.marks['择系']), v.element)
     # Glossary 220. Apply the current weapon's floor before opposing caps.
     if (b.rules_version >= 5 and u.trial_only and (u.uid, u.soul, u.soul_eid) == (4515, 1727, 2116)

@@ -55,7 +55,7 @@ def _member(u):
     for key in ('辛', '雷辰', '弥沦之镜', '神途之熠', '宁界之律', '万相乖离'):
         if u.memory.get(key):
             tags.append(f'{key} ×{u.memory[key]}')
-    tags.extend(f'{k} {end-u.turn}回合' for k, end in u.status.items() if end > u.turn)
+    tags.extend(f'{k} {u.remaining(end)}回合' for k, end in u.status.items() if end > u.turn)
     tags.extend(f'{STATS[k]}{v:+}' for k, v in u.stages.items() if v)
     for name, effect in u.effects.items():
         if effect.stop <= u.turn:
@@ -63,7 +63,7 @@ def _member(u):
         if effect.start > u.turn:
             tags.append(f'{name} 待生效')
         elif effect.value:
-            tags.append(f'{name} {effect.stop-u.turn}回合')
+            tags.append(f'{name} {u.remaining(effect.stop)}回合')
     tags.extend((f'{k} {v}%' if k == '下次忽略双防' else f'{k} ×{v}')
                 for k, v in u.charges.items() if v and k != '已破先制')
     return Member(u.uid, u.name, u.element, u.lead, u.hp, u.maxhp, tuple(tags))
@@ -101,7 +101,7 @@ class Timeline:
         verify(source.opening_trace, self.match.opening_trace, '开局')
         self.frames = [Frame(b.turn, '开局', '双方登场', None, _teams(b), tuple(b.index), tuple(b.opening))]
         for i, step in enumerate(source.steps, 1):
-            self._play(step['commands'])
+            self._play(step['commands'], step.get('switch_first'))
             verify(step, self.match.steps[-1], f'第 {i} 步')
         verify(source.battle.snapshot(), b.snapshot(), '当前局面')
 
@@ -111,14 +111,14 @@ class Timeline:
         if not b.done:
             self._play([b.actions(s)[0] for s in (0, 1)])
 
-    def _play(self, commands):
+    def _play(self, commands, switch_first=None):
         b = self.match.battle
         self._phase = None
         self._log = self._rules = self._pp = 0
         start = len(self.frames)
         b.phase_observer = self._boundary
         try:
-            self.match.play(*commands)
+            self.match.play(*commands, switch_first=switch_first)
             self._flush(b, force=len(self.frames) == start)
         finally:
             b.phase_observer = None

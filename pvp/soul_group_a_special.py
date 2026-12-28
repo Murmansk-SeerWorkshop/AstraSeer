@@ -16,7 +16,7 @@ _PENALTY = '堕落泰坦·反弹未触发'
 
 
 def _matches(b, u, v, sid):
-    return (b.rules_version == 5 and b.experimental and u.trial_only
+    return (b.rules_version >= 5 and b.experimental and u.trial_only
             and u.soul == sid and (u.uid, u.soul_eid) == MARKS[sid][:2]
             and u is b.front(u.side) and v is b.enemy(u) and not u.memory['消逝'])
 

@@ -84,6 +84,15 @@ def trial_event(b, u, phase, *payload):
             return handler(b, u, phase, *payload)
 
 
+def entry_point(u):
+    """386, 385, 355. Only move explicitly timed soulmarks out of the entry window."""
+    if u.soul in (1588, 1727, 1805, 1826, 2072, 2080):
+        return '出战时'
+    if u.soul in (849, 1061):
+        return '出战后'
+    return '登场时'
+
+
 def trial_entries(b, arrivals):
     """Finish both soul and field entries before a skill can respond to either."""
     if not arrivals:
@@ -322,6 +331,11 @@ def after_ko(b, c):
             or v.hp or v.reserve or v.temp['主动退场'] or v is not b.enemy(u)
             or u.entries != c.user_entry or v.entries != c.target_entry):
         return
+    # 1727 is explicitly a victory reward (414), unlike 1999's check at 327.
+    if b.rules_version >= 6 and u.soul == 1727:
+        hook = trial_souls.get_hook(b, u, 'verdict')
+        if hook:
+            hook(b, c, True)
     equipped_event(b, u, 'after_ko', c)
     handler = _trial_handler(b, u, 'after_ko')
     if handler:
@@ -387,6 +401,7 @@ def move_hook(b, phase, c, *args):
         # Suppression of a move's hit clauses does not suppress a soulmark.
         # Deferred uses may still need to restore state after displacing a foe.
         if (phase in ('used', 'verdict') and not c.bonus and u.entries == c.user_entry
+                and not (b.rules_version >= 6 and phase == 'verdict' and u.soul == 1727)
                 and (hook := trial_souls.get_hook(b, u, phase))):
             hook(b, c, *args)
         if phase == 'used' and not c.bonus and u.entries == c.user_entry:

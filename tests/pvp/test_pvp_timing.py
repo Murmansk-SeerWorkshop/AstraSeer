@@ -353,7 +353,7 @@ class TrialDispatch(unittest.TestCase):
         pp = u.pp[29255]
         with patch.object(trial_effects, 'priority_bonus', bonus, create=True):
             b.step(29255, 31894)
-        self.assertEqual(seen, [('选择技能', 4866, 29255, pp)])
+        self.assertEqual(seen, [('先制判定', 4866, 29255, pp)])
         self.assertEqual((b.initiative, u.temp['本招先制'], u.pp[29255]), ((0, 1), 4, pp-1))
 
     def test_turn_end_runs_once_per_living_front_even_after_double_switch(self):
@@ -474,6 +474,7 @@ class TrialDispatch(unittest.TestCase):
     def test_many_segments_have_one_hit_one_soul_and_one_verdict(self):
         actor = dict(uid=4712, moves=[15247, 28934, 28936, 37743])
         b = Battle([actor], [panel(3414, 5000)], seed=1, experimental=True, audit=True)
+        b.start()
         u, v = b.front(0), b.front(1)
         v.shield = 200
         v.charges['攻击转化'] = 1
@@ -524,31 +525,30 @@ class TrialSoulDispatch(unittest.TestCase):
             b.step(26056, 26056)
         self.assertEqual(calls, [])
         b = Battle([2724], [3586], experimental=True)
-        self.assertEqual(calls, [('enter', '开局', 1, 0, 0, 0), ('start', '回合开始', 1, 0, 0, 0)])
+        b.start()
+        self.assertEqual(calls, [('enter', '登场时', 1, 0, 0, 0), ('start', '回合开始', 1, 0, 0, 0)])
 
     def test_opening_host_order_finish_initiative_and_after_turn_host_order(self):
         calls = self.observe()
         m = Match([panel(2724, spe=900)], [panel(2724, spe=1)], host=1, experimental=True,
                   turn_end_order='initiative')
-        self.assertEqual(calls, [(name, phase, 1, side, 0, 0)
-                                 for name, phase in [('enter', '开局'), ('start', '回合开始')]
-                                 for side in (1, 0)])
+        self.assertEqual(calls, [('enter', '登场时', 1, side, 0, 0) for side in (1, 0)])
         calls.clear()
         m.play(23977, 23977)
-        expected = [('finish', '战斗阶段结束', 1, side, 0, 0) for side in (0, 1)]
+        expected = [('start', '回合开始', 1, side, 0, 0) for side in (1, 0)]
+        expected += [('finish', '战斗阶段结束', 1, side, 0, 0) for side in (0, 1)]
         expected += [(name, '回合结束后', 1, side, 0, 0) for side in (1, 0) for name in ('soul', 'skill')]
-        expected += [('start', '回合开始', 2, side, 0, 0) for side in (1, 0)]
         self.assertEqual(calls, expected)
         hooks = [(e['hook'], e['side'], e['soul']) for e in m.battle.timeline if 'hook' in e]
         self.assertEqual(hooks, [(hook, side, 128) for hook, order in (
-            ('battle_end', (0, 1)), ('after_turn', (1, 0)), ('start', (1, 0))) for side in order])
+            ('start', (1, 0)), ('battle_end', (0, 1)), ('after_turn', (1, 0))) for side in order])
         with TemporaryDirectory() as d:
             path = Path(d)/'timing.json'
             m.save(path)
             calls.clear()
             replay = Match.replay(json.loads(path.read_text(encoding='utf8')), experimental=True)
             self.assertEqual(replay.steps, m.steps)
-            self.assertEqual(calls[4:], expected)
+            self.assertEqual(calls[2:], expected)
 
     def test_double_switch_both_new_opponents_are_visible_before_entry(self):
         calls = self.observe()
@@ -556,7 +556,7 @@ class TrialSoulDispatch(unittest.TestCase):
             b = Battle([2724, 3740], [4866, 3512], host=host, experimental=True)
             calls.clear()
             b.step('switch:1', 'switch:1')
-            self.assertEqual(calls[:2], [('enter', '切换', 1, s, 1, 1) for s in (1-host, host)])
+            self.assertEqual(calls[:2], [('enter', '登场时', 1, s, 1, 1) for s in (1-host, host)])
             self.assertEqual([name for name, *_ in calls].count('enter'), 2)
             self.assertTrue(all(p == q == 1 for *_, p, q in calls))
             calls.clear()
@@ -570,11 +570,15 @@ class TrialSoulDispatch(unittest.TestCase):
         calls.clear()
         b.step(38252, 23977)
         self.assertEqual(b.pending, (1,))
-        self.assertEqual(calls, [(name, '回合结束后', 1, 0, 0, 0) for name in ('soul', 'skill')])
+        expected = [('start', '回合开始', 1, side, 0, 0) for side in (0, 1)]
+        expected += [(name, '回合结束后', 1, 0, 0, 0) for name in ('soul', 'skill')]
+        self.assertEqual(calls, expected)
         calls.clear()
         b.step('wait', 'switch:2')
-        self.assertEqual(calls, [('enter', '阵亡补位', 1, 1, 2, 0),
-                                 ('start', '回合开始', 2, 0, 0, 2), ('start', '回合开始', 2, 1, 2, 0)])
+        self.assertEqual(calls, [('enter', '登场时', 1, 1, 2, 0)])
+        calls.clear()
+        b.start()
+        self.assertEqual(calls, [('start', '回合开始', 2, 0, 0, 2), ('start', '回合开始', 2, 1, 2, 0)])
 
     def test_start_ko_and_replacement_do_not_restart_the_turn(self):
         calls = self.observe()
@@ -586,11 +590,12 @@ class TrialSoulDispatch(unittest.TestCase):
 
         with patch.object(trial_souls, 'start', start):
             b = Battle([4866], [2724, 3740, 3512], experimental=True)
+            b.step(38252, 23977)
             self.assertEqual(b.pending, (1,))
             self.assertEqual(calls[-1], ('start', 0, 4866))
             calls.clear()
             b.step('wait', 'switch:1')
-        self.assertEqual(calls, [('enter', '阵亡补位', 1, 1, 1, 0)])
+        self.assertEqual(calls, [('enter', '登场时', 1, 1, 1, 0)])
         self.assertEqual((b.turn, b.phase, b.front(1).stay), (1, '选招', 1))
 
     def test_after_turn_skips_fallen_owners_and_rechecks_after_the_soul(self):
@@ -661,6 +666,7 @@ class PhaseOrder(unittest.TestCase):
 
     def test_first_action_fall_skips_battle_end_heal_and_serpent_clear(self):
         b = Battle([panel(4766)], [3673], limit=1)
+        b.start()
         u, v = b.front(0), b.front(1)
         u.hp = 460
         u.give('先制', 1, 6)
@@ -677,6 +683,7 @@ class PhaseOrder(unittest.TestCase):
 
     def test_second_action_fall_allows_serpent_and_gaia_effects(self):
         b = Battle([panel(4766)], [3673], limit=1)
+        b.start()
         u, v = b.front(0), b.front(1)
         u.hp = 460
         v.hp = 1
@@ -693,6 +700,7 @@ class PhaseOrder(unittest.TestCase):
 
     def test_fall_at_turn_end_is_too_late_for_serpent(self):
         b = Battle([4766], [3673], limit=1)
+        b.start()
         u, v = b.front(0), b.front(1)
         b.change(u, 1)
         v.hp = 1

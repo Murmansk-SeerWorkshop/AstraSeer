@@ -53,7 +53,7 @@ def hit(b, c, eid, args):
     if eid in (190, 432):
         # 24930 uses this same 190 reaction. 23729.info and the single-clause
         # 28053/28081 describe 432 as evasion by the user (glossaries 313/419).
-        u.give('地岩装甲' if eid == 190 else '闪避攻击', args[0], later=v.acted)
+        u.give('地岩装甲' if eid == 190 else '闪避攻击', args[0], missed_window=v.acted)
         return True
     if eid == 198:
         count, amount = args

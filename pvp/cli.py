@@ -117,7 +117,17 @@ def play(m, auto, trace=False):
         d = b.actions(1)[0] if auto else select(b, 1)
         if d is None:
             break
-        m.play(a, d)
+        first = None
+        if not auto and b.rules_version >= 6 and all(str(cmd).startswith('switch:') for cmd in (a, d)):
+            fallback = b.pending[0] if b.pending else b.order[1]
+            while True:
+                answer = input(f'双换顺序  1 我方先  2 对方先  回车未知（暂按{LABELS[fallback]}先换） > ').strip()
+                if answer in ('', '1', '2'):
+                    first = int(answer)-1 if answer else None
+                    break
+                if answer.lower() == 'q':
+                    return
+        m.play(a, d, switch_first=first)
         show_step(m.steps[-1], trace)
     print('\n'+(outcome(b) if b.done else '已退出本局。'))
 

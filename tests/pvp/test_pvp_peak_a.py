@@ -130,6 +130,7 @@ class SoulWindows(unittest.TestCase):
 
     def test_gaia_reentry_resets_the_path_but_not_the_ten_turn_budget(self):
         b = Battle([4766, 4946], [4422])
+        b.start()
         u, v = b.front(0), b.front(1)
         u.field_turns = 10
         warriors.guard(b, Cast(v, u, v.skills[36141], True, raw=300))

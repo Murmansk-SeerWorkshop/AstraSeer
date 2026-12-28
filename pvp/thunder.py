@@ -117,31 +117,31 @@ def hit(b, c):
     if sid in (30944, 38536):
         if b.purge(v):
             turns = params(38536, 781)[0] if sid == 38536 else 2
-            v.give('封属', turns, later=v.acted)
+            v.give('封属', turns, missed_window=v.acted)
         if b.clear_stages(v):
             turns = params(38536, 794)[0] if sid == 38536 else 2
-            u.give('免攻击', turns, later=v.acted)
+            u.give('免攻击', turns, missed_window=v.acted)
     elif sid == 25581:
-        u.give('弹控', 5, later=v.acted)
+        u.give('弹控', 5, missed_window=v.acted)
         u.charges['粉减半'] = 1
         b.inflict(u, v, '麻痹', chance=.5+.08*u.up)
     elif sid == 30947:
         n = sum(sum(b.clear_stages(x, sign).values()) for x in (u, v) for sign in (True, False))
         b.damage(u, v, n*50, '固定')
-        u.give('免弱化', 2, later=v.acted)
+        u.give('免弱化', 2, missed_window=v.acted)
     elif sid == 25582:
         b.change(u, 2 if u.hp*2 > u.maxhp else 1)
         u.give('用招回复', 2, u.maxhp)
         u.give('锁回合', 2+int(not c.first))
     elif sid == 30948:
-        v.give('概率封属', 3, .7, later=v.acted)
+        v.give('概率封属', 3, .7, missed_window=v.acted)
         b.damage(u, v, min(350, 50+100*u.streak), '固定')
     elif sid == 29456:
         boost, threshold = params(29456, 1014)
         b.change(u, boost * (2 if u.hp*threshold > u.maxhp else 1))
         u.give('雷怒', RAGE_TURNS)
         u.give('锁回合', params(29456, 821)[0]+int(not c.first))
-        u.give('免弱化', *params(29456, 47), later=v.acted)
+        u.give('免弱化', *params(29456, 47), missed_window=v.acted)
         u.give('先制', *params(29456, 843), later=True)
     elif sid == 38537:
         if b.clear_stages(u, False):
@@ -149,7 +149,7 @@ def hit(b, c):
         if not c.damage:
             b.purge(v)
             b.inflict(u, v, status_name(*params(38537, 2430)))
-        v.give('封属', *params(38537, 478), later=v.acted)
+        v.give('封属', *params(38537, 478), missed_window=v.acted)
     elif sid == 38538:
         divisor, chance, code = params(38538, 1885)
         if b.immune(v, '百分比'):

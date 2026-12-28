@@ -102,7 +102,7 @@ def hit(b, c):
         base, step, cap = params(25892, 837)
         b.drain(u, v, min(cap, base+step*max(0, u.uses[sid]-1)), '固定')
     elif sid == 31568:
-        u.give('抵减', 2, 200, later=v.acted)
+        u.give('抵减', 2, 200, missed_window=v.acted)
     elif sid == 25893:
         b.change(u, params(25893, 885)[0] * (2 if u.hp > v.hp else 1))
         divisor, threshold = params(25893, 1290)
@@ -110,7 +110,7 @@ def hit(b, c):
         if u.hp*threshold < u.maxhp:
             b.damage(u, v, amount, '固定')
         b.heal(u, amount)
-        u.give('弹控', *params(25893, 191), later=v.acted)
+        u.give('弹控', *params(25893, 191), missed_window=v.acted)
     elif sid == 31569:
         if b.purge(v):
             b.change(u, *params(31569, 959))
@@ -126,7 +126,7 @@ def hit(b, c):
             gain(b, u)
         else:
             intimidate(b, u, v, u.memory['逆命之威'])
-        u.give('弹控', params(29142, 191)[0], later=v.acted)
+        u.give('弹控', params(29142, 191)[0], missed_window=v.acted)
         if b.cleanse(u):
             v.give('禁换', params(29142, 2332)[0], later=True)
         divisor, threshold = params(29142, 1239)

@@ -116,7 +116,7 @@ def enemy_entry(b, u, v, sid, eid, args):
         return False
     previous = b.teams[v.side][slot]
     if eid == 1510:
-        if (u.value(_SWITCH) != sid or b.phase != '切换' or not v.temp['已切换']
+        if (u.value(_SWITCH) != sid or b.phase not in ('切换', '登场时') or not v.temp['已切换']
                 or not previous.hp or not b.chance(args[1]/100)):
             return False
         from .dragon import random_status

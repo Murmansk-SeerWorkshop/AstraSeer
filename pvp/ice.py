@@ -1,5 +1,5 @@
 """柯尔霍德. Keep mirror bonuses virtual so clearing and stealing never grant real stages."""
-from .state import ATTACHED
+from .state import attached_names
 from .soul_terms import _verified
 from .peak_terms import params
 from .terms import status_name
@@ -51,7 +51,8 @@ def lifesteal(b, u, damage):
 def battle_end(b, u, v):
     if u.soul != 2150:
         return
-    keys = [k for k in v.status if k in ATTACHED]
+    attached = attached_names(b)
+    keys = [k for k in v.status if k in attached]
     b.rng.shuffle(keys)
     for i, k in enumerate(keys):
         stop = v.status.pop(k)
@@ -93,7 +94,7 @@ def hit(b, c):
             u.give('煞白之影', params(31086, 1235)[0], later=v.acted)
         else:
             turns, chance = params(38551, 426)
-            u.give('闪避攻击', turns, chance/100, later=v.acted)
+            u.give('闪避攻击', turns, chance/100, missed_window=v.acted)
             _, freeze_chance, freeze, fear_chance, fear = params(38551, 2579)
             a, d = b.shorten(u), b.shorten(v)
             if a:
@@ -105,7 +106,7 @@ def hit(b, c):
                 party['没夜之月'] = max(party.get('没夜之月', 0), b.turn) + 1 + u.memory['弥沦之镜']
                 b.note(v, '被附加没夜之月')
     elif sid == 25652:
-        u.give('弹控', params(25652, 191)[0], later=v.acted)
+        u.give('弹控', params(25652, 191)[0], missed_window=v.acted)
         chance, code, divisor = params(25652, 1231)
         if not b.inflict(u, v, status_name(code), chance=chance/100):
             b.damage(u, v, v.maxhp//divisor, '百分比')

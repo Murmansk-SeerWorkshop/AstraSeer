@@ -93,12 +93,12 @@ def gaia(b, c):
             v.give('封属', *params(37911, 985), later=True)
         lock, weaken, reduction = params(37911, 2291)
         if u.marks['逆转']:
-            v.give('输出降低', weaken, reduction/100, later=v.acted)
+            v.give('输出降低', weaken, reduction/100, missed_window=v.acted)
         else:
-            v.give('禁疗', lock, later=v.acted)
+            v.give('禁疗', lock, missed_window=v.acted)
     elif sid == 29051:
-        u.give('弹控', 5, later=v.acted)
-        u.give('免弱化', 5, later=v.acted)
+        u.give('弹控', 5, missed_window=v.acted)
+        u.give('免弱化', 5, missed_window=v.acted)
         if c.first:
             u.give('弱攻无效', 1)
     elif sid == 29052:

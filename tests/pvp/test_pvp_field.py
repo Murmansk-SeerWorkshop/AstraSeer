@@ -7,6 +7,7 @@ from tests.pvp.test_pvp_kits import duel, unit
 class Serpent(unittest.TestCase):
     def test_snapshot_removes_boost_or_grants_priority(self):
         b, u, v = duel(unit(3673), unit(3432, soul=748))
+        b.start()
         self.assertEqual(b.priority(0, 32336), u.skills[32336].priority+1)
         b.change(v, 2)
         b.turn += 1
@@ -132,13 +133,14 @@ class Dragon(unittest.TestCase):
         b.change(v, 1)
         v.shield = v.cover = 100
         self.assertFalse(b.damage(v, u, 200, '固定'))
-        self.assertFalse(v.value('增伤'))
         self.assertFalse(b.inflict(v, u, '烧伤'))
-        self.assertEqual(v.up, 0)
         self.assertFalse(b.change(u, -1))
+        b.end_phase()
+        b._defeated_at(survivors=True)
+        self.assertFalse(v.value('增伤'))
+        self.assertEqual(v.up, 0)
         self.assertEqual(v.shield+v.cover, 0)
         self.assertEqual(sum(u.memory[k+'色龙鳞'] for k in '红黄蓝'), 0)
-        b.end_phase()
         b.turn += 1
         b.start()
         self.assertIn(28328, b.actions(0))
@@ -160,7 +162,8 @@ class Dragon(unittest.TestCase):
         self.assertFalse(b.damage(u, b.teams[1][1], 100, '真实'))
         self.assertEqual(b.pp(u, -99), 0)
         b.switch(0, 0)
-        self.assertFalse(u.memory['红色龙鳞'])
+        b._defeated_at(survivors=True)
+        self.assertTrue(u.memory['红色龙鳞'])
         self.assertTrue(u.memory['黄色龙鳞'])
         u.hp = 300
         b.execute(u, 28327, True)
@@ -257,6 +260,7 @@ class Machines(unittest.TestCase):
 
     def test_compute_and_resonance_only_matching_traits(self):
         b = Battle([unit(4797, traits=['顽强']),3432], [unit(4946,traits=['顽强'])])
+        b.start()
         u = b.front(0)
         self.assertEqual((u.memory['算力'],u.maxhp), (50,3300))
         self.assertTrue(u.temp['算力乱流'])
@@ -442,6 +446,7 @@ class Ancient(unittest.TestCase):
 class EmperorBlade(unittest.TestCase):
     def test_entry_caps_damage_then_stacks_and_exhausts(self):
         b = Battle([unit(4903), 3432], [unit(3432, soul=748)])
+        b.start()
         u,v = b.front(0),b.front(1)
         self.assertEqual(v.down,3)
         self.assertEqual(b.damage(v,u,1200,'攻击'),750)
@@ -562,6 +567,7 @@ class Chaos(unittest.TestCase):
     def test_chaos_guard_is_one_or_half_damage(self):
         for seed in (1, 2):
             b, u, v = duel(unit(3414), unit(3432, soul=748),seed=seed)
+            b.start()
             c = b.execute(v,31090,True)
             if seed == 1:
                 self.assertTrue(c.damage_guard)
@@ -657,5 +663,6 @@ class Captain(unittest.TestCase):
         b = Battle([unit(4510)], [unit(3432),unit(4946)])
         u = b.front(0)
         b.step(36614,'switch:1')
+        b.start()
         self.assertTrue(u.charges['拥君之盾'])
         self.assertTrue(u.charges['绝缘之罩'])

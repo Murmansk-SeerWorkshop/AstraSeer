@@ -11,7 +11,7 @@ MARKS = {sid: group.MARKS[sid] for sid, group in _OWNERS.items()}
 def _handler(b, u, phase):
     """Dispatch by soul ID, never by a possibly shared owner or EID alone."""
     mark = MARKS.get(u.soul)
-    if (not mark or b.rules_version != 5 or not b.experimental or not u.trial_only or u.memory['消逝']
+    if (not mark or b.rules_version < 5 or not b.experimental or not u.trial_only or u.memory['消逝']
             or (u.uid, u.soul_eid) != mark[:2]):
         return
     if phase in ('initialize', 'team_entry', 'after_heal'):

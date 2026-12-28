@@ -44,8 +44,8 @@ def entered(b, u):
         b.heal(u, u.maxhp)
     if b.party[u.side].pop('后继满气', False):
         b.pp(u, 99)
-    u.shield += b.party[u.side].pop('后继护盾', 0)
-    u.cover += b.party[u.side].pop('后继护罩', 0)
+    if b.rules_version < 6:
+        deployment_grants(b, u)
     forest.renew(b, u)
     if n := b.party[u.side].pop('后继封属', 0):
         b.enemy(u).give('封属', n, later=b.enemy(u).acted)
@@ -124,12 +124,17 @@ def transfer(b, old, entering, replacement):
     return prayer, stacks, penalties
 
 
-def switched(b, u, transfer, entering, replacement):
-    side = u.side
-    prayer, stacks, penalties = transfer
+def deployment_grants(b, u, prayer=0):
+    """1702, 1911. Receive the departing unit's grants before entry damage."""
+    u.shield += b.party[u.side].pop('后继护盾', 0)
+    u.cover += b.party[u.side].pop('后继护罩', 0)
     if prayer:
         b.heal(u, prayer)
-    if n := b.party[side].pop('龙神惩戒', 0):
+
+
+def deployment_costs(b, u, penalties, stacks=0):
+    """67, 883, 840, 468 apply to the incoming unit before post-deployment summons."""
+    if n := b.party[u.side].pop('龙神惩戒', 0):
         b.limit_hp(u, u.maxhp*(10-n)//10, reason='龙神惩戒')
     if penalty := penalties.get('后继体力上限削减'):
         b.limit_hp(u, u.maxhp*(100-penalty)//100, reason='后继体力上限削减')
@@ -146,6 +151,15 @@ def switched(b, u, transfer, entering, replacement):
             b.drain(source, u, u.maxhp//divisor)
     if stacks:
         b.damage(b.enemy(u), u, max(90*stacks, u.maxhp*9//100), '固定')
+
+
+def switched(b, u, transfer, entering, replacement):
+    side = u.side
+    prayer, stacks, penalties = transfer
+    if b.rules_version < 6:
+        if prayer:
+            b.heal(u, prayer)
+        deployment_costs(b, u, penalties, stacks)
     if b.party[side].pop('继任臣服', False):
         b.inflict(b.enemy(u), u, armor.NEXT_STATUS, later=not replacement)
     elif not entering and not replacement and armor.active(b, side, '切换臣服'):
@@ -153,6 +167,8 @@ def switched(b, u, transfer, entering, replacement):
 
 
 def finish_conditions(b, side):
+    if b.rules_version >= 6 and b.party[side].get('星皇之佑'):
+        b.party[side]['星皇之佑'] -= 1
     for p in b.teams[side]:
         if p.memory['蚩庸之锁'] and b.front(1-side).uid != 4676:
             p.memory['蚩庸之锁'] -= 1
@@ -161,6 +177,12 @@ def finish_conditions(b, side):
 def action_end(b, u):
     if b.enemy(u).temp.pop('初选', 0):
         ancient.gain(b, b.enemy(u))
+    if b.rules_version < 6:
+        gift(b, u)
+
+
+def gift(b, u):
+    # 407 is after the action has ended, outside 405's healing restriction.
     if u.hp and b.star_aid(u):
         star_user = next((p for p in b.members(u.side) if p.uid == 3291), None)
         # The summoned emperor provides the passive, without a bench body.
@@ -184,7 +206,7 @@ def turn_end(b, u):
     if u.value('反馈'):
         for key, n in b.clear_stages(u, False).items():
             b.change(b.enemy(u), -n, (key,))
-    if not u.reserve and b.party[side].get('星皇之佑'):
+    if b.rules_version < 6 and not u.reserve and b.party[side].get('星皇之佑'):
         b.party[side]['星皇之佑'] -= 1
 
 
@@ -193,7 +215,10 @@ def after_turn(b, side):
     if b.rules_version >= 5 and u.uid == 3711 and u.hp:
         # 1909 and glossary 329. Same clock as the other 1909 users.
         monica.reprise(b, u)
-    if not b.legacy_replay:
+    if b.rules_version >= 6:
+        # 266 and 568 both settle at 329, before the death and victory checks.
+        team_phase(b, side)
+    elif not b.legacy_replay:
         # glossary_entry/568. Consume pending 辰律 even if 雷伊 is on the bench.
         thunder.team_phase(b, side)
 
@@ -206,5 +231,10 @@ def team_phase(b, side):
 
 def defeated_at(b, u):
     side = u.side
+    if b.rules_version >= 6 and u.memory['曝'] and not u.temp['主动退场']:
+        # 307 and 239. The unit is absent before either death hook can fire.
+        u.memory['消逝'] = 1
+        u.maxhp = 0
+        b.note(u, '曝使被击败效果失效并消逝')
     if b.party[side].get('星执者') and u.uid != 4643:
         b.party[side]['星执者'] += 300

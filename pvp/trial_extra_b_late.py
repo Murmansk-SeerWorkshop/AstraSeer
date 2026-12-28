@@ -39,7 +39,7 @@ def hit(b, c, eid, args):
     # reverse_down returns the cleared keys even if an attempted boost was
     # blocked. A pre-existing positive stage cannot earn this reward.
     if eid == 1194 and any(u.stages[k] > 0 for k in b.reverse_down(u)):
-        u.give('免弱化', args[0], later=v.acted)
+        u.give('免弱化', args[0], missed_window=v.acted)
         return True
     if eid == 1210:
         return _status(b, u, v, args[0] * (2 if u.hp < v.hp else 1), args[1])

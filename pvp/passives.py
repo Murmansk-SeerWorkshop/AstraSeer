@@ -83,9 +83,7 @@ def grants_immunity(b, u, kind):
     if kind in ('固定', '百分比') and (u.value('弹粉') or armor.active(b, u.side, '五行免粉')):
         return True
     if kind in ('固定', '百分比', '弱化', '异常'):
-        if b.party[u.side].get('辛之印记', 0) >= b.turn:
-            return True
-        if (u.uid == 3788 and 0 < u.memory['辛阵亡回合'] < b.turn and kind != '异常'):
+        if guardian.protected(b, u, kind):
             return True
     if u.uid == 3586 and kind == '异常':
         return True
@@ -128,7 +126,11 @@ def status_protection(b, dst, status, blocked):
 
 
 def status_resistance(b, dst, status):
-    return armor.resistance(b, dst, status)
+    value = armor.resistance(b, dst, status)
+    # 307. Evaluate the effective roll without rewriting the build.
+    if b.rules_version >= 6 and dst.memory['曝'] and value <= 50:
+        return max(0, value - 20)
+    return value
 
 
 def incoming_status(b, dst, status, turns):
@@ -250,6 +252,8 @@ def extra_resistance(dst):
 
 def damage_resistance(b, dst, kind):
     """2379 increases only the critical, fixed and percentage resistances."""
+    if b.rules_version >= 6 and kind in ('固定', '百分比') and guardian.protected(b, dst, kind):
+        return 100  # 75, 403. This is a resistance override as well as immunity.
     value = dst.resist[kind] + extra_resistance(dst)
     if b.rules_version >= 5 and b.experimental:
         value += dst.charges['后继伤害抗性']

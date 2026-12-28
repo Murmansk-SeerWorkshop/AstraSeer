@@ -1,5 +1,6 @@
 """Ailment clocks. An ailment can tick at the other side's action, at turn end or on expiry."""
-from .state import CONTROL, RESTRICT
+from . import ember
+from .state import RESTRICT, is_control
 
 PERIODIC = ('烧伤', '冻伤', '中毒', '流血', '寄生', '混乱')
 AFTER_TURN = ('烈焰诅咒', '沉默')
@@ -11,8 +12,10 @@ EVOLVE = {
 
 def deadline(b, u, name, turns, later):
     """Do not count a missed action or a periodic tick that already happened."""
-    extend = (later or (u.acted and (name in CONTROL or name == '臣服'))
+    extend = (later or u.turn_closed or (u.acted and (is_control(b, name) or name == '臣服'))
               or (name in PERIODIC and b.enemy(u).temp['行动开始']))
+    if b.rules_version >= 6 and name == '魇昧':
+        turns = min(5, turns)  # 575 also covers refresh and conversion.
     return u.turn + turns + int(extend)
 
 
@@ -70,6 +73,8 @@ def expire(b, u, name, *, later=True):
 
 def turn_end(b, u):
     """Glossaries 265, 276 and 418 apply before after-turn damage."""
+    if '烧伤' in u.status and ember.active(b):
+        u.status['烧伤'] += 1
     if '星赐' in u.status:
         b.pp(u, 2)
     if '星哲' in u.status:

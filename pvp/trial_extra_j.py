@@ -187,7 +187,7 @@ def _clear_protection(b, u, v, turns):
     covers = b.clear_cover(u) + b.clear_cover(v)
     if shields and shields == covers:
         v.give('禁换', turns, later=True)
-        v.give('封属', turns, later=v.acted)
+        v.give('封属', turns, missed_window=v.acted)
     return bool(shields or covers)
 
 
@@ -212,15 +212,15 @@ def hit(b, c, eid, args):
     elif eid == 127:
         if not b.chance(args[0] / 100):
             return False
-        u.give('受伤减半', args[1], c.id, later=v.acted)
+        u.give('受伤减半', args[1], c.id, missed_window=v.acted)
     elif eid == 576:
-        u.give('免小伤', *args, later=v.acted)
+        u.give('免小伤', *args, missed_window=v.acted)
     elif eid == 624:
         if not b.clear_stages(v):
             return False
-        u.give('抵减', *args, later=v.acted)
+        u.give('抵减', *args, missed_window=v.acted)
     elif eid == 802:
-        u.give('免控制类异常', args[0], later=v.acted)
+        u.give('免控制类异常', args[0], missed_window=v.acted)
     elif eid == 810:
         # A hit reduces subsequent casts, even when a shield took all damage.
         u.memory['怒霆狂劈命中'] += 1
@@ -239,7 +239,7 @@ def hit(b, c, eid, args):
     elif eid == 1043:
         if not b.reverse_down(u):
             return False
-        u.give('转化', args[0], later=v.acted)
+        u.give('转化', args[0], missed_window=v.acted)
     elif eid == 1242:
         # Only a landed roll advances the retry. Repeated failures renew the
         # same next-use bonus instead of accumulating more percentage points.
@@ -271,13 +271,13 @@ def hit(b, c, eid, args):
         # The two formatted conditions are siblings. Check boosts before
         # removal so success cannot accidentally also grant heal reduction.
         if not v.up:
-            v.give('受疗降低', *args[2:], later=v.acted)
+            v.give('受疗降低', *args[2:], missed_window=v.acted)
         elif b.clear_stages(v):
-            v.give('输出上限', *args[:2], later=v.acted)
+            v.give('输出上限', *args[:2], missed_window=v.acted)
         else:
             return False
     elif eid == 1984:
-        u.give(_REDUCTION, args[0], c.id, later=v.acted)
+        u.give(_REDUCTION, args[0], c.id, missed_window=v.acted)
     elif eid == 2459:
         return _exchange(b, u, v, *args)
     elif eid == 2492:

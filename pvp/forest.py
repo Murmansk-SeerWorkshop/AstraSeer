@@ -67,14 +67,14 @@ def hit(b, c):
         if not c.first and b.chance(.5):
             b.change(v, -1, ('spe',))
     elif sid == 25361:
-        u.give('免弱化', 3, later=v.acted)
-        u.give('免异常', 3, later=v.acted)
+        u.give('免弱化', 3, missed_window=v.acted)
+        u.give('免异常', 3, missed_window=v.acted)
         b.pp(v, -99, [b.rng.choice(list(v.pp))])
     elif sid == 30512:
         b.pp(u, 2)
     elif sid == 25362:
         b.change(u, 2, ('spa','spe'))
-        u.give('抵减', 3, 200, later=v.acted)
+        u.give('抵减', 3, 200, missed_window=v.acted)
     elif sid == 30514:
         b.change(u, 1, ('def','spd'))
         u.give('用招回复', 3, 200)
@@ -87,12 +87,12 @@ def hit(b, c):
             reflect, steal = params(28646, 191)[0], params(28646, 849)
         else:
             reflect, steal = 5, (3, 3)
-        u.give('弹控', reflect, later=v.acted)
+        u.give('弹控', reflect, missed_window=v.acted)
         u.give('青萝', *steal)
         if sid == 25363:
-            v.give('耗竭', 3, 3, later=v.acted)
+            v.give('耗竭', 3, 3, missed_window=v.acted)
         elif sid == 26130:
-            u.give('免弱化', *params(26130, 47), later=v.acted)
+            u.give('免弱化', *params(26130, 47), missed_window=v.acted)
             u.give('生命长河', params(26130, 1077)[0], later=v.acted)
         else:
             u.give('反馈', params(28646, 922)[0])
@@ -116,10 +116,10 @@ def hit(b, c):
         u.give('用招回复', turns, u.maxhp//divisor)
         u.give('繁花', *drain)
         if sid == 25364:
-            u.give('免小伤', 3, 300, later=v.acted)
+            u.give('免小伤', 3, 300, missed_window=v.acted)
         else:
             u.give('芳馨', turns, divisor)
-            u.give('失强吸取', params(26131, 1109)[0], later=v.acted)
+            u.give('失强吸取', params(26131, 1109)[0], missed_window=v.acted)
     elif sid == 30517:
         if b.clear_stages(v):
             u.give('必暴', 2, later=True)

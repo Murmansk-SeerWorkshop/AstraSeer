@@ -70,7 +70,7 @@ def boosts_cleared(b, u, v, sid, eid, args, removed):
         return False
     # A move that cleared boosts on hit already passed its invalidation
     # check, but acted is set only after the move finishes.
-    v.give('封属', 1, later=acted(v))
+    v.give('封属', 1, missed_window=acted(v))
     return True
 
 

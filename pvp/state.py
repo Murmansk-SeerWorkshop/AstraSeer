@@ -8,7 +8,7 @@ from .peak_terms import SOULS
 
 # Shared by Battle and the trial effect compiler. File layout and roster
 # selection are independent of the rules used to resolve each action.
-CURRENT_RULES = 5
+CURRENT_RULES = 6
 
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
@@ -16,6 +16,33 @@ ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺'
 RESTRICT = {'瘫痪', '凝滞', '魇昧'}
 WEAK = {'中毒','冻伤','烧伤','流血','混乱','衰弱','寄生','束缚','失神','失明','易燃','沉默',
         '臣服','凝滞','沸涌','魇昧'}
+
+
+def attached_names(b, *, effective=False):
+    """281 is an attached status, but has no effect for soulmark 2085."""
+    if b.rules_version < 6:
+        return ATTACHED
+    return ATTACHED | ({'山神守护'} if effective else {'山神守护', '异常免疫'})
+
+
+def control_names(b):
+    """515 is conditional. Keep it out of unconditional stops and random draws."""
+    return (*CONTROL, '狂信') if b.rules_version >= 6 else CONTROL
+
+
+def is_control(b, name):
+    return name in control_names(b)
+
+
+def bind_faith(u, source):
+    # 517. UID is unique only within one team. Memory survives reset_field.
+    u.memory['信仰对象'] = source.uid
+    u.memory['信仰方'] = source.side + 1
+
+
+def follows(u, source):
+    return (u.memory['信仰对象'] == source.uid
+            and u.memory.get('信仰方', source.side + 1) == source.side + 1)
 
 
 @dataclass
@@ -37,6 +64,8 @@ class Effect:
 
 
 class Unit:
+    rules_version = CURRENT_RULES
+
     def __init__(self, uid, side, slot, *, moves=None, panel=None, resist=None,
                  soul=None, traits=None, advanced=None, experimental=False, **training):
         if type(experimental) is not bool:
@@ -97,12 +126,44 @@ class Unit:
             self.marks.pop(key, None)
         self.stages = dict.fromkeys(STAGES, 0)
         self.effects = {}
+        self._expired = {}
         self.charges = Counter()
         self.status = {}
         self.shield = self.cover = self.stay = 0
         self.last_move = self.streak = 0
 
+    def close_turn(self):
+        """330, 340. Debit this window without opening next turn's delayed effects."""
+        self.turn_closed = True
+        self.temp.pop('精灵先制', None)
+        # Only scheduled callbacks may read the final tick. Ordinary value(),
+        # immunity, purge and the next operation must not see an expired buff.
+        self._expired = {k: e for k, e in self.effects.items()
+                         if e.start <= self.turn and e.stop == self.turn + 1}
+        for key in self._expired:
+            del self.effects[key]
+
+    def due_effect(self, key):
+        effect = self._expired.get(key) or self.effects.get(key)
+        if effect and effect.start <= self.turn < effect.stop:
+            return effect
+
+    def due_value(self, key):
+        effect = self.due_effect(key)
+        return effect.value if effect else 0
+
+    def consume_due(self, key):
+        if key in self._expired:
+            del self._expired[key]
+        else:
+            self.effects.pop(key, None)
+
+    def remaining(self, stop):
+        return max(0, stop - self.turn - int(self.turn_closed))
+
     def reset_turn(self):
+        self._expired = {}
+        self.turn_closed = False
         self.acted = False
         self.temp = Counter()
         self.attempts = []
@@ -162,15 +223,23 @@ class Unit:
     def low(self):
         return self.hp * 2 < self.maxhp
 
-    def give(self, key, turns, value=1, *, later=False, removable=True):
-        """Half-open interval. A next-turn effect is not live on the casting turn."""
+    def give(self, key, turns, value=1, *, later=False, missed_window=False, removable=True):
+        """313, 410. A missed trigger adds time. Only explicit next-turn grants wait."""
+        if missed_window and not later:
+            if self.rules_version < 6:
+                later = True
+            elif not self.turn_closed and turns > 0:
+                turns += 1
         start = self.turn + int(later)
+        # Immediate grants after the debit can apply now; their first full
+        # turn has not been spent. Delayed grants already start next turn.
+        stop = start + turns + int(self.turn_closed and not later and turns > 0)
         old = self.effects.get(key)
         if old and old.stop >= start and old.value == value and old.removable == removable:
             old.start = min(start, old.start)
-            old.stop = max(old.stop, start+turns)
+            old.stop = max(old.stop, stop)
         else:
-            self.effects[key] = Effect(start, start+turns, value, removable)
+            self.effects[key] = Effect(start, stop, value, removable)
 
     def value(self, key):
         entry = self.effects.get(key)
@@ -198,8 +267,8 @@ class Unit:
                     shield=self.shield, cover=self.cover, entries=self.entries, stay=self.stay,
                     field_turns=self.field_turns, marks=dict(self.marks), charges=dict(self.charges),
                     counters=dict(self.memory), uses=dict(self.uses), resistance=dict(self.resist),
-                    status={k: v-self.turn for k, v in self.status.items()},
-                    effects={k: dict(in_turns=max(v.start-self.turn, 0), left=v.stop-self.turn,
+                    status={k: self.remaining(v) for k, v in self.status.items()},
+                    effects={k: dict(in_turns=max(v.start-self.turn, 0), left=self.remaining(v.stop),
                                      amount=v.value, removable=v.removable)
                              for k, v in self.effects.items() if v.stop > self.turn})
 
@@ -252,6 +321,8 @@ class Cast:
     user_entry: int = field(init=False)
     target_entry: int = field(init=False)
     pp_before_use: int | None = field(init=False, default=None)
+    evaded: bool = field(init=False, default=False)
+    soul_evasion: bool = field(init=False, default=False)
 
     user_hp_at_use: int = field(init=False, default=0)
     target_hp_at_use: int = field(init=False, default=0)

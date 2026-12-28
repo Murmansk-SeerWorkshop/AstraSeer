@@ -110,7 +110,7 @@ def hit(b, c, eid, args):
         u.charges['主动切换后继护罩'] = c.id
         return True
     if eid == 2022 and status_name(args[0]) in v.status:
-        v.give('属性命中失效', args[1], later=v.acted)
+        v.give('属性命中失效', args[1], missed_window=v.acted)
         return True
     if eid == 2171 and u.down:
         # 1874 remaps stages only inside the direct attack calculation.

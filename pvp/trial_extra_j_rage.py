@@ -18,6 +18,15 @@ def observe_charges(u):
     return False
 
 
+def source_count(b, c, charged, innate):
+    """607. Count distinct guarantees before accuracy and spending, even on failure."""
+    u = c.user
+    party = b.party[u.side]
+    return sum(map(bool, (charged, innate, u.value('必暴'), u.value('觉醒'),
+                          party.get('辛之印记', 0) >= b.turn, party.get('下次命中必暴'),
+                          u.charges['个人下次必暴'], u.value('冰呪'), u.charges['破晓'])))
+
+
 def prepare(b, c):
     # Glossary 607. Snapshot the same independent guarantees as 2176's
     # _rage_sources before the next-hit grant is spent. A charged guarantee
@@ -29,6 +38,8 @@ def prepare(b, c):
     innate = getattr(c, '_rage_source' if u.soul == 2176 else '_rage_lightning', False)
     count = sum((charged, bool(innate), bool(u.value('必暴')), bool(u.value('觉醒')),
                  grants.get('辛之印记', 0) >= b.turn, bool(grants.get('下次命中必暴'))))
+    if b.rules_version >= 6:
+        count = source_count(b, c, getattr(c, '_rage_charged', charged), innate)
     c._trial_2654 = (u.turn, count)
     return False  # Observe only. The actual critical result gates the hit.
 
@@ -63,5 +74,5 @@ def hit(b, c, eid, args):
         return True
     if eid != 2655 or not v.hp or not u.charges[_LAST]:
         return False
-    v.give('封属', u.charges[_LAST], later=v.acted)
+    v.give('封属', u.charges[_LAST], missed_window=v.acted)
     return True

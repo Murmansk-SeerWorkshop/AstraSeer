@@ -21,6 +21,7 @@ class Donghui(unittest.TestCase):
 
     def test_conditional_precedence_and_opening_gate(self):
         b,u,v=duel(4422)
+        b.start()
         self.assertEqual((b.priority(0,36141),b.priority(0,28091),b.priority(0,36147)),(4,1,0))
         b.change(u,1,('acc',))
         self.assertEqual(b.priority(0,36141),3)
@@ -143,9 +144,10 @@ class Wuwei(unittest.TestCase):
         v.hp=10
         c=b.execute(u,37460,True)
         b.verdict(c)
+        self.assertFalse(v.memory['消逝'])
+        b.resolve_ko(victories={0: c})
         self.assertEqual((v.hp,v.maxhp,u.memory['万相乖离']),(0,0,0))
         self.assertTrue(v.memory['消逝'])
-        b.resolve_ko()
         self.assertEqual(b.winner,0)
 
     def test_no_action_triggers_all_satisfied_passives_once(self):
@@ -223,6 +225,7 @@ class Sate(unittest.TestCase):
         from pvp.state import Cast
         from pvp.catalog import effectiveness
         b,u,v=duel(4354)
+        b.start()
         u.hp=1900
         c=Cast(v,u,v.skills[31091],True)
         fifth=effectiveness(c.move.element,u.element)
@@ -237,6 +240,7 @@ class Sate(unittest.TestCase):
         b.start()
         self.assertEqual(b.damage(v,u,2000,'攻击',cast=c),1500)
         b,u,v=duel(4354,soul=1578)
+        b.start()
         self.assertFalse(u.charges['黯穹之尘'])
         self.assertEqual(b.damage(v,u,2000,'攻击',cast=c),1500)
         u.hp=1200

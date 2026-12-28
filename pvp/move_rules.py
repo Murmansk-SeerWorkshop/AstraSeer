@@ -111,6 +111,7 @@ def dream_blocked(b, c):
 
 def pierces(u, mid, *, rules_version=CURRENT_RULES):
     return (mid in PIERCE or (u.trial_only and trial_effects.has(mid, 699, rules_version=rules_version))
+            or (rules_version >= 6 and bool(u.value('彻霄穿免攻')))
             or u.spend('穿免攻'))
 
 
@@ -143,6 +144,20 @@ def record_suppression(b, c, reason):
     # Whether 738 also triggers invalidation compensation (1861) needs a live observation.
     if reason in ('星火抑制', '属性后攻击抑制'):
         b.ledger.rule(b, c.user, reason + '与技能无效分开处理（待实战核对）', True, effect_id=738)
+
+
+def check_evasion(b, c, sure):
+    """312, 419, 433. A failed accuracy roll never counts as a successful dodge."""
+    m, v = c.move, c.target
+    if not sure and (c.soul_evasion or (m.special and v.value('避特攻')) or b.chance(v.temp['闪避'])):
+        c.evaded = True
+    elif m.attack:
+        # A guaranteed hit can still trigger the alternate clause of 1235.
+        evade(b, c, sure)
+        c.evaded = c.missed or (not sure and b.chance(v.value('闪避攻击')))
+    if c.evaded:
+        c.invalid = m.attack
+        c.missed = not m.attack
 
 
 def evade(b, c, sure):
@@ -232,10 +247,27 @@ def after_use(b, c):
         b.damage(v, u, u.maxhp//3, '百分比')
     if v.hp and not m.attack and v.value('神灵涤荡'):
         monica.on_attribute(b, u)
-    if u.uid == 3291:
+    if u.uid == 3291 and (b.rules_version < 6 or b._acting is None):
         star.rage(b, c)
     if b.party[u.side].get('星执者'):
         constellation.spend(b, u)
+
+
+def attack_end(b, c):
+    """437. Only the cast that still belongs to this pair can settle."""
+    u, v = c.user, c.target
+    if u.uid == 4950:
+        rong.attack_end(b, c)
+    # 606 follows the marked target across switches and changes of attacker.
+    if (v.hp and c.crit and c.damage and v.memory['鸣銮之罚']
+            and b._current_attack(c, u, v)):
+        v.memory['鸣銮之罚'] -= 1
+        b.damage(u, v, c.damage//5, '百分比', reason='鸣銮之罚')
+
+
+def extra_action(b, c):
+    if c.user.uid == 3291:
+        star.rage(b, c)
 
 
 def drain(b, u, v):

@@ -147,8 +147,14 @@ def verdict(b,c,ko):
     u,v = c.user,c.target
     if c.id == 37459 and c.allows(185) and status_name(params(37459, 185)[0]) in v.status:
         b.party[v.side]['继任臣服'] = True
+    if b.rules_version < 6:
+        post_ko(b, u)
+
+
+def post_ko(b, u):
+    # 273. A defeated enemy gets its 413 effects before the team disappears.
     u.memory['万相乖离'] = 0
-    for p in b.teams[v.side]:
+    for p in b.teams[1-u.side]:
         if not p.hp and not p.reserve and not p.memory['消逝']:
             p.memory['消逝'] = 1
             p.maxhp = 0

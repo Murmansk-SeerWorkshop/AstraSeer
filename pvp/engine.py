@@ -1,12 +1,12 @@
 """Isolated deterministic turn resolver for the roster-based text simulator."""
 import random
 from .catalog import base_damage, scaled
-from .state import Unit, Cast, CONTROL, CURRENT_RULES
+from .state import Unit, Cast, CONTROL, CURRENT_RULES, follows
 from .effects import Effects
 from .ledger import Ledger
 from .trace import TracedRandom
 from .settlement import count_survivors
-from . import attack_rules, conditions, field_rules, items, move_rules, passives, registry
+from . import attack_rules, conditions, ember, field_rules, items, move_rules, passives, poluo, registry, resonator
 from . import trial_passives as trial, soul_group_b_special as team_rules
 from .registry import KITS, SOUL_HANDLERS  # Re-export for existing callers.
 
@@ -43,6 +43,8 @@ class Battle(Effects):
         self.legacy_replay = legacy_replay
         self.pending = ()
         self._at_start = False
+        self._acting = None
+        self._started_turn = self._prepared_turn = 0
         self.log = []
         self.teams = []
         self.party = [{}, {}]
@@ -60,6 +62,7 @@ class Battle(Effects):
                 if 'experimental' in item:
                     raise ValueError('请在对战设置中启用试验模式。')
                 unit = Unit(side=side, slot=i, experimental=experimental, **item)
+                unit.rules_version = self.rules_version
                 if any(v.uid == unit.uid for v in team):
                     raise ValueError('同队精灵不能重复。')
                 team.append(unit)
@@ -73,11 +76,15 @@ class Battle(Effects):
             for u in self.teams[side]:
                 self.trigger('initialize', u)
             field_rules.initialize_team(self, side)
-        arrivals = self._entry_batch(self.order)
-        for side in self.order:
-            self.enter(self.front(side))
-        registry.trial_entries(self, arrivals)
-        self.start()
+        if self.rules_version >= 6:
+            self._reset_turn()
+            self._deploy(self.order)
+        else:
+            arrivals = self._entry_batch(self.order)
+            for side in self.order:
+                self.enter(self.front(side))
+            registry.trial_entries(self, arrivals)
+        self._next_operation()
         self.opening = self.log[:]
 
     def front(self, side):
@@ -136,7 +143,7 @@ class Battle(Effects):
             return tuple((u, u.entries+1) for u in map(self.front, sides))
         return ()
 
-    def enter(self, u):
+    def _bind_entry(self, u):
         u.rival = self.enemy(u)
         u.rival.rival = u
         u.entries += 1
@@ -155,16 +162,73 @@ class Battle(Effects):
                 from .trial import soul_note
                 note = soul_note(u.uid, u.soul, rules_version=self.rules_version)
                 self.note(u, f'试验 · {note}（EID {u.soul_eid}）')
+
+    def enter(self, u):
+        self._bind_entry(u)
         self.trigger('enter', u)
         field_rules.entered(self, u)
         if self.experimental and self.rules_version >= 5:
             trial.team_entry(self, u)
 
-    def start(self):
-        self._phase('回合开始')
+    def _deploy(self, sides, transfers=None, *, entering=False, replacement=False, during_start=False):
+        """Keep both target identities stable across 386, 385 and 355."""
+        units = tuple(map(self.front, sides))
+        arrivals = self._entry_batch(sides)
+        self._phase('出战时')
+        for u in units:
+            self._bind_entry(u)
+        for u in units:
+            field_rules.successor_defenses(self, u)
+            if transfers:
+                field_rules.deployment_grants(self, u, transfers[u.side][0])
+            if self.party[u.side].get('首发禁换') == self.turn:
+                u.give('禁换', 1, removable=False)
+        for u in units:
+            if u.hp:
+                self.trigger('deploy', u)
+                if registry.entry_point(u) == '出战时':
+                    self.trigger('enter', u)
+            if transfers:
+                _, stacks, penalties = transfers[u.side]
+                field_rules.deployment_costs(self, u, penalties, stacks)
+        self._phase('出战后')
+        for u in units:
+            if u.hp and registry.entry_point(u) == '出战后':
+                self.trigger('enter', u)
+        self._phase('登场时')
+        for u in units:
+            if not u.hp or self.front(u.side) is not u:
+                continue
+            if registry.entry_point(u) == '登场时':
+                self.trigger('enter', u)
+            field_rules.entered(self, u)
+            if self.experimental:
+                trial.team_entry(self, u)
+            if transfers:
+                self._finish_arrival(u, transfers[u.side], entering, replacement, during_start)
+        registry.trial_entries(self, arrivals)
+
+    def _next_operation(self):
+        if self.rules_version < 6:
+            self.start()
+            return
+        if self._prepared_turn != self.turn:
+            self._reset_turn()
+        self._displacements()
+        self.resolve_ko(during_start=True)
+        if not self.done and not self.pending:
+            self._phase('选招')
+
+    def _reset_turn(self):
+        self._prepared_turn = self.turn
         self.previous_fixed, self.this_fixed = self.this_fixed, 0
         for team in self.teams:
             for u in team:
+                if self.rules_version >= 6 and self.turn > 1 and u.turn == self.turn:
+                    # A between-turn replacement already prepared both fronts.
+                    if not u.memory['消逝']:
+                        field_rules.expire_blessing(self, u)
+                    continue
                 u.turn = self.turn
                 if u.memory['消逝']:
                     # A skill used before vanishing still counts in its own turn.
@@ -174,14 +238,34 @@ class Battle(Effects):
                     continue
                 field_rules.expire_blessing(self, u)
                 u.reset_turn()
-        for side in self.order:
+
+    def start(self):
+        """Advance directly to the start window for low-level simulations."""
+        if self.rules_version >= 6:
+            if self._started_turn == self.turn:
+                return
+            self._next_operation()
+            if self.done or self.pending:
+                return
+        self._start_turn()
+        if not self.done and not self.pending:
+            self._phase('选招')
+
+    def _start_turn(self):
+        self._phase('回合开始')
+        self._started_turn = self.turn
+        if self.rules_version < 6:
+            self._reset_turn()
+        order = self.point_order(at_start=True)
+        for side in order:
             self.trigger('pre_start', self.front(side))
-        for side in self.order:
+        for side in order:
             u = self.front(side)
             if not u.hp:
                 continue
-            u.stay += 1
-            u.field_turns += 1
+            if self.rules_version < 6 or not u.temp['已切换']:
+                u.stay += 1
+                u.field_turns += 1
             field_rules.before_start(self, u)
             if self.experimental and self.rules_version >= 5:
                 team_rules.team_start(self, u)
@@ -191,8 +275,6 @@ class Battle(Effects):
             registry.trial_event(self, u, 'start')
         # Start-of-turn clearing, drains and forced switches can already be lethal.
         self.resolve_ko(during_start=True)
-        if not self.done and not self.pending:
-            self._phase('选招')
 
     def choices(self, side):
         return [i for i, x in enumerate(self.teams[side]) if x.hp > 0 and i != self.index[side]]
@@ -222,7 +304,8 @@ class Battle(Effects):
         self._switch_group([(side, slot)], entering=entering, replacement=replacement,
                            during_start=during_start)
 
-    def _switch_group(self, swaps, *, entering=False, replacement=False, during_start=False):
+    def _switch_group(self, swaps, *, entering=False, replacement=False, during_start=False,
+                      automatic=False):
         """Finish both departures and set both targets before either entry hook."""
         if not swaps:
             return
@@ -230,10 +313,22 @@ class Battle(Effects):
             for side, slot in swaps:
                 self.switch(side, slot, entering=entering, replacement=replacement, during_start=during_start)
             return
-        if self.experimental and self.rules_version >= 5 and not (entering or replacement):
-            for side, slot in swaps:
-                trial.invoke(self, self.front(side), 'switch_transfer', '主动', self.teams[side][slot])
+        transfer_link = self.experimental and self.rules_version >= 5 and not (entering or replacement)
+        if transfer_link and self.rules_version == 5:
+            self._transfer_links(swaps)
+        if self.rules_version >= 6:
+            self._phase('下场时')
         transfers = [self._leave(side, entering, replacement) for side, _ in swaps]
+        if self.rules_version >= 6:
+            self._phase('下场后')
+            if transfer_link:
+                self._transfer_links(swaps)
+            # This boundary owns the index change. A viewer must never show
+            # the new pair during the outgoing pair's departure callbacks.
+            if replacement:
+                self._phase('自动补位' if automatic else '阵亡补位')
+            else:
+                self._phase('驱逐' if entering else '切换')
         for side, slot in swaps:
             self.index[side] = slot
             if replacement and not during_start and self.rules_version == 1:
@@ -246,6 +341,11 @@ class Battle(Effects):
                 if u.turn != self.turn+1:
                     u.turn = self.turn+1
                     u.reset_turn()
+        if self.rules_version >= 6:
+            sides = tuple(s for s, _ in swaps)
+            self._deploy(sides, dict(zip(sides, transfers)), entering=entering,
+                         replacement=replacement, during_start=during_start)
+            return
         arrivals = self._entry_batch(side for side, _ in swaps)
         for u, _ in arrivals:
             field_rules.successor_defenses(self, u)
@@ -253,12 +353,19 @@ class Battle(Effects):
             self._arrive(side, transfer, entering, replacement, during_start)
         registry.trial_entries(self, arrivals)
 
+    def _transfer_links(self, swaps):
+        # 1806 reads the departing unit before the front indices are rebound.
+        for side, slot in swaps:
+            trial.invoke(self, self.front(side), 'switch_transfer', '主动', self.teams[side][slot])
+
     def _leave(self, side, entering, replacement):
         old = self.front(side)
         transfer = field_rules.transfer(self, old, entering, replacement)
         self.trigger('leave', old)
         if not replacement and old.hp:
             registry.leave(self, old, reason='驱逐' if entering else '主动')
+        if self.rules_version >= 6:
+            old.memory.pop('待驱逐场次', None)
         old.reset_field()
         if self.experimental and self.rules_version >= 5:
             # Only the current entry can count as a voluntary switch. A forced
@@ -275,7 +382,10 @@ class Battle(Effects):
     def _arrive(self, side, transfer, entering, replacement, during_start):
         u = self.front(side)
         self.enter(u)
-        if during_start:
+        self._finish_arrival(u, transfer, entering, replacement, during_start)
+
+    def _finish_arrival(self, u, transfer, entering, replacement, during_start):
+        if during_start and (self.rules_version < 6 or self._started_turn == self.turn):
             u.stay = 1
             u.field_turns += 1
         field_rules.switched(self, u, transfer, entering, replacement)
@@ -283,6 +393,27 @@ class Battle(Effects):
             u.temp['已切换'] = 1
             u.stay = 1
             u.field_turns += 1
+
+    def request_expulsion(self, u):
+        """402. Store the target of the next operation, never the caster."""
+        if self.rules_version < 6:
+            return self.expel(u)
+        if self.done or not u.hp or u is not self.front(u.side) or not self.choices(u.side):
+            return False
+        u.memory['待驱逐场次'] = u.entries
+        return True
+
+    def _displacements(self):
+        swaps = []
+        for side in self.point_order():
+            u = self.front(side)
+            if u.memory.pop('待驱逐场次', None) != u.entries or not u.hp:
+                continue
+            if valid := self.choices(side):
+                self.note(u, '被驱逐')
+                swaps.append((side, self.rng.choice(valid)))
+        if swaps:
+            self._switch_group(swaps, entering=True)
 
     def expel(self, u):
         # Glossaries 189, 402. Displacement cannot replace KO resolution
@@ -367,6 +498,13 @@ class Battle(Effects):
         else:
             first = int(b > a)
         return first, 1-first
+
+    def _lock_initiative(self, commands):
+        priorities = self._priorities(commands)
+        self.initiative = self._order_actions(commands, priorities)
+        for side in self.initiative:
+            if isinstance(commands[side], int):
+                self.front(side).temp['精灵先制'] = priorities[side]
 
     def _before_impact(self, c):
         """One window after vetoes and before the move's direct damage."""
@@ -532,6 +670,7 @@ class Battle(Effects):
     def _execute(self, u, mid, first):
         v, m = self.enemy(u), u.skills[mid]
         if (set(CONTROL).intersection(u.status) or u.value('停动')
+                or (self.rules_version >= 6 and '狂信' in u.status and follows(u, v))
                 or self.annihilated(u) or move_rules.bound(u, v)):
             self.note(u, '无法行动')
             return
@@ -543,6 +682,8 @@ class Battle(Effects):
             m = replacement
             if self.ledger is not None:
                 self.ledger.skill = m.id
+        if self.rules_version >= 6 and self._acting is not None:
+            self._phase('使用技能时')
         self.note(u, '使用 ' + m.name)
         if u.trial_only and not replacement:
             from .trial import missing
@@ -589,6 +730,8 @@ class Battle(Effects):
             next_sure = True
         personal = bool(team_grants and m.attack and u.charges['个人下次必暴'])
         next_crit = personal or bool(team_grants and m.attack and self.party[u.side].get('下次命中必暴'))
+        if self.rules_version >= 6 and self.experimental:
+            resonator.on_use(self, c)
         if u.trial_only:
             registry.equipped_event(self, u, 'use', c)
         if not registry.soul_use(self, c):
@@ -607,6 +750,9 @@ class Battle(Effects):
         c.invalid = bool(c.invalid or u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
                          or (m.fifth and '沉默' in u.status) or team_seal or star_seal or round_seal
                          or (not m.attack and self.chance(u.value('概率封属'))))
+        if self.rules_version >= 6 and self.experimental and resonator.blocks(self):
+            c.invalid = True
+            self.note(u, '赛博共振器令技能无效')
         locked = move_rules.locked(u)
         if team_seal:
             self.note(u, '全队封属令属性技能无效')
@@ -638,7 +784,9 @@ class Battle(Effects):
         exposed = m.attack and self.attack_immunity_disabled(v)
         c.broke_guard = bool(c.pierce and not exposed and move_rules.has_guard(v))
         if m.attack and not c.pierce:
-            if ((not exposed and (v.value('免攻') or v.spend('免攻')))
+            if ((not exposed and (v.value('免攻') or v.spend('免攻')
+                                  or (self.rules_version >= 6 and not c.invalid
+                                      and poluo.spend(self.party[v.side], '转免攻击'))))
                     or (self.legacy_replay and v.temp.pop('魔君抵挡', 0))
                     or move_rules.blocks(self, c)):
                 c.invalid = c.blocked = True
@@ -664,9 +812,10 @@ class Battle(Effects):
         if not m.attack and '失神' in u.status and self.chance(.5):
             c.invalid = True
         c.missed = not c.invalid and not sure and not self.chance(accuracy, cast=c, check='accuracy')
-        if m.special and v.value('避特攻') and not sure:
+        if self.rules_version < 6 and m.special and v.value('避特攻') and not sure:
             c.missed = True
-        if m.attack and '失明' in u.status and self.chance(.5):
+        if (m.attack and '失明' in u.status and (self.rules_version < 6 or not c.invalid)
+                and self.chance(.5)):
             if sure and not self.legacy_replay:
                 # glossary_entry/18: blind suppresses sure-hit damage and on-hit clauses.
                 suppression = suppression or '失明'
@@ -674,12 +823,16 @@ class Battle(Effects):
                 c.invalid = True
             else:
                 c.missed = True
-        if not c.invalid and not sure and self.chance(v.temp['闪避']):
-            c.missed = True
-        if m.attack and not c.invalid:
-            move_rules.evade(self, c, sure)
-            if not sure and self.chance(v.value('闪避攻击')):
+        if self.rules_version >= 6:
+            if not c.invalid and not c.missed:
+                move_rules.check_evasion(self, c, sure)
+        else:
+            if not c.invalid and not sure and self.chance(v.temp['闪避']):
                 c.missed = True
+            if m.attack and not c.invalid:
+                move_rules.evade(self, c, sure)
+                if not sure and self.chance(v.value('闪避攻击')):
+                    c.missed = True
         c.bypass = c.bypass or bool(u.value('觉醒'))
         c.hit_muted = bool(mute_hit or suppression)
         if suppression and not c.invalid and not c.missed:
@@ -729,9 +882,12 @@ class Battle(Effects):
                 if self.rules_version >= 3:
                     c.limited = c.damage < c.raw
         elif m.attack and self.ledger is not None:
-            self.ledger.blocked(self, c, '技能无效' if c.invalid else '未命中')
+            self.ledger.blocked(self, c, '闪避' if c.evaded else '技能无效' if c.invalid else '未命中')
         if c.invalid or c.missed:
-            self.note(u, '技能无效' if c.invalid else '未命中')
+            if c.evaded:
+                self.note(u, '被闪避，技能无效' if c.invalid else '被闪避，未命中')
+            else:
+                self.note(u, '技能无效' if c.invalid else '未命中')
         if not c.interrupted and ((not c.invalid and not c.missed) or c.bypass):
             if m.attack and c.hit_multiplier is None:
                 self.cleanse(v, ['睡眠'])
@@ -739,6 +895,9 @@ class Battle(Effects):
                 self.note(u, ('攻击' if m.attack else '属性') + '技能命中效果失效')
             else:
                 self.resolve_hit(c)
+        if self.rules_version >= 6 and self._acting is not None:
+            self._phase('行动后')
+        if not c.interrupted and ((not c.invalid and not c.missed) or c.bypass):
             move_rules.after_hit(self, c)
         self.after_use(c)
         if not v.hp and v.value('堕世') and not v.temp['不触发遗愿']:
@@ -774,11 +933,42 @@ class Battle(Effects):
         move_rules.after_use(self, c)
 
     def action_start(self, u, action):
+        if self.rules_version >= 6:
+            self._acting = (u.side, u.slot, u.entries)
         conditions.begin(self, u, action)
+
+    def _at_action_boundary(self, c, callback):
+        """Keep the original skill in the ledger, including a bonus action's packets."""
+        u, v = c.user, c.target
+        if (u is not self.front(u.side) or u.entries != c.user_entry
+                or v is not self.front(v.side) or v.entries != c.target_entry or c.interrupted):
+            return
+        if self.ledger is None:
+            callback(self, c)
+            return
+        prior, self.ledger.skill = self.ledger.skill, c.id
+        try:
+            callback(self, c)
+        finally:
+            self.ledger.skill = prior
+
+    def point_order(self, default=None, *, at_start=False):
+        """338. Resolve one simultaneous window without changing skill priority."""
+        order = self.order if default is None else default
+        if self.rules_version >= 6:
+            a, b = order
+            pa, pb = self.front(a).value('时点先制'), self.front(b).value('时点先制')
+            if at_start:
+                # 298 gives the configured team priority only in this window.
+                pa += int(resonator.KEY in self.party[a])
+                pb += int(resonator.KEY in self.party[b])
+            if pb > pa:
+                return b, a
+        return order
 
     @property
     def end_order(self):
-        return self.initiative if self.turn_end_order == 'initiative' else self.order
+        return self.point_order(self.initiative if self.turn_end_order == 'initiative' else self.order)
 
     def finish_conditions(self, *, with_hooks=False):
         """Run the status clocks alone, or interleave them with the turn's hooks."""
@@ -798,9 +988,15 @@ class Battle(Effects):
         for side in self.end_order:
             due[side] = conditions.finish(self, self.front(side))
             field_rules.finish_conditions(self, side)
+        if with_hooks and self.rules_version >= 6:
+            if ember.active(self):
+                ember.end_turn(self)
+            for team in self.teams:
+                for member in team:
+                    member.close_turn()
         if with_hooks:
             self._phase('回合结束后')
-        for side in self.order:
+        for side in self.point_order():
             u = self.front(side)
             conditions.after_turn(self, u, due[side])
             if with_hooks:
@@ -821,13 +1017,17 @@ class Battle(Effects):
             self.trigger('opponent_action_end', self.enemy(u))
         if self.experimental and self.rules_version >= 5:
             u.temp['行动结束'] = 1
+        if self.rules_version >= 6:
+            self._acting = None
+            if u is self.front(u.side):
+                field_rules.gift(self, u)
 
     def end_phase(self, *, interrupted=False):
         # A fall at the first action boundary cancels only the battle-end window.
         # A fall at the second boundary may itself be a battle-end condition.
         if not interrupted:
             self._phase('战斗阶段结束')
-            for side in self.initiative:
+            for side in self.point_order(self.initiative):
                 u = self.front(side)
                 if u.hp:
                     self.trigger('battle_end', u, self.enemy(u))
@@ -847,40 +1047,52 @@ class Battle(Effects):
             return
         if self.rules_version >= 3 and (u is not self.front(u.side) or u.entries != c.user_entry):
             return
+        if self.rules_version >= 6 and (v is not self.enemy(u) or v.entries != c.target_entry):
+            return
         ko = not v.hp and not v.reserve and not v.temp['主动退场']
         registry.move_hook(self, 'verdict', c, ko)
         move_rules.verdict(self, c, ko)
-        if ko:
+        if ko and self.rules_version < 6:
             registry.after_ko(self, c)
+        return ko
 
     def team_phase(self):
         for side in self.order:
             field_rules.team_phase(self, side)
 
-    def resolve_ko(self, *, during_start=False):
+    def resolve_ko(self, *, during_start=False, victories=None):
         # Entry damage can defeat a replacement, including the first half of a
         # paired unit. Resolve it before exposing the next decision to the planner.
         while not self.done and not self.pending and any(not self.front(s).hp for s in self.order):
             self._phase('阵亡判定')
-            self._resolve_falls(during_start)
+            self._resolve_falls(during_start, victories)
+            victories = None  # Cascading entry KOs cannot spend the original move again.
             # No replacement is required after the last playable turn.
             if not during_start and self.turn == self.limit and not self.legacy_replay:
                 break
 
-    def _defeated_at(self):
+    def _defeated_at(self, *, survivors=False):
         # Happens before the opponent's victory check, also for entry damage.
-        for side in self.order:
+        for side in self.point_order():
             u = self.front(side)
-            if u.hp or u.reserve or u.out or u.temp['已判被击败']:
+            if u.hp:
+                if survivors and self.rules_version >= 6:
+                    self.trigger('unbeaten', u)
+                continue
+            if u.reserve or u.out or u.temp['已判被击败']:
                 continue
             u.temp['已判被击败'] = 1
             field_rules.defeated_at(self, u)
             if not u.temp['不触发遗愿'] and not u.memory['消逝']:
-                self.trigger('defeated_at', u)
+                if self.rules_version >= 6 or u.uid != 3788:
+                    self.trigger('defeated_at', u)
 
-    def _resolve_falls(self, during_start):
+    def _resolve_falls(self, during_start, victories):
         self._defeated_at()
-        for s in self.order:
+        if self.rules_version >= 6 and any(not (u.hp or u.reserve or u.out)
+                                           for u in map(self.front, self.order)):
+            self._phase('被击败后')
+        for s in self.point_order():
             u = self.front(s)
             if u.hp or u.out:
                 continue
@@ -898,15 +1110,27 @@ class Battle(Effects):
                 if self.experimental and self.rules_version >= 5:
                     trial.soul_group_c.carrier_defeated(self, u, self.enemy(u))
                 field_rules.grant_successor_resistance(self, u)
+            if ember.active(self):
+                ember.after_defeat(self, u)
             # Cleanup also applies on the last KO or while awaiting a manual choice.
             registry.leave(self, u, reason='献祭' if u.temp['主动退场'] else '阵亡')
-        if self.experimental and self.rules_version >= 5:
-            for side in self.order:
-                winner = self.front(side)
-                if winner.hp and self.enemy(winner).out:
-                    if winner.soul == 574:
-                        self.trigger('post_ko', winner)
-                    trial.soul_group_c.carrier_victory(self, winner, self.enemy(winner))
+        for side in self.point_order():
+            winner = self.front(side)
+            loser = self.enemy(winner)
+            if not winner.hp or not loser.out:
+                continue
+            if self.rules_version >= 6:
+                if loser.temp['主动退场']:
+                    continue
+                self._phase('击败对手后')
+                if victories and side in victories:
+                    self._at_action_boundary(victories[side], registry.after_ko)
+                if not winner.trial_only:
+                    self.trigger('post_ko', winner)
+            if self.experimental and self.rules_version >= 5:
+                if winner.soul == 574:
+                    self.trigger('post_ko', winner)
+                trial.soul_group_c.carrier_victory(self, winner, loser)
         live = [any(u.hp for u in team) for team in self.teams]
         if not all(live):
             self.done = True
@@ -923,21 +1147,25 @@ class Battle(Effects):
             self._phase('等待补位')
             return
         if fallen:
-            self._phase('自动补位')
+            if self.rules_version < 6:
+                self._phase('自动补位')
             self._switch_group([(s, self.choices(s)[0]) for s in fallen],
-                               replacement=True, during_start=during_start)
+                               replacement=True, during_start=during_start, automatic=True)
 
     def _finish_turn(self):
         if self.done or self.pending:
             return
         if self.turn < self.limit:
             self.turn += 1
-            self.start()
+            self._next_operation()
             return
         self.done = True
         if self.limit == 50 and not self.legacy_replay:
             self.finish_reason = '存活数'
-            alive = [count_survivors(u.info() for u in team) for team in self.teams]
+            alive = [count_survivors(
+                (u.info() for u in team),
+                exclude_marked=self.rules_version >= 6 and self.party[1-side].get('谋死进度') == '无人生还')
+                for side, team in enumerate(self.teams)]
             self.winner = None if alive[0] == alive[1] else int(alive[1] > alive[0])
             self.log.append(f'第 50 回合结束，存活精灵 {alive[0]} 比 {alive[1]}。')
         else:
@@ -945,10 +1173,13 @@ class Battle(Effects):
             self.log.append('到达练习回合上限，本局记为未决。')
         self._phase('终局')
 
-    def _replace(self, commands):
+    def _replace(self, commands, switch_first=None):
         sides, during_start = self.pending, self._at_start
+        if switch_first is not None:
+            sides = switch_first, 1-switch_first
         self.pending, self._at_start = (), False
-        self._phase('阵亡补位')
+        if self.rules_version < 6:
+            self._phase('阵亡补位')
         self._switch_group([(s, int(commands[s][7:])) for s in sides],
                            replacement=True, during_start=during_start)
         self.resolve_ko(during_start=during_start)
@@ -957,8 +1188,14 @@ class Battle(Effects):
         elif not self.done and not self.pending:
             self._phase('选招')
 
-    def step(self, left, right):
+    def step(self, left, right, *, switch_first=None):
         commands = left, right
+        # 355 describes actual switch order, independent of the host and
+        # move initiative. Preserve the old fallback for unknown orders.
+        if switch_first is not None and (
+                self.rules_version < 6 or type(switch_first) is not int or switch_first not in (0, 1)
+                or not all(isinstance(a, str) and a.startswith('switch:') for a in commands)):
+            raise ValueError('仅规则 6 起的双换或双方补位可指定先切换方 0 或 1。')
         for s, cmd in enumerate(commands):
             if type(cmd) not in (int, str) or cmd not in self.actions(s):
                 raise ValueError(f'第 {self.turn} 回合非法选择 {cmd!r}。')
@@ -968,7 +1205,7 @@ class Battle(Effects):
             self.timeline = []
             self.rng.draws = []
         if self.pending:
-            self._replace(commands)
+            self._replace(commands, switch_first)
             return self.log[:]
         self._phase('选择技能')
         for s in (0, 1):
@@ -977,18 +1214,29 @@ class Battle(Effects):
                 self.front(s).temp['选择编号'] = commands[s]
         for s in self.order:
             self.trigger('selected', self.front(s), commands[s], commands[1-s])
-        priorities = self._priorities(commands)
-        self.initiative = self._order_actions(commands, priorities)
         selected = self.front(0), self.front(1)
-        self._phase('切换')
-        swaps = []
-        for s in self.initiative:
-            cmd = commands[s]
-            if isinstance(cmd, int):
-                selected[s].temp['精灵先制'] = priorities[s]
-            elif cmd.startswith('switch:') and self.front(s).hp:
-                swaps.append((s, int(cmd[7:])))
+        if self.rules_version < 6:
+            self._lock_initiative(commands)
+            self._phase('切换')
+        order = self.initiative if self.rules_version < 6 else self.order[::-1]
+        swaps = [(s, int(commands[s][7:])) for s in order
+                 if isinstance(commands[s], str) and commands[s].startswith('switch:') and selected[s].hp]
+        if switch_first is not None and len(swaps) == 2 and swaps[0][0] != switch_first:
+            swaps.reverse()
         self._switch_group(swaps)
+        if self.rules_version >= 6:
+            # 355 precedes both 333 windows. Converting priority (339) also
+            # needs the actual fronts and any effects granted at turn start.
+            if self._started_turn != self.turn:
+                self._start_turn()
+                if self.done or self.pending:
+                    return self.log[:]
+                if any(isinstance(cmd, int) and self.front(s) is not selected[s]
+                       for s, cmd in enumerate(commands)):
+                    self._phase('选招')
+                    return self.log[:]
+            self._phase('先制判定')
+            self._lock_initiative(commands)
 
         # Practice timing pending a discriminating field observation. A potion
         # is a non-skill decision. The opposing move retains first-strike rights.
@@ -1011,31 +1259,43 @@ class Battle(Effects):
                 # selected skill, even when it knows the same move (超频).
                 if self.rules_version >= 3 and isinstance(action, int) and u.temp['选择编号'] != action:
                     action = 'wait'
+                if self.rules_version >= 6:
+                    self._phase('行动开始')
                 self.action_start(u, action)
             if u.hp and self.enemy(u).hp and isinstance(action, int) and u is selected[s]:
                 c = self.execute(u, action, s == self.initiative[0])
                 if c:
                     casts[s] = c
+            if self.rules_version >= 6 and self._acting is not None and self.phase != '行动后':
+                self._phase('行动后')
             self._phase('行动结束')
             self.front(s).acted = True
+            cast = casts.get(s)
+            if self.rules_version >= 6 and cast and cast.move.attack:
+                self._at_action_boundary(cast, move_rules.attack_end)
             self.action_end(self.front(s))
+            if self.rules_version >= 6 and cast:
+                self._at_action_boundary(cast, move_rules.extra_action)
             if s == self.initiative[0] and any(not self.front(i).hp for i in self.order):
                 interrupted = True
                 self.log.append('先手行动后有精灵体力归零，战斗阶段中断。')
                 break
         self.end_phase(interrupted=interrupted)
         self._phase('被击败时')
-        self._defeated_at()
+        self._defeated_at(survivors=True)
         self._phase('击败判定')
-        for s in self.order:
+        victories = {}
+        for s in self.point_order():
             if s in casts:
                 if self.ledger is not None:
                     self.ledger.skill = casts[s].id
-                self.verdict(casts[s])
+                if self.verdict(casts[s]) and self.rules_version >= 6:
+                    victories[s] = casts[s]
                 if self.ledger is not None:
                     self.ledger.skill = None
-        self._phase('队伍结算')
-        self.team_phase()
-        self.resolve_ko()
+        if self.rules_version < 6:
+            self._phase('队伍结算')
+            self.team_phase()
+        self.resolve_ko(victories=victories)
         self._finish_turn()
         return self.log[:]

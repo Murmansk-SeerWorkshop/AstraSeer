@@ -33,7 +33,7 @@ def hit(b, c, eid, args):
         return clear_pp(b, v, count)
     if eid in _TIMERS:
         # Glossary 313. The opponent must still have an opportunity to act.
-        u.give(_TIMERS[eid], args[0], c.id, later=v.acted)
+        u.give(_TIMERS[eid], args[0], c.id, missed_window=v.acted)
         return True
     return False
 

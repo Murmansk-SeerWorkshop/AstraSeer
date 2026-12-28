@@ -1,5 +1,6 @@
 """Rules-5 trial souls. EIDs with [1, 0] use the reviewed text for amounts."""
 from .catalog import same_type
+from .state import bind_faith, follows
 from .soul_group_d_team import party_members
 
 
@@ -109,12 +110,15 @@ def _faith(b, u):
     stance = u.memory['正邪']
     if stance:
         for member in (party_members(b, u.side) if stance > 0 else (u,)):
-            member.memory['信仰对象'] = u.uid
+            if b.rules_version >= 6:
+                bind_faith(member, u)
+            else:
+                member.memory['信仰对象'] = u.uid
         _record(b, u, '正气·己方信仰' if stance > 0 else '邪气·自身信仰')
 
 
 def _followers(b, u):
-    return [p for p in party_members(b, u.side) if p.memory['信仰对象'] == u.uid]
+    return [p for p in party_members(b, u.side) if follows(p, u)]
 
 
 def _faith_steps(b, u, *, lost):

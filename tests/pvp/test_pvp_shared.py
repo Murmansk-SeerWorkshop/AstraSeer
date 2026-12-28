@@ -440,6 +440,8 @@ class Conditions(unittest.TestCase):
         self.assertEqual(v.status, {'冰封': b.turn+4})
         self.assertEqual(v.memory['黄色龙鳞'], 1)
         self.assertFalse(b.inflict(u, v, '害怕'))
+        self.assertEqual(v.memory['黄色龙鳞'], 1)
+        b._defeated_at(survivors=True)
         self.assertEqual(v.memory['黄色龙鳞'], 0)
 
     def test_reflected_status_can_be_blocked_but_never_reflects_twice(self):

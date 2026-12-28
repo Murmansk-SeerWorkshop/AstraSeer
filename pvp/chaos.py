@@ -79,12 +79,12 @@ def hit(b, c):
     elif sid == 15043:
         b.damage(u, v, v.hp//8, '百分比')
     elif sid == 25340:
-        u.give('弹控', 5, later=v.acted)
+        u.give('弹控', 5, missed_window=v.acted)
         if not b.inflict(u, v, '害怕'):
             b.drain(u, v, v.maxhp//3)
         b.change(v, -2 if u.hp < v.hp else -1)
     elif sid == 25604:
-        u.give('弹控', *params(25604, 191), later=v.acted)
+        u.give('弹控', *params(25604, 191), missed_window=v.acted)
         chance, code, divisor = params(25604, 1047)
         if not b.inflict(u, v, status_name(code), chance=chance/100):
             b.drain(u, v, v.maxhp//divisor)

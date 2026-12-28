@@ -32,6 +32,16 @@ def _boost():
 BOOST = _boost()
 
 
+def deploy(b, u):
+    """1061. Only the original leader can bind the opposing first operation."""
+    if u.slot == 0 and u.entries == 1:
+        v = b.enemy(u)
+        b.party[v.side]['首发禁换'] = b.turn
+        v.give('禁换', 1, removable=False)
+        if v.hp and b.choices(v.side) and b.chance(SOUL.expel_chance):
+            b.request_expulsion(v)
+
+
 def enter(b, u):
     if u.entries == 1:
         u.memory['辛'] = u.maxhp
@@ -39,6 +49,8 @@ def enter(b, u):
 
 
 def pre_start(b, u):
+    if b.rules_version >= 6:
+        return
     if u.slot == 0 and u.entries == 1 and u.stay == 0:
         if b.choices(1-u.side) and b.chance(SOUL.expel_chance):
             b.expel(b.enemy(u))
@@ -70,9 +82,32 @@ def share(b, u, n):
     if taken:
         b.note(u, f"辛分担 {taken}，剩余 {u.memory['辛']}")
     if not u.memory['辛']:
-        u.memory['辛阵亡回合'] = b.turn
-        b.note(u, '辛阵亡，下一回合荒神融合')
+        if b.rules_version >= 6:
+            _lose_xin(b, u)
+        else:
+            u.memory['辛阵亡回合'] = b.turn
+            b.note(u, '辛阵亡，下一回合荒神融合')
     return n-taken
+
+
+def _lose_xin(b, u):
+    """403. Fusion is immediate. Only displacement waits for the next decision."""
+    u.memory['辛'] = 0
+    u.memory['辛阵亡回合'] = b.turn
+    b.note(u, '辛阵亡，荒神融合')
+    b.request_expulsion(b.enemy(u))
+
+
+def defeated_at(b, u):
+    if b.rules_version >= 6 and u.memory['辛']:
+        _lose_xin(b, u)
+
+
+def protected(b, u, kind):
+    if b.party[u.side].get('辛之印记', 0) >= b.turn:
+        return True
+    return (kind != '异常' and u.uid == 3788 and u.memory['辛阵亡回合'] > 0
+            and (b.rules_version >= 6 or u.memory['辛阵亡回合'] < b.turn))
 
 
 def battle_end(b, u, v):
@@ -102,9 +137,9 @@ def hit(b, c):
             b.change(v, -2 if u.hp < v.hp else -1)
     elif sid == 26542:
         u.charges['免异常'] = params(26542, 1440)[0]
-        u.give('虚空桎梏', SHACKLE, later=v.acted)
+        u.give('虚空桎梏', SHACKLE, missed_window=v.acted)
         if not alive or b.chance(.5):
-            u.give('锁回合', 2, later=v.acted)
+            u.give('锁回合', 2, missed_window=v.acted)
     elif sid == 32910:
         if b.chance(.05):
             b.ko(u, v)
@@ -122,7 +157,7 @@ def hit(b, c):
         if c.damage < low and not b.inflict(u, v, status_name(status)):
             u.charges['翻倍'] = count
         if alive and b.reverse_down(u):
-            v.give('封属', 2, later=v.acted)
+            v.give('封属', 2, missed_window=v.acted)
     elif sid == 32912:
         if alive:
             b.heal(u, c.damage//2)

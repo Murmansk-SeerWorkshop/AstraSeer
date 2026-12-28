@@ -55,10 +55,10 @@ def hit(b, c, eid, args):
     if eid == 732:
         return not c.crit and b.change(u, args[0])
     if eid == 695:
-        v.give('概率封属', args[0], args[1] / 100, later=v.acted)
+        v.give('概率封属', args[0], args[1] / 100, missed_window=v.acted)
     elif eid == 736 and b.clear_stages(v):
         # 32393 slot 1 precedes 1032. The normal purge can remove this seal.
-        v.give('封属', args[0], later=v.acted)
+        v.give('封属', args[0], missed_window=v.acted)
     elif eid == 863 and not c.first:
         v.give('封攻', args[0], later=True)
     elif eid == 884 and not v.charges['技能无效']:
@@ -70,7 +70,7 @@ def hit(b, c, eid, args):
         u.charges[_NEXT] = args[0]
         c._trial_994 = True
     elif eid == 1019 and c.damage > args[0]:
-        v.give('封属', args[1], later=v.acted)
+        v.give('封属', args[1], missed_window=v.acted)
     elif eid == 1078 and v.hp:
         if not random_statuses(b, u, v, args[0]):
             u.give(_STATUS, args[1], c.id, later=True)
@@ -79,7 +79,7 @@ def hit(b, c, eid, args):
             v.give('封攻', args[0], later=True)
         elif eid == 950:
             # Like 432, this has type tag 59570 (闪避). Glossaries 312/419.
-            u.give('闪避攻击', args[0], later=v.acted)
+            u.give('闪避攻击', args[0], missed_window=v.acted)
         else:
             turns, amount = (1, args[0]) if eid == 880 else args
             u.give('先制', turns, amount, later=True)

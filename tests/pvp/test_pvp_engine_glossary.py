@@ -1,0 +1,1312 @@
+"""Rules 6. Each example targets a client glossary boundary, not a replay checksum."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from pvp.engine import Battle
+from pvp.session import Match
+
+
+class VersionedRules(unittest.TestCase):
+    def test_new_matches_use_the_reviewed_resolver(self):
+        m = Match([2724], [4468], experimental=True)
+        self.assertEqual(m.setup['rules_version'], 6)
+        self.assertTrue(m.battle.front(0).value('幻影留命'))
+        self.assertTrue(m.battle.front(1).charges['永昌玺'])
+
+    def test_preexisting_soulmarks_are_inherited_by_both_resolvers(self):
+        for version in (5, 6):
+            with self.subTest(version=version):
+                b = Battle([2724], [4364], experimental=True, rules_version=version)
+                u, v = b.front(0), b.front(1)
+                self.assertFalse(b.inflict(v, u, '麻痹'))
+                b.damage(v, u, u.maxhp, '真实')
+                self.assertEqual(u.hp, 1)
+                self.assertGreater(v.charges['群辉加护'], 0)
+
+
+class SimultaneousEntry(unittest.TestCase):
+    """355. The command order is independent of who hosts the match."""
+
+    def test_both_fronts_are_installed_before_first_effect(self):
+        for host in (0, 1):
+            for first in (0, 1):
+                with self.subTest(host=host, first=first):
+                    m = Match([12, 3740], [4866, 3512], host=host, experimental=True)
+                    m.play('switch:1', 'switch:1', switch_first=first)
+                    events = m.steps[-1]['events']
+                    names = [s.split()[1] for s in events if s.endswith(' 登场')]
+                    self.assertEqual(names, ['怒涛·沧岚', '帝皇之御'][::1 if first == 0 else -1])
+                    self.assertIs(m.battle.front(0).rival, m.battle.front(1))
+                    self.assertIs(m.battle.front(1).rival, m.battle.front(0))
+                    self.assertEqual(m.steps[-1]['switch_first'], first)
+
+    def test_dual_replacement_allows_the_recorded_order(self):
+        b = Battle([12, 3740, 3512], [12, 3512, 3740], experimental=True)
+        b.front(0).hp = b.front(1).hp = 0
+        b.resolve_ko()
+        self.assertEqual(len(b.pending), 2)
+        events = b.step('switch:1', 'switch:1', switch_first=1)
+        self.assertEqual([s.split()[1] for s in events if s.endswith(' 登场')], ['帝皇之御', '怒涛·沧岚'])
+        self.assertEqual(b.turn, 2)
+
+    def test_order_validation_precedes_rng_and_state_changes(self):
+        for first, right, version in ((True, 'switch:1', 6), (2, 'switch:1', 6),
+                                      (1, 20017, 6), (0, 'switch:1', 5)):
+            m = Match([12, 3740], [12, 3512], experimental=True, rules_version=version)
+            b = m.battle
+            before = b.snapshot(), b.rng.getstate()
+            with self.assertRaises(ValueError):
+                m.play('switch:1', right, switch_first=first)
+            self.assertEqual((b.snapshot(), b.rng.getstate()), before)
+            self.assertEqual(m.steps, [])
+
+    def test_order_survives_save_and_tampering_is_rejected(self):
+        m = Match([12, 3740], [4866, 3512], experimental=True)
+        m.play('switch:1', 'switch:1', switch_first=0)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/'double.json'
+            m.save(path)
+            data = json.loads(path.read_text(encoding='utf8'))
+        restored = Match.replay(data, experimental=True)
+        self.assertEqual(restored.steps, m.steps)
+        data['steps'][0]['switch_first'] = 1
+        with self.assertRaises(ValueError):
+            Match.replay(data, experimental=True)
+
+    def test_cli_can_record_the_first_switch(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        from pvp.cli import play
+        m = Match([12, 3740], [12, 3512], limit=1, experimental=True)
+        indices = [str(m.battle.actions(s).index('switch:1')+1) for s in (0, 1)]
+        with patch('sys.stdin', StringIO('\n'.join([*indices, '1', '']))), redirect_stdout(StringIO()):
+            play(m, False)
+        self.assertEqual(m.steps[0].get('switch_first'), 0)
+
+
+class HitVerdict(unittest.TestCase):
+    def test_evasion_invalidates_attack_without_triggering_hit_effects(self):
+        for version in (5, 6):
+            b = Battle([4950], [12], experimental=True, rules_version=version, audit=True)
+            u, v = b.front(0), b.front(1)
+            v.give('闪避攻击', 1)
+            before = v.hp
+            c = b.execute(u, 38566, True)
+            self.assertEqual((c.invalid, c.missed), (version == 6, version == 5))
+            self.assertEqual((v.hp, c.damage, c.raw), (before, 0, 0))
+            self.assertNotIn('讨', v.marks)
+            self.assertEqual(u.pp[38566], 19)
+
+    def test_sure_hit_bypasses_dodge_but_does_not_remove_attack_immunity(self):
+        b = Battle([4950], [12], experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.give('闪避攻击', 1)
+        v.give('免攻', 1)
+        self.assertTrue(b.execute(u, 38567, True).invalid)
+        self.assertNotIn('讨', v.marks)
+        b.purge(v)
+        v.give('闪避攻击', 1)
+        c = b.execute(u, 38567, True)
+        self.assertFalse(c.missed or c.invalid)
+        self.assertGreater(c.damage, 0)
+
+    def test_accuracy_miss_remains_distinct_even_when_a_dodge_is_available(self):
+        from dataclasses import replace
+        b = Battle([12], [12], experimental=True)
+        u, v = b.front(0), b.front(1)
+        u.skills[10008] = replace(u.skills[10008], accuracy=0)
+        v.temp['闪避'] = 1
+        c = b.execute(u, 10008, True)
+        self.assertEqual((c.missed, c.invalid), (True, False))
+
+    def test_1579_dodge_uses_state_at_use_and_respects_sure(self):
+        for boosted, sure in ((False, False), (True, False), (False, True)):
+            b = Battle([12], [dict(uid=4355, soul=1579)], experimental=True)
+            u, v = b.front(0), b.front(1)
+            if boosted:
+                b.change(v, 1, ('spe',))
+            if sure:
+                u.give('必中', 1)
+            c = b.execute(u, 10008, True)
+            self.assertEqual((c.invalid, c.missed, c.damage > 0),
+                             (not (boosted or sure), False, boosted or sure))
+
+    def test_dodge_can_trigger_skill_invalid_compensation(self):
+        b = Battle([3291], [12], seed=4, experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.give('闪避攻击', 1)
+        c = b.execute(u, 30376, True)
+        self.assertTrue(c.invalid)
+        self.assertEqual(u.memory['星皇之怒'], 1)
+
+
+class ActionWindows(unittest.TestCase):
+    def test_tao_waits_for_end_after_lianzhu_and_only_runs_once(self):
+        for version in (5, 6):
+            b = Battle([4950], [dict(uid=12, panel={'hp': 1600}), dict(uid=3740, panel={'hp': 1600})],
+                       experimental=True, audit=True, rules_version=version)
+            b.teams[1][1].marks['连诛'] = 1
+            b.step(38568, 20017)
+            packets = [(e['phase'], e['skill'], e['loss']) for e in b.ledger.report(b)['events'] if e['loss']]
+            # 578 on use deals 1/8 to the marked bench. 577 at attack end
+            # then tests the active target's zero attack damage, for 1/2.
+            expected = ([('行动后', 38568, 200), ('行动结束', 38568, 800)] if version == 6 else
+                        [('先手行动', 38568, 800), ('先手行动', 38568, 200)])
+            self.assertEqual(packets, expected)
+            self.assertEqual(b.front(1).marks['讨'], 1)
+
+    def test_rage_follows_main_action_without_a_second_pp_cost_or_second_gift(self):
+        b = Battle([3291], [dict(uid=12, panel={'hp': 1600})], experimental=True, audit=True)
+        u = b.front(0)
+        u.hp -= 250
+        u.charges['怒概率'] = 1
+        before = u.pp[30376]
+        b.step(30376, 20017)
+        events = [(e['phase'], e['kind'], e['skill']) for e in b.ledger.report(b)['events']]
+        self.assertEqual(events, [('使用技能时', '攻击', 30376), ('行动结束', '恢复', None),
+                                  ('额外行动', '攻击', 30376), ('额外行动', '百分比', 30376)])
+        self.assertEqual((u.uses[30376], u.pp[30376], u.memory['星皇之怒']), (1, before-1, 1))
+
+    def test_405_blocks_all_recovery_during_own_action_only(self):
+        b = Battle([12], [12], experimental=True)
+        u, v = b.front(0), b.front(1)
+        u.hp -= 100
+        u.give('禁疗', 1)
+        b.action_start(u, 10008)
+        self.assertEqual(b.heal(u, 20, skill=False), 0)
+        self.assertEqual(b.heal(u, 20), 0)
+        b.action_end(u)
+        b.action_start(v, 10008)
+        self.assertEqual(b.heal(u, 20), 20)
+        b.action_end(v)
+
+    def test_gift_is_after_the_action_even_with_skill_healing_sealed(self):
+        b = Battle([dict(uid=12, panel={'hp': 800}), 3291], [12], experimental=True)
+        u = b.front(0)
+        u.hp = 300
+        u.give('禁疗', 1)
+        b.step(20017, 20017)
+        self.assertEqual(u.hp, 400)
+
+
+class TurnBoundary(unittest.TestCase):
+    def test_one_turn_defense_expires_before_after_turn_but_two_turns_remain(self):
+        # 330 precedes 329. The final tick of 22 still occurs after expiry.
+        for version, duration, hp in ((5, 1, 800), (6, 1, 700), (6, 2, 800)):
+            b = Battle([dict(uid=12, panel={'hp': 800})], [12],
+                       experimental=True, rules_version=version)
+            u = b.front(0)
+            u.status['烈焰诅咒'] = 2
+            u.give('免百分比', duration)
+            b.end_phase()
+            self.assertEqual(u.hp, hp)
+            self.assertNotIn('烈焰诅咒', u.status)
+
+    def test_next_effect_not_activated_early_and_remaining_time_debits_once(self):
+        b = Battle([12], [12], experimental=True)
+        u = b.front(0)
+        u.give('先制', 2, 3)
+        u.give('免百分比', 1, later=True)
+        u.temp['精灵先制'] = 7
+        b.end_phase()
+        self.assertFalse(u.value('免百分比'))
+        self.assertNotIn('精灵先制', u.temp)
+        self.assertEqual(u.info()['effects']['先制']['left'], 1)
+        u.give('免攻击', 1)
+        b.inflict(u, u, '中毒', 1)
+        b.turn += 1
+        b.start()
+        self.assertEqual(u.value('先制'), 3)
+        self.assertTrue(u.value('免百分比') and u.value('免攻击'))
+        self.assertIn('中毒', u.status)
+        b.end_phase()
+        self.assertFalse(u.value('先制') or u.value('免攻击') or u.value('免百分比'))
+
+    def test_point_priority_applies_at_the_same_boundary_only(self):
+        # 338 changes simultaneous end effects independently of 339/340.
+        for bonus, first in ((0, 0), (2, 1)):
+            b = Battle([12], [12], experimental=True, audit=True, host=0)
+            a, d = b.front(0), b.front(1)
+            b.initiative = (1, 0)
+            d.give('时点先制', 1, bonus, removable=False)
+            self.assertEqual(b.priority(1, 10008), 1)
+            for u in (a, d):
+                u.give('圣甲气魄', 1, 10)
+                u.status['沉默'] = 2
+            b.end_phase()
+            packets = b.ledger.report(b)['events']
+            self.assertEqual([p['source']['side'] for p in packets if p['kind'] == '固定'], [first, 1-first])
+            self.assertEqual([p['target']['side'] for p in packets if p['kind'] == '百分比'], [0, 1])
+
+
+class DefeatWindows(unittest.TestCase):
+    @staticmethod
+    def duel(uid, version=6):
+        b = Battle([uid], [{'uid': 12, 'panel': {'hp': 1}}, 4364],
+                   experimental=True, rules_version=version, audit=True)
+        u = b.front(0)
+        u.hp -= 300
+        if uid == 4586:
+            u.charges['空元之烙'] = 1
+        return b
+
+    def test_413_precedes_all_414_rewards_including_soul_1727(self):
+        for uid, mid, label in ((3847, 38455, '击败后'), (4586, 36998, '空元之烙·击败'),
+                                (4515, 36657, '升级北冥狂刃')):
+            for version in (5, 6):
+                with self.subTest(uid=uid, version=version):
+                    b = self.duel(uid, version)
+                    b.step(mid, 10008)
+                    report = b.ledger.report(b)
+                    phase = '击败对手后' if version >= 6 else '击败判定'
+                    self.assertEqual([(r['phase'], r['skill']) for r in report['rules']
+                                      if label in r['name'] and r['triggered']], [(phase, mid)])
+                    if uid != 4515:
+                        self.assertEqual(b.front(0).hp, b.front(0).maxhp)
+                        self.assertEqual([e['phase'] for e in report['events']
+                                          if e['kind'] == '恢复' and e['after'] > e['before']], [phase])
+                    if version >= 6:
+                        points = [p['phase'] for p in b.timeline if 'hook' not in p]
+                        expected = ['被击败时', '击败判定', '被击败后', '击败对手后', '自动补位']
+                        self.assertEqual([p for p in points if p in expected], expected)
+
+    def test_winner_must_still_be_alive_after_the_losers_last_effect(self):
+        from unittest.mock import patch
+        b = self.duel(3847)
+        u, v = b.front(0), b.front(1)
+        seen = []
+        original = b.trigger
+
+        def last_word(phase, unit, *args):
+            if phase == 'defeated' and unit is v:
+                seen.append((b.phase, u.hp < u.maxhp))
+                u.hp = 0
+            return original(phase, unit, *args)
+
+        with patch.object(b, 'trigger', last_word):
+            b.step(38455, 10008)
+        self.assertEqual(seen, [('被击败后', True)])
+        self.assertFalse(any(e['kind'] == '恢复' and e['after'] > e['before']
+                             for e in b.ledger.report(b)['events']))
+
+    def test_no_victory_credit_for_an_old_target_stay(self):
+        from pvp.state import Cast
+        b = self.duel(3847)
+        u, v = b.front(0), b.front(1)
+        c = Cast(u, v, u.skills[38455], True)
+        b.switch(1, 1)
+        b.switch(1, 0)
+        v.hp = 0
+        from unittest.mock import patch
+        with patch('pvp.registry.move_hook') as hook:
+            b.verdict(c)
+            hook.assert_not_called()
+
+
+class FieldWindows(unittest.TestCase):
+    def test_deployment_drain_precedes_the_guardians_summon(self):
+        for version in (5, 6):
+            with self.subTest(version=version):
+                b = Battle([3432, {'uid': 3788, 'panel': {'hp': 1200}}], [4766],
+                           audit=True, rules_version=version)
+                b.party[0]['后继吸取分母'] = 4
+                b.switch(0, 1)
+                u = b.front(0)
+                self.assertEqual((u.hp, u.memory['辛']), (900, 1200) if version >= 6 else (1080, 1020))
+                if version >= 6:
+                    hit = next(e for e in b.ledger.report(b)['events'] if e['kind'] == '百分比')
+                    self.assertEqual(hit['phase'], '出战时')
+                    self.assertNotIn('后继吸取分母', b.party[0])
+
+    def test_distinct_windows_bind_both_slots_before_any_entry(self):
+        b = Battle([12, 3550, 3432], [4766, 3711, 3586], experimental=True, audit=True)
+        b.step('switch:1', 'switch:1', switch_first=0)
+        hooks = [(t['phase'], t['uid']) for t in b.timeline if t.get('hook') == 'enter']
+        self.assertEqual(hooks, [('出战时', 3711), ('出战后', 3550)])
+        phases = [t['phase'] for t in b.timeline if 'hook' not in t]
+        order = ['下场时', '下场后', '切换', '出战时', '出战后', '登场时']
+        self.assertEqual([p for p in phases if p in order], order)
+        self.assertIs(b.front(0).rival, b.front(1))
+        # Four on deployment. No enemy selection on the double switch costs one at end.
+        self.assertEqual(b.front(1).memory['宁界之律'], 3)
+        self.assertEqual(b.teams[1][2].hp, b.teams[1][2].maxhp - b.teams[1][2].maxhp//3)
+
+    def test_expel_binds_a_specific_stay_and_requires_a_live_substitute(self):
+        b = Battle([3432, 3711], [4766], audit=True)
+        u = b.front(0)
+        self.assertFalse(b.request_expulsion(b.front(1)))
+        self.assertTrue(b.request_expulsion(u))
+        self.assertIs(b.front(0), u)
+        b.switch(0, 1)
+        b.switch(0, 0)
+        b.turn += 1
+        b.start()
+        self.assertIs(b.front(0), u)
+        self.assertTrue(b.request_expulsion(u))
+        b.teams[0][1].hp = 0
+        b.turn += 1
+        b.start()
+        self.assertIs(b.front(0), u)
+        self.assertNotIn('待驱逐场次', u.memory)
+        u.hp = 0
+        self.assertFalse(b.request_expulsion(u))
+
+    def test_xin_death_is_immediate_but_displacement_waits_for_next_operation(self):
+        from pvp import passives
+        b = Battle([3788, 4766], [3432, 3711], seed=2)
+        u, v = b.front(0), b.front(1)
+        u.memory['辛'] = 60
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 40)
+        self.assertIs(b.front(1), v)
+        for kind in ('固定', '百分比'):
+            self.assertEqual(passives.damage_resistance(b, u, kind), 100)
+            self.assertEqual(b.damage(v, u, 100, kind), 0)
+        self.assertFalse(b.change(u, -1))
+        self.assertEqual(b.damage(v, u, 10, '真实'), 10)
+        b.switch(0, 1)
+        b.turn += 1
+        b.start()
+        self.assertEqual(b.front(1).uid, 3711)
+        b.turn += 1
+        b.start()
+        self.assertEqual(b.front(1).uid, 3711)
+
+    def test_326_xin_dies_with_owner_then_413_grants_successors_mark(self):
+        from pvp import passives
+        b = Battle([3788, 4766], [3432, 3711], seed=2, audit=True)
+        u = b.front(0)
+        u.hp = 0
+        b._defeated_at()
+        self.assertFalse(u.memory['辛'])
+        self.assertNotIn('辛之印记', b.party[0])
+        b.resolve_ko()
+        b._finish_turn()
+        self.assertEqual(b.front(1).uid, 3711)
+        self.assertEqual(b.party[0]['辛之印记'], 4)
+        for kind in ('固定', '百分比'):
+            self.assertEqual(passives.damage_resistance(b, b.front(0), kind), 100)
+        self.assertEqual(passives.damage_resistance(b, b.front(0), '暴击'), 0)
+        b.turn = 5
+        self.assertEqual(passives.damage_resistance(b, b.front(0), '固定'), 0)
+
+
+class ActiveTurnStart(unittest.TestCase):
+    def test_355_and_333_new_front_only_starts_this_turn(self):
+        # Blade lowers three stats on start, not on deployment.
+        b = Battle([3432, 4903], [4766, 3586], audit=True)
+        b.step('switch:1', 'switch:1')
+        phases = [p['phase'] for p in b.timeline if 'hook' not in p]
+        self.assertLess(phases.index('登场时'), phases.index('回合开始'))
+        self.assertLess(phases.index('回合开始'), phases.index('先手行动'))
+        starts = [(p['turn'], p['uid']) for p in b.timeline if p.get('hook') == 'start']
+        self.assertIn((1, 4903), starts)
+        self.assertNotIn((1, 3432), starts)
+        self.assertEqual(b.front(0).field_turns, 1)
+        self.assertEqual([b.front(1).stages[k] for k in ('atk', 'spa', 'spe')], [-1]*3)
+
+    def test_outgoing_owner_cannot_debuff_the_foe_before_switching(self):
+        for version in (5, 6):
+            b = Battle([4903, 3432], [4766], rules_version=version, audit=True)
+            self.assertEqual(b.front(1).stages['atk'], -1 if version == 5 else 0)
+            b.step('switch:1', b.actions(1)[0])
+            self.assertEqual(b.teams[0][0].field_turns, 1 if version == 5 else 0)
+
+    def test_start_effects_before_priority_both_read_the_chosen_commands(self):
+        from unittest.mock import patch
+        b = Battle([4946], [4766], audit=True, host=1)
+        selected = b.actions(0)[0], b.actions(1)[0]
+        reads = []
+        trigger = b.trigger
+
+        def on_start(phase, u, *args):
+            if phase == 'start':
+                reads.append((b.turn, u.side, u.temp['选择编号'], b.enemy(u).temp['选择编号']))
+            return trigger(phase, u, *args)
+
+        with patch.object(b, 'trigger', on_start):
+            b.step(*selected)
+        self.assertEqual(reads, [(1, 1, *selected[::-1]), (1, 0, *selected)])
+
+
+class OperationBoundaries(unittest.TestCase):
+    def test_399_exiles_the_next_voluntary_choice_only(self):
+        # The seal is created at start, after this turn's player choices.
+        b = Battle([3986, 4766], [12, 2724, 4766, 3586], experimental=True, seed=3)
+        self.assertEqual(sum(isinstance(x, str) for x in b.actions(1)), 3)
+        b.step(b.actions(0)[0], 'switch:3')
+        eligible = [f'switch:{i}' for i in b.choices(1)]
+        excluded = set(eligible) - set(b.actions(1))
+        self.assertIn(len(excluded), (1, 2))
+        self.assertTrue(set(eligible).intersection(b.actions(1)))
+        b.front(1).hp = 0
+        b.resolve_ko()
+        self.assertTrue(excluded.issubset(b.actions(1)))
+
+    def test_1806_transfers_after_leaving_and_before_arrival(self):
+        b = Battle([4600, 4766], [12, 3586], experimental=True, audit=True)
+        u, incoming = b.teams[0]
+        incoming.memory['未来链接'] = 3
+        u.hp = 120
+        b.step('switch:1', 'switch:1')
+        events = b.ledger.report(b)['events']
+        self.assertEqual([e['phase'] for e in events if e['reason'] == '未来链接'],
+                         ['下场后', '下场后'])
+        self.assertEqual([e['after'] for e in events if e['kind'] == '同步体力'], [120])
+        self.assertGreater(incoming.hp, 120)  # Gaia heals at the later battle-end window.
+
+    def test_start_once_when_replacement_opens_another_choice(self):
+        from unittest.mock import patch
+        b = Battle([4766], [3432, 4422, 3586], audit=True)
+        u, v = b.front(0), b.front(1)
+        calls = []
+        trigger = b.trigger
+
+        def lethal_start(phase, unit, *args):
+            if phase == 'start':
+                calls.append(unit.uid)
+                if unit is u:
+                    v.hp = 0
+            return trigger(phase, unit, *args)
+
+        with patch.object(b, 'trigger', lethal_start):
+            b.step(b.actions(0)[0], b.actions(1)[0])
+            self.assertEqual(b.pending, (1,))
+            b.step('wait', 'switch:1')
+            b.step(b.actions(0)[0], b.actions(1)[0])
+        self.assertEqual(calls, [4766])
+        self.assertEqual(b.turn, 2)
+
+
+class GlossaryConditions(unittest.TestCase):
+    def test_515_binds_source_across_departures_but_only_blocks_that_opponent(self):
+        b = Battle([4766, 3586], [3432, 4422])
+        u, v = b.front(0), b.front(1)
+        skill = next(iter(u.pp))
+        self.assertTrue(b.inflict(v, u, '狂信', 3))
+        self.assertEqual(u.memory['信仰对象'], v.uid)
+        pp = u.pp[skill]
+        self.assertIsNone(b.execute(u, skill, True))
+        self.assertEqual(u.pp[skill], pp)
+        b.switch(1, 1)
+        self.assertIsNotNone(b.execute(u, skill, True))
+        b.switch(0, 1)
+        b.switch(0, 0)
+        self.assertNotIn('狂信', u.status)
+        self.assertTrue(b.inflict(b.front(1), u, '狂信'))
+        self.assertEqual(u.memory['信仰对象'], v.uid)
+        self.assertIsNotNone(b.execute(u, skill, True))
+
+    def test_517_team_faith_does_not_confuse_a_mirrored_uid(self):
+        b = Battle([4766, 3432], [3432])
+        u, friend = b.teams[0]
+        self.assertTrue(b.inflict(friend, u, '狂信', 2))
+        self.assertEqual(u.memory['信仰对象'], b.front(1).uid)
+        self.assertIsNotNone(b.execute(u, next(iter(u.pp)), True))
+
+    def test_515_requires_a_successful_attachment_before_a_faith_can_be_set(self):
+        b = Battle([4766], [4422])
+        u, v = b.front(0), b.front(1)
+        u.status['凝滞'] = 3
+        self.assertFalse(b.inflict(v, u, '狂信'))
+        self.assertFalse(u.memory['信仰对象'])
+        u.status.clear()
+        u.give('弹控', 1)
+        self.assertFalse(b.inflict(v, u, '狂信'))
+        self.assertEqual(v.memory['信仰对象'], u.uid)
+        self.assertFalse(u.memory['信仰对象'])
+
+    def test_575_limit_also_applies_to_refresh_and_conversion(self):
+        b = Battle([4766], [4422])
+        u, v = b.front(0), b.front(1)
+        self.assertTrue(b.inflict(v, u, '魇昧', 12))
+        self.assertEqual(u.status['魇昧'], b.turn + 5)
+        self.assertFalse(b.inflict(v, u, '魇昧', 6))
+        b.cleanse(u)
+        b.inflict(v, u, '烧伤', 3)
+        b.convert_status(u, '魇昧', ('烧伤',), turns=8)
+        self.assertEqual(u.status['魇昧'], b.turn + 5)
+
+    def test_280_reduces_only_attacks_received_by_the_opponent(self):
+        b = Battle([4766], [3586])
+        u, v = b.front(0), b.front(1)
+        self.assertTrue(b.inflict(u, u, '山神守护', 2))
+        self.assertEqual(b.damage(u, v, 100, '攻击'), 20)
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 100)
+        self.assertEqual(b.damage(u, v, 30, '真实'), 30)
+        self.assertEqual(b.damage(u, v, 100, '固定'), 85)  # Innate resistance only.
+
+    def test_legacy_rules_keep_opaque_status_annotations(self):
+        b = Battle([4766], [4422], rules_version=5)
+        u, v = b.front(0), b.front(1)
+        self.assertTrue(b.inflict(v, u, '狂信'))
+        self.assertNotIn('信仰对象', u.memory)
+        self.assertIsNotNone(b.execute(u, next(iter(u.pp)), True))
+        self.assertTrue(b.inflict(v, u, '魇昧', 6))
+        self.assertEqual(u.status['魇昧'], 7)
+
+
+class EffectDurations(unittest.TestCase):
+    def test_313_adds_time_at_once_and_410_never_extends_a_current_turn(self):
+        from pvp import primitives as fx
+        for version in (5, 6):
+            for spent in (False, True):
+                with self.subTest(version=version, spent=spent):
+                    b = Battle([3711], [4766], rules_version=version)
+                    u, v = b.front(0), b.front(1)
+                    v.acted = spent
+                    fx.run(b, u, v, '命中', (fx.give('免弱化', 2, start=fx.ON_ACTION),
+                                           fx.give('当回合', 1), fx.give('下回合', 1, start=fx.NEXT)))
+                    self.assertEqual(u.effects['免弱化'].stop, 3 + spent)
+                    self.assertEqual(u.effects['免弱化'].start, 1 + (spent and version < 6))
+                    self.assertEqual(u.effects['当回合'].stop, 2)
+                    self.assertEqual((u.effects['下回合'].start, u.effects['下回合'].stop), (2, 3))
+
+    def test_313_reactive_effect_is_purgeable_immediately_after_late_use(self):
+        b = Battle([3788], [4766])
+        u, v = b.front(0), b.front(1)
+        v.acted = True
+        b.execute(u, 26542, False)
+        self.assertTrue(u.value('虚空桎梏'))
+        self.assertEqual(u.effects['虚空桎梏'].stop, b.turn + 4)
+        u.effects.pop('锁回合', None)
+        self.assertTrue(b.purge(u))
+        self.assertNotIn('虚空桎梏', u.effects)
+
+    def test_738_counter_is_immediate_but_triggered_suppression_is_next_turn(self):
+        from pvp import trial_extra_timing as timing
+        from pvp.state import Cast
+        b = Battle([dict(uid=4468, moves=(36387, 28211, 28212, 36391))], [3711], experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.acted = True
+        timing.hit(b, Cast(u, v, u.skills[28211], False), 738, (4, 1))
+        self.assertEqual(u.value('属性技反制'), 28211)
+        self.assertEqual(u.effects['属性技反制'].stop, 6)
+        status = next(m for m in v.skills.values() if not m.attack)
+        self.assertTrue(timing.opponent_used(b, u, v, 28211, 738, (4, 1), Cast(v, u, status, True)))
+        self.assertFalse(v.value('属性后攻击抑制'))
+        self.assertEqual(v.effects['属性后攻击抑制'].start, 2)
+
+
+class RingTurnTests(unittest.TestCase):
+    def test_139_140_reach_real_turn_end_once_and_legacy_is_unchanged(self):
+        for version in (5, 6):
+            with self.subTest(version=version):
+                b = Battle([dict(uid=4258, soul=1482, panel={'hp': 1800, 'spe': 900})],
+                           [dict(uid=12, panel={'hp': 3000, 'spe': 20})],
+                           rules_version=version, experimental=True, audit=True)
+                b.step(27680, 10039)
+                report = b.ledger.report(b)
+                self.assertEqual([(e['phase'], e['raw']) for e in report['events']
+                                  if e['reason'] == '归零诡雷'],
+                                 [('回合结束', 300)] if version >= 6 else [])
+                self.assertEqual([r['phase'] for r in report['rules']
+                                  if '归零屏障回合结束' in r['name']],
+                                 ['回合结束'] if version >= 6 else [])
+                self.assertFalse(b.front(0).charges['归零诡雷'])
+
+    def test_140_large_loss_reduces_next_actual_priority(self):
+        b = Battle([dict(uid=4258, soul=1482, panel={'hp': 3000, 'def': 100})],
+                   [dict(uid=12, panel={'hp': 3000, 'atk': 1500})],
+                   experimental=True, audit=True, seed=2)
+        u, v = b.front(0), b.front(1)
+        before = b.priority(1, 10008)
+        u.hp = 3000
+        c = b.execute(v, 10008, True)
+        self.assertGreater(c.damage, 300)
+        self.assertTrue(u.hp)
+        self.assertEqual(b.priority(1, 10008), before)
+        b.turn += 1
+        b.start()
+        self.assertEqual(b.priority(1, 10008), before-1)
+
+
+class SurvivalClocks(unittest.TestCase):
+    def test_color_guards_cover_repeated_strikes_until_survival(self):
+        b = Battle([4500], [3432])
+        u, v = b.front(0), b.front(1)
+        v.give('增伤', 2)
+        b.change(v, 1)
+        v.shield = v.cover = 100
+        for kind in ('固定', '百分比', '攻击'):
+            self.assertEqual(b.damage(v, u, 117, kind), 0)
+        for _ in range(2):
+            self.assertFalse(b.inflict(v, u, '麻痹'))
+            self.assertFalse(b.change(u, -1))
+        b.end_phase()
+        self.assertEqual((v.value('增伤'), v.up, v.shield, v.cover), (1, 6, 100, 100))
+        self.assertFalse(u.memory['第五解封'])
+        b._defeated_at(survivors=True)
+        self.assertEqual((v.value('增伤'), v.up, v.shield, v.cover), (0, 0, 0, 0))
+        self.assertTrue(u.memory['第五解封'])
+        self.assertFalse(u.value('白色龙鳞'))
+        b.turn += 1
+        b.start()
+        self.assertTrue(u.value('白色龙鳞'))
+
+    def test_trigger_then_death_is_not_survival(self):
+        b = Battle([4500], [3432])
+        u, v = b.front(0), b.front(1)
+        v.give('增伤', 2)
+        self.assertEqual(b.damage(v, u, 200, '固定'), 0)
+        b.damage(v, u, u.hp, '真实')
+        b.resolve_ko()
+        self.assertEqual((v.value('增伤'), u.memory['红色龙鳞']), (1, 1))
+
+    def test_scale_spends_in_full_round_at_326_not_on_damage(self):
+        b = Battle([4500], [3432], audit=True)
+        u, v = b.front(0), b.front(1)
+        v.give('增伤', 3)
+        b.step(28327, 38551)
+        self.assertTrue(any(e.get('hook') == 'unbeaten' and e['phase'] == '被击败时'
+                            for e in b.timeline))
+        self.assertEqual((v.value('增伤'), u.memory['红色龙鳞']), (0, 0))
+
+    def test_legacy_scales_spend_immediately(self):
+        b = Battle([4500], [3432], rules_version=5)
+        u, v = b.front(0), b.front(1)
+        self.assertFalse(b.damage(v, u, 45, '固定'))
+        self.assertEqual(b.damage(v, u, 45, '固定'), 45)
+
+    def test_fallen_mark_precedes_erasure(self):
+        from pvp.state import Cast
+        b = Battle([4661], [3788, 3432], audit=True)
+        u, v = b.front(0), b.front(1)
+        u.memory['万相乖离'] = 2
+        cast = Cast(u, v, u.skills[37459], True)
+        v.hp = 0
+        b._defeated_at()
+        self.assertTrue(b.verdict(cast))
+        self.assertEqual((v.memory['消逝'], u.memory['万相乖离']), (0, 2))
+        b.resolve_ko(victories={0: cast})
+        self.assertGreater(b.party[1]['辛之印记'], b.turn)
+        self.assertEqual((v.maxhp, v.memory['消逝'], u.memory['万相乖离']), (0, 1, 0))
+
+    def test_star_recovery_before_fall_check_only_once(self):
+        b = Battle([3432], [3432])
+        u = b.front(0)
+        b.party[0]['星执者'] = 1000
+        u.hp = 150
+        b.end_phase()
+        self.assertEqual((u.hp, b.party[0]['星执者']), (300, 850))
+
+    def test_star_blessing_ticks_even_if_the_leader_falls(self):
+        b = Battle([3432, 3291], [3432])
+        b.front(0).hp = 0
+        b.end_phase()
+        self.assertEqual(b.party[0]['星皇之佑'], 2)
+
+
+class Exposure(unittest.TestCase):
+    def test_bench_singer_debuffs_only_low_status_resistance(self):
+        from pvp.passives import status_resistance
+        b = Battle([3432, 4853], [4766], experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.resist.update(害怕=50, 疲惫=51, 麻痹=18, 固定=40)
+        b.inflict(v, u, '麻痹', chance=.5)
+        self.assertEqual(v.memory['曝'], 1)
+        self.assertEqual([status_resistance(b, v, key) for key in ('害怕', '疲惫', '麻痹')], [30, 51, 0])
+        self.assertEqual((v.resist['害怕'], v.resist['固定']), (50, 40))
+
+    def test_exposed_fall_does_not_fire_either_death_window(self):
+        for uid, key in ((4643, '星执者'), (3788, '辛之印记')):
+            with self.subTest(uid=uid):
+                b = Battle([4853], [uid, 3432], experimental=True)
+                v = b.front(1)
+                v.memory['曝'] = 1
+                v.hp = 0
+                b.resolve_ko()
+                self.assertEqual((v.maxhp, v.memory['消逝']), (0, 1))
+                self.assertNotIn(key, b.party[1])
+                self.assertNotIn(v, list(b.members(1)))
+                self.assertEqual(b.front(1).uid, 3432)
+
+    def test_no_vanish_on_relay_or_active_withdrawal(self):
+        b = Battle([4853], [4950, 3432], experimental=True)
+        v = b.front(1)
+        self.assertIsNotNone(v.reserve)
+        v.memory['曝'] = 1
+        v.hp = 0
+        b.resolve_ko()
+        self.assertFalse(v.memory['消逝'])
+        self.assertGreater(v.hp, 0)
+        b.switch(1, 1)
+        self.assertTrue(b.present(v))
+
+    def test_v5_retains_old_exposure(self):
+        b = Battle([4853], [3788, 3432], experimental=True, rules_version=5)
+        v = b.front(1)
+        v.memory['曝'] = 1
+        v.hp = 0
+        b.resolve_ko()
+        self.assertFalse(v.memory['消逝'])
+        self.assertIn('辛之印记', b.party[1])
+
+
+class CyberResonator(unittest.TestCase):
+    def test_team_start_priority_is_separate_from_skill_priority_and_end_order(self):
+        b = Battle([3432, 4816], [3432], host=1, experimental=True, audit=True)
+        self.assertIs(b.party[0]['赛博共振器'], False)
+        self.assertEqual(b.point_order(at_start=True), (0, 1))
+        self.assertEqual(b.point_order(), (1, 0))
+        self.assertEqual(b._order_actions((38551, 38551), (0, 2)), (1, 0))
+        b.step('switch:1', 38551)
+        self.assertIs(b.party[0]['赛博共振器'], True)
+        u = b.front(0)
+        self.assertEqual((u.status['沸涌']-b.turn, u.hp), (1, u.maxhp))
+        starts = [e['side'] for e in b.timeline if e.get('hook') == 'start']
+        self.assertEqual(starts[0], 0)
+
+    def test_actual_fifth_closes_both_before_invalidation(self):
+        b = Battle([4816], [4816], experimental=True)
+        u, v = b.front(0), b.front(1)
+        self.assertTrue(b.execute(u, 29147, True).invalid)
+        self.assertTrue(b.execute(v, 38083, False).invalid)
+        v.status['疲惫'] = 2
+        self.assertIsNone(b.execute(v, 38085, False))
+        self.assertTrue(all(team['赛博共振器'] for team in b.party))
+        v.status.clear()
+        self.assertFalse(b.execute(v, 38085, False).invalid)
+        self.assertFalse(any(team['赛博共振器'] for team in b.party))
+
+    def test_zero_pp_restore_reversal_and_flat_drain_at_330(self):
+        b = Battle([4816], [dict(uid=3432, panel={'hp': 2000})], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        u.hp = 100
+        u.pp[29147] = 0
+        u.pp[29148] = 1
+        b.change(v, 2, ('atk',))
+        b.end_phase()
+        self.assertEqual((u.pp[29147], u.pp[29148]), (5, 1))
+        self.assertEqual((u.shield, u.cover, u.hp, v.hp, v.stages['atk']), (250, 250, 350, 1750, -2))
+        b.end_phase()
+        self.assertEqual((u.shield, u.cover, v.hp), (250, 250, 1750))
+
+    def test_stacks_then_deals_true_damage_over_three(self):
+        b = Battle([4816], [3432], experimental=True)
+        u = b.front(0)
+        u.status['沸涌'] = b.turn+1
+        b.start()
+        self.assertEqual((u.status['沸涌']-b.turn, u.hp), (3, u.maxhp))
+        b.turn += 1
+        b.start()
+        self.assertEqual((u.status['沸涌']-b.turn, u.hp), (4, u.maxhp-300))
+
+    def test_2341_reopens_only_with_successful_nonlethal_38084(self):
+        from pvp import trial
+        from pvp.state import Cast
+        b = Battle([4816], [3432], experimental=True)
+        u, v = b.front(0), b.front(1)
+        self.assertNotIn('2341', trial.missing(4816, 38084, rules_version=6))
+        b.party[0]['赛博共振器'] = False
+        for attr in ('invalid', 'missed', 'hit_muted'):
+            c = Cast(u, v, u.skills[38084], True)
+            setattr(c, attr, True)
+            b.verdict(c)
+            self.assertFalse(b.party[0]['赛博共振器'])
+        v.hp = 0
+        b.verdict(Cast(u, v, u.skills[38084], True))
+        self.assertFalse(b.party[0]['赛博共振器'])
+        v.hp = v.maxhp
+        b.verdict(Cast(u, v, u.skills[38084], True))
+        self.assertTrue(b.party[0]['赛博共振器'])
+
+    def test_older_rules_still_mark_the_feature_missing(self):
+        from pvp import trial
+        b = Battle([4816], [3432], experimental=True, rules_version=5)
+        self.assertIn('2341', trial.missing(4816, 38084, rules_version=5))
+        self.assertNotIn('赛博共振器', b.party[0])
+        from pvp import trial_souls
+        self.assertNotIn(2008, trial_souls.partial_for(5))
+
+
+class LastScheduledTick(unittest.TestCase):
+    def test_1909_at_329_still_repeats_after_debit(self):
+        b = Battle([4515], [3432], experimental=True)
+        u = b.front(0)
+        b.execute(u, 28335, True)
+        self.assertEqual(u.value('回合后重设体力'), 28335)
+        u.hp = 45
+        b.end_phase()
+        self.assertEqual(u.hp, u.maxhp)
+        self.assertFalse(u.value('回合后重设体力'))
+        u.hp = 12
+        b.turn += 1
+        b.start()
+        b.end_phase()
+        self.assertEqual(u.hp, 12)
+
+    def test_1655_keeps_last_tick_but_cancelled_markers_do_not_fire(self):
+        for cleared in (True, False):
+            b = Battle([4515], [3432], experimental=True)
+            u = b.front(0)
+            u.pp[36657] = 0
+            u.give('回合后恢复PP', 1, 36657)
+            if cleared:
+                b.purge(u)
+            b.end_phase()
+            self.assertEqual(u.pp[36657], 0 if cleared else 1)
+            self.assertFalse(u.value('回合后恢复PP'))
+
+    def test_2067_2068_end_callbacks_do_not_keep_evasion_active(self):
+        b = Battle([4554], [3432], experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.give('免异常', 1)
+        v.give('增伤', 5)
+        b.execute(u, 28441, True)
+        self.assertTrue(u.value('回合后消回合'))
+        b.end_phase()
+        self.assertFalse(v.value('增伤'))
+        for _ in range(2):
+            b.turn += 1
+            b.start()
+            u.hp = 55
+            u.pp[28441] = 1
+            b.end_phase()
+        self.assertEqual((u.hp, u.pp[28441]), (u.maxhp, u.skills[28441].pp))
+        self.assertFalse(u.value('闪避攻击') or u.value('圣谕复苏'))
+
+    def test_soul_scheduled_at_start_can_run_after_the_debit(self):
+        b = Battle([4644], [dict(uid=4647, panel={'hp': 1000})], experimental=True)
+        u, v = b.front(0), b.front(1)
+        u.pp[37354] = 1
+        v.hp = 100
+        b.start()
+        b.end_phase()
+        self.assertEqual((u.pp[37354], v.hp), (2, 450))
+        self.assertFalse(u.value('德莱赫默守备') or v.value('星芳回复'))
+
+    def test_expired_sovereignty_and_thunder_still_settle(self):
+        b = Battle([4468], [4765], experimental=True)
+        u, v = b.front(0), b.front(1)
+        u.give('君临天下', 1, removable=False)
+        v.give('雷辰连成', 1, removable=False)
+        b.end_phase()
+        self.assertEqual((u.hp, sum(u.pp.values())), (1, 0))
+        self.assertFalse(u.value('君临天下') or v.value('觉醒'))
+        b.turn += 1
+        b.start()
+        self.assertTrue(u.value('禁换') and v.value('觉醒'))
+
+    def test_death_clause_valid_through_last_included_turn_only(self):
+        for duration in (3, 4):
+            with self.subTest(duration=duration):
+                pet = dict(uid=4677, moves=[37559, 37513, 37514, 37555])
+                b = Battle([pet], [dict(uid=3432, panel={'hp': 4000})], experimental=True)
+                u, v = b.front(0), b.front(1)
+                u.give('必中', 1)
+                b.execute(u, 37559, True)
+                b.turn = duration
+                b.start()
+                u.hp = 0
+                before = v.hp
+                b.end_phase()
+                b.resolve_ko()
+                self.assertEqual(before-v.hp, 500 if duration == 3 else 0)
+                self.assertEqual('疲惫' in v.status, duration == 3)
+
+
+class PlotDecisions(unittest.TestCase):
+    def pair(self, version=6):
+        pet = dict(uid=4956, moves=[38592, 38597, 38598, 38599], panel={'hp': 1600})
+        return Battle([pet, 3432], [dict(uid=3432, panel={'hp': 3000}), 4766],
+                      experimental=True, rules_version=version, audit=True)
+
+    def test_2600_marks_current_rival_and_transfers_instead_of_duplicating(self):
+        b = self.pair()
+        u, v = b.front(0), b.front(1)
+        self.assertEqual(b.party[0]['谋死进度'], '起')
+        c = b.execute(u, 29485, True)
+        self.assertFalse(c.invalid or c.missed)
+        self.assertEqual(v.marks['谋死'], 'A')
+        b.switch(1, 1)
+        b.execute(u, 29485, True)
+        self.assertNotIn('谋死', v.marks)
+        self.assertEqual(b.front(1).marks['谋死'], 'A')
+        self.assertEqual(b.party[0]['免异常次数'], 1)
+
+    def test_confirmed_initial_status_pairings_and_d_use_attack_only(self):
+        from pvp.state import Cast
+        for letter, sid, status in [('A', 38592, '害怕'), ('B', 38597, '流血'),
+                                    ('C', 38598, '诅咒'), ('D', 38599, '烧伤')]:
+            with self.subTest(letter=letter):
+                b = self.pair()
+                u, v = b.front(0), b.front(1)
+                v.marks['谋死'] = letter
+                c = Cast(u, v, u.skills[sid], True)
+                self.assertEqual(b.damage(u, v, 1, '攻击', cast=c), 1)
+                v.status[status] = 2
+                self.assertEqual(b.damage(u, v, 1, '固定'), 1)
+                if letter != 'D':
+                    wrong = Cast(u, v, u.skills[38599], True)
+                    self.assertEqual(b.damage(u, v, 1, '攻击', cast=wrong), 1)
+                hp = v.hp
+                self.assertEqual(b.damage(u, v, 1, '攻击', cast=c), hp)
+                self.assertEqual(v.hp, 0)
+
+    def test_lethal_before_retention_advances_once_without_requiring_a_ko(self):
+        b = Battle([4956], [3586], experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.marks['谋死'] = 'AB'
+        b.damage(u, v, v.hp, '真实')
+        self.assertTrue(v.hp)
+        self.assertEqual(b.party[0]['谋死进度'], '承')
+        self.assertFalse(b.inflict(v, u, '害怕'))
+        self.assertTrue(b.inflict(v, u, '害怕'))
+        b.damage(u, v, v.hp, '真实')
+        self.assertEqual(b.party[0]['谋死进度'], '转')
+
+    def test_damage_immunity_and_attack_immunity_are_different_rewards(self):
+        for stage, mark, next_stage in [('承', 'B', '转'), ('转', 'C', '合')]:
+            with self.subTest(stage=stage):
+                b = self.pair()
+                u, v = b.front(0), b.front(1)
+                b.party[0]['谋死进度'] = stage
+                v.marks['谋死'] = mark
+                b.damage(u, v, v.hp, '真实')
+                b.resolve_ko()
+                self.assertEqual(b.party[0]['谋死进度'], next_stage)
+                b.switch(0, 1)
+                actor = b.front(1)
+                mid = next(x for x, m in actor.skills.items() if m.attack)
+                actor.give('必中', 1)
+                cast = b.execute(actor, mid, True)
+                self.assertEqual((cast.invalid, cast.damage), (stage == '转', 0))
+
+    def test_only_final_count_ignores_marked_living_members(self):
+        for reached in (False, True):
+            b = self.pair()
+            u, v = b.front(0), b.front(1)
+            b.party[0]['谋死进度'] = '合'
+            v.marks['谋死'] = 'D'
+            if reached:
+                b.damage(u, v, v.hp, '真实')
+                self.assertEqual(b.party[0]['谋死进度'], '无人生还')
+                v.hp = v.maxhp  # retained or revived before the turn cap
+            self.assertIn('switch:1', b.actions(1))
+            self.assertTrue(b.present(v))
+            b.turn = 50
+            b._finish_turn()
+            self.assertEqual(b.winner, 0 if reached else None)
+            self.assertGreater(v.hp, 0)
+            self.assertFalse(v.out or v.memory['消逝'])
+
+    def test_purge_gates_status_feedback_without_clearing_sender(self):
+        b = self.pair()
+        u, v = b.front(0), b.front(1)
+        b.start()
+        u.status['中毒'] = 3
+        b.end_phase()
+        self.assertNotIn('中毒', v.status)
+        b = self.pair()
+        u, v = b.front(0), b.front(1)
+        b.start()
+        u.status['中毒'] = 3
+        v.give('增伤', 2)
+        b.end_phase()
+        self.assertIn('中毒', u.status)
+        self.assertIn('中毒', v.status)
+        self.assertFalse(v.value('增伤'))
+
+    def test_v5_does_not_grant_markers(self):
+        from pvp import trial
+        b = self.pair(5)
+        self.assertIn('2600', trial.missing(4956, 29485, rules_version=5))
+        self.assertNotIn('谋死进度', b.party[0])
+        b.execute(b.front(0), 29485, True)
+        self.assertFalse(b.front(1).marks.get('谋死'))
+
+    def test_zero_power_is_pending_and_does_not_create_a_lethal_packet(self):
+        for letter, sid, status in [('B', 38597, '流血'), ('C', 38598, '诅咒')]:
+            with self.subTest(sid=sid):
+                b = self.pair()
+                u, v = b.front(0), b.front(1)
+                v.marks['谋死'] = letter
+                b.party[0]['谋死进度'] = '承' if letter == 'B' else '转'
+                v.status[status] = 2
+                c = b.execute(u, sid, True)
+                self.assertFalse(c.missed or c.invalid)
+                self.assertEqual(c.damage, 0)
+                self.assertGreater(v.hp, 0)
+                self.assertEqual(b.party[0]['谋死进度'], '承' if letter == 'B' else '转')
+
+    def test_optimal_element_attack_defense_and_conflict(self):
+        from pvp.catalog import effectiveness
+        from pvp.poluo import factor
+        b = self.pair()
+        u, v = b.front(0), b.front(1)
+        v.marks['谋死'] = 'A'
+        b.start()
+        self.assertEqual(factor(u, v, u.element, 1.375), 1.5)
+        self.assertEqual(factor(v, u, v.element, 1.0), .5)
+        v.temp['珀萝最优系别'] = v.entries
+        ordinary = effectiveness(u.element, v.element)
+        self.assertEqual(factor(u, v, u.element, ordinary), ordinary)
+
+    def test_feedback_uses_normal_immunity_and_stable_order(self):
+        b = self.pair()
+        u, v = b.front(0), b.front(1)
+        u.status.update(害怕=3, 冻伤=5)
+        v.charges['免异常'] = 1
+        self.assertTrue(b.feedback_status(u, v))
+        self.assertEqual(v.status, {'冻伤': 5})
+        self.assertEqual(u.attempts, [('害怕', 2), ('冻伤', 4)])
+
+    def test_turn_cap_excludes_opponent_only_and_never_spills_into_v5(self):
+        for version in (5, 6):
+            b = self.pair(version)
+            b.party[1]['谋死进度'] = '无人生还'
+            b.front(0).marks['谋死'] = 'A'
+            b.teams[1][1].marks['谋死'] = 'B'
+            b.turn = 50
+            b._finish_turn()
+            self.assertEqual(b.winner, 1 if version == 6 else None)
+
+
+class SkillAndDamageWindows(unittest.TestCase):
+    def test_four_action_boundaries_and_single_use_pp(self):
+        b = Battle([3432], [3432], audit=True)
+        b.step(29465, 29465)
+        phases = [p['phase'] for p in b.timeline if 'hook' not in p]
+        for side in ('先手行动', '后手行动'):
+            start = phases.index(side)
+            self.assertEqual(phases[start+1:start+5], ['行动开始', '使用技能时', '行动后', '行动结束'])
+        self.assertEqual([p['phase'] for p in b.ledger.report(b)['pp'] if p['reason'] == '出招'],
+                         ['使用技能时', '使用技能时'])
+
+    def test_stun_never_emits_an_actual_use(self):
+        b = Battle([3432], [3432], audit=True)
+        b.front(0).status['麻痹'] = 3
+        b.step(29465, 29465)
+        phases = [p['phase'] for p in b.timeline if 'hook' not in p]
+        self.assertEqual([phases.count(k) for k in ('行动开始', '使用技能时', '行动后', '行动结束')],
+                         [2, 1, 2, 2])
+
+    def test_606_follows_the_marked_target_not_the_original_attacker(self):
+        b = Battle([3432, 3994], [dict(uid=3432, panel={'hp': 4000})], experimental=True, audit=True)
+        u, v = b.front(0), b.front(1)
+        v.memory['鸣銮之罚'] = 2
+        u.give('必暴', 1)
+        u.give('必中', 1)
+        b.step(38551, 29465)
+        packets = b.ledger.report(b)['events']
+        attack = next(e for e in packets if e['kind'] == '攻击' and e['skill'] == 38551)
+        echo, = (e for e in packets if e['reason'] == '鸣銮之罚')
+        self.assertEqual((echo['phase'], echo['raw'], echo['skill']),
+                         ('行动结束', attack['loss']//5, 38551))
+        self.assertEqual(v.memory['鸣銮之罚'], 1)
+
+    def test_lethal_penalty_survives_retention_then_expires(self):
+        b = Battle([3994], [dict(uid=3586, panel={'hp': 2000})], experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.memory['鸣銮之罚'] = 1
+        b.damage(u, v, v.hp, '真实')
+        self.assertEqual(v.hp, 1000)
+        self.assertEqual(b.heal(v, 100), 60)
+        self.assertEqual(b.damage(u, v, 100, '百分比'), 130*85//100)  # 3586 resists 15%.
+        self.assertEqual(b.damage(u, v, 100, '固定'), 85)
+        v.close_turn()
+        self.assertEqual(b.heal(v, 100), 100)
+
+    def test_607_personal_next_crit_counts_even_when_invalid(self):
+        b = Battle([3994], [3432], experimental=True)
+        u = b.front(0)
+        u.charges['个人下次必暴'] = 1
+        u.give('封攻', 1)
+        c = b.execute(u, 38677, False)
+        self.assertTrue(c.invalid and not c.crit)
+        self.assertTrue(c._rage_triple)
+        self.assertEqual(u.charges['个人下次必暴'], 1)
+
+    def test_300_is_hp_increase_and_211_allows_typed_damage(self):
+        b = Battle([3994], [3432], experimental=True)
+        u, v = b.front(0), b.front(1)
+        v.status['砥砺'] = 2
+        v.give('禁疗', 1)
+        b.action_start(v, 29465)
+        hp = v.hp
+        b.damage(u, v, 100, '真实')
+        self.assertEqual(v.hp, hp-20)
+        u.status['臣服'] = 2
+        for kind in ('攻击', '固定', '百分比'):
+            self.assertEqual(b.damage(u, v, 100, kind), 0)
+        self.assertEqual(b.element_damage(u, v, 100, '普通'), 100)
+
+    def test_fork_cannot_consume_the_original_last_tick(self):
+        from pvp.snapshot import fork
+        b = Battle([4515], [3432], experimental=True)
+        u = b.front(0)
+        u.give('回合后恢复PP', 1, 36657)
+        u.close_turn()
+        fork(b, 80).front(0).consume_due('回合后恢复PP')
+        self.assertEqual(u.due_value('回合后恢复PP'), 36657)
+
+
+class EmberAndPenalty(unittest.TestCase):
+    def game(self, version=6):
+        game = Battle([dict(uid=4912, panel={'hp': 3000}), 3432],
+                      [dict(uid=3432, panel={'hp': 9000}), 4766],
+                      experimental=True, rules_version=version, audit=True)
+        return game, game.front(0), game.front(1)
+
+    def test_first_attack_is_use_not_hit_and_only_once_per_stay(self):
+        b, u, v = self.game()
+        u.give('封攻', 2)
+        self.assertTrue(b.execute(u, 38424, True).invalid)
+        self.assertEqual((u.memory['渐烬'], v.hp), (1, 6000))
+        b.execute(u, 38424, True)
+        self.assertEqual((u.memory['渐烬'], v.hp), (1, 6000))
+        b.switch(0, 1)
+        b.switch(0, 0)
+        u.give('封攻', 2)
+        b.execute(u, 38424, True)
+        self.assertEqual(v.hp, 3000)
+        self.assertEqual(u.memory['渐烬'], 2)
+
+    def test_527_first_use_cap_damage_and_priority_are_distinct(self):
+        from pvp import registry
+        from pvp.state import Cast
+        b, u, v = self.game()
+        u.memory['渐烬'] = 5
+        c = Cast(u, v, u.skills[38424], True)
+        self.assertAlmostEqual(registry.damage_bonus(b, c), .5)
+        self.assertEqual(b.priority(0, 29373), u.skills[29373].priority+1)
+        u.give('封攻', 1)
+        b.execute(u, 38424, True)
+        self.assertEqual(u.memory['渐烬'], 5)
+        b.teams[1][1].hp = 0
+        b.teams[1][1].out = True
+        b.switch(0, 1)
+        b.switch(0, 0)
+        u.give('封攻', 1)
+        b.execute(u, 38424, True)
+        self.assertEqual(u.memory['渐烬'], 6)
+
+    def test_first_opposing_attack_reduction_only_in_the_current_turn(self):
+        b, u, v = self.game()
+        v.give('封攻', 2)
+        b.execute(v, 38551, False)
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 50)
+        self.assertEqual(b.damage(v, u, 100, '固定'), 100)
+        u.close_turn()
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 100)
+        u.reset_turn()
+        b.execute(v, 38551, False)
+        self.assertEqual(b.damage(v, u, 100, '攻击'), 100)
+
+    def test_lethal_recovers_only_with_fuel_and_success_grants_the_sea(self):
+        b, u, v = self.game()
+        u.memory['渐烬'] = 3
+        u.stages['spe'] = -2
+        u.status['麻痹'] = 2
+        self.assertEqual(b.damage(v, u, 4000, '真实'), 3000)
+        self.assertEqual((u.hp, u.status, u.stages['spe']), (u.maxhp, {}, 0))
+        self.assertEqual((u.charges['免攻'], b.party[0]['天烬海'], u.memory['渐烬']), (1, 3, 0))
+        u.give('封攻', 1)
+        b.execute(u, 38424, True)
+        self.assertEqual(u.memory['渐烬'], 0)
+        b.damage(v, u, u.hp, '真实')
+        self.assertFalse(u.hp)
+        self.assertFalse(b.heal(u, 3000))
+
+    def test_blocked_rescue_and_non_damage_ko_do_not_grant_effects(self):
+        for defeat in ('禁疗', '秒杀', '无层数'):
+            b, u, v = self.game()
+            if defeat != '无层数':
+                u.memory['渐烬'] = 2
+            if defeat == '秒杀':
+                b.ko(v, u)
+            else:
+                if defeat == '禁疗':
+                    u.give('星火之灼', 2)
+                b.damage(v, u, u.hp, '真实')
+            self.assertFalse(u.hp or u.charges['免攻'] or b.party[0].get('天烬海'), defeat)
+
+    def test_528_preserves_burn_on_both_sides_and_debits_bench_once(self):
+        b, u, v = self.game()
+        b.party[0]['天烬海'] = 3
+        for p in (u, v):
+            p.status.update(烧伤=2, 冻伤=2)
+        b.end_phase()
+        for p in (u, v):
+            self.assertEqual(p.status, {'烧伤': 3})
+        self.assertEqual(b.party[0]['天烬海'], 3)
+        b.switch(0, 1)
+        b._finish_turn()
+        b.end_phase(interrupted=True)
+        self.assertEqual(b.party[0]['天烬海'], 2)
+        self.assertEqual(v.status['烧伤'], 4)
+
+    def test_528_does_not_cancel_defeat_and_ignores_a_reserve(self):
+        b, u, v = self.game()
+        b.party[0]['天烬海'] = 2
+        v.hp = 0
+        b.resolve_ko()
+        self.assertTrue(v.out and v.memory['消逝'])
+        self.assertEqual(v.maxhp, 0)
+        self.assertNotIn(v, list(b.members(v.side)))
+        self.assertEqual(b.front(1).uid, 4766)
+        g = Battle([4912], [4950], experimental=True)
+        g.party[0]['天烬海'] = 2
+        g.front(1).hp = 0
+        g.resolve_ko()
+        self.assertTrue(g.front(1).hp and g.present(g.front(1)))
+
+    def test_2506_switches_future_gain_only_after_landing(self):
+        b, u, v = self.game()
+        v.charges['免攻'] = 1
+        self.assertTrue(b.execute(u, 38426, True).invalid)
+        self.assertEqual(u.element, '火虫')
+        b.pp(u, 1, [38426])
+        u.give('必中', 1)
+        b.execute(u, 38426, True)
+        self.assertEqual((u.element, u.memory['渐烬']), ('虫', 1))
+        b.switch(0, 1)
+        b.switch(0, 0)
+        self.assertEqual(u.element, '虫')
+        u.give('封攻', 1)
+        b.execute(u, 38424, True)
+        self.assertEqual((u.memory['渐烬'], b.party[0]['天烬海']), (1, 2))
+
+    def test_2637_overflow_grants_two_future_turns_not_a_charge(self):
+        for before in (2, 3):
+            b = Battle([3994], [3432], experimental=True)
+            u, v = b.front(0), b.front(1)
+            v.memory['鸣銮之罚'] = before
+            b.execute(u, 29539, True)
+            self.assertEqual(v.memory['鸣銮之罚'], 3)
+            v.charges['免攻'] = 3
+            self.assertFalse(b.execute(u, 38676, True).pierce)
+            for turn in (2, 3, 4):
+                u.turn = v.turn = b.turn = turn
+                self.assertEqual(b.execute(u, 38676, True).pierce, before == 3 and turn < 4)
+
+    def test_no_ember_or_clock_skill_in_v5(self):
+        from pvp import trial_effects, trial_souls
+        for mid, eid in ((38426, 2506), (29539, 2637)):
+            rows = trial_effects.references()['skills'][str(mid)]
+            slot = next(i for i, row in enumerate(rows) if row[0] == eid)
+            self.assertFalse(trial_effects.covered(mid, rules_version=5)[slot])
+            self.assertTrue(trial_effects.covered(mid, rules_version=6)[slot])
+        self.assertNotIn(2099, trial_souls.partial_for(5))
+        b, u, v = self.game(5)
+        u.give('封攻', 1)
+        b.execute(u, 38424, True)
+        self.assertFalse(u.memory['渐烬'])
+        self.assertEqual(v.hp, v.maxhp)
+
+
+class EntryAndEndHazards(unittest.TestCase):
+    def test_468_is_bound_to_deployment_before_after_deployment_summons(self):
+        for version, phase in ((5, '切换'), (6, '出战时')):
+            with self.subTest(version=version):
+                b = Battle([3524, 3432], [4766, 3788], rules_version=version, audit=True)
+                b.front(1).memory['荒古之慑'] = 2
+                b.step('switch:1', 'switch:1')
+                loss = next(row for row in b.ledger.report(b)['events'] if row['kind'] == '固定')
+                self.assertEqual((loss['phase'], loss['raw']), (phase, 180))
+                if version == 6:
+                    self.assertEqual(loss['loss'], 180)
+                    self.assertFalse(b.teams[1][0].memory['荒古之慑'])

@@ -528,6 +528,9 @@ def _rage_sources(b, c, *, preparing):
         grants = b.party[u.side]
         known = sum((c._rage_charged, c._rage_source, bool(u.value('必暴')), bool(u.value('觉醒')),
                      grants.get('辛之印记', 0) >= b.turn, bool(grants.get('下次命中必暴'))))
+        if b.rules_version >= 6:
+            from .trial_extra_j_rage import source_count
+            known = source_count(b, c, c._rage_charged, c._rage_source)
         c._rage_triple = known >= 3
         if preparing and (c._rage_charged or c._rage_source):
             c.crit = True
@@ -628,7 +631,7 @@ def _rage_used(b, c):
         return
     if c._rage_source:
         _penalty(b, u, v, 1)
-    if c.crit and v.memory['鸣銮之罚']:
+    if b.rules_version < 6 and c.crit and v.memory['鸣銮之罚']:
         u.charges['鸣銮伤害'] = c.damage
         u.charges['鸣銮目标'] = v.slot
         u.charges['鸣銮登场'] = v.entries

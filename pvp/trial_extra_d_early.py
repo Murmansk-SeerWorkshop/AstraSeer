@@ -100,8 +100,7 @@ def hit(b, c, eid, args):
             u, v, amount, '百分比', reflected=True, reason='逆流龙叹'))
     # 313. 702 explicitly starts next turn. 1181 includes this use, as on
     # 1255. The remaining timers extend when the opponent has already acted.
-    later = eid == 702 or (eid != 1181 and v.acted)
-    u.give(_KEYS[eid], args[0], c.id, later=later)
+    u.give(_KEYS[eid], args[0], c.id, later=eid == 702, missed_window=eid != 1181 and v.acted)
     return True
 
 
@@ -134,10 +133,10 @@ def on_attack(b, u, v, sid, eid, args, c):
 
 def defeated(b, u, v, sid, eid, args):
     # Same KO gate as 37559's preceding 587. Consume before status callbacks.
-    if (eid != 524 or u.value(_KEYS[eid]) != sid or u.hp or u.reserve or not v.hp
+    if (eid != 524 or u.due_value(_KEYS[eid]) != sid or u.hp or u.reserve or not v.hp
             or u.temp['主动退场'] or u.temp['不触发遗愿'] or u.memory['消逝']):
         return False
-    del u.effects[_KEYS[eid]]
+    u.consume_due(_KEYS[eid])
     return b.inflict(u, v, '疲惫', args[1], later=True)
 
 

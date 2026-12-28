@@ -40,7 +40,7 @@ def hit(b, c, eid, args):
         return bool(b.heal(u, c.damage * args[0] // 100))
     if eid == 525 and args[1] == 100:
         # 24319 specifies damage immunity. On-hit clauses can still resolve.
-        u.give('免攻击', args[0], later=v.acted)
+        u.give('免攻击', args[0], missed_window=v.acted)
         return True
     if eid == 552 and v.status and b.chance(args[0] / 100):
         return bool(b.damage(u, v, args[1], '固定'))

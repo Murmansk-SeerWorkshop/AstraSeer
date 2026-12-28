@@ -108,7 +108,7 @@ def hit(b, c):
             b.drain(u, v, base + (bonus if c.first else 0), '固定')
     elif sid == 36146:
         if c.first:
-            v.give('封属', *special_args(sid, 1284), later=v.acted)
+            v.give('封属', *special_args(sid, 1284), missed_window=v.acted)
         if u.down or v.down:
             b.damage(u, v, special_args(sid, 684)[0], '固定')
             b.clear_stages(u,False)

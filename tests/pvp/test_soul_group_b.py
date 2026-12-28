@@ -312,11 +312,13 @@ class PartyEffects(unittest.TestCase):
             old = b.rng.getstate()
             field.team_start(b, u)
             self.assertEqual(b.rng.getstate(), old)
+            b.turn += 1  # 399 is created after this turn's voluntary decision.
             available = [p for p in b.teams[1] if p is not v and field.can_switch_in(b, p)]
             removed = size - 1 - len(available)
             self.assertGreaterEqual(removed, int(size > 2))
             self.assertLessEqual(removed, max(0, min(size-2, 2 if size < 5 else 3)))
             self.assertEqual(len(b.choices(1)), size-1)
+            b.turn += 1
             for p in b.teams[1]:
                 p.reset_turn()
                 self.assertTrue(field.can_switch_in(b, p))

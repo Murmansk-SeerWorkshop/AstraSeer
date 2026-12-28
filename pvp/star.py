@@ -52,6 +52,8 @@ def rage(b, c):
         return
     if not b.chance(c.rage_chance):
         return
+    if b.rules_version >= 6 and b.phase == '行动结束':
+        b._phase('额外行动')
     u.memory['星皇之怒'] += 1
     b.note(u, '星皇之怒，额外行动')
     if c.move.attack:
@@ -64,4 +66,4 @@ def rage(b, c):
         fx.run(b, u, v, '魂印·星皇之怒', RAGE[sid])
     elif sid == 30380 and v.hp:
         if not b.inflict(u, v, '失明', chance=.5):
-            v.give('封属', 2, later=v.acted)
+            v.give('封属', 2, missed_window=v.acted)

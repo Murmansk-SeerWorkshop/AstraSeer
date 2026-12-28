@@ -267,7 +267,8 @@ class SoulWindows(unittest.TestCase):
         b.switch(0, 1)
         self.assertFalse(v.up)
         self.assertEqual(v.charges['封属'], 1)
-        self.assertEqual(v.value('禁止强化'), 0)
+        self.assertEqual(v.value('禁止强化'), 1)
+        self.assertEqual(v.effects['禁止强化'].stop, v.turn + 3)
         v.turn += 1
         self.assertTrue(v.value('禁止强化'))
         windows = [r['name'] for r in rules(b) if '消除对手强化' in r['name']]
@@ -276,6 +277,7 @@ class SoulWindows(unittest.TestCase):
     def test_opponent_used_precedes_battle_end_and_interruption_skips_reward(self):
         for interrupted in (False, True):
             b = Battle([4950], [4422], audit=True)
+            b.start()
             u, v = b.front(0), b.front(1)
             u.give('测试', 2)
             for key in v.pp:
@@ -297,7 +299,9 @@ class SoulWindows(unittest.TestCase):
         self.assertFalse(u.value('锁回合'))
         v.acted = True
         star.rage(b, c)
-        self.assertFalse(u.value('锁回合'))
+        self.assertTrue(u.value('锁回合'))  # 1095 extends through the next two turns.
+        self.assertEqual(u.effects['锁回合'].stop, u.turn + 3)
+        self.assertFalse(u.value('先制'))
         u.turn += 1
         self.assertEqual((u.value('锁回合'), u.value('先制')), (1, 2))
         self.assertEqual(sum('星皇之怒' in r['name'] for r in rules(b)), 2)

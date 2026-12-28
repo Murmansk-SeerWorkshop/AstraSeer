@@ -190,6 +190,7 @@ class IceKing(unittest.TestCase):
 
     def test_high_start_copies_attempt_and_moon_covers_switch(self):
         b = Battle([3432], [3788, 4766], seed=9)
+        b.start()
         u, v = b.front(0), b.front(1)
         u.give('免异常', 1)
         self.assertFalse(b.inflict(v, u, '疲惫', chance=0))
@@ -272,6 +273,8 @@ class Guardian(unittest.TestCase):
         b = Battle([3788], [3432, 4946], seed=1)
         self.assertEqual(b.front(1).uid, 4946)
         self.assertNotIn('switch:0', b.actions(1))
+        self.assertEqual((b.front(1).stay, b.front(1).field_turns), (0, 0))
+        b.start()
         self.assertEqual((b.front(1).stay, b.front(1).field_turns), (1, 1))
         b = Battle([3788], [3432, 4946], seed=2)
         self.assertEqual(b.front(1).uid, 3432)
@@ -295,8 +298,8 @@ class Guardian(unittest.TestCase):
         b.start()
         self.assertAlmostEqual(u.temp['增伤'], .1)
 
-    def test_xin_death_fusion_starts_next_round_and_expels_once(self):
-        b = Battle([unit(3788)], [unit(4946), unit(4766)], seed=2)
+    def test_legacy_xin_death_fusion_starts_next_round_and_expels_once(self):
+        b = Battle([unit(3788)], [unit(4946), unit(4766)], seed=2, rules_version=5)
         u, v = b.front(0), b.front(1)
         u.memory['辛'] = 60
         b.damage(v, u, 100, '攻击')
@@ -374,6 +377,7 @@ class Guardian(unittest.TestCase):
 class Thunder(unittest.TestCase):
     def test_unboosted_target_has_reduction_limited_to_thirty_percent(self):
         b, u, v = duel(unit(4946), unit(3432, 2000))
+        b.start()
         self.assertEqual(b.damage(u, v, 1000, '攻击'), 700)
         self.assertEqual(v.memory['镜计量'], 300)
 
@@ -405,12 +409,14 @@ class Thunder(unittest.TestCase):
 
     def test_changing_to_one_unnamed_move_disables_named_passive(self):
         b, u, v = duel(unit(4946, moves=[10006, 29455, 29456, 38537]), unit(3432, soul=748))
+        b.start()
         b.execute(u, 10006, True)
         self.assertNotIn('麻痹', v.status)
         self.assertEqual(b.priority(0, 10006), 1)
 
     def test_named_attack_and_blocked_failure_heal(self):
         b, u, v = duel(unit(4946), unit(4766))
+        b.start()
         self.assertEqual(b.priority(0, 38536), 4)
         u.hp = 100
         v.give('先制', 3)

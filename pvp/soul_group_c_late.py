@@ -158,7 +158,7 @@ def start(b, u, v):
 
 def defeated(b, u, v):
     # Glossary 413. The final retirement still occupies the front slot.
-    if (u.soul not in (1841, 1901, 1940) or b.rules_version != 5 or not b.experimental
+    if (u.soul not in (1841, 1901, 1940) or b.rules_version < 5 or not b.experimental
             or not u.trial_only or (u.uid, u.soul_eid) != MARKS[u.soul][:2]
             or u is not b.front(u.side) or v is not b.enemy(u) or u.hp or not u.out
             or u.reserve or u.memory['消逝'] or u.temp['不触发遗愿'] or u.temp['主动退场']):
@@ -226,7 +226,7 @@ def _supporter(b, u):
 
 def carrier_defeated(b, u, v):
     """Glossaries 342, 346, 413. The fallen teammate can be a standard unit."""
-    if (b.rules_version != 5 or not b.experimental or b.done or u is not b.front(u.side)
+    if (b.rules_version < 5 or not b.experimental or b.done or u is not b.front(u.side)
             or v is not b.enemy(u) or u.hp or not u.out or u.reserve or not v.hp
             or u.memory['消逝'] or v.memory['消逝'] or u.temp['主动退场']
             or u.temp['不触发遗愿'] or u.temp['星命之愿判定']):
@@ -237,7 +237,7 @@ def carrier_defeated(b, u, v):
 
 def carrier_victory(b, u, v):
     """345, 349, 414. After final wishes, before replacing the defeated foe."""
-    if (b.rules_version != 5 or not b.experimental or b.done or u is not b.front(u.side)
+    if (b.rules_version < 5 or not b.experimental or b.done or u is not b.front(u.side)
             or v is not b.enemy(u) or not u.hp or u.out or v.hp or not v.out or v.reserve
             or u.memory['消逝'] or v.memory['消逝'] or v.temp['主动退场']
             or v.temp['不触发遗愿'] or v.temp['终命支援判定']):
@@ -349,7 +349,7 @@ def opponent_used(b, u, c):
 
 def tangle_hit(b, u, v, c):
     """Glossary 268. u bears 星芳之缠, v landed this attack. Once per cast."""
-    if (b.rules_version != 5 or not b.experimental or b.done or not u.hp or not v.hp
+    if (b.rules_version < 5 or not b.experimental or b.done or not u.hp or not v.hp
             or u.memory['消逝'] or v.memory['消逝'] or not b._current_attack(c, v, u)
             or getattr(c, '_tangle_checked', False) or c.damage <= 0
             or c.id not in v.skills):
@@ -423,10 +423,10 @@ def turn_end(b, u, v):
 def after_turn(b, u, v):
     if not active(b, u, MARKS):
         return
-    if u.soul == 1845 and u.value('德莱赫默守备'):
+    if u.soul == 1845 and u.due_value('德莱赫默守备'):
         b.pp(u, 1, [m.id for m in u.skills.values() if m.attack])
-    elif u.soul == 1847 and u.value('星芳回复'):
-        b.heal(u, u.maxhp * u.value('星芳回复') // 100, skill=False)
+    elif u.soul == 1847 and (amount := u.due_value('星芳回复')):
+        b.heal(u, u.maxhp * amount // 100, skill=False)
     elif u.soul == 1898:
         heal, priority = MARKS[1898][2][2:]
         b.heal(u, heal, skill=False)

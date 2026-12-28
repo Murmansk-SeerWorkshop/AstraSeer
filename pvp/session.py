@@ -48,13 +48,13 @@ def summary(u):
             parts.append(f'{key} {u.memory[key]}')
     parts += [f'{key}×{u.marks[key]}' for key in ('讨', '连诛') if u.marks.get(key)]
     parts += [f'{STATS[k]}{n:+d}' for k, n in u.stages.items() if n]
-    parts += [f'{k}({stop-u.turn})' for k, stop in u.status.items()]
+    parts += [f'{k}({u.remaining(stop)})' for k, stop in u.status.items()]
     for key, effect in u.effects.items():
         if key == '例外免异常' and effect.start <= u.turn < effect.stop:
             # 0 is the status ID of 麻痹, not an inactive immunity.
-            parts.append(f'免异常·{status_name(effect.value)}除外({effect.stop-u.turn})')
+            parts.append(f'免异常·{status_name(effect.value)}除外({u.remaining(effect.stop)})')
         elif u.value(key):
-            parts.append(f'{key}({effect.stop-u.turn})')
+            parts.append(f'{key}({u.remaining(effect.stop)})')
     parts += [f'{k} {n}%' if k == '下次忽略双防' else f'{k}×{n}'
               for k, n in u.charges.items() if n and k != '已破先制']
     return '  '.join(parts)
@@ -164,15 +164,17 @@ class Match:
         self.opening_trace = capture(self.battle)
         self.steps = []
 
-    def play(self, left, right):
+    def play(self, left, right, *, switch_first=None):
         b = self.battle
         commands = [left, right]
         actions = [describe(b, i, a) for i, a in enumerate(commands) if a in b.actions(i)]
         turn = b.turn
         decision = '补位' if b.pending else '出招'
-        events = b.step(*commands)
+        events = b.step(*commands, switch_first=switch_first)
         item = dict(turn=turn, decision=decision, commands=commands, actions=actions,
                     trace=capture(b), events=events, state=b.snapshot())
+        if switch_first is not None:
+            item['switch_first'] = switch_first
         self.steps.append(item)
         return events
 
@@ -231,7 +233,7 @@ class Match:
             if not isinstance(step, dict) or not isinstance(step.get('commands'), list) or len(step['commands']) != 2:
                 raise ValueError(f'{where} 缺少双方出招。')
             try:
-                m.play(*step['commands'])
+                m.play(*step['commands'], switch_first=step.get('switch_first'))
             except ValueError as exc:
                 raise ValueError(f'{where} commands 无法复算，{exc}') from exc
             actual = canonical(m.steps[-1])
