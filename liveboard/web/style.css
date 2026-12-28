@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  --bg:#050912; --card:#0c1527; --cap:#13233e; --line:#243958; --edge:#36547b;
+  --bg:#01030a; --card:#040813; --cap:#0d1930; --line:#1d2f4c; --edge:#36547b;
   --dim:#97abca; --text:#edf4ff; --soft:#c1d2eb; --blue:#80b8ff; --gold:#ffd16b; --red:#ff708a;
   --num:"Avenir Next Condensed","DIN Alternate","Roboto Condensed","Arial Narrow",Arial,sans-serif;
   --space:clamp(16px,1.55vw,28px); --gap:clamp(12px,1.15vw,21px);
@@ -30,7 +30,7 @@ button.small{height:28px;font-size:12px;padding:0 5px;margin-right:-4px;color:va
 .ico{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8;flex-shrink:0}
 .small .ico,footer .ico{width:15px;height:15px}
 .shell{width:calc(100% - 2 * var(--space));max-width:1880px;margin-inline:auto}
-.mast{background:#091122;border-bottom:1px solid var(--line)}
+.mast{background:var(--card);border-bottom:1px solid var(--line)}
 .nav,.brand,.mode,.actions,.buttons,.row,.status-line,.source-toolbar,footer,footer>div,.skill,.health,.player,.stat-label,.mini-roster,.float-header{display:flex;align-items:center}
 .nav{height:67px;gap:18px}
 .brand{gap:9px;white-space:nowrap}
@@ -52,6 +52,7 @@ h1{font-size:20px;font-weight:750;letter-spacing:.05em}
 #welcome,#drop{position:absolute;inset:0;display:grid;place-items:center;text-align:center;overflow:hidden}
 /* Keep the sky and horizon inside the idle layer, separate from the game canvas. */
 #welcome{background:
+  linear-gradient(90deg,var(--bg),transparent 25%,transparent 75%,var(--bg)),
   radial-gradient(ellipse 53% 49% at 68% 91%,#215eba99,transparent),
   radial-gradient(ellipse at 43% 48%,#122958,#09152f 44%,#030815 80%)}
 #welcome:before{content:"";position:absolute;inset:0;pointer-events:none;
@@ -63,6 +64,7 @@ h1{font-size:20px;font-weight:750;letter-spacing:.05em}
     radial-gradient(circle at 22% 87%,#92b8f978 .5px,transparent 1.1px) 0 0/71px 83px;
   mask-image:radial-gradient(ellipse at center,transparent 10%,#000 62%)}
 #welcome:after{content:"";position:absolute;pointer-events:none;top:max(82%,50% + 122px);left:-32%;width:164%;height:130%;
+  mask-image:linear-gradient(90deg,transparent 19%,#000 34%,#000 66%,transparent 81%);mask-clip:no-clip;
   border-radius:50%;box-shadow:0 -1px 2px #a3d7ff,0 -4px 13px #388affb3,0 -12px 54px #1a5fde77;
   background:
     radial-gradient(ellipse 16% 7% at 63% 2%,#bfe5ff66,transparent),
@@ -117,7 +119,7 @@ h1{font-size:20px;font-weight:750;letter-spacing:.05em}
 .portrait img{display:block;width:100%;height:100%;object-fit:cover}
 .portrait.dead img{filter:grayscale(1);opacity:.35}
 .portrait.dead:after{position:absolute;content:"KO";font:bold 13px var(--num);color:white}
-.slot{border:1px solid var(--line);background:repeating-linear-gradient(-48deg,#13213b,#13213b 3px,#0f1c32 3px,#0f1c32 7px)}
+.slot{border:1px solid var(--line);background:repeating-linear-gradient(-48deg,var(--cap),var(--cap) 3px,#091123 3px,#091123 7px)}
 .slot:after{content:"";position:absolute;top:50%;left:42%;width:16%;height:1px;background:#526e99}
 .unit-note{margin-left:auto;white-space:nowrap;line-height:1.35;color:var(--dim);text-align:right;font-size:11px}
 .unit-note b{display:block;color:var(--soft);font:600 15px var(--num)}
@@ -233,7 +235,7 @@ dialog .check{display:flex;align-items:center;flex-direction:row;gap:7px;margin-
 dialog .top-note{margin-bottom:15px}
 .float-mode{overflow:auto}
 .float-mode .side{border:0;border-radius:0;min-height:100vh;width:100%;max-width:495px;margin:auto;--pad:16px}
-.float-mode .float-header{display:flex;justify-content:space-between;align-items:center;background:#091122;border-bottom:1px solid var(--line);padding:9px var(--pad);gap:10px}
+.float-mode .float-header{display:flex;justify-content:space-between;align-items:center;background:var(--bg);border-bottom:1px solid var(--line);padding:9px var(--pad);gap:10px}
 .float-mode .float-header h2{font-size:14px;white-space:nowrap}
 .float-mode .float-header span{font-size:11px;color:var(--dim);text-align:right;line-height:1.5}
 .float-mode #compact-status{display:flex;gap:5px;flex-wrap:wrap;justify-content:space-between;margin-top:8px;color:var(--soft);font-size:12px;line-height:1.65}

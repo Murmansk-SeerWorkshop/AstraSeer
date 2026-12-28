@@ -21,12 +21,12 @@ LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
 STYLE = """
 QWidget { color:#edf2fa; font-family:'Microsoft YaHei UI'; font-size:13px; }
-QWidget#board { background:#050912; }
+QWidget#board { background:#01030a; }
 QDialog, QMessageBox { background:#080f1e; }
-QFrame#bar { background:#0b1325; border-bottom:1px solid #203352; }
-QFrame#teams { background:#060b16; border-top:1px solid #203352; }
-QWidget#rail { background:#0a1222; border-left:1px solid #203352; }
-QFrame#hairline { background:#203453; max-height:1px; min-height:1px; }
+QFrame#bar { background:#030610; border-bottom:1px solid #16253e; }
+QFrame#teams { background:#02040b; border-top:1px solid #16253e; }
+QWidget#rail { background:#030711; border-left:1px solid #16253e; }
+QFrame#hairline { background:#192b46; max-height:1px; min-height:1px; }
 QPushButton#compact, QComboBox#compact { padding:4px 7px; font-size:12px; min-height:17px; border-radius:5px; }
 QFrame#panel { background:#0c1527; border:1px solid #243958; border-radius:12px; }
 QFrame#rule { background:#243958; }
@@ -177,6 +177,14 @@ def _starfield(p, w, h):
     p.setBrush(QColor('#cee7ff'))
     p.drawEllipse(head, 1.6, 1.6)
     _horizon(p, w, h)
+
+    # Fade the sides into the surrounding panels, leaving the center untouched.
+    sides = QLinearGradient(0, 0, w, 0)
+    for stop, alpha in ((0, 225), (.10, 98), (.26, 0)):
+        color = QColor(1, 3, 10, alpha)
+        sides.setColorAt(stop, color)
+        sides.setColorAt(1-stop, color)
+    p.fillRect(QRectF(0, 0, w, h), sides)
 
 
 def _horizon(p, w, h):
@@ -342,11 +350,11 @@ class Team(QWidget):
             box = QRectF(x,top,side,side)
             active = self.active == i+1
             if not pet:
-                p.fillRect(box,QColor('#0c172c'))
-                p.setPen(QPen(QColor('#30496e'),1,Qt.PenStyle.DashLine))
+                p.fillRect(box,QColor('#070e1b'))
+                p.setPen(QPen(QColor('#263b5b'),1,Qt.PenStyle.DashLine))
                 p.drawRect(box)
                 text(p,x,top,side,side,f'0{i+1}',int(min(23,side*.28)),'#6984ad',True,CENTER,True)
-                p.fillRect(QRectF(x,bar,side,strip),QColor('#182946'))
+                p.fillRect(QRectF(x,bar,side,strip),QColor('#111e35'))
                 text(p,xx,bar+strip,step,big+6,'—',small,'#597298',False,CENTER,True)
                 continue
             cur,cap = self.health(i)
