@@ -71,7 +71,7 @@ footer{padding:23px 0 36px;color:var(--muted);font-size:12px}
 </style></head>
 <body><header><div class="wrap head">
 <div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="#73decb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 23V11l10 6 11-8v12l-10 6z"/><path d="m5 6 10 6 10-7"/></g></svg>岚屿演练场 <small>／ 直播观测</small></div>
-<nav aria-label="核对页"><button id="tab0" aria-pressed="true">回合核对</button><button id="tab1" aria-pressed="false">校准检验</button><button id="tab2" aria-pressed="false">人工记录 (<span id="manualCount">0</span>)</button></nav>
+<nav aria-label="核对页"><button id="tab0" aria-pressed="true">回合核对</button><button id="tab1" aria-pressed="false">画面与来源</button><button id="tab2" aria-pressed="false">人工记录 (<span id="manualCount">0</span>)</button></nav>
 </div></header>
 <main class="wrap"><div class="hero"><div><h1>不要脸的狗子 · 巅峰对战回放</h1><p class="lead" id="lead"></p></div><div class="stats" id="stats"></div></div>
 <div id="pane0"><div class="strip"><span>精灵名和技能均为候选。头像变化可能包括补位，体力条只显示净变化。</span><div class="inline" id="quick"><button class="link" id="sample1">看一次出招提示 ↗</button><button class="link" id="sample2">看一次换入线索 ↗</button></div></div>
@@ -94,7 +94,7 @@ footer{padding:23px 0 36px;color:var(--muted);font-size:12px}
 <label>技能或换入对象的名称 / 编号<input id="chosen" autocomplete="off" maxlength="80"></label>
 <label class="block">观察备注<input id="memo" maxlength="200" autocomplete="off"></label>
 <div id="beforeBox" class="confirmBlock">
-<label class="check"><input type="checkbox" id="verified"><span>已核实右侧真实选择和出手前局面，允许导入 PvP 复盘训练器</span></label>
+<label class="check"><input type="checkbox" id="verified"><span>已核实右侧真实选择和出手前局面，允许导出到 CSV</span></label>
 <div id="before" hidden>
 <div class="fields"><label>左侧体力 %<input id="lhp" type="number" min="1" max="100"></label><label>右侧体力 %<input id="rhp" type="number" min="1" max="100"></label></div>
 <div class="fields"><label>左侧名称（可空）<input id="lunit" maxlength="40"></label><label>右侧名称（可空）<input id="runit" maxlength="40"></label></div>
@@ -105,9 +105,9 @@ footer{padding:23px 0 36px;color:var(--muted);font-size:12px}
 <div id="pane1" hidden></div>
 <div id="pane2" hidden><section class="panel section"><h2>人工复核记录</h2>
 <p>页面内修改只存于当前标签页，关闭前请导出。导入时按视频、分段、对局、回合和左右侧匹配，已有记录优先。</p>
-<p>主动动作文件只包含你标明“确认”的技能与主动换入。画面候选不会自动变成训练标签。体力、技能可用性与阵容仍需逐项核实。</p>
-<div class="inline block"><button id="export" class="btn">导出全部 JSONL</button><button id="train">仅导出确认动作</button><button id="csv">导出复盘训练器 CSV</button><label class="file">导入本页记录<input hidden type="file" accept=".jsonl,.json,.txt" id="upload"></label></div>
-<p class="instruction">CSV 只含右侧技能或主动换入，必须另行勾选并核实决策前状态。其余属性保留未知。旧版复盘训练器导入 CSV 会替换原有记录，导入前请先备份。</p>
+<p>主动动作文件只包含你标明“确认”的技能与主动换入。画面候选需人工确认。体力、技能可用性与阵容仍需逐项核实。</p>
+<div class="inline block"><button id="export" class="btn">导出全部 JSONL</button><button id="actions">仅导出确认动作</button><button id="csv">导出复盘 CSV</button><label class="file">导入本页记录<input hidden type="file" accept=".jsonl,.json,.txt" id="upload"></label></div>
+<p class="instruction">CSV 只含右侧技能或主动换入，必须另行勾选并核实决策前状态。其余属性保留未知。</p>
 <p role="status" id="notice" class="small"></p><div class="tablebox block" id="manualRows"></div></section></div>
 <footer>本页离线运行。点击原视频或时间链接才会打开 B 站，进度条预览与实际播放可能差数秒。核对时请连看前后两个回合。</footer></main>
 <script type="application/json" id="payload">@@DATA@@</script>
@@ -124,7 +124,7 @@ const pill=(txt,css='')=>'<span class="pill '+css+'">'+safe(txt)+'</span>'
 const side=x=>x==='L'?'左侧':'右侧'
 const pct=x=>x+'%'
 const phase={timer:'倒计时',waiting:'等待画面',unclear_turn:'回合号模糊',no_decision:'没有可辨决策画面',state_conflict:'同回合画面冲突',unclear_state:'血条或头像不清',gap:'预览缺帧'}
-const split={fit:'8、9 月拟合',holdout:'10 月检验',external:D.test?'6 月独立复测':'新样本'}
+const split={fit:'8、9 月录像',holdout:'10 月录像',external:D.pool?'6 月录像':'新样本'}
 const kinds={skill:'技能',switch:'主动换入',forced:'被动 / 补位',unknown:'无法确认',exclude:'排除'}
 const unit=u=>u?.id_candidate?D.units[u.id_candidate]||String(u.id_candidate):u?.portrait?'头像 '+u.portrait:'未识别'
 const sk=b=>D.skills[b.skill_candidate]||String(b.skill_candidate)
@@ -141,7 +141,6 @@ const all=D.timeline.map(([id,t,code,ref,frames,clear,state,strip,pair,cues,menu
 })
 const total=all.length,usable=all.filter(r=>r.state).length,nPairs=all.filter(r=>r.pair).length
 const days=[...new Set(D.parts.map(x=>x.date))].sort().reverse()
-const built=!!D.test
 const hitS=all.find(r=>r.id==='1018-03'&&r.t===4)||all.find(r=>r.hints.length)
 const hitC=all.find(r=>r.id==='1018-04'&&r.t===1)||all.find(r=>r.cues.some(marked))
 const timeLabel=ref=>ref?'P'+ref.part+' · '+time(ref.second):'无画面'
@@ -314,7 +313,7 @@ function updateTable(){
  const list=[...annotations.values()]
  $('manualCount').textContent=list.length
  $('export').disabled=!list.length
- $('train').disabled=!list.some(x=>x.confirmed_action)
+ $('actions').disabled=!list.some(x=>x.confirmed_action)
  $('csv').disabled=!list.some(x=>x.confirmed_action&&x.side==='R'&&validBefore(x.before))
  $('manualRows').innerHTML=list.length?'<table><thead><tr><th>回合</th><th>位置</th><th>动作</th><th>对象</th><th>备注</th></tr></thead><tbody>'+list.map((m,i)=>'<tr><td><button class="link" data-index="'+i+'">'+safe(m.game)+' · '+m.turn+'</button></td><td>'+side(m.side)+'</td><td>'+kinds[m.kind]+'</td><td>'+safe(m.name)+(m.before?' '+pill('CSV','green'):'')+'</td><td>'+safe(m.note)+'</td></tr>').join('')+'</tbody></table>':'<p class="muted">暂无记录。进入回合核对，展开“看过原回放后，记录实际动作”。</p>'
  $('manualRows').onclick=e=>{
@@ -342,7 +341,7 @@ $('csv').onclick=()=>{
  const uri=URL.createObjectURL(new Blob([data],{type:'text/csv;charset=utf-8'}))
  a.href=uri;a.download='已核实对手选择.csv';document.body.appendChild(a);a.click();a.remove()
  setTimeout(()=>URL.revokeObjectURL(uri),3000)
- $('notice').textContent='已请求导出 CSV。导入复盘训练器前请先备份其中的个人记录。'
+ $('notice').textContent='已请求导出 CSV。'
 }
 function download(active){
  const lines=[...annotations.values()].filter(x=>!active||x.confirmed_action).map(x=>JSON.stringify(x))
@@ -352,7 +351,7 @@ function download(active){
  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000)
  $('notice').textContent='已请求导出 '+lines.length+' 条记录。请保留该文件。'
 }
-$('train').onclick=()=>download(true)
+$('actions').onclick=()=>download(true)
 $('export').onclick=()=>download(false)
 function acceptNotes(text){
  const keep=new Map(annotations)
@@ -386,36 +385,13 @@ $('upload').onchange=async e=>{
  }catch(err){$('notice').textContent='未导入。请检查文件是否为本页导出的 JSONL，且不超过 8 MB。'}
  e.target.value=''
 }
-function scorePage(which='holdout'){
- if(!D.test){$('tab1').hidden=true;return}
- const v=D.test,m=v.simulated,values=which==='external'?D.transfer.measure:v.observed[which]
- const score=which==='external'?D.transfer.mae:v.mae[which],base=score.base6,goal=score.calibrated
- const groups=[['base3','三对三原版'],['base6','六对六对照'],['soft6','六对六加动作采样'],['calibrated','六对六完整校准']]
- let h='<section class="panel section"><div class="spread"><h2>八项统计的平均绝对差</h2><div class="inline">'+
-   ['holdout','external','fit'].map(k=>'<button data-set="'+k+'" class="'+(k===which?'btn':'')+'">'+split[k]+'</button>').join('')+'</div></div>'
- h+='<p>'+safe(split[which])+'有 <b>'+values.n+' 对</b>连续状态。各版本固定模拟 '+num(v.games_per_variant)+' 局，纵向比较同一批状态，单位为百分点，越低越接近观测。</p>'
- h+='<div class="figure">'+groups.map(([k,title])=>'<div class="series"><span>'+title+'</span><i><em style="width:'+(score[k]/Math.max(...Object.values(score))*100)+'%"></em></i><b>'+fmt(score[k])+'</b></div>').join('')+'</div>'
- h+='<p class="instruction">每项按同一口径相减后取绝对值，八项等权平均。指标彼此相关，不能换算成实战胜率、选招命中率或单条识别准确率。</p>'
- if(which!=='fit'){
-   const b=(which==='external'?D.transfer:v).bootstrap
-   h+='<p>以对局为单位重采样 '+num(b.draws)+' 次，校准相对普通六对六的差值改善区间为 <strong>'+b.improvement_vs_6.map(x=>fmt(x)).join(' 至 ')+'</strong> 个百分点。相对增加动作采样的六对六，区间为 '+b.improvement_vs_6_temperature.map(x=>fmt(x)).join(' 至 ')+'。</p>'
-   h+='<p class="instruction">区间取 2.5% 和 97.5% 分位数，只反映这批候选局的采样波动。'+(which==='holdout'?'第二个区间跨过零，额外伤害和回复修正的独立收益仍不确定。':'6 月样本在参数和识别器固定后另行处理。')+'</p>'
- }else h+='<p class="instruction">这批数据用于选参，不能当成泛化检验。</p>'
- h+='</section><section class="panel section"><h2>逐项比较</h2><p class="instruction">前六行以百分比表示，最后两行是体力条百分点。“留场”只表示相邻观测中的头像相同。</p>'
- h+='<div class="tablebox block"><table><thead><tr><th>统计项</th><th>回放</th><th>普通六对六</th><th>加动作采样</th><th>完整校准</th><th>校准减回放</th></tr></thead><tbody>'
- h+=v.metrics.map((k,i)=>{
-    const diff=m.calibrated[k]-values[k]
-    return '<tr><td>'+safe(v.labels[i])+'</td>'+[values,m.base6,m.soft6,m.calibrated].map((x,j)=>'<td class="'+(j===3?'em':'')+'">'+fmt(x[k])+(i<6?'%':'')+'</td>').join('')+'<td class="'+(Math.abs(diff)>3?'warnText':'')+'">'+(diff>0?'+':'')+fmt(diff)+'</td></tr>'
- }).join('')+'</tbody></table></div>'
- if(which==='holdout')h+='<p>校准后，留场净下降超过 3 个百分点的频率仍低了 7.03 个百分点。双方同时换头像也偏少。单侧头像变化率反而是普通六对六更接近这批回放。</p>'
- h+='<p class="instruction">只拟合 8、9 月的体力与头像变化分布。六人队和 50 回合上限是练习设定。模拟器沿用原创效果和自博弈权重，统计修正对所有角色共用。没有根据主播的实际动作训练策略。</p></section>'
- h+='<section class="panel section"><h2>换一个名单，结论是否改变</h2><p>菜单 18 只从 8、9 月样本中识别到的 '+D.pool.observed_count+' 个候选编号抽取双方，每队六个。一个编号在同一局、同一侧只计一次，次数越多越常抽到。该版本在本组的平均绝对差为 <strong>'+fmt(D.pool.gap[which])+'</strong> 个百分点。</p>'
+function sourcesPage(){
+ if(!D.pool){$('tab1').hidden=true;return}
+ let h='<section class="panel section"><h2>画面中出现的精灵</h2>'
  h+='<p class="instruction">这些编号仅表示曾经在场。未上场、被禁用、识别不出的精灵都可能缺失，不能据此计算登场率或禁用率。每行的局号可跳到一条候选画面。</p>'
  h+='<details class="block"><summary>展开 44 个候选编号及画面例证</summary><div class="tablebox block"><table><thead><tr><th>精灵候选</th><th>编号</th><th>左侧</th><th>右侧</th><th>合计</th><th>定位</th></tr></thead><tbody>'
  h+=D.pool.candidates.map(r=>'<tr><td>'+safe(r.name)+'</td><td>'+r.id+'</td><td>'+r.left+'</td><td>'+r.right+'</td><td>'+r.side_games+'</td><td><button class="link" data-game="'+safe(r.example.game)+'" data-turn="'+r.example.turn+'">'+safe(r.example.game)+' · 第 '+r.example.turn+' 回合</button></td></tr>').join('')
  h+='</tbody></table></div></details></section>'
- const check=which==='external'?D.probe.external:D.probe.holdout
- if(which!=='fit')h+='<section class="panel section"><h2>只看当前血条和回合，能预测对手换头像吗</h2><p>在本组 '+check.n+' 对状态中，右侧有 '+check.positive+' 次换头像。用拟合期的固定频率预测，概率均方误差为 '+fmt(check.base_brier,4)+'。用回合与双方血条做逻辑回归，误差为 '+fmt(check.brier,4)+'，越低越好。</p><p class="instruction">按整局重采样，误差改善区间为 '+check.delta_interval.map(x=>fmt(x,4)).join(' 至 ')+'。10 月区间跨零，证据不足以支持选招。该实验不参与模型推荐，也无法区分主动切换与补位。</p></section>'
  h+='<section class="panel section"><h2>抽样范围与原视频</h2><div class="tablebox block"><table><thead><tr><th>直播日期</th><th>用途</th><th>候选局</th><th>状态快照</th><th>连续对</th><th>预览</th></tr></thead><tbody>'
  for(const d of days){
     const g=D.games.filter(x=>x.date===d),p=D.parts.filter(x=>x.date===d)
@@ -423,14 +399,13 @@ function scorePage(which='holdout'){
     const sum=k=>num(g.reduce((n,x)=>n+x[k],0))
     h+='<tr><td>'+link(g[0],{part:1,second:0},d)+'</td><td>'+split[g[0].split]+'</td><td>'+g.length+'</td><td>'+sum('snapshots')+'</td><td>'+sum('pairs')+'</td><td>'+num(p.reduce((n,x)=>n+x.n_preview,0))+'</td></tr>'
  }
- h+='</tbody></table></div><p>五场都来自同一位 UP 主。筛选了有十二格选人画面的对局，不能据此确认不同日期的可选池完全相同。6 月单列，未混入拟合。</p>'
- h+='<p>10 月只对模拟器参数留出。头像和倒计时识别调试用过该场画面。抽取间隔约六秒，较快回合更容易漏掉，局末回合也可能看不到。</p>'
+ h+='</tbody></table></div><p>五场都来自同一位 UP 主。筛选了有十二格选人画面的对局，不能据此确认不同日期的可选池完全相同。6 月单列。</p>'
+ h+='<p>头像和倒计时识别调试用过 10 月的画面。抽取间隔约六秒，较快回合更容易漏掉，局末回合也可能看不到。</p>'
  h+='<p>在 48 个不同对局各抽一对画面，先目测再核程序。192 次血条读数中有 191 次相差最多 5 个百分点。96 次单侧头像变化判断一致。42 组能给出较肯定起始回合号的画面中有 41 组与程序一致，另 6 组看不清。使用同一批低分辨率预览，无法证明原始对战的真实数值。</p></section>'
  $('pane1').innerHTML=h
 }
 $('pane1').onclick=e=>{
- const node=e.target.closest('button[data-set]'),mark=e.target.closest('button[data-game]')
- if(node)scorePage(node.dataset.set)
+ const mark=e.target.closest('button[data-game]')
  if(mark){jump(G.get(mark.dataset.game).rows[+mark.dataset.turn-1]);$('reader').scrollIntoView({block:'start'})}
 }
 function tab(i){
@@ -439,5 +414,5 @@ function tab(i){
  }
 }
 for(let i=0;i<3;i++)$('tab'+i).onclick=()=>tab(i)
-updateTable();scorePage();jump(hitS||all[0])
+updateTable();sourcesPage();jump(hitS||all[0])
 </script></body></html>

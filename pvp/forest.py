@@ -14,7 +14,7 @@ def selected(b, u, sid, other):
     if not isinstance(other, int):
         if u.soul == 1825:
             u.memory['灵茉之芯'] = min(3, u.memory['灵茉之芯']+1)
-    elif v.skills[other].attack:
+    elif b.effective_move(v, other).attack:
         b.pp(v, -99, [b.rng.choice(list(v.pp))])
         u.temp['芳馨上限'] = u.maxhp//(_CAP_1825 if u.soul == 1825 else _CAP_909)
     else:

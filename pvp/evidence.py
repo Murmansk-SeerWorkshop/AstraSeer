@@ -1,7 +1,7 @@
 """Partial, independently transcribed field checks. Never chain simulated states."""
 from dataclasses import dataclass
 import json
-from . import imitation as im, rong
+from . import observations as im, rong
 from .state import Cast, Unit
 from .catalog import STAGES
 from .engine import Battle
@@ -114,10 +114,7 @@ def compare():
 def audit():
     from .peak_terms import coverage
     d = im.corpus()
-    paired = im.evaluate(d.fit,d.test)
-    report = im.history_score(d)
-    total = len(d.fit)+len(d.test)
-    n = paired.tested
+    total = len(d.pairs)
     labeled = sum(bool(r['skill']) for r in d.observations)
     actors = len({r['actor'] for r in d.observations if r['actor']})
     lines = [
@@ -126,15 +123,6 @@ def audit():
         '公开预览图和播放器抽查。只记录左侧实际出现的技能，无法确认每次均由 AI 决定。',
         f'横幅候选 {len(d.observations)} 条，辨出 {labeled} 条，涉及 {actors} 只精灵。出招前局面可用 {total} 条。',
         '排除原因  ' + '，'.join(f'{k} {v}' for k,v in d.excluded.items()),
-        '',
-        '录像复测  ·  同一条长录像，前 23 段用于拟合，后 10 段留出，两条短剪辑未计入。',
-        f'只看完整局面  ·  学习 {len(d.fit)} 条，复测 {n} 条，能给出候选 {paired.covered} 条。',
-        f'首选命中 {paired.hits}/{n}，前两项 {paired.top2}/{n}，同批常用招基线 {paired.baseline}/{n}。',
-        f'其中 {report["unseen_pair"]} 条的精灵和技能组合未在完整学习样本中出现。',
-        f'补入仅有横幅的频次  ·  学习 {labeled-report["action_test"]} 条。以下为同一留出集上的探索性复算。',
-        f'首选命中 {report["hits"]}/{n}，前两项 {report["top2"]}/{n}，同批常用招基线 {report["baseline"]}/{n}。',
-        f'全部留出横幅按常用招猜中 {report["action_hits"]}/{report["action_test"]}。缺少出招前状态的记录只贡献次数。',
-        '只统计出招是否一致，未覆盖换人、无法行动或胜负。未将结果用于替换自动建议。',
         '',
         '实机局部核对  ·  每项单独从录像读数开始，未核实整回合伤害或胜负。']
     def fmt(nums):
@@ -161,14 +149,14 @@ def stamp(sec):
 
 
 def examples(actor):
-    model = im.history()
-    counts = model.observed(actor)
+    archive = im.history()
+    counts = archive.observed(actor)
     if not counts:
-        return f'{im.name(actor)}在学习段没有可辨的横幅。'
-    lines = [f'{im.name(actor)}  ·  学习段横幅 {sum(counts.values())} 条',
+        return f'{im.name(actor)}在录像没有可辨的横幅。'
+    lines = [f'{im.name(actor)}  ·  录像横幅 {sum(counts.values())} 条',
              '  /  '.join(f'{im.move(actor,k)} ×{v}' for k,v in counts.most_common()),
              '仅列有出招前读数的片段。双方血量按画面估读，回合按时间轴对齐。']
-    for x in model.pairs:
+    for x in archive.pairs:
         if x.scene.actor == actor:
             s = x.scene
             lines += [f'{stamp(x.before)}  第 {x.segment} 段  第 {s.turn} 回合  {s.hp}% 对 {im.name(s.foe)}'

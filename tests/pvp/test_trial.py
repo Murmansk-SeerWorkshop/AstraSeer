@@ -4,7 +4,6 @@ import unittest
 from unittest.mock import patch
 
 from pvp import Battle, trial_effects, trial_souls
-from pvp.advice import rank
 from pvp.catalog import DEFAULT, data, loadout, profile, skill
 from pvp.session import Match, canonical
 from pvp.state import CURRENT_RULES, Cast, Unit
@@ -18,10 +17,10 @@ class TrialReport(unittest.TestCase):
     def test_rule_five_counts_a_split_hit_and_verdict_once(self):
         report = audit_trial.report()
         self.assertEqual('规则 5 候选待联调' in report, CURRENT_RULES < 5)
-        for row in ('默认配招 | 898 / 1682 | 1133 / 1682 | +235',
-                    '默认第五技能 | 160 / 352 | 219 / 352 | +59',
-                    '全部可选招式 | 2022 / 3380 | 2361 / 3380 | +339',
-                    '部分接入魂印 | 11 | 19 | +8',
+        for row in ('默认配招 | 898 / 1682 | 1563 / 1682 | +665',
+                    '默认第五技能 | 160 / 352 | 307 / 352 | +147',
+                    '全部可选招式 | 2022 / 3380 | 3177 / 3380 | +1155',
+                    '部分接入魂印 | 11 | 126 | +115',
                     '883 降低下只出战精灵最大体力 | 3 | 1 | 3',
                     '1709 百分比附伤与未击败回血 | 3 | 3 | 5'):
             self.assertIn(f'| {row} |', report)
@@ -47,7 +46,7 @@ class TrialReport(unittest.TestCase):
                         self.assertTrue(new)
                         changed.append((sid, eid))
         self.assertEqual((len(changed), len({s for s, _ in changed}), len({e for _, e in changed})),
-                         (339, 258, 150))
+                         (1155, 742, 773))
 
     def test_five_engine_effects_are_a_subset_of_rule_four(self):
         report = audit_trial.report()
@@ -611,9 +610,17 @@ class TrialPool(unittest.TestCase):
             b = Battle([dict(uid=3437, soul=s)], [4586], experimental=True, audit=True)
             self.assertEqual((b.front(0).soul, b.front(0).soul_eid), (s, 1035))
             self.assertTrue(any(f'魂印 {s}' in line for line in b.opening))
-            # The rule 5 engine records the dispatcher even when no branch runs.
-            calls = [(x['soul'], x['hook']) for x in b.timeline if x.get('side') == 0 and 'hook' in x]
-            self.assertEqual(calls, [(s, 'enter'), (s, 'start')] if CURRENT_RULES >= 5 else [])
+            self.assertEqual([(x['soul'], x['hook']) for x in b.timeline
+                              if x.get('side') == 0 and 'hook' in x], [(s, 'enter'), (s, 'start')])
+            u, v = b.front(0), b.front(1)
+            move = next(m for m in u.skills.values() if m.attack)
+            cast = Cast(u, v, move, True, power=move.power)
+            self.assertEqual(u.temp['增伤'], 0)
+            trial_souls.prepare(b, cast)
+            self.assertEqual(u.temp['增伤'], .5 if s == 752 else .6)
+            from pvp.registry import move_hook
+            move_hook(b, 'used', cast)
+            self.assertEqual(u.temp['增伤'], 0)
 
     def test_explicit_skips_are_visible_in_trace_and_query(self):
         b = Battle([4586], [2724], experimental=True, audit=True, rules_version=4)
@@ -638,7 +645,7 @@ class TrialPool(unittest.TestCase):
         self.assertIsNone(sand.fifth_factor(u, v))
         self.assertEqual(blade.pp_gap(v, u), 0)
         snapshot = canonical([b.snapshot(), b.ledger.report(b), b.rng.draws, b.timeline])
-        self.assertTrue(rank(b, 0))
+        self.assertTrue(b.actions(0))
         self.assertEqual(snapshot, canonical([b.snapshot(), b.ledger.report(b), b.rng.draws, b.timeline]))
         with self.assertRaises(ValueError):
             loadout(2724, (*u.skills, 38567), experimental=True)
@@ -1072,7 +1079,7 @@ class TrialV5Souls(unittest.TestCase):
     def test_ko_replacement_keeps_the_first_turn_bonus_when_it_can_choose(self):
         for uid, soul, mid, first in ((4808, 1999, 38053, 3), (3512, 821, 31502, 2)):
             for manual in (False, True):
-                left = [dict(uid=4586, panel={'hp': 1}), dict(uid=uid, soul=soul)]
+                left = [dict(uid=3432, panel={'hp': 1}), dict(uid=uid, soul=soul)]
                 if manual:
                     left.append(4358)
                 # Isolate first-entry priority from 1999's additional +1
@@ -1080,7 +1087,7 @@ class TrialV5Souls(unittest.TestCase):
                 b = Battle(left, [dict(uid=2724, panel={'hp': 6000})], seed=1,
                            experimental=True, rules_version=4)
                 b.rules_version = 5
-                b.step(28534, 17226)
+                b.step(25652, 17226)
                 if manual:
                     self.assertEqual(b.pending, (0,))
                     b.step('switch:1', 'wait')

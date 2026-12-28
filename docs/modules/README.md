@@ -9,6 +9,13 @@
 | ③ 精灵技能与魂印 | `codex/pets` | [说明](pets/AGENTS.md) · [开发日志](pets/LOG.md) |
 | ④ 看板 EXE 与读屏 | `codex/liveboard` | [说明](liveboard/AGENTS.md) · [开发日志](liveboard/LOG.md) |
 
+## 首次使用公开工作树
+
+1. 每个独立克隆运行 `git config --local core.hooksPath .githooks`，再用 `git config --get core.hooksPath` 核对。同一克隆的四个工作树共享这项配置。
+2. 检查 `git remote get-url --push origin` 指向公开的 `Yozakur4/seer-pvp-ai`。各窗口只在同名分支上传公开改动。新克隆不会自动启用 Git 钩子。
+3. 阅读[公开边界](../../AGENTS.md)和[许可](../../LICENSE)。AI 出招、胜率模型、训练配置、代码、权重与内部实验文档在独立私有项目处理。禁止互设远端或把私库历史带回公开工作树。
+4. 仅暂存逐项核对的路径，运行 `python -B -m tools.check_public`。检查器读取 Git 暂存内容，推送前还检查所有新提交。例外文件必须先由总控复核。禁止绕过钩子。
+
 ## 打开与继续
 
 在 Codex 的 `seer-pvp-ai` 项目中选择对应编号的对话。只需要切换任务时直接点对话。并排使用时，可在新窗口里分别选中对应对话。若要另开本地会话，在总控运行 `git worktree list`，按分支找到已签出的目录，打开该文件夹并选择本地工作。不要在同一个目录并行写入或为同一个分支再建工作树。

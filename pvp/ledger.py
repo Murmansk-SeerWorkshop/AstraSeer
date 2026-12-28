@@ -6,15 +6,18 @@ skill 为当前招式（可能为空），source/target 为来源和目标。身
 side/slot/uid/role 区分双方、格子、精灵和团体成员，换位不合并血量。
 kind 为伤害类型或恢复、消耗等，reason 解释免疫、反伤等特殊路径。
 
-raw 为请求量。adjusted 是减免和上限后的量，shield/cover 为盾/罩吸收量，
+raw 为请求量。adjusted 是减免和上限后的量，shield/cover 为盾/罩吸收量。
+ignored_shield 仅记录该段绕过的有效护盾量，不从护盾或体力流水重复扣减。
+按次免伤、免伤反真及保留体力的 prevented 是该段被阻止的量，反击实扣单列嵌套条目。
 shared 为辛分担量，share_before/share_after 为辛实际血量。pending 是落血前数值。
-loss 是结算时直接扣除值（保命前），recovered 是实际增加值，max_before/max_after
+loss 是保留体力判定后的直接扣除值（扣血后复活前），recovered 是实际增加值，max_before/max_after
 记录上限调整。before/after 包含嵌套结算，total_loss 为两者之差，net_loss 为
 扣除同目标子事件后的本条净扣血，正扣负回。汇总用 net_loss，避免重复算复活等。
 攻击附带 crit 暴击结果、bonus 追加行动和 formula 计算要素。accuracy/crit 的
 probability 与 roll 仅在执行判定时记录，确定性判定不抽随机数。power、attack、
 defense、factor、stab、coefficient、roll、base、multiplier 依次为威力、攻防、
 克制、本系、合并克制本系暴击的系数、随机整数、基础伤害、后续倍率。
+属性伤害的 formula 仅含 element 声明系别、base 声明点数、factor 克制倍数。
 
 net 单独从各成员前后血量计算。residual 等于净扣血减去逐条净扣血之和，
 可发现未经过公共结算路径的直接置血。新加入成员

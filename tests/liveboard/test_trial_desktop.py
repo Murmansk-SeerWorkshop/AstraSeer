@@ -78,6 +78,30 @@ class TrialDesktop(unittest.TestCase):
         self.addCleanup(dialog.close)
         return dialog
 
+    def test_inventory_dialog_preserves_sides_and_undo_restores_item(self):
+        ui = self.ui
+        game = self.dialog(ui.Arena)
+        cfg = self.dialog(ui.Formation, game.match.setup, game)
+        dlg = self.dialog(ui.Supplies, cfg.inventory, cfg)
+        dlg.set_all(0)
+        dlg.counts[0][300749].setValue(1)
+        dlg.counts[1][300750].setValue(2)
+        cfg.inventory = dlg.settings()
+        cfg.update_supplies()
+        self.assertIn('1 / 2', cfg.supply_button.text())
+        game.rebuild(**cfg.settings())
+        for q, cmd in zip(game.move, ('item:300749', 'item:300750')):
+            q.setCurrentIndex(q.findData(cmd))
+            self.assertEqual(q.currentData(), cmd)
+        game.step()
+        self.assertEqual(game.match.steps[0]['commands'], ['item:300749', 'item:300750'])
+        self.assertEqual(game.move[0].findData('item:300749'), -1)
+        game.back()
+        self.assertGreaterEqual(game.move[0].findData('item:300749'), 0)
+        dlg.set_all(0)
+        cfg.inventory = dlg.settings()
+        self.assertNotIn('inventory', cfg.settings())
+
     def test_pool_switch_filters_by_name_and_id_and_restores_trial_slots(self):
         ui = self.ui
         setup = ui.Match(left=[dict(uid=4950, panel={'hp': 876})], right=[3788]).setup
@@ -136,7 +160,9 @@ class TrialDesktop(unittest.TestCase):
         self.assertEqual(len(cfg.slots), 5)
         self.assertEqual(cfg.soul_note.text(), soul_note(3437, cfg.soul.currentData()))
         self.assertTrue(cfg.soul_note.text())
-        self.assertTrue(any(note.text() for note in cfg.move_notes))
+        # The default 3437 loadout now has handlers for every ordinary clause.
+        # The immutable conflict fixture below exercises a genuinely missing row.
+        self.assertFalse(any(note.text() for note in cfg.move_notes))
         for select, note in zip(cfg.slots, cfg.move_notes):
             self.assertEqual(note.text(), skill_note(3437, select.currentData()))
             for i in range(select.count()):
@@ -173,6 +199,18 @@ class TrialDesktop(unittest.TestCase):
         self.assertTrue(all(select.findData(38236) < 0 for select in palette.slots))
         game.advance.click()
         self.assertEqual(len(game.match.steps), 1)
+
+    def test_unresolved_883_appears_only_when_equipped(self):
+        from pvp.trial import skill_detail, skill_note
+        cfg = self.dialog(self.ui.Loadout, 4712, None, experimental=True)
+        slot = next(i for i, q in enumerate(cfg.slots) if q.findData(37742) >= 0)
+        select, note = cfg.slots[slot], cfg.move_notes[slot]
+        original = select.currentIndex()
+        select.setCurrentIndex(select.findData(37742))
+        self.assertIn('883', note.text())
+        self.assertIn(skill_detail(4712, 37742), select.toolTip())
+        select.setCurrentIndex(original)
+        self.assertEqual(note.text(), skill_note(4712, select.currentData()))
 
     def test_all_trial_loadout_editors_round_trip_each_available_soul(self):
         ui = self.ui
@@ -266,6 +304,35 @@ class TrialDesktop(unittest.TestCase):
             self.assertIn('旧版规则 2', game.windowTitle())
             game.rebuild(experimental=experimental)
             self.assertNotIn('旧版规则', game.windowTitle())
+
+    def test_visual_playback_paints_vanished_front_and_bench(self):
+        from PySide6.QtGui import QImage, QPainter
+        from liveboard.simulation import Timeline
+        from liveboard.simulation_view import BattleStage
+
+        stage = self.dialog(BattleStage)
+        image = QImage(460, 210, QImage.Format.Format_ARGB32)
+        for version in (1, 4):
+            m = self.ui.Match([4950], [dict(uid=4643, panel={'hp': 100}), 3711],
+                              rules_version=version, seed=17)
+            m.play(38567, 37349)
+            frames = Timeline(m).frames
+            i = next(i for i, f in enumerate(frames) if f.front(1).maxhp == 0)
+            self.assertEqual(frames[i-1].front(1).maxhp, 100)
+            self.assertEqual(frames[-1].active[1], 1)
+            for j in (i-1, i, len(frames)-1):
+                stage.display(frames[j], frames[j-1], True)
+                painter = QPainter(image)
+                try:
+                    stage._team(painter, 1, image.width(), image.height())
+                finally:
+                    painter.end()
+                if j < i:
+                    self.assertNotIn('消逝', stage.toolTip())
+                else:
+                    self.assertEqual(frames[j].teams[1][0].maxhp, 0)
+                    self.assertIn('消逝', stage.toolTip())
+                    self.assertEqual('消逝' in stage.accessibleName(), j == i)
 
     def test_visual_playback_controls_timer_and_trial_sample(self):
         from liveboard.simulation_view import Playback

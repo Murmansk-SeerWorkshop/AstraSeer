@@ -45,6 +45,7 @@ function statusLabel(s) {
 let info={engine:"",key:"",roster:[]},mode="idle",source=null,stream=null,rect=R.full(),cropMode="自动定位";
 let frozen=false,latest=null,activeURL=null,session=0,busy=false,loopTimer=null,paintToken=0,toastTimer=0;
 let floatWindow=null,manualAction=null,noticeText="",waiting=false,floatCache="";
+let waitingForRead=false,seekTurn=null;
 const isMoving=()=>mode==="live"||mode==="video";
 const isSampling=()=>mode==="live"||(mode==="video"&&!video.paused);
 function toast(message) {
@@ -226,14 +227,19 @@ function render() {
   const est=enemyResult(last);
   $("compact-status").innerHTML=`<span>我方 ${number(last.me.hp)} / ${number(last.me.max)} · ${statusLabel(last)}</span><span>${est?"对方约 "+span(est.lo,est.hi):"对方上限未知"}</span>`;
   $("sidebar").querySelector(".float-header").innerHTML=`<h2>${icon("pulse")}巅峰看板</h2><span>${esc(noticeText)}</span>`;
-  const recent=journal.readings.slice(-100).reverse();
-  $("records").innerHTML=recent.length?recent.map(r=>{
+  // Keep the opener editable even if many later frames arrived in this game.
+  const recent=journal.readings.map((r,index)=>({r,index,first:journal.readings[index-1]?.turn!==r.turn}))
+    .filter(({r,index,first})=>index>=journal.readings.length-100||first&&r.turn<=50).reverse();
+  $("records").innerHTML=recent.length?recent.map(({r,index,first})=>{
+    const mark=first&&r.turn<=50?(B.choiceRow(r)?r.choiceConfirmed?"已核":"推定":"首条"):"";
+    const label=`校对第 ${r.turn} 回合${first?"首条":""}读数`;
     let events=r.events;
     if(events.length===1&&events[0].side==="neutral"){
       events=[{side:"me",text:r.me.name||"我方",value:number(r.me.hp)+" / "+number(r.me.max)},
         {side:"enemy",text:r.enemy.name||"对方",value:pct(r.enemy.pct,r.enemy.digits??1)}];
     }
-    return `<div class="record"><span class="list-no">${r.turn}</span><div class="record-main">${events.map(e=>`<div class="event ${e.side==="me"?"mine":e.side==="enemy"?"theirs":""}"><span>${esc(e.text)}</span><b>${esc(e.value)}</b></div>`).join("")}</div></div>`;
+    return `<div class="record"><span class="list-no">${r.turn}<small>${mark}</small></span><div class="record-main">${events.map(e=>`<div class="event ${e.side==="me"?"mine":e.side==="enemy"?"theirs":""}"><span>${esc(e.text)}</span><b>${esc(e.value)}</b></div>`).join("")}</div>
+      <button class="quiet small" data-do="correct" data-index="${index}" title="${label}" aria-label="${label}">${icon("edit")}</button></div>`;
   }).join(""):'<p class="missing">识别到回合后，这里会显示体力、PP 和场上精灵的变化。</p>';
   buttons();
 }
@@ -275,7 +281,7 @@ async function showFloat(){
       const btn=e.target.closest("[data-do]");
       if(!btn)return;
       if(btn.dataset.do==="correct"){
-        floatWindow.close();window.focus();correct();
+        floatWindow.close();window.focus();correct(btn);
       } else if(btn.dataset.do==="export")exportFile();
     });
     floatWindow.addEventListener("pagehide",()=>{floatWindow=null;},{once:true});
@@ -288,13 +294,16 @@ function frameInfo(obj) {
   return obj.observed===obj.total?"已读取 "+obj.observed+" 项":"读到 "+obj.observed+" / "+obj.total+" 项";
 }
 function commit(s,pics,replace=false) {
+  const wasStable=journal.last?.choiceStable;
   const result=journal.store(s,pics,replace);
   if(result==="restart") {
+    waitingForRead=true;
     frozen=isMoving();buttons();
     status("回合倒退，请核对读数或点「新一局」","warn");return false;
   }
   if(result==="invalid"){status("缺少有效回合","warn");return false;}
-  if(result==="added")render();
+  waitingForRead=false;
+  if(result==="added"||result==="same"&&wasStable!==journal.last?.choiceStable)render();
   return true;
 }
 function paint(){
@@ -346,6 +355,16 @@ async function scan(single=true) {
     state.source=mode;state.at=captureAt;
     if(templates.length) state.status_hint=R.matchStatus(R.statusStrip(mainScreen),templates);
     if(mode==="video")state.media_time=Math.round(mediaAt*1000)/1000;
+    // The first turn after scrubbing may already be resolving a move.
+    if(mode==="video"&&seekTurn!==null&&state.turn){
+      if(!seekTurn)seekTurn=state.turn;
+      if(seekTurn===state.turn)state.choiceConfirmed=false;
+      else seekTurn=null;
+    }
+    if((!state.usable||state.turn!==journal.last?.turn)&&!waitingForRead){
+      waitingForRead=true;
+    }
+    stable.observe(state);
     latest=state;
     if(!state.usable) {
       stable.reset();
@@ -359,12 +378,14 @@ async function scan(single=true) {
     if(moving&&!stable.accept(state)){
       status("正在核对连续画面","busy","上一读数保持不变");return;
     }
+    state.choiceStable=moving;
     if(!commit(state,R.portraits(mainScreen)))return;
     if(journal.last?.locked)status("本回合已手动校对","ok","下回合自动更新");
     else status(frameInfo(state),"ok",cropMode+" · "+state.ms+" ms");
   }catch(err){
     if(token!==session)return;
     if(isMoving())frozen=true;
+    waitingForRead=true;
     status(["TimeoutError","AbortError"].includes(err.name)?"本机 OCR 超时，请重试":err instanceof TypeError?"连接已中断，请重新启动本机看板":err.message,"warn");
   }finally{
     clearTimeout(slow);busy=false;buttons();
@@ -385,17 +406,33 @@ function stop(){
   mode="stopped";release();buttons();
   status("已停止，保留最后一次记录","","可导出本局");
 }
-function setSource(obj,type){
+function clearGame(){
+  waitingForRead=false;seekTurn=null;
+  journal.clear();latest=null;stable.clear();
+}
+function setSource(obj,type,append=false){
+  if(!append)clearGame();
+  else waitingForRead=true;
   latest=null;source=obj;mode=type;frozen=false;
   const auto=R.guess(obj);
   rect=auto||R.full();cropMode=auto?"自动定位":"整张画面";
-  buttons();paint();
+  render();paint();
   if(isSampling())nextScan(20);else scan(true);
 }
-async function share() {
+function changeSource(next,canAppend=false){
+  openBox("切换画面",`<p>切换后将重新记录阵容和体力走势。需要保留当前记录时，请先导出。</p>
+    ${canAppend?'<p>若截图来自同一局，选择「加入本局」即可继续记录。</p>':""}
+    <div class="dialog-actions"><button class="quiet left" data-do="export">先导出</button>
+    <button data-do="close">取消</button><button id="replaceSource" class="${canAppend?"":"gold"}">切换并清局</button>
+    ${canAppend?'<button class="gold" id="appendSource">加入本局</button>':""}</div>`);
+  $("replaceSource").onclick=()=>{dialog.close();next(false);};
+  if(canAppend)$("appendSource").onclick=()=>{dialog.close();next(true);};
+}
+async function share(confirmed=false) {
   if(!navigator.mediaDevices?.getDisplayMedia) {
     showHelp("当前浏览器不支持窗口共享。请用桌面浏览器打开本机地址，或导入截图。");return;
   }
+  if(journal.last&&!confirmed)return changeSource(()=>share(true));
   let captured;
   try {
     captured=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:20,max:30}},audio:false,selfBrowserSurface:"exclude"});
@@ -415,16 +452,19 @@ async function share() {
     else toast("无法接入这个窗口，请换一个窗口或导入截图。");
   }
 }
-async function openFile(file) {
+async function openFile(file,append) {
   if(!file||demo)return;
   const pic=file.type.startsWith("image/"),movie=file.type.startsWith("video/");
   if((!pic&&!movie)||/svg/i.test(file.type)){toast("请导入 PNG、JPG、WebP 截图或可播放的本地录屏。");return;}
+  if(journal.last&&append===undefined)return changeSource(same=>openFile(file,same),pic&&mode==="image");
   const url=URL.createObjectURL(file);
   try {
     if(pic){
+      const local=session;
       const image=new Image();image.src=url;await image.decode();
+      if(session!==local){URL.revokeObjectURL(url);return;}
       if(image.naturalWidth<300||image.naturalHeight<150)throw Error();
-      release();activeURL=url;setSource(image,"image");
+      release();activeURL=url;setSource(image,"image",append);
       return;
     }
     release();activeURL=url;mode="video";
@@ -455,6 +495,7 @@ function updateTime(){
 }
 $("position").addEventListener("input",e=>{
   if(mode!=="video")return;
+  seekTurn=0;waitingForRead=true;
   invalidate();frozen=false;video.currentTime=Number(e.target.value);updateTime();
 });
 video.addEventListener("timeupdate",()=>{if(mode==="video")updateTime();});
@@ -504,12 +545,14 @@ python3 -B liveboard/server.py</code></pre>`:"";
     ${msg?`<p class="top-note">${esc(msg)}</p>`:""}
     ${demo?"<p>这是附件的单帧分析。可以校对、推算体力、导出或打开侧栏。读屏需要本机识别服务。</p>":""}
     ${launch}
+    <p class="note">本项目仅限非商业使用。完整条款见项目根目录的 LICENSE 或离线菜单中的许可全文。</p>
     <ol>
       <li>点击「选择窗口」，只共享游戏。也可粘贴或导入截图、录屏。</li>
       <li>如果画面包含黑边或直播侧栏，点击「校准区域」，框住游戏本体，从上方名字到下方技能栏。</li>
       <li>对战时打开「悬浮窗」。浏览器支持画中画时会置顶，否则使用独立小窗口。</li>
       <li>「校对」可修正 OCR 和标注本回合状态。已确认受控或免控时，可点选对应图标供当前页面参考。「推算体力」需要实际净扣血及前后读数。</li>
-      <li>同一局可连续导入截图，换局前点「新一局」。导出仅包含本地 JSONL 数据，关闭页面后记录即清空。</li>
+      <li>每回合首条读数可用笔形按钮核对。请按实际画面确认选招时点，避免误用结算后的血量。</li>
+      <li>同一局连续导入截图时请选「加入本局」。换局点「新一局」。关闭页面后清空记录，可提前导出本地 JSONL。</li>
     </ol><p class="note">实时模式需要连续两次读取一致才更新。技能右侧小点表示经过图鉴匹配。体力走势只展示已观察到的场上精灵，换宠或跳过回合时断线。先制为图鉴基础值。</p>
     <div class="dialog-actions">${!demo&&journal.last?'<button class="left quiet" data-do="reset">新一局</button>':""}<button data-do="close" class="gold">知道了</button></div>`);
 }
@@ -541,16 +584,22 @@ function numField(id,max,allowEmpty=true,decimals=false){
   }
   return Number(v);
 }
-function correct(){
+function correct(btn){
   const current=journal.last;
-  const useNew=latest&&(!current||(latest.turn&&latest.turn>current.turn&&!latest.usable));
-  const s=B.copy(useNew?latest:current||B.blank());
+  const index=Number(btn?.dataset?.index),historical=Number.isInteger(index);
+  // During the two-frame check, a correction for the new turn must not
+  // overwrite the last accepted observation of the preceding one.
+  const useNew=!historical&&latest&&(!current||waitingForRead&&latest.turn>current.turn);
+  const original=historical?journal.readings[index]:useNew?latest:current||B.blank();
+  if(!original)return;
+  const s=B.copy(original),rowIndex=historical?index:journal.readings.length-Number(!!current&&!useNew);
+  const first=journal.readings[rowIndex-1]?.turn!==s.turn;
   const num='inputmode="numeric" maxlength="5" placeholder="—"';
   const names='list="species" maxlength="30" placeholder="名称"';
   const opts=Object.entries(states).map(([key,label])=>`<option value="${key}" ${s.status===key?"selected":""}>${label}</option>`).join("");
-  openBox("校对本回合",`<form id="correctForm">
+  openBox(historical?`校对第 ${s.turn} 回合${first?"首条":""}读数`:"校对本回合",`<form id="correctForm">
     <div class="fieldrow">${field("turnEdit","回合",s.turn,num)}<label>我方状态 · 手动标注<select id="control">${opts}</select></label></div>
-    <div class="status-icons">
+    <div class="status-icons" ${historical?"hidden":""}>
       <canvas id="statusCrop" width="328" height="60" title="点击确认过的状态图标中心" aria-label="我方状态图标"></canvas>
       <span id="badgeInfo">${statusLabel(s)}</span>
     </div>
@@ -558,23 +607,29 @@ function correct(){
       <label class="check"><input type="checkbox" id="learnIcon">记住选中的图标，后续仅提示相似状态</label>
       <p class="note">请点击上方对应的图标中心。只在当前页面内保留。</p>
     </div>
-    <button class="quiet small" id="clearBadges" type="button" ${templates.length?"":"hidden"}>清空图标模板（${templates.length}）</button>
+    <button class="quiet small" id="clearBadges" type="button" ${!historical&&templates.length?"":"hidden"}>清空图标模板（${templates.length}）</button>
     <div class="fieldrow">${field("myName","我方精灵",s.me.name,names)}${field("theirName","对方精灵",s.enemy.name,names)}</div>
-    ${["me","enemy"].filter(side=>s[side].source==="unverified").map(side=>
-      `<label class="check"><input type="checkbox" id="confirm-${side}">确认${side==="me"?"我方":"对方"}名称「${esc(s[side].name)}」并加入阵容</label>`).join("")}
+    ${["me","enemy"].filter(side=>s[side].name&&!["ocr","manual"].includes(s[side].source)).map(side=>
+      `<label class="check"><input type="checkbox" id="confirm-${side}">已核对${side==="me"?"我方":"对方"}名称「${esc(s[side].name)}」</label>`).join("")}
     <div class="fieldrow trio">${field("hpNow","剩余体力",s.me.hp,num)}${field("hpMax","体力上限",s.me.max,num)}${field("pctEdit","对方体力 %",B.valid(s.enemy.pct)?s.enemy.pct.toFixed(s.enemy.digits??1):"",'inputmode="decimal" maxlength="6" placeholder="—"')}</div>
+    ${!demo?(first&&!s.choiceConflict?
+      `<label class="check"><input type="checkbox" id="choiceConfirmed" ${B.choiceRow(s)?"checked":""}>确认此条为选招前的读数</label>
+      <p class="note">双方名称和血条须完整。已出招、结算或时点不明时请取消勾选。</p>`:
+      `<p class="note">${first?"同回合早期画面不一致，请核对原画面。":"此条仅校对记录，选招时点请在本回合首条读数上确认。"}</p>`):""}
     <h3>技能栏</h3>
     <div class="skill-inputs note"><span></span><span>技能名称</span><span>剩余 PP</span><span>上限</span></div>
     ${s.skills.map((v,i)=>`<div class="skill-inputs"><span class="order ${v.slot===5?"fifth":""}">${v.slot===5?"Ⅴ":"0"+v.slot}</span>
       <input id="move${i}" maxlength="22" aria-label="技能${v.slot}名称" value="${esc(v.name)}" placeholder="未读取">
       <input id="pp${i}" aria-label="技能${v.slot}剩余 PP" value="${esc(v.pp)}" ${num}>
       <input id="cap${i}" aria-label="技能${v.slot}上限" value="${esc(v.max_pp)}" ${num}></div>`).join("")}
-    <label class="check"><input type="checkbox" id="lockTurn" checked>保留本次校对，下一回合再自动更新</label>
+    <label class="check" ${historical&&original!==current?"hidden":""}><input type="checkbox" id="lockTurn" checked>保留本次校对，下一回合再自动更新</label>
     <div class="dialog-actions"><button type="button" data-do="close">取消</button><button type="submit" class="gold">保存读数</button></div>
     </form>`);
-  const crop=$("statusCrop"), sc=crop.getContext("2d"),strip=R.statusStrip(frame);
+  const crop=$("statusCrop"), sc=crop.getContext("2d"),strip=historical?null:R.statusStrip(frame);
+  if($("choiceConfirmed"))$("turnEdit").oninput=()=>{$("choiceConfirmed").checked=false;};
   let centre=null;
   function highlight(){
+    if(!strip)return;
     sc.putImageData(strip,0,0);
     const can=!!source&&["controlled","immune"].includes($("control").value);
     $("badgeArea").hidden=!can;
@@ -620,17 +675,23 @@ function correct(){
         return {...base,name:title,pp,max_pp:limit};
       });
       data.turn=n;data.at=new Date().toISOString();data.status=$("control").value;
-      data.locked=$("lockTurn").checked;data.edited=true;data.source=data.source||"manual";
+      data.locked=historical&&original!==current?s.locked:$("lockTurn").checked;
+      data.edited=true;data.source=data.source||"manual";
+      data.choiceConfirmed=$("choiceConfirmed")?.checked===true;
+      if(data.choiceConfirmed&&!B.choiceRow(data))throw Error("请先核对双方名称、非零体力和选招时点，或取消确认。");
       data.observed=[n,name,other,hp,p,...data.skills.flatMap(a=>[a.name,a.pp])].filter(x=>x!==null).length;
       const pending=templates.slice();
       if(!$("badgeArea").hidden&&$("learnIcon").checked) {
         if(!centre)throw Error("请点击上方的一个状态图标，或取消记住图标。");
         R.teach(pending,data.status,R.iconPatch(strip,centre.x,centre.y));
       }
-      const result=journal.store(data,source||mode==="stopped"?R.portraits(frame):[],!!current&&!useNew);
-      if(result==="restart")throw Error("回合号不能早于上条记录。新对局请先清空。");
+      const result=historical?journal.correctAt(index,data):
+        journal.store(data,source||mode==="stopped"?R.portraits(frame):[],!!current&&!useNew);
+      if(result==="restart")throw Error("回合号须保持先后顺序。新对局请先清空。");
+      if(result!=="added")throw Error("请核对需要更正的记录。");
       templates.splice(0,templates.length,...pending);
-      dialog.close();render();status("已手动校对","ok",data.locked?"下回合自动更新":"");
+      if(!historical||original===current)waitingForRead=false;
+      dialog.close();render();status("已手动校对","ok",data.locked&&(!historical||original===current)?"下回合自动更新":"");
     }catch(err){$("formError").textContent=err.message;}
   };
 }
@@ -740,7 +801,7 @@ function reset(){
     <div class="dialog-actions"><button class="left quiet" data-do="export" ${!journal.last?"disabled":""}>先导出</button>
     <button data-do="close">取消</button><button class="gold" id="confirmReset">开始新一局</button></div>`);
   $("confirmReset").onclick=()=>{
-    journal.clear();latest=null;stable.reset();frozen=false;
+    invalidate();clearGame();frozen=false;
     if(!isMoving()){
       mode="idle";release();frame.getContext("2d").clearRect(0,0,frame.width,frame.height);
     }
@@ -748,7 +809,7 @@ function reset(){
     if(mode==="video"&&video.paused)manualAction=()=>scan(true);
   };
 }
-const actions={help:()=>showHelp(),file:()=>$("file").click(),share,stop,pause,reset,
+const actions={help:()=>showHelp(),file:()=>$("file").click(),share:()=>share(),stop,pause,reset,
   play:()=>video.paused?video.play():video.pause(),float:showFloat,
   correct,estimate:estimation,crop:calibrate,read:()=>scan(true),
   close:()=>dialog.close(),export:exportFile,pet:petInfo,raw:showRaw};
@@ -787,7 +848,7 @@ async function init(){
     $("species").innerHTML=info.roster.map(n=>`<option value="${esc(n)}"></option>`).join("");
     $("engine").textContent=info.engine?info.engine+" · 本机处理":"手动模式";
     status(info.engine?"本机识别已就绪":info.error,info.engine?"ok":"warn");
-    buttons();
+    render();
   }catch(_){status("请通过本机看板服务打开页面","warn");}
 }
 init().catch(()=>status("页面载入失败，请重新打开","warn"));

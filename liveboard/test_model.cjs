@@ -121,6 +121,242 @@ test("corrections apply to this turn only",()=>{
   assert.equal(book.last.status,"unknown");
   assert.equal(book.readings.length,2);
 });
+function choice(turn=1) {
+  const s=snapshot(turn);
+  Object.assign(s,{source:"live",choiceStable:true});
+  Object.assign(s.me,{name:"帝皇之戎",id:4950,source:"ocr"});
+  Object.assign(s.enemy,{name:"天奔流·东辉",id:4422,source:"ocr"});
+  Object.assign(s.skills[0],{pp:0,max_pp:5});
+  return s;
+}
+test("a decision exposes only visible names and bars, even after export",()=>{
+  const book=new B.Journal(),s=choice();
+  s.raw={private:"原文"};s.enemy.hp=1100;s.status_hint="controlled";
+  book.store(s,["portrait","portrait"]);
+  book.saveEstimate(s.enemy.name,[],"round",1200);
+  const rows=book.exportLines().trim().split("\n").map(JSON.parse),before=B.copy(rows);
+  const expect=[{turn:1,me:{name:"帝皇之戎",id:4950,source:"ocr",hp:800,max:1000},
+    enemy:{name:"天奔流·东辉",id:4422,source:"ocr",pct:100}}];
+  assert.deepEqual(B.openingRows(rows),expect);
+  assert.deepEqual(B.openingRows(book.readings),expect);
+  assert.deepEqual(rows,before);
+  const output=B.openingRows(rows);output[0].me.name="别名";
+  assert.deepEqual(rows,before);
+});
+test("live and playing video need stable observations and two different visible PP counters",()=>{
+  for(const source of ["live","video"]){
+    const s=choice();s.source=source;
+    assert.equal(B.openingRows([s])[0].me.hp,800);
+    for(const patch of [{choiceStable:false},{choiceStable:1},{usable:false},{edited:true},
+                        {choiceConfirmed:false},{choiceConfirmed:"yes"},{skills:[]}]){
+      assert.deepEqual(B.openingRows([{...s,...patch}]),[{turn:1}]);
+    }
+    for(const patch of [{slot:1},{slot:"5"},{slot:6},{pp:null},{pp:1.2},{pp:-1},{pp:6},
+                        {max_pp:null},{max_pp:0},{max_pp:100},{max_pp:"5"}]){
+      const row=B.copy(s);Object.assign(row.skills[0],patch);
+      assert.deepEqual(B.openingRows([row]),[{turn:1}]);
+    }
+  }
+});
+test("export blocks desktop HUD replay from using a later or unconfirmed frame",()=>{
+  const journal=new B.Journal();
+  journal.store({...choice(),choiceStable:false});
+  const after=choice();after.me.hp=150;journal.store(after);
+  journal.store(choice(2));
+  const rows=journal.exportLines().trim().split("\n").map(JSON.parse);
+  assert.deepEqual(rows.map(row=>row.phase),["unknown","unknown",undefined]);
+  assert.deepEqual(B.openingRows(rows),B.openingRows(journal.readings));
+  assert.equal(journal.readings[0].phase,undefined);
+});
+test("unstable same-turn evidence survives temporary pauses but clears for a new game",()=>{
+  for(const change of [
+    s=>s.me.hp--,s=>s.enemy.pct--,s=>s.me.source="matched",s=>s.enemy.name="艾夏拉",
+    s=>s.skills[1].pp--,s=>s.skills[1].name="另一招",s=>s.damage_events=[{}],s=>s.usable=false
+  ]){
+    const stable=new B.Stable(),early=choice();change(early);
+    stable.observe(early);
+    stable.reset();
+    const next=choice();
+    assert.equal(stable.accept(choice()),false);
+    assert.equal(stable.accept(next),true);
+    assert.equal(next.choiceConflict,true);
+    assert.deepEqual(B.openingRows([next]),[{turn:1}]);
+    const fresh=choice(2);stable.observe(fresh);
+    assert(B.choiceRow(fresh));
+    stable.clear();
+    const restart=choice();stable.observe(restart);
+    assert(B.choiceRow(restart));
+  }
+  const gate=new B.Stable();
+  assert.equal(gate.accept(choice()),false);
+  const near=choice();near.enemy.source="matched";
+  assert.equal(gate.accept(near),false);
+});
+test("an unchanged paused video frame can become stable but never overwrite a correction",()=>{
+  for(const change of [null,s=>s.edited=true,s=>s.choiceConfirmed=false,s=>s.source="image",
+                       s=>s.enemy.source="matched",s=>s.damage_events=[{}]]){
+    const j=new B.Journal(),paused=choice(),moving=choice();
+    paused.source=moving.source="video";paused.choiceStable=false;paused.media_time=1;moving.media_time=2;
+    if(change)change(paused);
+    j.store(paused);
+    assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
+    assert.equal(j.store(moving),"same");
+    assert.equal(j.readings.length,1);
+    assert.equal(j.last.media_time,1);
+    assert.equal(Boolean(B.openingRows(j.readings)[0].me),!change);
+  }
+  const j=new B.Journal(),paused=choice(),moving=choice();
+  paused.source=moving.source="video";paused.choiceStable=false;moving.me.hp--;
+  j.store(paused);j.store(moving);
+  assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
+});
+test("single images and independent manual entries require explicit confirmation",()=>{
+  for(const source of ["image","manual"]){
+    const s=choice();s.source=source;s.edited=true;
+    for(const flag of [undefined,false,1,"true"]){
+      s.choiceConfirmed=flag;
+      assert.deepEqual(B.openingRows([s]),[{turn:1}]);
+    }
+    s.choiceConfirmed=true;s.skills=[];s.usable=false;
+    for(const side of ["me","enemy"])s[side]=B.confirmName(s[side],s[side].name);
+    delete s.me.id;
+    const row=B.openingRows([s])[0];
+    assert.deepEqual(row.me,{name:"帝皇之戎",hp:800,max:1000,source:"manual"});
+    assert.equal(row.enemy.source,"manual");
+  }
+  assert.deepEqual(B.openingRows([{...choice(),source:"image"}]),[{turn:1}]);
+});
+test("the original unreadable frame itself can be repaired, but not replaced by a later frame",()=>{
+  const gate=new B.Stable(),j=new B.Journal(),first=choice();
+  first.usable=false;first.me.hp=null;
+  gate.observe(first);
+  j.store(first);
+  const newer=choice();gate.observe(newer);
+  assert(!B.choiceRow(newer));
+  const correction=B.copy(first);correction.me.hp=700;correction.choiceConfirmed=true;
+  assert.equal(j.correctAt(0,correction),"added");
+  assert.equal(B.openingRows(j.readings)[0].me.hp,700);
+});
+test("incomplete, ambiguous, impossible or already settled inputs remain breaks",()=>{
+  for(const change of [
+    {phase:"行动结束"},{phase:"补位"},{phase:"settlement"},{source:"demo"},{experimental:true},
+    {source:"demo",choiceConfirmed:true},{trial:true},{me:{trial_only:true}},{enemy:{experimental:true}},
+    {events:[{kind:"damage"}]},{events:"出手"},
+    {confidence:"candidate"},{schema:"other"},{settled:true},{wait:true},{replacement:true},
+    {skill_events:[{}]},{damage_events:[{amount:0}]},{heal_events:[{}]},{switch_events:[{}]},
+    {item_events:[{}]},{events:[{side:"me",text:"测试技能",value:"PP −1"}]},
+    {me:{source:"matched"}},{me:{confidence:"candidate"}},{enemy:{source:"unverified"}},
+    {enemy:{percent_conflict:true}},{enemy:{slot_pending:true}},{enemy:{name:"未知"}},
+    {me:{name:null}},{me:{id:0}},{me:{id:"4950"}},{me:{hp:0}},{me:{hp:1001}},
+    {me:{hp:"800"}},{me:{max:100000}},{enemy:{pct:null}},{enemy:{pct:0}},
+    {enemy:{pct:100.01}},{enemy:{pct:NaN}},{enemy:{pct:Infinity}}
+  ]){
+    const s=choice();s.edited=true;s.choiceConfirmed=true;
+    if(change.me||change.enemy)Object.assign(change.me?s.me:s.enemy,change.me||change.enemy);
+    else Object.assign(s,change);
+    assert.deepEqual(B.openingRows([s]),[{turn:1}],JSON.stringify(change));
+  }
+});
+test("later readings cannot backfill a choice after an uncertain opening or settlement",()=>{
+  for(const mutate of [
+    s=>s.me.hp=null,s=>s.enemy.source="matched",s=>s.skills=[],s=>s.damage_events=[{}],
+    s=>s.skill_events=[{}],s=>s.phase="结算",s=>s.choiceStable=false
+  ]){
+    const s=choice();mutate(s);
+    const later=choice();later.me.hp=550;later.skills[1].pp=4;
+    later.enemy=B.confirmName(later.enemy,"艾夏拉");later.choiceConfirmed=true;
+    assert.deepEqual(B.openingRows([s,later,choice()]),[{turn:1}]);
+  }
+});
+test("journal deltas and a later correction cannot erase a typed settlement event",()=>{
+  const j=new B.Journal();
+  j.store({...choice(),events:[{kind:"damage",side:"me",amount:25}]});
+  assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
+  assert.equal(j.correctAt(0,{...choice(),choiceConfirmed:true}),"added");
+  assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
+});
+test("one immutable decision per turn, including missing turns, cross-turn changes and the cap",()=>{
+  const j=new B.Journal(),later=choice();later.me.hp=375;later.skills[1].pp=3;
+  j.store(choice());j.store(later);
+  const next=choice(2);next.me.hp=320;next.skills[1].pp=2;
+  j.store(next);j.store({...choice(4),choiceStable:false});j.store(choice(50));j.store(choice(51));
+  const out=B.openingRows(j.readings);
+  assert.deepEqual(out.map(r=>[r.turn,r.me?.hp]),[[1,800],[2,320],[4,undefined],[50,800]]);
+  assert.deepEqual(B.openingRows([null,{},choice("2"),choice(0),choice(1.5),choice(51)]),[]);
+});
+test("historical correction retains the suffix, snapshot time, evidence and surviving portraits",()=>{
+  const j=new B.Journal(),first=choice(),second=choice(2),last=choice(3);
+  first.me.source="matched";first.at="2026-01-01T01:00:00Z";
+  second.me.hp=750;last.me.hp=700;
+  j.store(first,["old","enemy"]);j.store(second,["new"]);j.store(last);
+  j.saveEstimate(last.enemy.name,[],"round",1200);
+  assert.deepEqual(B.openingRows(j.readings)[0],{turn:1});
+  const edit=B.copy(first);
+  edit.me=B.confirmName(edit.me,first.me.name);edit.me.hp=900;
+  edit.at="2027-01-01T01:00:00Z";edit.choiceConfirmed=true;
+  assert.equal(j.correctAt(0,edit),"added");
+  assert.deepEqual(B.openingRows(j.readings).map(r=>r.me.hp),[900,750,700]);
+  assert.equal(j.readings[0].at,first.at);
+  assert.equal(j.readings[1].events[0].value,"−150");
+  assert.equal(j.last.events[0].value,"−50");
+  assert.equal(j.picture("me",last.me),"new");
+  assert.equal(j.picture("enemy",last.enemy),"enemy");
+  const exported=j.exportLines().trim().split("\n").map(JSON.parse);
+  assert.deepEqual(exported.map(r=>r.enemy_hp_estimate.max),[1200,1200,1200]);
+  assert.equal(exported[0].edited,true);
+  assert.equal(exported[0].schema,"battle-screen-v1");
+  assert(!j.exportLines().includes("portrait"));
+});
+test("correction rebuilds side identities and inherited status, without deduplication or bypass",()=>{
+  const j=new B.Journal(),first=choice(),next=choice();
+  first.status="controlled";first.enemy=B.confirmName(first.enemy,"艾夏拉");
+  first.skill_events=[{side:"me",name:"已出招"}];
+  next.me.hp=600;
+  j.store(first,["ours","obsolete"]);j.store(next,["ours","rival"]);
+  assert.equal(j.last.status,"controlled");
+  const edit=B.copy(next);edit.status="immune";edit.choiceConfirmed=true;edit.locked=true;
+  assert.equal(j.correctAt(0,edit),"added");
+  assert.equal(j.readings.length,2);
+  assert.equal(j.last.status,"immune");
+  assert.equal(j.statusByTurn.get("1|帝皇之戎"),"immune");
+  assert.equal(j.roster("enemy").length,1);
+  assert.equal(j.pictures.size,2);
+  assert.equal(j.picture("enemy",first.enemy),undefined);
+  assert.equal(j.last.events[0].text,"已记录");
+  assert.deepEqual(B.openingRows(j.readings),[{turn:1}]);
+});
+test("invalid historical edits are atomic; a same-turn correction keeps later observations",()=>{
+  const j=new B.Journal();
+  for(const turn of [1,2,3])j.store(choice(turn));
+  const original=j.exportLines();
+  for(const index of [-1,0.5,"1",3])assert.equal(j.correctAt(index,choice()),"invalid");
+  for(const row of [null,{},choice(0),choice(1000)])assert.equal(j.correctAt(1,row),"invalid");
+  assert.equal(j.correctAt(0,choice(3)),"restart");
+  assert.equal(j.correctAt(2,choice(1)),"restart");
+  assert.equal(j.exportLines(),original);
+  assert.equal(j.correctAt(1,choice(1)),"added");
+  assert.deepEqual(j.readings.map(r=>r.turn),[1,1,3]);
+  assert.equal(j.last.events[0].text,"中间未读取");
+});
+test("retiming a reading never promotes a former mid-turn row to an opening",()=>{
+  const j=new B.Journal(),later=choice(2);later.me.hp=400;
+  j.store(choice(2));j.store(later);j.store(choice(4));
+  assert.equal(j.correctAt(0,{...choice(1),choiceConfirmed:true}),"added");
+  assert.deepEqual(B.openingRows(j.readings).map(r=>r.me?.hp),[800,undefined,800]);
+  assert.equal(j.correctAt(1,{...later,turn:3,choiceConfirmed:true}),"added");
+  assert.deepEqual(B.openingRows(j.readings).map(r=>r.me?.hp),[800,undefined,800]);
+});
+test("an explicit unknown status also clears inherited annotations on the suffix",()=>{
+  const j=new B.Journal(),s=choice();s.status="controlled";
+  j.store(s);
+  for(const hp of [700,600]){
+    const next=choice();next.me.hp=hp;j.store(next);
+  }
+  assert.equal(j.last.status,"controlled");
+  assert.equal(j.correctAt(1,{...B.copy(j.readings[1]),status:"unknown"}),"added");
+  assert.equal(j.last.status,"unknown");
+  assert(!j.statusByTurn.has("1|帝皇之戎"));
+});
 test("100% without measurements cannot determine maximum HP",()=>{
   const e=snapshot().enemy;
   assert.deepEqual(B.possible([]),[]);

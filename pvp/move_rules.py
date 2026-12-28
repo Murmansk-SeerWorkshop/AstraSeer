@@ -11,8 +11,9 @@ IF_WEAKENED = with_effect(881)
 PIERCE = with_effect(699) | with_effect(2331) | {17589}
 
 
-def priority_bonus(b, u, mid):
-    m = u.skills[mid]
+def priority_bonus(b, u, mid, *, move=None):
+    m = move or u.skills[mid]
+    mid = m.id
     value = 0
     if u.charges['曙天']:
         value += constellation.DAWN_PRIORITY
@@ -27,7 +28,7 @@ def priority_bonus(b, u, mid):
         value += 3
     if (mid == 36613 and u.charges['拥君之盾']) or (mid == 36614 and u.charges['绝缘之罩']):
         value += 1
-    if u.uid == 3524 and ancient.same(u, mid):
+    if u.uid == 3524 and ancient.same(u, m):
         value += ancient.PRIORITY if u.soul == 832 else 1
     if mid == 29351:
         value += blade.pp_gap(u, b.enemy(u))
@@ -48,9 +49,11 @@ def priority_bonus(b, u, mid):
     return value
 
 
-def opposed_priority(value, action, v, other):
-    if action == 38633 and v.skills[other].attack:
+def opposed_priority(value, action, v, other, *, replacement=None):
+    if action == 38633 and (replacement or v.skills[other]).attack:
         value += 1
+    if replacement:
+        other = replacement.id
     if other == 38552 and not v.charges['已破先制']:
         value = min(0, value)
     if v.value('觉醒') or (other == 38634 and v.element == '神灵'):
@@ -64,6 +67,11 @@ def bound(u, v):
 
 def on_use(b, c):
     u, v, m, mid = c.user, c.target, c.move, c.id
+    # Soul 832 describes the opponent using an attack, before the hit and
+    # invalidation checks (glossary 476). The granted rate lasts this turn.
+    if (b.rules_version >= 5 and v.soul == 832 and b._current_attack(c, u, v)
+            and v.spend('减半')):
+        v.give('古龙攻击减伤', 1, ancient.REDUCTION/100, removable=False)
     if mid == 38020:
         b.cleanse(u)  # 2322 is inherent, independent of the hit check.
     if v.uid == 4510:
@@ -112,8 +120,11 @@ def has_guard(v):
 
 def blocks(b, c):
     u, v, m = c.user, c.target, c.move
-    return (monica.blocked(b, c) or dragon.rejects(c)
-            or (v.value('弱攻无效') and m.power < 160) or (v.value('五圣') and (u.down or v.down)))
+    # Glossary 487 and effect 2316 are immunity. Effects 613, 1664 and
+    # 1999 explicitly invalidate a skill independently of immunity.
+    enabled = not b.attack_immunity_disabled(v)
+    return ((enabled and monica.blocked(b, c)) or dragon.rejects(c)
+            or (v.value('弱攻无效') and m.power < 160) or (enabled and v.value('五圣') and (u.down or v.down)))
 
 
 def sure_hit(u, mid):
@@ -123,13 +134,15 @@ def sure_hit(u, mid):
 def suppression(c):
     if c.move.attack and c.user.value('星火抑制'):
         return '星火抑制'
+    if c.move.attack and c.user.value('属性后攻击抑制'):
+        return '属性后攻击抑制'
 
 
 def record_suppression(b, c, reason):
     b.ledger.blocked(b, c, reason)
     # Whether 738 also triggers invalidation compensation (1861) needs a live observation.
-    if reason == '星火抑制':
-        b.ledger.rule(b, c.user, '星火抑制与技能无效分开处理（待实战核对）', True, effect_id=738)
+    if reason in ('星火抑制', '属性后攻击抑制'):
+        b.ledger.rule(b, c.user, reason + '与技能无效分开处理（待实战核对）', True, effect_id=738)
 
 
 def evade(b, c, sure):
@@ -218,7 +231,7 @@ def after_use(b, c):
     if v.hp and m.attack and v.value('瀚空之门'):
         b.damage(v, u, u.maxhp//3, '百分比')
     if v.hp and not m.attack and v.value('神灵涤荡'):
-        u.give('封攻', 2, later=True)
+        monica.on_attribute(b, u)
     if u.uid == 3291:
         star.rage(b, c)
     if b.party[u.side].get('星执者'):
@@ -262,6 +275,6 @@ def verdict(b, c, ko):
         if not b.inflict(u, v, status_name(code), chance=chance/100, later=True):
             b.change(u, boost)
     if (c.id == 38567 and c.allows(2584) and ko and not b.party[u.side].get('额外星皇')
-            and not any(p.uid == 3291 for p in b.teams[u.side])):
+            and not any(p.uid == 3291 for p in b.members(u.side))):
         b.party[u.side]['额外星皇'] = True
         b.note(u, '击败对手，获得额外星皇的星皇之赐（仅回血）')

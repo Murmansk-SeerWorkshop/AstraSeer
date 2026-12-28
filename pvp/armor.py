@@ -37,7 +37,7 @@ def active(b, side, key):
 
 def mark(b, side, key):
     owner = side if key in (GOLD, ROCK) else 1-side
-    if any(u.uid == 4930 for u in b.teams[owner]):
+    if any(u.uid == 4930 for u in b.members(owner)):
         if b.party[side].get(key, 0) != b.turn+4:
             b.party[side][key] = b.turn+4
             b.note(b.front(side), '阵营获得'+key)

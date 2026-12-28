@@ -12,10 +12,15 @@ from .terms import status_name
 
 
 def protects_bench(b, u):
-    return monica.protects(b, u) or any(p.uid == 4500 for team in b.teams for p in team)
+    return monica.protects(b, u) or any(p.uid == 4500 for side in (0, 1) for p in b.members(side))
 
 
 def prevents_bench_loss(b, u, action):
+    if b.experimental:
+        from .soul_group_b_special import protects_bench
+        if protects_bench(b, u):
+            b.note(u, '神照阻止场下体力' + action)
+            return True
     if u is not b.front(u.side) and not b.legacy_replay and monica.protects(b, u):
         b.note(u, '宁界之律阻止场下体力' + action)
         return True
@@ -158,11 +163,15 @@ def adjust_healing(b, u, n):
 
 
 def shield_broken(b, u):
+    if b.shield_disabled(u):
+        u.charges.pop('血色护盾', None)
+        return
     warriors.shield_broken(b, u)
 
 
-def on_attacked(b, src, dst, n):
-    if dst.hp and dst.value('地岩装甲'):
+def on_attacked(b, src, dst, n, landed=True):
+    # 190, 164, 1322, 1200 require a hit. The other responses require use.
+    if landed and dst.hp and dst.value('地岩装甲'):
         b.clear_stages(src)
     if dst.hp and (dst.value('繁荫') or dst.value('生命长河')):
         if dst.value('生命长河'):
@@ -174,15 +183,15 @@ def on_attacked(b, src, dst, n):
             b.inflict(dst, src, status_name(code), chance=chance/100, later=True)
     if dst.hp and dst.value('六芒'):
         b.pp(src, -99, b.rng.sample(list(src.pp), 2))
-    if dst.hp and dst.value('受击疲惫'):
+    if landed and dst.hp and dst.value('受击疲惫'):
         b.inflict(dst, src, '疲惫', chance=dst.value('受击疲惫'), later=True)
     if dst.hp and dst.value('霸威'):
         b.change(dst, dst.value('霸威'))
-    if dst.hp and dst.value('虚妄幻境'):
+    if landed and dst.hp and dst.value('虚妄幻境'):
         _, chance, code, drop = params(26274, 1322)
         if not b.inflict(dst, src, status_name(code), chance=chance/100, later=True):
             b.change(src, -drop)
-    if dst.hp and dst.value('鸣天'):
+    if landed and dst.hp and dst.value('鸣天'):
         _, chance, code = params(29455, 1200)
         if not b.inflict(dst, src, status_name(code), chance=chance/100, later=True):
             b.purge(src)
@@ -227,13 +236,24 @@ def damage_kind(src, kind, event):
     return kind
 
 
-def extra_damage(b, src, amount):
+def extra_damage(b, src, amount, kind=None, *, direct=False):
     bonus = .25*bool(src.charges['绝缘之罩']) + .5*(b.party[src.side].get('继承绝缘', 0) >= b.turn)
+    if b.experimental and src.trial_only:
+        from .trial_passives import extra_bonus
+        bonus += extra_bonus(b, src, kind, direct)
     return int(amount*(1+bonus+src.value('帝录粉伤')+src.value('千铭粉伤')+.1*src.memory['灵茉之芯']))
 
 
 def extra_resistance(dst):
     return warriors.RESIST if dst.uid == 3586 else 0
+
+
+def damage_resistance(b, dst, kind):
+    """2379 increases only the critical, fixed and percentage resistances."""
+    value = dst.resist[kind] + extra_resistance(dst)
+    if b.rules_version >= 5 and b.experimental:
+        value += dst.charges['后继伤害抗性']
+    return value
 
 
 def cover_broken(b, dst):
@@ -244,6 +264,8 @@ def cover_broken(b, dst):
 def attack_reductions(b, dst, cast):
     """Return the ordinary and independent reduction rates, in that order."""
     ordinary = dst.value('减伤') + dst.temp['魔君减伤']
+    if b.rules_version >= 5:
+        ordinary += dst.value('古龙攻击减伤') + (.5 if dst.temp['心盾'] else 0)
     # Glossaries 87, 487 and 488 plus helper 177. Only 琼华之庇
     # says extra reduction, so it gets its own multiplier.
     law = .08*monica.layers(dst) if dst.uid == 3711 else 0
@@ -257,13 +279,63 @@ def attack_reductions(b, dst, cast):
     return ordinary, extra
 
 
-def remaining_reductions(b, dst, amount, ignore, ceiling):
-    if dst.spend('减半'):
+def charged_reductions(b, src, dst, amount, cast):
+    """1434/1265/1287/1645 are ordinary. 1096/897/1794 say extra (332)."""
+    if b.rules_version < 5:
+        return False, None
+    if dst.soul == 832:  # Already handled on use, even for invalid attacks.
+        return False, False
+    if not dst.trial_only and dst.uid not in (3291, 3788):
+        return False, None
+    if amount <= 0 or (cast and not b._current_attack(cast, src, dst)):
+        return False, False
+    if cast and cast.half_guards is not None:
+        return cast.half_guards
+    if dst.uid == 3788:
+        guards = dst.spend('减半'), False
+    else:
+        guards = dst.trial_only and dst.spend('下次攻击减伤'), dst.spend('减半')
+    if cast:
+        cast.half_guards = guards
+    return guards
+
+
+def remaining_reductions(b, dst, amount, ignore, ceiling, extra_half):
+    if extra_half is None:
+        extra_half = dst.spend('减半')
+    if extra_half:
         rate = ancient.REDUCTION/100 if dst.soul == 832 else .5
         amount = int(amount*(1-min(ceiling, rate)*(1-ignore)))
+    if b.rules_version >= 5 and dst.value('古龙非真减半'):
+        amount = int(amount*(1-min(ceiling, .5)*(1-ignore)))
     if dst.uid == 3432:
         amount = ice.reduce(b, dst, amount, ignore, ceiling)
     return amount
+
+
+def reduce_extra_damage(b, dst, kind, amount):
+    """Fixed and percentage reductions, after resistance but before caps."""
+    rate = dst.value('减粉')
+    tide_rate = dst.value('奔流减粉')
+    if b.rules_version < 5:
+        if rate:
+            amount = int(amount*(1-rate))
+        if tide_rate:
+            amount = amount*(100-tide_rate)//100
+        return amount//2 if dst.spend('粉减半') else amount
+    # 1121, 1475, 1639 and 1878 are ordinary. Add 1810 and 821 where
+    # applicable, then apply the separate 2005 multiplier (helper 177).
+    percent = round(100*rate) + tide_rate
+    if dst.temp['心盾']:
+        percent += 50
+    if b.experimental:
+        percent += dst.value('固定百分比承伤降低')
+        if kind == '固定' and dst.value('后继攻击固定减伤'):
+            percent += 50
+    if amount > 0 and dst.spend('粉减半'):
+        percent += 50
+    amount = amount*max(0, 100-percent)//100
+    return amount//2 if dst.value('古龙非真减半') else amount
 
 
 def ignores_caps(cast):

@@ -47,7 +47,6 @@ try {
         $files = Get-ChildItem -LiteralPath "tests/$group" -File -Filter 'test_*.py'
         if (-not $files) { throw "Missing module tests: $group" }
         foreach ($file in $files) { "tests.$group.$($file.BaseName)" }
-        if ($Scope -eq 'pets') { 'tests.legacy.test_roster' }
     }
     & $Python -X utf8 -B -m unittest @targets -q
     if ($LASTEXITCODE) { throw 'Python tests failed.' }

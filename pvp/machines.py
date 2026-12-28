@@ -96,8 +96,13 @@ def lethal(b, u):
         return
     v = b.enemy(u)
     u.temp['已反击'] = 1
-    b.damage(u, v, u.temp['技能承伤'], '真实')
-    if not v.hp and u.temp['技能承伤']:
+    # 410 specifies skill damage, including typed skill packets. 1226 and
+    # other attack-only listeners must continue to read only 技能承伤.
+    suffered = u.temp['技能承伤']
+    if b.rules_version >= 5 and b.experimental:
+        suffered += u.temp['属性承伤']
+    b.damage(u, v, suffered, '真实')
+    if not v.hp and suffered:
         b.set_hp(u, _COUNTER_HP, '保命', reason='反击击败对手')
         b.note(u, f'反击击败对手，保留 {_COUNTER_HP} 点体力')
 

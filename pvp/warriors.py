@@ -158,7 +158,7 @@ def incaros(b, c):
         u.shield += u.up//group*amount
         u.give('狂热', params(26056, 1336)[0])
     elif sid == 31895:
-        amount = b.clear_shield(u)
+        amount = b.consume_shield(u) if b.rules_version >= 5 and b.experimental else b.clear_shield(u)
         b.damage(u, v, amount, '固定')
     elif sid == 26057:
         b.change(u, params(26057, 885)[0] * (2 if u.hp > v.hp else 1))
@@ -172,9 +172,9 @@ def incaros(b, c):
     elif sid == 31896:
         if not (u.hp > v.hp and b.inflict(u, v, '害怕', chance=.5)):
             b.purge(v)
-        u.charges['抵减'] = u.temp['造成伤害']
+        u.charges['抵减'] = u.temp['造成攻击伤害' if b.rules_version >= 5 else '造成伤害']
     elif sid == 38119:
-        n = b.clear_shield(u) or c.cost
+        n = (b.consume_shield(u) if b.rules_version >= 5 and b.experimental else b.clear_shield(u)) or c.cost
         b.damage(u, v, n, '固定')
         if not v.down:
             b.heal(u, c.damage)

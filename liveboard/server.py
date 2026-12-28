@@ -16,17 +16,18 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-if __package__:
-    from . import reader, windows
-else:
-    import reader, windows
-
 HERE = Path(__file__).resolve().parent
+if not __package__:
+    # Support python liveboard/server.py as well as python -m liveboard.server.
+    sys.path.insert(0, str(HERE.parent))
+from liveboard import reader, windows
+
 ASSETS = {'/': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js',
           '/model.js': 'model.js', '/vision.js': 'vision.js', '/mark.svg': 'mark.svg'}
 MIME = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml'}
 MAX_BYTES = 4 * 1024 * 1024
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
 
 
 def is_montage(data):
@@ -129,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def host_ok(self):
-        return self.headers.get('Host') == self.server.authority
+        return self.headers.get_all('Host') == [self.server.authority]
 
     def do_GET(self):
         if not self.host_ok():
@@ -146,8 +147,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (not self.host_ok() or self.path != '/api/read' or
-                self.headers.get('Origin') != 'http://' + self.server.authority or
-                self.headers.get('X-Hud-Key') != self.server.key):
+                self.headers.get_all('Origin') != ['http://' + self.server.authority] or
+                self.headers.get_all('X-Hud-Key') != [self.server.key]):
             return self.reply(403, {'error': '请在本机看板中操作。'})
         try:
             size = int(self.headers.get('Content-Length', ''))

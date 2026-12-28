@@ -8,7 +8,7 @@ from .peak_terms import SOULS
 
 # Shared by Battle and the trial effect compiler. File layout and roster
 # selection are independent of the rules used to resolve each action.
-CURRENT_RULES = 4
+CURRENT_RULES = 5
 
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
@@ -44,7 +44,7 @@ class Unit:
         row = profile(uid, experimental=experimental)
         self.trial_only = uid not in DEFAULT
         self.side, self.slot, self.uid = side, slot, uid
-        self.name, self.element = row['name'], row['element']
+        self.name, self._element = row['name'], row['element']
         self.soul = soul if soul is not None else row['souls'][-1]['id']
         if type(self.soul) is not int or self.soul not in {s['id'] for s in row['souls']}:
             raise ValueError(f'{self.name} 没有该魂印。')
@@ -88,6 +88,10 @@ class Unit:
         return Body(role, self.maxhp, {s.id: s.pp for s in self.skills.values()})
 
     def reset_field(self):
+        if hasattr(self, 'temp'):
+            self.temp.pop('本回合护盾承伤', None)
+        for key in ('临时系别', '后继技能先制', '后继攻击倍率', '上次入魅'):
+            self.marks.pop(key, None)
         self.stages = dict.fromkeys(STAGES, 0)
         self.effects = {}
         self.charges = Counter()
@@ -101,6 +105,16 @@ class Unit:
         self.attempts = []
         self.effects = {k: e for k, e in self.effects.items() if e.stop > self.turn}
         self.status = {k: n for k, n in self.status.items() if n > self.turn}
+
+    @property
+    def element(self):
+        return self.marks.get('临时系别', self._element)
+
+    @element.setter
+    def element(self, value):
+        # A later form change (e.g. soul 638 on revival) takes precedence.
+        self.marks.pop('临时系别', None)
+        self._element = value
 
     @property
     def lead(self):
@@ -218,14 +232,48 @@ class Cast:
     reflect: bool = False
     damage_guard: bool = False  # Carries across segments of this attack only.
     hit_muted: bool = False
+    ignore_defense: int | None = None  # None until the first direct attack formula.
+    reflect_guard: bool = False  # 816 has spent one charge for this skill.
+    immunity_guard: bool = False  # 972 covers the remaining segments too.
+    half_guards: tuple[bool, bool] | None = None  # Ordinary and extra, shared by all attack segments.
+    ignored_shield: int = 0  # Cumulative bypassed capacity, never subtracted from the shield.
+    next_attack_bonus: int | None = None  # 2383, percentage points committed on a landed attack.
+    hit_multiplier: int | None = None  # Hit clauses resolved once after all invalidation checks.
+    segment: int = 0  # Zero-based index in a multi-hit attack.
+    personal_crit: bool = False  # A single landed attack, including all of its segments.
+    ignore_positive_defense: bool = False
+    ignored_positive_defense: bool = False
+    before_multiplier: float = 1  # A hit-time factor inherited by later segments.
+    interrupted: bool = False  # A pre-impact effect removed a participant.
+    original_id: int | None = None  # 297 redirects the move but keeps its original PP slot.
     user_entry: int = field(init=False)
+    target_entry: int = field(init=False)
+    pp_before_use: int | None = field(init=False, default=None)
+
+    user_hp_at_use: int = field(init=False, default=0)
+    target_hp_at_use: int = field(init=False, default=0)
+    user_maxhp_at_use: int = field(init=False, default=0)
+    target_maxhp_at_use: int = field(init=False, default=0)
+    user_up_at_use: int = field(init=False, default=0)
+    damage_taken_at_use: int = field(init=False, default=0)
 
     def __post_init__(self):
         self.user_entry = self.user.entries
+        self.target_entry = self.target.entries
+        u, v = self.user, self.target
+        self.user_hp_at_use, self.target_hp_at_use = u.hp, v.hp
+        self.user_maxhp_at_use, self.target_maxhp_at_use = u.maxhp, v.maxhp
+        self.user_up_at_use = u.up
+        self.damage_taken_at_use = u.temp.get('实受攻击伤害', u.temp['技能承伤'])
 
     def allows(self, eid):
         """For reviewed clauses that run outside the regular hit handler."""
         return not self.hit_muted or self.bypass or trigger_tag(eid) != 'iconHit'
+
+    @property
+    def pp_slot(self):
+        """The selected skill pays PP even if the executed move is replaced (297)."""
+        return getattr(self, 'original_id', None) or self.id
 
     @property
     def id(self):

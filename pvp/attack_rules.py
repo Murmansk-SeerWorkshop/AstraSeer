@@ -66,8 +66,17 @@ def power_and_type(b, c):
             c.multiplier *= 1 + DAMAGE[c.id][1048][0]/100
     if u.spend('择系'):
         c.factor = best_type((m.element, u.marks['择系']), v.element)
+    # Glossary 220. Apply the current weapon's floor before opposing caps.
+    if (b.rules_version >= 5 and u.trial_only and (u.uid, u.soul, u.soul_eid) == (4515, 1727, 2116)
+            and u.memory['霍光形态'] == 1 and c.id in u.skills and b._current_attack(c, u, v)):
+        c.factor = max(c.factor, 2 if u.memory['北冥狂刃截止'] >= b.turn else 1)
     if v.uid == 3586:
         c.factor = min(c.factor, warriors.TYPE_CAP)
+    if b.experimental and b.rules_version >= 5:
+        from .soul_group_b_special import type_cap
+        cap = type_cap(b, c)
+        if cap is not None:
+            c.factor = min(c.factor, cap)
     stab = (same_type(u.element, element) or (m.id in TYPE_BONUS and c.factor > 1)
             or (u.uid == 4500 and m.element == '龙'))
     return stab
@@ -77,23 +86,42 @@ def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
     u, v = c.user, c.target
     # Project stages for this segment only. Preserve the owner's panel rules
     # and leave real stages intact for subsequent actions and critical hits.
-    attack_stage = abs if registry.trial_attack_has(c, 1874, rules_version=rules_version) else None
+    attack_stage = None
+    if registry.trial_attack_has(c, 1874, rules_version=rules_version):
+        attack_stage = abs
+    elif registry.trial_attack_has(c, 1750, rules_version=rules_version):
+        attack_stage = lambda n: max(0, n)
     defense_stage = (lambda n: -abs(n)) if registry.trial_attack_has(c, 1767, rules_version=rules_version) else None
-    attack = (max(u.stat('atk'), u.stat('spa')) if c.id == 37920
-              else u.stat(offense, map_stage=attack_stage))
+    if registry.trial_attack_has(c, 2554, rules_version=rules_version):
+        # Each attack stat carries its own stage and integer rounding.
+        attack = sum(u.stat(k, map_stage=attack_stage) for k in ('atk', 'spa'))
+    elif c.id == 37920:
+        attack = max(u.stat('atk'), u.stat('spa'))
+    else:
+        attack = u.stat(offense, map_stage=attack_stage)
     if c.id == 38484 and u.stages[offense] < 0:
         attack = scaled(u.base[offense], -u.stages[offense])
-    ignore = c.crit or (c.id == 38074 and c.allows(2327)) or u.value('无视强化')
+    ignore = (c.crit or (c.id == 38074 and c.allows(2327)) or u.value('无视强化')
+              or (registry.trial_attack_has(c, 2327, rules_version=rules_version) and c.allows(2327))
+              or registry.trial_attack_has(c, 195, rules_version=rules_version)
+              or registry.trial_attack_has(c, 494, rules_version=rules_version))
+    if rules_version >= 5 and u.trial_only and c.ignore_positive_defense:
+        c.ignored_positive_defense = v.stages[defense] > 0
+        ignore = ignore or c.ignored_positive_defense
     defense_stat = v.stat(defense, ignore_boost=ignore, map_stage=defense_stage)
     if c.id == 38393 and v.stages[defense] > 0:
         defense_stat = scaled(v.base[defense], -v.stages[defense])
     if u.spend('破防'):
         defense_stat = max(1, defense_stat*(100-machines.PIERCE)//100)
+    # 1304 is timed. 886 is already fixed for this entire attack. If both
+    # are present, provisionally use the stronger rate, never a sum.
+    percent = (c.ignore_defense or 0) if rules_version >= 5 else 0
     if rules_version >= 4 and u.trial_only:
-        # 1304 is a timed percentage of the actual defense value, not a charge.
-        percent = u.value('忽略双防')
-        if type(percent) is int and 0 < percent <= 100:
-            defense_stat = max(1, defense_stat*(100-percent)//100)
+        timed = u.value('忽略双防')
+        if type(timed) is int and 0 < timed <= 100:
+            percent = max(percent, timed)
+    if percent:
+        defense_stat = max(1, defense_stat*(100-percent)//100)
     return attack, defense_stat
 
 
@@ -140,6 +168,8 @@ def damage_bonus(b, c, increase):
         increase += rong.first_bonus(u.entries)
     if m.id in (36142, 36143) and not u.up and c.allows(1152):
         increase += special_args(m.id, 1152)[0]/100
+    if u.trial_only:
+        increase += registry.damage_bonus(b, c)
     return increase
 
 
@@ -149,7 +179,8 @@ def before_damage(b, c):
         # Absolute prohibition on direct attack damage, including any floor.
         c.raw = 0
     c.ignore_shield = c.ignore_shield or bool(u.reserve) or (c.id in (37911, 38075) and c.allows(1568))
-    if not c.bonus and v.uid == 4766 and not c.pierce:
+    if (not c.bonus and v.uid == 4766 and not c.pierce
+            and (v.marks['逆转'] or not b.attack_immunity_disabled(v))):
         warriors.guard(b, c)
         if c.invalid:
             if b.ledger is not None:

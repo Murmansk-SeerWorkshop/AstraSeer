@@ -8,7 +8,6 @@ from unittest.mock import patch
 from pvp import Battle, trial_effects
 from pvp.session import Match
 from pvp.state import CURRENT_RULES
-from pvp.advice import rank
 
 
 def record(m):
@@ -105,6 +104,73 @@ class Trace(unittest.TestCase):
         self.assertEqual(record(replay), data)
         self.assertEqual(Match(**replay.setup).battle.rules_version, 3)
 
+    def test_published_rules_4_resume_after_fatigue_roll(self):
+        # Same pair as the rules-3 case. On 8a056b8, effect 1040 used a third draw.
+        m = Match([3577], [dict(uid=2724, panel={'hp': 4000})],
+                  seed=9, experimental=True, rules_version=4)
+        m.play(31847, 23977)
+        replay = Match.replay(record(m), experimental=True)
+        self.assertEqual(replay.setup['rules_version'], 4)
+        self.assertEqual(replay.steps[0]['trace']['draws'], [
+            ['random', 0.46300735781502145], ['bits', 6, 23], ['random', 0.2671344216059104]])
+        target = replay.battle.front(1)
+        self.assertEqual(target.info()['status'], {'疲惫': 1})
+        replay.play(26032, 23977)
+        self.assertEqual((target.hp, target.pp[23977], target.status), (2331, 4, {}))
+        self.assertEqual(replay.steps[1]['trace']['draws'], [])
+
+    def test_published_rules_4_demo_decisions(self):
+        # Fixed inputs and readings from 8a056b8, independent of the desktop UI.
+        def team(*uids):
+            return [dict(uid=uid, panel={'hp': hp}) for uid, hp in zip(uids, (1020, 1010, 975))]
+
+        m = Match(team(4950, 4853, 4358), team(4648, 3541, 3711), seed=17,
+                  experimental=True, rules_version=4)
+        for pair in ((38567, 37383), (29467, 28737), ('wait', 'switch:1'), (38567, 29016),
+                     (38567, 38317), (38568, 29299), (38566, 38319), (38568, 38319),
+                     ('switch:1', 'wait'), (38173, 38319), (35809, 38319), (35809, 38318)):
+            m.play(*pair)
+        replay = Match.replay(record(m), experimental=True)
+        self.assertEqual([(s['turn'], s['trace']['pending']) for s in replay.steps if s['trace']['pending']],
+                         [(2, [1]), (7, [0])])
+        self.assertEqual([len(s['trace']['draws']) for s in replay.steps],
+                         [5, 0, 0, 4, 2, 3, 3, 1, 0, 2, 7, 6])
+        self.assertEqual([s['state']['teams'][0][0]['lead'] for s in replay.steps[5:7]], ['御', '钺'])
+        self.assertEqual(replay.steps[0]['state']['teams'][1][0]['hp'], 331)
+        b = replay.battle
+        self.assertEqual((b.turn, b.winner, b.front(0).hp, b.front(1).hp), (10, 1, 0, 975))
+        self.assertEqual(b.rng.getstate(), m.battle.rng.getstate())
+
+    def test_rules_5_charges_and_entry_penalty_resume_without_extra_draws(self):
+        # Isolate the three SeerAPI clauses from any other skill effects.
+        def hit(b, c):
+            if c.id == 29188:
+                b.grant_next_ignore_defense(c.user, 50)
+            elif c.id == 25848:
+                b.grant_attack_reflect(c.user, 1)
+            elif c.id == 34898:
+                b.reduce_next_entry_hp(c.target, 10, 30)
+
+        draws = []
+        # Keep both versions on the same skill-only path. 1718 adds an ice roll.
+        with patch.object(trial_effects, 'hit', hit), patch('pvp.trial_souls.get_hook', return_value=None):
+            for version in (4, 5):
+                m = Match([4186], [3507, 2724], seed=1, experimental=True, rules_version=version)
+                for commands in ((29188, 25848), (34898, 25848), (34898, 'switch:1')):
+                    m.play(*commands)
+                    saved = record(m)
+                    m = Match.replay(saved, experimental=True)
+                    self.assertEqual(record(m), saved)
+                draws.append([s['trace']['draws'] for s in m.steps])
+                attack, *extra = m.steps[1]['trace']['events']
+                self.assertEqual(attack['formula']['defense'], 260 if version == 4 else 130)
+                self.assertEqual([(e['kind'], e['loss']) for e in extra],
+                                 [] if version == 4 else [('真实', 374)])
+                replacement = m.battle.front(1)
+                self.assertEqual((replacement.maxhp, replacement.hp),
+                                 (405, 249) if version == 4 else (364, 208))
+        self.assertEqual(draws[0], draws[1])
+
     def test_separate_pp_cost_and_enemy_effect(self):
         m = Match([dict(uid=4950, panel={'atk': 160})],
                   [dict(uid=4422, panel={'hp': 1100, 'def': 480})])
@@ -176,7 +242,7 @@ class Trace(unittest.TestCase):
         self.assertEqual(m.battle.rng.getstate(), b.rng.getstate())
         self.assertEqual(m.battle.snapshot(), b.snapshot())
         saved = record(m)
-        rank(m.battle, 0)
+        m.battle.actions(0)
         self.assertEqual(record(m), saved)
         self.assertIn('trace', saved['steps'][0])
         phases = [x['phase'] for x in m.steps[0]['trace']['timeline'] if 'hook' not in x]

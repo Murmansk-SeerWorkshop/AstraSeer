@@ -55,6 +55,7 @@ def expire(b, u, name, *, later=True):
         new, turns = '瘫痪', b.rng.randint(1, 2)
     else:
         del u.status[name]
+        b.status_removed(u, name, '到期')
         if name == '束缚':
             b.damage(b.enemy(u), u, u.maxhp//8, '百分比')
         return
@@ -109,6 +110,7 @@ def after_turn(b, u, due):
                 b.damage(b.enemy(u), u, u.maxhp//8, '百分比')
             if key in u.status and u.status[key] <= b.turn+1:
                 del u.status[key]
+                b.status_removed(u, key, '到期')
 
 
 def damage_factor(u, v, *, legacy=False):

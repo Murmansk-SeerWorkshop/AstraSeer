@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "checked_on": "2026-12-28",
+  "seerapi": "4c7b35c49228fe433658b2287ccb80e8ae56ad65",
+  "policy": {
+    "use": "offline_partial_checks_only",
+    "training_allowed": false,
+    "formal_evaluation_allowed": false,
+    "match_time": null,
+    "client_build": null,
+    "actions_verified": 0,
+    "original_media_verified": false
+  },
+  "sources": {
+    "vine": {
+      "title": "弥雾蔽狱，苍幽万古——巨藤武士（三）",
+      "author": "何逢萬古天",
+      "url": "https://www.bilibili.com/read/mobile?id=16424133",
+      "edited_at": "2022-05-03T01:57+08:00",
+      "version": "2022 玩家巅峰复盘，含池外精灵"
+    },
+    "snake": {
+      "title": "赛尔号：艾夏拉解析 常·天劫余生",
+      "author": "我要飞的更高111",
+      "url": "https://www.bilibili.com/read/cv22752842/",
+      "edited_at": "2023-03-31T08:13+08:00",
+      "version": "2023 玩家测试及机制说明，模式未明"
+    },
+    "light": {
+      "title": "机制解析—圣光莫妮卡",
+      "author": "新萌小山东",
+      "url": "https://www.bilibili.com/opus/900590311955234824",
+      "edited_at": "2024-02-22T23:24+08:00",
+      "version": "2024 自然祝福形态"
+    },
+    "hole": {
+      "title": "机制解析—原始黑洞·尤纳斯",
+      "author": "新萌小山东",
+      "url": "https://www.bilibili.com/opus/1026754362123223047",
+      "published_at": "2025-01-26T21:31+08:00",
+      "version": "2025 玩家对测，服务器及模式未明"
+    },
+    "transcript": {
+      "title": "seer-arena-helper / verify_damage.py",
+      "author": "sikaluobu/seer-arena-helper",
+      "url": "https://github.com/sikaluobu/seer-arena-helper/blob/967ea8a5725006a2464467b1b0fd63416186647a/verify_damage.py#L4-L7",
+      "committed_at": "2026-10-21T08:31:45Z",
+      "version": "2026 代码注释转录的巅峰截图，赛季未知"
+    },
+    "nature": {
+      "title": "赛尔号自然系精灵王莫妮卡解析",
+      "author": "凡凡",
+      "url": "https://news.4399.com/gonglue/seer/jingyanxinde/746888.html",
+      "published_at": "2017-04-15",
+      "version": "2017 莫妮卡，限历史对照"
+    },
+    "qilin": {
+      "title": "赛尔号圣光麒麟解析",
+      "author": "絡研",
+      "url": "https://news.4399.com/gonglue/seer/jingyanxinde/745417.html",
+      "published_at": "2017-04-11",
+      "version": "2017 圣光麒麟，限历史对照"
+    }
+  },
+  "cases": {
+    "gate_blocked": {
+      "source": "vine", "kind": "player_report",
+      "locator": "⑤ 巅峰实战，局一，卡托娜使用神秘石之后",
+      "reported": {"user": "瀚宇星皇", "opponent": "圣心女皇·卡托娜", "skill": "瀚空之门", "took_effect": false, "extra_action": true},
+      "gaps": "未说明未生效的原因，卡托娜在双榜外。"
+    },
+    "gate_active": {
+      "source": "vine", "kind": "player_report",
+      "locator": "⑤ 巅峰实战，局二开局，锢灵·舞换入后",
+      "reported": {"user": "瀚宇星皇", "opponent": "锢灵·舞", "skill": "瀚空之门", "took_effect": true, "extra_action": true},
+      "gaps": "无连击数值或增益明细，锢灵·舞在双榜外。"
+    },
+    "both_items": {
+      "source": "vine", "kind": "player_report",
+      "locator": "⑤ 巅峰实战，局一末，巨藤武士再次出场",
+      "reported": {"user": "巨藤武士", "opponent": "阿尔蒂克", "events": ["返场时所有技能 PP 耗尽", "对手心灵契约", "双方同回合用药", "己方开出幽森狱守"]},
+      "gaps": "无双方药名、内部先后或补量。巨藤武士在双榜外，不能排除其他 PP 来源。"
+    },
+    "tianzun": {
+      "source": "vine", "kind": "player_report",
+      "locator": "⑤ 巅峰实战，局二，虚空桎梏触发麻痹宝石段",
+      "reported": {"user": "混元天尊", "ordered_skills": ["虚空桎梏", "混沌·生死判", "天造草昧", "混沌·生死判"], "next_event": "用药", "opposing_skill_at_item": "木心归真"},
+      "author_tally": {"total_pp_spent": 29, "included_fifth_uses": 2},
+      "gaps": "未给药品、配招或各格 PP。累计值来自作者记账，可能跨多次上场，不能认定只剩神泣。"
+    },
+    "prior_illusion": {
+      "source": "snake", "kind": "player_report",
+      "locator": "虚妄幻境，闪避段下方王哈图注",
+      "reported": {"user": "艾夏拉", "skill": "虚妄幻境", "breaker": "王哈", "age_turns": 1, "break_move": "先手", "cleared_slots": 2},
+      "gaps": "招名未给，按王之哈莫的先制消回合招候选核对。无逐格值。"
+    },
+    "fresh_illusion": {
+      "source": "snake", "kind": "player_report",
+      "locator": "虚妄幻境，王哈图注之后的机盖必中第五图注",
+      "reported": {"user": "艾夏拉", "skill": "虚妄幻境", "breaker": "机盖", "age_turns": 0, "break_move": "必中第五", "cleared_slots": 0},
+      "gaps": "按没有额外清零解释。未报告正常施招开销、空槽或 PP 返还。与王哈例同时更换了对手和回合。"
+    },
+    "drain_item": {
+      "source": "snake", "kind": "author_rule",
+      "locator": "天蛇之难，第 2 条，四回合吸取说明",
+      "claim": {"user": "艾夏拉", "skill": "天蛇之难", "duration": 4, "item_triggers_drain": false, "item_spends_turn": true},
+      "gaps": "作者归纳，无独立逐回合读数、药名或对手，不计入玩家对局记录。"
+    },
+    "blessing": {
+      "source": "light", "kind": "player_report",
+      "locator": "魂印判定，特殊说明末，轮子反馈图注",
+      "reported": {"user": "圣光莫妮卡", "layers_on_entry": 2, "statuses": 10, "immune": 4},
+      "gaps": "对手仅称轮子，具体身份、抗性和逐项结果不详。仅限自然祝福，不知其余异常是否挂上。"
+    },
+    "cap": {
+      "source": "hole", "kind": "player_report",
+      "locator": "技能判定细节，宇宙胎动第 5 条后，双方无套装算例",
+      "reported": {"user": "原始黑洞·尤纳斯", "opponent": "重生之翼", "hp": [571, 908], "suits": [false, false]},
+      "author_model": {"growth_round": "floor", "remaining_cap_round": "ceil", "bonus_percent": 1, "stated_damage": 392},
+      "gaps": "392 为作者文字所称实伤，与推算写在一起。中间上限、攻击技能、其他修正和队伍不全。"
+    },
+    "figure3": {
+      "source": "transcript", "kind": "secondary_transcript",
+      "locator": "verify_damage.py 第 7 行，图 3",
+      "reported": {"turn": 16, "left": "万霆神律·雷伊", "right": "妙时天女", "left_hp": [1033, 1093], "ratios": [1.25, 0.75], "popup": -285},
+      "gaps": "未见原图、技能、伤害方向和前后 HP。图 4 身份有冲突，不拼接成一局。"
+    },
+    "old_clear": {
+      "source": "nature", "kind": "history_only",
+      "locator": "Ⅰ 魂印，第 4 点②，对手吃药未使用技能",
+      "reported": {"user": "莫妮卡", "opponent": "灵兽王", "events": ["对方补 PP", "对方一项技能被清"]},
+      "gaps": "药品、补量、被清格及双方出手先后未知，不能套到圣光莫妮卡。"
+    },
+    "old_heal": {
+      "source": "qilin", "kind": "history_only",
+      "locator": "魂印介绍①，天邪使用回血药分测",
+      "reported": {"user": "圣光麒麟", "opponent": "天邪", "turns": ["麒麟打伤天邪", "天邪用回血药", "麒麟强化先于天邪偷强"], "printed_priority": [0, 3]},
+      "gaps": "无体力、速度、药量、其他先制来源。文称属性招获益，快照限定攻击先制。"
+    }
+  }
+}

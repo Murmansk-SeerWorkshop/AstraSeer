@@ -29,7 +29,9 @@ class TrialSession(unittest.TestCase):
                 self.assertIn(soul_note(mark.owner, soul), entry)
                 self.assertIn('部分接入', entry)
                 self.assertIn(mark.missing, entry)
-                self.assertTrue(any('魂印 1791 未实现' in x for x in battle.opening))
+                self.assertTrue(any('魂印 1791 部分接入' in x for x in battle.opening))
+        legacy = Match([2724], [4586], experimental=True, rules_version=4).battle
+        self.assertTrue(any('魂印 1791 未实现' in x for x in legacy.opening))
 
     def test_untagged_trial_keeps_original_damage_and_action_notes(self):
         # Fixed seed and commands checked against v2026.12.27-1620. The new
@@ -81,7 +83,7 @@ class TrialSession(unittest.TestCase):
 
     def test_four_move_unit_and_unimplemented_effect_warnings(self):
         from pvp.trial import skill_note, soul_note
-        b = Match([4586, 2724], [4950], experimental=True).battle
+        b = Match([4861, 2724], [4950], experimental=True).battle
         u = b.front(0)
         self.assertEqual(len(b.teams[0][1].skills), 4)
         self.assertFalse(any(m.fifth for m in b.teams[0][1].skills.values()))

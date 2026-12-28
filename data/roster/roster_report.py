@@ -28,15 +28,14 @@ def _tags(item):
     return "".join(f"<em>{_e(t)}</em>" for t in item.get("tags") or [] if t) or "—"
 
 
-def _skill(m,selected):
+def _skill(m):
     hit = m.get("accuracy")
     hit = _e(hit) + "%" if hit is not None else ""
     if m.get("sure"):
         hit = "必中" + (" · " + hit if hit else "")
     if m.get('sure') is None:hit+='（必中未核）'
     origin='Wiki' if m.get('source')=='bwiki' else '补录'
-    badge='<strong>取值</strong> ' if m.get('id') in selected else ''
-    cells = [badge + _ref("技能", m) + (' <small>'+_e(m['role'])+'</small>' if m.get('role') else ''),_e(m.get('element'))]
+    cells = [_ref("技能", m) + (' <small>'+_e(m['role'])+'</small>' if m.get('role') else ''),_e(m.get('element'))]
     cells += [_e(m.get(k)) for k in ("kind", "level", "pp", "power", "priority")]
     cells += [hit or "—", _e(m.get("crit")),origin,_tags(m)]
     return "<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>"
@@ -54,7 +53,7 @@ def _stats(record):
     return '<div class="stats">' + "".join(result) + "</div>"
 
 
-def _entry(r, excluded, practice):
+def _entry(r, excluded):
     uid, name = r.get("id"), r.get("name")
     skills, souls = r.get("skills") or [], r.get("souls") or []
     terms = [name, uid]
@@ -77,10 +76,7 @@ def _entry(r, excluded, practice):
         keywords='、'.join(s.get('mentions') or [])
         soul_rows+=f'<div class="soul">{_ref("魂印",s)} {_tags(s)} <small>标签来自 {origin}</small></div>'
         if keywords:soul_rows+='<small>原文涉及　'+_e(keywords)+'（关键词提取，仅供检索）</small>'
-    selected=practice.get('selected',[])
-    rows = "".join(_skill(m,selected) for m in skills) or '<tr><td colspan="10">未收录技能数值</td></tr>'
-    training=('<p><b>练习映射</b>　'+_e(practice['name'])+'　·　'+_e(practice['trait'])+'　·　'+
-              _e(' / '.join(practice['moves']))+'</p>') if practice else '<p>基础值为零，只供核对。</p>'
+    rows = "".join(_skill(m) for m in skills) or '<tr><td colspan="10">未收录技能数值</td></tr>'
     notes=[]
     for item in r.get('stat_notes',[]):
         notes.append(f"{item['key']}在页面显示为 {item['view']}，采用与基础合计一致的 Wiki 模板值 {item['template']}")
@@ -100,7 +96,6 @@ def _entry(r, excluded, practice):
 <div class="inside">
 <div class="source"><span>精灵原页　{_ref("精灵", r)}　{_e(r.get("element"))}</span><small>Wiki 修订号 {_e(r.get("revision"))}</small></div>
 {_stats(r)}
-{training}
 {warning_lines}
 <h2>魂印 <small>{len(souls)} 条</small></h2>
 {soul_rows or '<p>本条资料未收录魂印。</p>'}
@@ -108,7 +103,7 @@ def _entry(r, excluded, practice):
 <div class="scroll" tabindex="0" role="region" aria-label="技能数值表，可横向滚动">
 <table><thead><tr><th>技能 / 编号</th><th>属性</th><th>类别</th><th>等级</th><th>PP</th><th>威力</th><th>先制</th><th>参考命中</th><th>参考暴击</th><th>数值来源</th><th>效果标签</th></tr></thead>
 <tbody>{rows}</tbody></table></div>
-<p>“取值”表示该技能的数值用于练习攻击。技能名称链接至 Wiki。100% 参考命中与必中标记分别记录。标签只作分类，点击编号核对原文。</p>
+<p>技能名称链接至 Wiki。100% 参考命中与必中标记分别记录。标签只作分类，点击编号核对原文。</p>
 </div></details>"""
 
 
@@ -126,9 +121,8 @@ def render(records, summary):
 <h1>双榜精灵资料核对</h1>
 <p>共 <b>{count}</b> 只精灵　<b>{ns}</b> 条技能记录　<b>{nt}</b> 条魂印记录　<b>{eligible}</b> 组可用数值</p>
 </header>
-<aside><b>数据来源</b>　名单来自<a href="https://seerinfo.yuyuqaq.cn/peak/snapshot">巅峰快照</a>，六维、技能数值和魂印分类来自<a href="https://wiki.biligame.com/seer/精灵图鉴">赛尔号 Wiki</a>。编号、效果索引和标签另参考 <a href="https://github.com/plinian/seer-player">seer-player</a> 与 <a href="https://github.com/SeerAPI/config-sources">SeerAPI</a>。模拟器使用简化规则，详情中标出实际采用的攻击样本。</aside>"""
-    mapped=summary.get('practice',{})
-    return (_TOP + header + _TOOLS + "".join(_entry(r, excluded, mapped.get(r['id'],{})) for r in records) + _END)
+<aside><b>数据来源</b>　名单来自<a href="https://seerinfo.yuyuqaq.cn/peak/snapshot">巅峰快照</a>，六维、技能数值和魂印分类来自<a href="https://wiki.biligame.com/seer/精灵图鉴">赛尔号 Wiki</a>。编号、效果索引和标签另参考 <a href="https://github.com/plinian/seer-player">seer-player</a> 与 <a href="https://github.com/SeerAPI/config-sources">SeerAPI</a>。请在文字模拟器中核对实际已实现的技能和魂印。</aside>"""
+    return (_TOP + header + _TOOLS + "".join(_entry(r, excluded) for r in records) + _END)
 
 
 _TOP = """<!doctype html>
@@ -197,7 +191,7 @@ _TOOLS = """<nav id="tools" hidden>
 <option value="4">图鉴编号升序</option><option value="5">总能力值降序</option><option value="-1">原始顺序</option></select>
 <select id="filter" aria-label="数值筛选"><option value="">全部记录</option><option value="0">排除零值</option><option value="1">仅看零值</option></select>
 <button id="reset">重置</button><span id="count" aria-live="polite"></span></nav>
-<small>点任意行查看详情。两榜按名次展示，横线表示缺少资料。零值项保留供核查，未纳入数值训练。</small>
+<small>点任意行查看详情。两榜按名次展示，横线表示缺少资料。零值项保留供核查，基础值尚待确认。</small>
 <div class="board"><div class="grid head"><span>精灵 / 编号</span>
 <span>赛季总榜<span class="pair"><span>出场</span><span>禁场</span></span></span>
 <span>赛季月榜<span class="pair"><span>出场</span><span>禁场</span></span></span>

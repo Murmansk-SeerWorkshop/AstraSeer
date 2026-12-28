@@ -7,8 +7,7 @@ from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout,
                                QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QSpinBox)
-from pvp import session
-from pvp.advice import rank
+from pvp import items as supplies, session
 from pvp.catalog import data, loadout, NAMES, profile, skill
 from pvp.session import Match, LABELS, describe, outcome, summary
 from pvp.state import CURRENT_RULES, Unit
@@ -176,6 +175,43 @@ class Loadout(QDialog):
         super().accept()
 
 
+class Supplies(QDialog):
+    """Edit both bags independently, without changing the current match."""
+    def __init__(self, inventory, parent):
+        super().__init__(parent)
+        self.setWindowTitle('对战药剂')
+        box = layout(self, margin=16, spacing=12)
+        box.addWidget(label('每次用药占一回合，换人后沿用本队库存。', 14, bold=True))
+        grid = QGridLayout()
+        box.addLayout(grid)
+        for col, title in enumerate(('药剂', '效果', *LABELS)):
+            grid.addWidget(label(title, 13, DIM), 0, col)
+        self.counts = [{}, {}]
+        for row, (key, item) in enumerate(supplies.ITEMS.items(), 1):
+            grid.addWidget(label(item.name, 14), row, 0)
+            grid.addWidget(label(item.describe(), 13, DIM), row, 1)
+            for side in (0, 1):
+                q = spinner(0, item.maximum, inventory[side].get(str(key), 0))
+                q.setAccessibleName(LABELS[side] + item.name)
+                self.counts[side][key] = q
+                grid.addWidget(q, row, side+2)
+        row = QHBoxLayout()
+        box.addLayout(row)
+        for title, n in [('不带药', 0), ('双方各一份', 1)]:
+            row.addWidget(button(title, lambda checked=False, value=n: self.set_all(value)))
+        row.addStretch()
+        row.addLayout(controls(self, '确定'))
+        box.addWidget(label('练习数量可调。使用顺序和单局次数限制仍待实战核对。', 12, DIM))
+
+    def set_all(self, count):
+        for bag in self.counts:
+            for q in bag.values():
+                q.setValue(count)
+
+    def settings(self):
+        return [{str(i): q.value() for i, q in bag.items() if q.value()} for bag in self.counts]
+
+
 class Formation(QDialog):
     def __init__(self, setup, parent):
         super().__init__(parent)
@@ -239,6 +275,10 @@ class Formation(QDialog):
         for title, control in [('随机种子', self.seed), ('回合上限', self.limit), ('房主方', self.host)]:
             config.addWidget(label(title, color=DIM))
             config.addWidget(control, 1)
+        self.inventory = supplies.normalize(setup.get('inventory', [{}, {}]))
+        self.supply_button = button('', self.edit_supplies)
+        self.update_supplies()
+        config.addWidget(self.supply_button)
         order = QHBoxLayout()
         box.addLayout(order)
         self.tie_break, self.turn_end_order = QComboBox(), QComboBox()
@@ -255,6 +295,17 @@ class Formation(QDialog):
         self.mode.currentIndexChanged.connect(self.change_pool)
         self.search.textChanged.connect(self.filter_choices)
         self.change_pool()
+
+    def update_supplies(self):
+        left, right = (sum(bag.values()) for bag in self.inventory)
+        self.supply_button.setText(f'药剂 · {left} / {right}' if left or right else '药剂 · 未携带')
+        self.supply_button.setToolTip('设置我方和对方库存，可用药回血、恢复 PP、解控或解除能力下降')
+
+    def edit_supplies(self):
+        dialog = Supplies(self.inventory, self)
+        if dialog.exec():
+            self.inventory = dialog.settings()
+            self.update_supplies()
 
     def change_pool(self):
         self.options = trial_options(self.mode.currentData())
@@ -318,7 +369,8 @@ class Formation(QDialog):
     def settings(self):
         teams = [[self.items.get((s, i, q.currentData()), q.currentData())
                   for i, q in enumerate(slots) if q.currentData()] for s, slots in enumerate(self.rows)]
-        return dict(left=teams[0], right=teams[1], seed=self.seed.value(),
+        extra = dict(inventory=deepcopy(self.inventory)) if any(self.inventory) else {}
+        return dict(left=teams[0], right=teams[1], seed=self.seed.value(), **extra,
                     tie_break=self.tie_break.currentData(), turn_end_order=self.turn_end_order.currentData(),
                     host=self.host.currentIndex(), limit=self.limit.value(), **self.options)
 
@@ -400,7 +452,7 @@ class Arena(QDialog):
         bar.addWidget(button('打开回放', self.load))
         self.save_btn = button('保存回放', self.save)
         bar.addWidget(self.save_btn)
-        self.trial_banner = warning_line('试验版 · 120 只    未实现的技能效果和魂印会跳过。建议与对战结果不可用于正式评测。')
+        self.trial_banner = warning_line('试验版 · 120 只    未实现的技能效果和魂印会跳过。对战结果不可用于正式评测。')
         box.addWidget(self.trial_banner)
         teams = layout(horizontal=True, spacing=12)
         box.addLayout(teams)
@@ -447,11 +499,11 @@ class Arena(QDialog):
         self.details.toggled.connect(self.show_log)
         strip.addWidget(self.details)
         self.visual = button('可视化推演', self.open_playback, 'compact')
-        self.visual.setToolTip('分阶段回放本局，或让双方在独立副本中自动推演')
+        self.visual.setToolTip('分阶段回放本局，或在副本中按合法动作列表首项演示')
         strip.addWidget(self.visual)
         strip.addWidget(button('查词条', self.open_terms, 'flat'))
-        self.advice = label('', 12, DIM)
-        strip.addWidget(self.advice)
+        self.action_hint = label('', 12, DIM)
+        strip.addWidget(self.action_hint)
         strip.addStretch()
         self.seed = label('', 12, DIM)
         strip.addWidget(self.seed)
@@ -461,7 +513,7 @@ class Arena(QDialog):
         box.addWidget(self.events, 1)
         controls_row = layout(horizontal=True)
         box.addLayout(controls_row)
-        controls_row.addWidget(label('按公开机制模拟  ·  不操作游戏  ·  默认未计装备', 12, DIM))
+        controls_row.addWidget(label('离线推演  ·  可在「阵容与配招」设置药剂', 12, DIM))
         controls_row.addStretch()
         controls_row.addWidget(button('重开', self.restart))
         self.undo = button('退回上一步', self.back)
@@ -514,7 +566,7 @@ class Arena(QDialog):
         if hasattr(self, 'term_view') and self.term_view.rules_version != b.rules_version:
             self.term_view.refresh()
         self.trial_banner.setVisible(experimental)
-        self.advice.setText('★ 试验建议，悬停查看缺失项。' if experimental else '★ 推演首选，可手动改选。')
+        self.action_hint.setText('手动选招，悬停查看缺失项。' if experimental else '请手动选择双方动作。')
         if experimental:
             from pvp.trial import skill_detail, skill_note, soul_note
         if getattr(self, 'ref_view', None) and self.ref_view.isVisible():
@@ -541,7 +593,6 @@ class Arena(QDialog):
             bench = [f'{p.name} {p.hp}' for p in b.teams[side] if p is not u]
             self.bench[side].setText('后备   '+('  /  '.join(bench) or '无'))
             q = self.move[side]
-            ranked = rank(b, side)
             with QSignalBlocker(q):
                 q.clear()
                 for action in b.actions(side):
@@ -558,12 +609,10 @@ class Arena(QDialog):
                     # visible below it, and in the tooltip for each candidate.
                     if note:
                         text = text.removesuffix(f'  【{note}】')
-                    q.addItem(('★  ' if action == ranked[0].command else '     ') + text, action)
+                    q.addItem(text, action)
                     annotate(q, q.count()-1, note, detail)
                     q.setItemData(q.count()-1, note, Qt.ItemDataRole.UserRole+1)
-                if ranked:
-                    q.setCurrentIndex(q.findData(ranked[0].command))
-                else:
+                if not q.count():
                     q.addItem('本局结束')
             self.update_move_note(side)
             q.setEnabled(not b.done and (not b.pending or side in b.pending))

@@ -1,6 +1,8 @@
 """Versioned trial soulmark branches. No standard soul dispatch."""
 from dataclasses import dataclass, replace
 
+from . import (soul_group_a, soul_group_a_special, soul_group_b, soul_group_c,
+               soul_group_d, soul_group_d_special)
 from . import trial_owner_terms as owners
 from .catalog import effectiveness
 from .soul_terms import _verified
@@ -64,7 +66,7 @@ _V5 = {
                  missing='与其他无效效果的优先级和切换保留待核'),
     1030: replace(_V4[1030], active=_V4[1030].active+'。50% 使对手属性技能无效，未触发则下次必定无效，携带 37198 时必定无效',
                   missing='与其他无效效果的优先级和切换保留待核'),
-    881: replace(_V4[881], active='光之惩戒形态全技能先制 +1，免弱化，攻击克制系数至少 2。攻击结束时按 280 分界附伤封属或吸取必暴。首次致死当回合保留 1 点体力，战阶结束解异常并令下三次攻击增伤 150%',
+    881: replace(_V4[881], active='光之惩戒形态所有技能先制 +1，免弱化，攻击克制系数至少 2。攻击结束时按 280 分界附伤封属或吸取必暴。首次致死当回合保留 1 点体力，战阶结束解异常并令下三次攻击增伤 150%',
                  missing='零伤攻击结束、战阶中断、增伤消耗与切换时点待核'),
     1017: replace(_V4[1017], active=_V4[1017].active+'。首次死亡时 50% 重生并消除对手强化和回合效果，未重生则令对手属性技能无效三回合',
                   missing='苍茫树海、重生血量和封属起算时点待核'),
@@ -104,6 +106,105 @@ _V5 = {
                   '登场双防 +1，战阶结束无强化则解异常。强化被消除或吸取时石化对手，未生效则消回合并加盾。攻击后有盾时先吸取并尝试石化，失败则全属性 +1，再按正段数附加固伤',
                   _AFTER_PENDING+'消强、吸取与反制先后顺序待核'),
 }
+
+
+_GROUPS = (soul_group_a, soul_group_a_special, soul_group_b, soul_group_c,
+           soul_group_d, soul_group_d_special)
+_BY_SOUL = {}
+for _group in _GROUPS:
+    for _soul, _row in _group.MARKS.items():
+        if _soul in _V5:
+            raise ValueError(f'试验魂印 {_soul} 重复注册')
+        _V5[_soul] = Partial(*_row)
+        _BY_SOUL[_soul] = _group
+
+
+# Openers opt in explicitly. A group-wide dispatcher is not evidence that
+# every owner receives an opening event (the trace must distinguish the two).
+_OPENERS = frozenset((396, 849, 1805, 1806, 1849, 1930, 1972, 1973, 2009,
+                      2046, 2117, 2128, 2139, 2162))
+
+
+# Optional entry points on the original 19 trial marks. Do not call a
+# generic no-op on every use: the audit records a dispatch even on a miss.
+_ORIGINAL_PHASES = {
+    'initialize': (1849, 1930),
+    'turn_end': (1930,),
+    'incoming_damage': (1583, 1905),
+    'extra_damage_bonus': (1810,),
+    'boosts_cleared': (1690,),
+    'extra_attack_reduction': (1930,),
+    'immune': (881,),
+    'action_end': (881,),
+    'survive_damage': (1017,),
+    'opponent_use': (740, 1030, 1579),
+    'on_attack': (1579,),
+    'after_turn': (1999,),
+    'use': (1014, 1932, 1999),
+    'used': (1727, 1848, 1849, 1930, 1932, 1999),
+    'enemy_entry': (1727,),
+    'verdict': (1727, 1999),
+    'damage_bonus': (881, 1014, 1727, 1932, 1999),
+    'before_extra_damage': (1932,),
+    'shield_broken': (1932,),
+    'skip_pp_cost': (1932,),
+    'lethal_damage': (821, 881, 1848),
+    'defeated': (821,),
+    'leave': (1014, 1932),
+}
+
+
+def get_hook(b, u, phase, allow_dead=False):
+    """Only explicitly roster-wide reactions may originate off the field."""
+    if b.rules_version < 5 or not u.trial_only or not b.experimental or (not u.hp and not allow_dead):
+        return None
+    if phase == 'initialize':
+        if (u.soul not in _OPENERS or b.phase != '开局' or b.turn != 1 or u.entries
+                or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u):
+            return None
+    elif u is not b.front(u.side):
+        if ((phase, u.soul) not in (('team_after_turn', 1972), ('status_attempt', 2038),
+                                      ('team_entry', 849), ('after_heal', 1985))
+                or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u
+                or u.memory['消逝']):
+            return None
+    group = _BY_SOUL.get(u.soul)
+    mark = _V5.get(u.soul)
+    if mark is None:
+        return None
+    if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
+        return None
+    if group is None:
+        hook = {'enter': original_enter, 'start': original_start, 'finish': original_finish}.get(phase)
+        if u.soul in _ORIGINAL_PHASES.get(phase, ()):
+            hook = globals()['original_' + phase]
+    elif group is soul_group_c and phase == 'use' and u.soul == 1898:
+        hook = group.skill_use
+    else:
+        hook = getattr(group, phase, None)
+    if hook:
+        _verified(u.soul, mark.eid, mark.expected)
+    return hook
+
+
+def enter(b, u, v):
+    if hook := get_hook(b, u, 'enter'):
+        hook(b, u, v)
+
+
+def start(b, u, v):
+    if hook := get_hook(b, u, 'start'):
+        hook(b, u, v)
+
+
+def finish(b, u, v):
+    if hook := get_hook(b, u, 'finish'):
+        hook(b, u, v)
+
+
+def after_turn(b, u, v):
+    if hook := get_hook(b, u, 'after_turn'):
+        hook(b, u, v)
 
 
 def partial_for(rules_version):
@@ -762,18 +863,6 @@ def original_finish(b, u, v):
         _record(b, u, '能力比较后恢复体力', recovered=gain)
 
 
-def enter(b, u, v):
-    original_enter(b, u, v)
-
-
-def start(b, u, v):
-    original_start(b, u, v)
-
-
-def finish(b, u, v):
-    original_finish(b, u, v)
-
-
 def _teammates(b, u):
     # Count roster slots, not reserve bodies. The three special species in
     # soulmark 1930 (皮皮, 比波, 波克尔) are outside the 120-pet roster.
@@ -857,6 +946,8 @@ def original_after_turn(b, u, v):
 
 def priority_bonus(b, u, mid):
     """Pure query. Priority is also requested when displaying available moves."""
+    if hook := get_hook(b, u, 'priority_bonus'):
+        return hook(b, u, mid) if mid in u.skills else 0
     if b.rules_version < 3 or u.uid not in (3577, 4605, 4355, 4677, 4808, 3740, 3512, 4358) or mid not in u.skills:
         return 0
     mark = _mark(b, u)
@@ -891,6 +982,10 @@ def priority_bonus(b, u, mid):
 def prepare(b, c):
     """Apply standing soul bonuses before move-specific power modifiers."""
     u = c.user
+    if hook := get_hook(b, u, 'prepare'):
+        if b._current_attack(c, u, c.target) and c.target.hp:
+            hook(b, c)
+        return
     if u.uid not in (4605, 4732, 4358, 4648, 4515) or not c.move.attack or c.invalid or c.missed:
         return
     mark = _mark(b, u)
@@ -953,6 +1048,10 @@ def after_attack(b, c):
             _record(b, u, '攻击伤害为零，下回合必暴', attack_damage=0)
             return
     if c.invalid or c.missed or c.damage <= 0:
+        return
+    if hook := get_hook(b, u, 'after_attack'):
+        if b._current_attack(c, u, v):
+            hook(b, c)
         return
     mark = _mark(b, u)
     if not mark or u.uid not in (3425, 3577, 3739, 4732, 4808, 4258, 4649, 4163):

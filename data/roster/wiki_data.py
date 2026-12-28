@@ -103,7 +103,7 @@ def save(folder,records):
     print('输出目录',folder)
     print('资料行',len(records),'技能数值行',sum(len(r['skills']) for r in records),'魂印版本数',sum(len(r['souls']) for r in records))
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description='一次读取首批精灵的公开数值。输出到新目录，不覆盖已有模型。')
+    p=argparse.ArgumentParser(description='一次读取首批精灵的公开数值。输出到新目录，不覆盖已有资料。')
     p.add_argument('--offline',type=Path,help='本地已保存的编号.html 测试目录')
     p.add_argument('--out',type=Path,required=True,help='新目录')
     p.add_argument('--seed-file',type=Path,default=BASE/'seed.json')
@@ -112,4 +112,4 @@ if __name__=='__main__':
         if a.out.exists():raise ValueError('目录已存在，请换一个输出路径')
         rows=crawl(json.loads(a.seed_file.read_text(encoding='utf8')),a.offline)
         save(a.out,rows)
-    except (ValueError,KeyError,IndexError,OSError,subprocess.CalledProcessError) as ex:sys.exit('未更新已有模型。'+str(ex))
+    except (ValueError,KeyError,IndexError,OSError,subprocess.CalledProcessError) as ex:sys.exit('未更新已有资料。'+str(ex))

@@ -23,7 +23,10 @@ def starfire_trigger(b, owner, foe, attack):
         b.inflict(owner, foe, status_name(code), chance=chance/100, later=True)
     else:
         _, turns = special_args(29466, 738)
-        foe.give('封攻' if b.legacy_replay else '星火抑制', turns, later=True)
+        if b.legacy_replay:
+            foe.give('封攻', turns, later=True)
+        else:
+            fx.suppress_next_attacks(foe, turns, starfire=True)
 
 
 def first_bonus(entries):

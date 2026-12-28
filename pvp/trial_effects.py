@@ -9,6 +9,10 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from . import primitives as fx, skill_terms as shared, trial_owner_terms as owners, trial_souls
+from .trial_hooks import dispatch as events
+from . import (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
+               trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
+               trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l, trial_extra_timing)
 from .catalog import DEFAULT, STAGES, effectiveness, parts, skill
 from .peak_terms import stage_change
 from .state import CONTROL, CURRENT_RULES
@@ -670,13 +674,18 @@ def _effect(sid, eid, a):
 
 # The release integrator explicitly registers reviewed modules. Never discover
 # handlers from the file system or trust an EID alone as evidence of coverage.
-EXTRAS = ()
+EXTRAS = (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
+          trial_extra_e, trial_extra_f, trial_extra_g, trial_extra_h,
+          trial_extra_i, trial_extra_j, trial_extra_k, trial_extra_l, trial_extra_timing)
 EXTRA_EVENTS = frozenset({
+    'before_opponent_damage', 'after_damage', 'reflect_status', 'after_ko', 'allow_zero_pp', 'use',
+    'enemy_heal', 'segment_hit', 'status_removed',
+    'before_damage', 'before_guard', 'lethal_damage',
     'enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end', 'defeated',
     'enemy_entry', 'used', 'missed', 'after_attack', 'on_attack', 'opponent_use', 'opponent_used',
     'damage_bonus', 'incoming_damage', 'shield_broken', 'boosts_cleared', 'purged', 'status_immunity',
 })
-_HIT_PHASES = frozenset({'hit', 'prepare', 'verdict'})
+_HIT_PHASES = frozenset({'hit', 'prepare', 'verdict', 'before_damage'})
 _EXTRA_PHASES = {
     'iconHit': _HIT_PHASES | EXTRA_EVENTS | {'priority'},
     'iconInherent': {'priority', 'invalid', 'prepare', 'used', 'missed', 'damage_bonus', 'enter'},
@@ -696,6 +705,20 @@ class _Extra:
             _record(b, c, label, self.eid, self.args, result)
 
 
+# These inherent mechanics require every listed clock. Do not relax the
+# whitelist for other skills that use the same equipment icon.
+_INHERENT_SEQUENCES = {
+    (37684, 1860, ()): ('priority', 'sure_hit'),
+    (37218, 2000, ()): ('priority', 'sure_hit'),
+    (36744, 2028, ()): ('sure_hit',),
+    (38492, 2028, ()): ('sure_hit',),
+    (37087, 2006, ()): ('invalid', 'opponent_use', 'opponent_used'),
+    (38086, 2345, ()): ('allow_zero_pp', 'priority'),
+    (29149, 2346, ()): ('allow_zero_pp', 'use'),
+    (29150, 2347, ()): ('allow_zero_pp', 'use'),
+}
+
+
 def _extra(sid, index, eid, args, tag, rules_version):
     """A provider certifies the entire (skill, effect, arguments) or returns None."""
     if tag not in _EXTRA_PHASES or (sid, eid) == (37742, 883):
@@ -711,13 +734,15 @@ def _extra(sid, index, eid, args, tag, rules_version):
     phases = compile_clause(sid, eid, args)
     if isinstance(phases, str):
         phases = (phases,)
+    sequence = _INHERENT_SEQUENCES.get((sid, eid, args)) if tag == 'iconInherent' else None
     if (not isinstance(phases, tuple) or not phases or any(type(p) is not str for p in phases)
-            or len(set(phases)) != len(phases) or not set(phases) <= _EXTRA_PHASES[tag]):
+            or len(set(phases)) != len(phases)
+            or (phases != sequence if sequence else not set(phases) <= _EXTRA_PHASES[tag])):
         return None
     if tag == 'iconHit' and (_HIT_PHASES.isdisjoint(phases)
                              or ('priority' in phases and 'hit' not in phases)):
         return None
-    if 'prepare' in phases or 'verdict' in phases:
+    if {'prepare', 'verdict', 'before_damage'}.intersection(phases):
         panel = trial_table()['skills'].get(str(sid))
         category = panel[1] if panel else combat()['skills'][str(sid)][0]
         if category not in (1, 2):
@@ -750,6 +775,7 @@ class _Plan:
     events: tuple = ()
     opponent_use: tuple = ()
     damage: tuple = ()
+    sure_hit: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -790,7 +816,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
     verdicts, per_turn, priority, deferred = [], [], [], []
     receive, before, events = [], [], []
-    opponent_use, damage = [], []
+    opponent_use, damage, sure_hit = [], [], []
     on_purge = ()
     stage_rows, indices = [], set()
 
@@ -833,7 +859,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                         events.append((phase, handler))
                     else:
                         {'prepare': prep, 'hit': hits, 'invalid': invalid,
-                         'priority': priority, 'verdict': verdicts}[phase].append(handler)
+                         'priority': priority, 'verdict': verdicts, 'sure_hit': sure_hit}[phase].append(handler)
                 if tag == 'iconInherent':
                     inherent.add(eid)
                 flags[i] = True
@@ -985,7 +1011,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
                  tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority),
                  tuple(deferred), tuple(receive), tuple((eid, a) for _, eid, a in before), tuple(events),
-                 tuple(opponent_use), tuple(damage))
+                 tuple(opponent_use), tuple(damage), tuple(sure_hit))
 
 
 def listeners(u, phase, rules_version):
@@ -1030,6 +1056,14 @@ def _record(b, c, label, eid, args, triggered):
     if b.ledger is not None:
         b.ledger.rule(b, c.user, label, bool(triggered),
                       seerapi=[dict(effect_id=eid, args=list(args))])
+
+
+def sure_hit(b, u, mid):
+    """Re-evaluate inherent guarantees at accuracy time on the actual move."""
+    if b.rules_version < 5 or mid not in u.skills:
+        return False
+    return any(extra.callback(b, u, mid, extra.eid, extra.args)
+               for extra in _plan(mid, b.rules_version).sure_hit)
 
 
 def priority_bonus(b, u, mid):

@@ -48,9 +48,9 @@ class BattleStage(QWidget):
     def display(self, frame, previous, animate):
         self.fade.stop()
         self.frame, self.previous = frame, previous
-        self.setAccessibleName('  '.join(f'{LABELS[s]} {u.name} 体力 {u.hp}/{u.maxhp}'
+        self.setAccessibleName('  '.join(f'{LABELS[s]} {u.name} 体力 {u.hp_label}'
                                          for s in (0, 1) for u in (frame.front(s),)))
-        self.setToolTip('\n'.join(f'{LABELS[s]}  {u.name}    {u.hp}/{u.maxhp}    ' + '  '.join(u.tags)
+        self.setToolTip('\n'.join(f'{LABELS[s]}  {u.name}    {u.hp_label}    ' + '  '.join(u.tags if u.hp else ())
                                   for s in (0, 1) for u in frame.teams[s]))
         if animate:
             self.fade.start()
@@ -96,7 +96,7 @@ class BattleStage(QWidget):
         text(p, x, 26, inner, 30, u.name, 21 if inner >= 370 else 18, WHITE, True)
         delta = f.change(side, self.previous)
         hp_y = 53 + max(0, top-120)*.35
-        text(p, x, hp_y, inner-97, 27, f'{u.hp}  /  {u.maxhp}', 18, WHITE, True, numeric=True)
+        text(p, x, hp_y, inner-97, 27, u.hp_label, 18, WHITE, True, numeric=bool(u.maxhp))
         if delta is None:
             change = '主位切换' if self.previous.front(side).uid == u.uid else '新登场'
             text(p, x, hp_y, inner, 26, change, 13, GOLD, True, RIGHT)
@@ -105,11 +105,11 @@ class BattleStage(QWidget):
                  True, RIGHT, True)
         bar_y = hp_y + 30
         p.fillRect(QRectF(x, bar_y, inner, 9), QColor('#354354'))
-        value = inner*u.hp/u.maxhp
+        value = inner*u.hp_fraction
         p.fillRect(QRectF(x, bar_y, value, 9), QColor(color))
         if delta and self.fade.state() == QVariantAnimation.State.Running:
             old = self.previous.front(side)
-            point = inner*old.hp/old.maxhp
+            point = inner*old.hp_fraction
             p.setOpacity(self.fade.currentValue())
             p.fillRect(QRectF(x+min(value, point), bar_y, abs(value-point), 9), QColor(WHITE))
             p.setOpacity(1)
@@ -128,10 +128,11 @@ class BattleStage(QWidget):
                 name = name.split('·')[-1]
             size = 11 if len(name)*12 > cell-8 else 12
             text(p, dx+3, top+9, cell-6, 20, name, size, ink, active, CENTER)
-            pending = any(s.startswith('副位') for s in member.tags)
-            value = member.hp or ('接替' if pending else 'KO')
-            text(p, dx+4, top+28, cell-8, 19, value, 13, ink, True, CENTER, not pending)
-            p.fillRect(QRectF(dx+5, top+49, (cell-10)*member.hp/member.maxhp, 2), QColor(ink))
+            value = member.hp or ('KO' if member.maxhp else '消逝')
+            if not member.hp and any(s.startswith('副位') for s in member.tags):
+                value = '接替'
+            text(p, dx+4, top+28, cell-8, 19, value, 13, ink, True, CENTER, bool(member.hp))
+            p.fillRect(QRectF(dx+5, top+49, (cell-10)*member.hp_fraction, 2), QColor(ink))
 
 
 class Playback(QDialog):
@@ -155,7 +156,7 @@ class Playback(QDialog):
             self.source.addItem('本局回放', 'record')
         self.source.addItem('示例 · 规则 4', 'demo')
         if not match.battle.done:
-            self.source.addItem('本局自动推演', 'auto')
+            self.source.addItem('本局固定演示', 'auto')
             if not match.steps and (match.battle.experimental or match.setup['left'] != list(LEFT)
                                     or match.setup['right'] != list(DEFAULT_RIGHT)):
                 self.source.setCurrentIndex(self.source.findData('auto'))
@@ -229,7 +230,7 @@ class Playback(QDialog):
         b = self.timeline.match.battle
         notice = '试验池  ·  未实现项跳过' if b.experimental else '标准池'
         self.notice.setText(f'规则 {b.rules_version}   /   {notice}')
-        self.hint.setText('双方按建议出招，原局不变' if self.auto else
+        self.hint.setText('每次取双方合法动作首项，原局不变' if self.auto else
                           '示例面板，非实战数据' if mode == 'demo' else '仅回放已结算步骤，原局不变')
         self.index = -1
         with QSignalBlocker(self.table):

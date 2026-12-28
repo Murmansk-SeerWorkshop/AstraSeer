@@ -93,14 +93,87 @@
     }
     return count?{lo,hi,min,max,count}:null;
   }
+  const actionFields=["skill_events","damage_events","heal_events","item_events","switch_events"];
+  const inRange=(x,lo,hi)=>Number.isInteger(x)&&x>=lo&&x<=hi;
+  function settled(s) {
+    return s.settled||s.wait||s.replacement||s.enemy_drop||
+      (s.phase!=null&&!["选招","出招","choice","decision"].includes(s.phase))||
+      (s.events!=null&&(!Array.isArray(s.events)||s.events.some(e=>e?.kind)))||
+      actionFields.some(k=>s[k]!=null&&(!Array.isArray(s[k])||s[k].length));
+  }
+  function visibleCounters(skills) {
+    const seen=new Set();
+    if(!Array.isArray(skills))return false;
+    for(const a of skills) {
+      if(!inRange(a?.slot,1,5)||!inRange(a.max_pp,1,99)||!inRange(a.pp,0,a.max_pp))continue;
+      if(seen.has(a.slot))return false;
+      seen.add(a.slot);
+    }
+    return seen.size>=2;
+  }
+  function choicePet(p,manual) {
+    const name=p?.name,source=p?.source??(manual?"manual":null);
+    if(typeof name!=="string"||!/^[一-鿿A-Za-z0-9][一-鿿A-Za-z0-9·-]{0,31}$/.test(name)||
+       ["未知","遮挡","未确认","未识别"].includes(name)||!["ocr","manual"].includes(source)||
+       p.slot_pending||p.trial_only||p.trial||p.experimental||p.confidence&&p.confidence!=="observed"||
+       p.id!=null&&!inRange(p.id,1,99999))return null;
+    // Timeline checks both the exact standard roster name and any supplied ID.
+    return p.id==null?{name,source}:{name,source,id:p.id};
+  }
+  function choiceRow(s) {
+    if(!inRange(s?.turn,1,50)||!["live","video","image","manual"].includes(s.source)||
+       s.schema!=null&&s.schema!=="battle-screen-v1"||s.experimental||s.trial_only||s.trial||s.demo||
+       s.confidence&&s.confidence!=="observed"||s.choiceConflict||settled(s))return null;
+    if(s.edited||s.source==="manual"||s.choiceConfirmed!==undefined) {
+      if(s.choiceConfirmed!==true)return null;
+    } else if(s.source==="image"||s.choiceStable!==true||s.usable!==true||!visibleCounters(s.skills))return null;
+    const me=choicePet(s.me,s.source==="manual"),enemy=choicePet(s.enemy,s.source==="manual");
+    if(!me||!enemy||!inRange(s.me.max,1,99999)||!inRange(s.me.hp,1,s.me.max)||
+       s.enemy.percent_conflict||!valid(s.enemy.pct)||s.enemy.pct<=0||s.enemy.pct>100)return null;
+    return {turn:s.turn,me:{...me,hp:s.me.hp,max:s.me.max},enemy:{...enemy,pct:s.enemy.pct}};
+  }
+  function openingRows(readings) {
+    const result=[];
+    for(const row of readings) {
+      const turn=row?.turn;
+      if(!inRange(turn,1,50))continue;
+      const previous=result.at(-1);
+      if(previous&&turn<previous.turn)break;
+      // Never splice in a later reading, even when the first bar was hidden.
+      if(previous?.turn===turn)continue;
+      // Journal events compare to the preceding frame, often in the *previous*
+      // turn. A leading change without that context is not a safe opener.
+      const action=!previous&&Array.isArray(row.events)&&row.events.some(e=>e?.side!=="neutral");
+      result.push((!action&&choiceRow(row))||{turn});
+    }
+    return result;
+  }
+  function choiceStamp(s) {
+    if(!s?.usable||!s.me||!s.enemy||!Array.isArray(s.skills))return null;
+    return JSON.stringify([signature(s),s.source,s.me.source,s.enemy.source,s.me.slot_pending,
+      s.enemy.slot_pending,s.enemy.percent_conflict,s.me.confidence,s.enemy.confidence,
+      s.confidence,s.phase,Boolean(settled(s))]);
+  }
   // A live read needs agreement on the round and identities before we replace
   // an earlier reading. Blank frames and unrecognized fields never become zero.
   class Stable {
-    constructor() { this.reset(); }
+    constructor() { this.clear(); }
+    clear() {this.openings=new Map();this.reset();}
     reset() {this.last=null;}
+    observe(s) {
+      const key=choiceStamp(s);
+      if(inRange(s?.turn,1,50)){
+        if(!this.openings.has(s.turn))this.openings.set(s.turn,key);
+        else if(!key||key!==this.openings.get(s.turn)){
+          this.openings.set(s.turn,null);
+          s.choiceConflict=true;
+        }
+      }
+      return key;
+    }
     accept(s) {
-      if(!s||!s.usable){this.reset();return false;}
-      const fingerprint=signature(s);
+      const fingerprint=this.observe(s);
+      if(!fingerprint){this.reset();return false;}
       const confirmed=this.last===fingerprint;
       this.last=fingerprint;
       return confirmed;
@@ -111,6 +184,7 @@
     clear(){
       this.readings=[];this.pictures=new Map();this.known=new Map();
       this.statusByTurn=new Map();this.constraints=new Map();
+      this.inherited=new WeakSet();
     }
     get last(){return this.readings[this.readings.length-1]||null;}
     get rounds(){
@@ -129,9 +203,19 @@
       if(!replace&&before&&s.turn<before.turn)return "restart";
       if(replace&&before&&this.readings.length>1&&s.turn<this.readings[this.readings.length-2].turn)return "restart";
       if(!replace&&before&&s.turn===before.turn&&before.locked)return "locked";
-      if(!replace&&identified(s.me)&&s.status==="unknown"&&this.statusByTurn.has(s.turn+"|"+s.me.name))
+      if(!replace&&identified(s.me)&&s.status==="unknown"&&this.statusByTurn.has(s.turn+"|"+s.me.name)){
         s.status=this.statusByTurn.get(s.turn+"|"+s.me.name);
-      if(!replace&&before&&signature(before)===signature(s))return "same";
+        this.inherited.add(s);
+      }
+      if(!replace&&before&&signature(before)===signature(s)){
+        // A paused video's first frame can later pass the live two-frame gate.
+        // Keep the original timestamp, source, events and manual corrections.
+        if(s.source==="video"&&s.choiceStable===true&&!s.edited&&!before.edited&&
+           s.choiceConfirmed===undefined&&before.choiceConfirmed===undefined&&
+           this.readings[this.readings.length-2]?.turn!==s.turn&&
+           choiceRow(s)&&choiceStamp(before)===choiceStamp(s))before.choiceStable=true;
+        return "same";
+      }
       if(replace&&before)this.readings.pop();
       if(replace) {
         this.known.clear();
@@ -140,10 +224,47 @@
       if(identified(s.me)&&s.status!=="unknown")this.statusByTurn.set(s.turn+"|"+s.me.name,s.status);
       else if(replace)this.statusByTurn.delete(s.turn+"|"+s.me.name);
       s.at=s.at||new Date().toISOString();
+      // Derived HP/PP deltas replace the incoming events list. Retain a veto
+      // from typed action evidence even if it was the only phase indicator.
+      if(s.events!=null&&settled(s))s.settled=true;
       s.events=changes(this.last,s);
       this.readings.push(s);
       this.remember(s,portraits);
       if(replace)for(const id of this.pictures.keys())if(!this.known.has(id))this.pictures.delete(id);
+      return "added";
+    }
+    correctAt(index,row) {
+      if(!inRange(index,0,this.readings.length-1)||!inRange(row?.turn,1,999)||
+         !row.me||!row.enemy||!Array.isArray(row.skills)||row.skills.length!==slots.length||
+         !row.skills.every(a=>a&&typeof a==="object"))return "invalid";
+      const rows=this.readings,old=rows[index];
+      if(row.turn<rows[index-1]?.turn||row.turn>rows[index+1]?.turn)return "restart";
+      const edit={...row,edited:true,at:old.at};
+      // Replacing the values must not erase evidence that action already began.
+      for(const k of ["source","media_time","phase","choiceConflict","experimental","trial_only","trial","demo",
+                      "settled","wait","replacement","enemy_drop",...actionFields])
+        if(old[k]!=null)edit[k]=old[k];
+      if(row.turn!==old.turn){
+        if(rows[index-1]?.turn===old.turn)edit.choiceConflict=true;
+        if(rows[index+1]?.turn===old.turn)rows[index+1].choiceConflict=true;
+      }
+      rows[index]=edit;
+      this.known.clear();this.statusByTurn.clear();
+      for(const [i,s] of rows.entries()){
+        const key=s.turn+"|"+s.me.name;
+        if(this.inherited.has(s))s.status="unknown";
+        if(identified(s.me)){
+          if(s.status!=="unknown")this.statusByTurn.set(key,s.status);
+          else if(s.edited)this.statusByTurn.delete(key);
+          else if(this.statusByTurn.has(key)){
+            s.status=this.statusByTurn.get(key);
+            this.inherited.add(s);
+          }
+        }
+        if(i>=index)s.events=changes(rows[i-1],s);
+        this.remember(s);
+      }
+      for(const id of this.pictures.keys())if(!this.known.has(id))this.pictures.delete(id);
       return "added";
     }
     remember(s,pics=[]) {
@@ -175,9 +296,12 @@
       this.constraints.set(name,{rows,mode,known,candidates});
     }
     exportLines(){
-      return this.readings.map(row=>{
+      return this.readings.map((row,i)=>{
         const inference=identified(row.enemy)&&this.constraints.get(row.enemy.name);
         const data={schema:"battle-screen-v1",...copy(row)};
+        // Desktop HUD replay also understands "unknown". Do not let it fill
+        // a missing decision from an unconfirmed or later screen reading.
+        if(data.phase==null&&(row.turn===this.readings[i-1]?.turn||!choiceRow(row)))data.phase="unknown";
         if(inference) {
           const {rows,mode,known}=inference;
           data.manual_enemy_evidence={rows,mode,known};
@@ -187,7 +311,8 @@
       }).join("\n")+"\n";
     }
   }
-  const api={blank,slots,copy,valid,identified,samePet,confirmName,signature,changes,possible,estimate,Stable,Journal};
+  const api={blank,slots,copy,valid,identified,samePet,confirmName,signature,changes,possible,estimate,Stable,Journal,
+    choiceRow,openingRows};
   if(typeof module!=="undefined")module.exports=api;
   else root.Battle=api;
 })(globalThis);

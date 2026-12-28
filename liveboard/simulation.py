@@ -1,7 +1,6 @@
 """Read-only phase views of a verified Match. No capture or game-window input."""
 from dataclasses import dataclass
 
-from pvp.advice import rank
 from pvp.session import LABELS, STATS, Match, outcome
 from pvp.trace import verify
 
@@ -30,6 +29,15 @@ class Member:
     maxhp: int
     tags: tuple
 
+    @property
+    def hp_fraction(self):
+        # 消逝 removes the entire maximum. Keep the real 0/0 in the snapshot.
+        return self.hp / self.maxhp if self.maxhp else 0.
+
+    @property
+    def hp_label(self):
+        return f'{self.hp} / {self.maxhp}' if self.maxhp else '消逝'
+
 
 def _member(u):
     tags = []
@@ -56,7 +64,8 @@ def _member(u):
             tags.append(f'{name} 待生效')
         elif effect.value:
             tags.append(f'{name} {effect.stop-u.turn}回合')
-    tags.extend(f'{k} ×{v}' for k, v in u.charges.items() if v and k != '已破先制')
+    tags.extend((f'{k} {v}%' if k == '下次忽略双防' else f'{k} ×{v}')
+                for k, v in u.charges.items() if v and k != '已破先制')
     return Member(u.uid, u.name, u.element, u.lead, u.hp, u.maxhp, tuple(tags))
 
 
@@ -100,7 +109,7 @@ class Timeline:
         """Play one more legal decision on our copy, only in automatic mode."""
         b = self.match.battle
         if not b.done:
-            self._play([rank(b, s)[0].command for s in (0, 1)])
+            self._play([b.actions(s)[0] for s in (0, 1)])
 
     def _play(self, commands):
         b = self.match.battle

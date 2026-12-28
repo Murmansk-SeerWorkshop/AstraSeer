@@ -8,6 +8,8 @@ try {
         $Python = "$PSScriptRoot\build\desktop-venv\Scripts\python.exe"
         if (-not (Test-Path -LiteralPath $Python)) { $Python = "$PSScriptRoot\.venv\Scripts\python.exe" }
     }
+    & $Python -B -m tools.check_public release
+    if ($LASTEXITCODE) { throw 'Check the public index and local changes before building.' }
     & $Python -B -c "import PyInstaller, numpy, PIL.Image, PIL.ImageFont, PySide6.QtWidgets"
     if ($LASTEXITCODE) { throw 'Check the Windows build dependencies in README.md.' }
     & "$PSScriptRoot\liveboard\build_ocr.ps1"
@@ -30,7 +32,11 @@ try {
         & $Python -B -m PyInstaller --noconfirm --distpath $stage seer.spec
         if ($LASTEXITCODE) { throw 'PyInstaller build failed.' }
 
-        # Use the frozen allowlist, including the two Windows-only test modules.
+        $env:Path = $savedPath
+        & $Python -B -m tools.check_bundle $candidate
+        if ($LASTEXITCODE) { throw 'Package content check failed. Previous release preserved.' }
+
+        # Run the tests against the candidate before replacing the existing release.
         $verify = @'
 import os, subprocess, sys
 sys.frozen = True

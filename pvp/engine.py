@@ -6,7 +6,8 @@ from .effects import Effects
 from .ledger import Ledger
 from .trace import TracedRandom
 from .settlement import count_survivors
-from . import attack_rules, conditions, field_rules, move_rules, passives, registry
+from . import attack_rules, conditions, field_rules, items, move_rules, passives, registry
+from . import trial_passives as trial, soul_group_b_special as team_rules
 from .registry import KITS, SOUL_HANDLERS  # Re-export for existing callers.
 
 
@@ -17,7 +18,7 @@ class Battle(Effects):
 
     def __init__(self, left, right, seed=1, *, host=0, limit=50,
                  tie_break='random', turn_end_order='host', audit=False, legacy_replay=False,
-                 experimental=False, rules_version=CURRENT_RULES):
+                 experimental=False, rules_version=CURRENT_RULES, inventory=None):
         if type(experimental) is not bool or (experimental and legacy_replay):
             raise ValueError('试验模式开关须为布尔值且不可用于旧版回放。')
         if type(rules_version) is not int or not 1 <= rules_version <= CURRENT_RULES:
@@ -42,6 +43,7 @@ class Battle(Effects):
         self.log = []
         self.teams = []
         self.party = [{}, {}]
+        items.initialize(self, inventory)
         self.previous_fixed = self.this_fixed = 0
         for side, rows in enumerate((left, right)):
             if not 1 <= len(rows) <= 6:
@@ -68,13 +70,30 @@ class Battle(Effects):
             for u in self.teams[side]:
                 self.trigger('initialize', u)
             field_rules.initialize_team(self, side)
+        arrivals = self._entry_batch(self.order)
         for side in self.order:
             self.enter(self.front(side))
+        registry.trial_entries(self, arrivals)
         self.start()
         self.opening = self.log[:]
 
     def front(self, side):
         return self.teams[side][self.index[side]]
+
+    def present(self, u):
+        """Glossary 239. Ordinary defeat does not remove a member from the party."""
+        return self.rules_version < 5 or not u.memory['消逝']
+
+    def members(self, side):
+        """Current roster for passives. Preserve physical slots for history and replay."""
+        return (u for u in self.teams[side] if self.present(u))
+
+    def previous_member(self, side):
+        slot = self.previous[side]
+        if slot is not None:
+            old = self.teams[side][slot]
+            if self.present(old):
+                return old
 
     def enemy(self, u):
         return self.front(1-u.side)
@@ -91,12 +110,16 @@ class Battle(Effects):
             self.timeline.append(dict(turn=self.turn, phase=name))
 
     def trigger(self, phase, u, *args):
-        func = registry.soul_handler(u, phase)
+        func = (registry.trial_soul_handler(self, u, phase) if u.trial_only
+                else registry.soul_handler(u, phase))
         if func:
             if self.ledger is not None:
                 # Dispatch is observable even if a conditional handler does nothing.
                 self.timeline.append(dict(turn=self.turn, phase=self.phase, hook=phase,
                                           side=u.side, slot=u.slot, uid=u.uid, soul=u.soul))
+            if u.trial_only and phase != 'opponent_used':
+                payload = args if phase in registry.GROUP_SOUL_PHASES else ()
+                return func(self, u, self.enemy(u), *payload)
             return func(self, u, *args)
 
     def snapshot(self):
@@ -105,10 +128,17 @@ class Battle(Effects):
                     party=[dict(x) for x in self.party], previous_fixed=self.previous_fixed,
                     this_fixed=self.this_fixed, done=self.done, winner=self.winner)
 
+    def _entry_batch(self, sides):
+        if self.rules_version >= 5 and self.experimental:
+            return tuple((u, u.entries+1) for u in map(self.front, sides))
+        return ()
+
     def enter(self, u):
         u.rival = self.enemy(u)
         u.rival.rival = u
         u.entries += 1
+        if self.experimental and self.rules_version >= 5:
+            trial.enter(self, u)
         if self.party[u.side].pop('后继失先', False):
             u.give('失先', 1, removable=False)
         self.note(u, '登场' + (f'，{u.lead}主位' if u.lead else ''))
@@ -122,6 +152,8 @@ class Battle(Effects):
                 self.note(u, f'试验 · {note}（EID {u.soul_eid}）')
         self.trigger('enter', u)
         field_rules.entered(self, u)
+        if self.experimental and self.rules_version >= 5:
+            trial.team_entry(self, u)
 
     def start(self):
         self._phase('回合开始')
@@ -130,6 +162,10 @@ class Battle(Effects):
             for u in team:
                 u.turn = self.turn
                 if u.memory['消逝']:
+                    # A skill used before vanishing still counts in its own turn.
+                    # Do not carry it (or its status attempts) into later turns.
+                    if self.rules_version >= 5:
+                        u.reset_turn()
                     continue
                 field_rules.expire_blessing(self, u)
                 u.reset_turn()
@@ -142,7 +178,12 @@ class Battle(Effects):
             u.stay += 1
             u.field_turns += 1
             field_rules.before_start(self, u)
+            if self.experimental and self.rules_version >= 5:
+                team_rules.team_start(self, u)
+                if not u.hp or u is not self.front(side):
+                    continue
             self.trigger('start', u)
+            registry.trial_event(self, u, 'start')
         # Start-of-turn clearing, drains and forced switches can already be lethal.
         self.resolve_ko(during_start=True)
         if not self.done and not self.pending:
@@ -162,12 +203,15 @@ class Battle(Effects):
                    and (n or self.free_pp(u, mid) or '超频' in u.status)]
         if (not u.value('禁换') and not {'瘫痪', '凝滞'}.intersection(u.status)
                 and field_rules.can_switch(u, self.enemy(u))):
-            options.extend('switch:'+str(i) for i in self.choices(side))
+            options.extend('switch:'+str(i) for i in self.choices(side)
+                           if team_rules.can_switch_in(self, self.teams[side][i]))
+        options.extend(items.available(self, side))
         return options or ['wait']
 
-    @staticmethod
-    def free_pp(u, mid):
-        return field_rules.free_pp(u, mid)
+    def free_pp(self, u, mid):
+        return (field_rules.free_pp(u, mid) or bool(trial.invoke(self, u, 'allow_zero_pp', mid))
+                or bool(trial.invoke(self, u, 'free_pp', mid))
+                or bool(registry.equipped_event(self, u, 'allow_zero_pp', mid)))
 
     def switch(self, side, slot, *, entering=False, replacement=False, during_start=False):
         self._switch_group([(side, slot)], entering=entering, replacement=replacement,
@@ -181,6 +225,9 @@ class Battle(Effects):
             for side, slot in swaps:
                 self.switch(side, slot, entering=entering, replacement=replacement, during_start=during_start)
             return
+        if self.experimental and self.rules_version >= 5 and not (entering or replacement):
+            for side, slot in swaps:
+                trial.invoke(self, self.front(side), 'switch_transfer', '主动', self.teams[side][slot])
         transfers = [self._leave(side, entering, replacement) for side, _ in swaps]
         for side, slot in swaps:
             self.index[side] = slot
@@ -194,14 +241,24 @@ class Battle(Effects):
                 if u.turn != self.turn+1:
                     u.turn = self.turn+1
                     u.reset_turn()
+        arrivals = self._entry_batch(side for side, _ in swaps)
+        for u, _ in arrivals:
+            field_rules.successor_defenses(self, u)
         for (side, _), transfer in zip(swaps, transfers):
             self._arrive(side, transfer, entering, replacement, during_start)
+        registry.trial_entries(self, arrivals)
 
     def _leave(self, side, entering, replacement):
         old = self.front(side)
-        transfer = field_rules.transfer(old, entering, replacement)
+        transfer = field_rules.transfer(self, old, entering, replacement)
         self.trigger('leave', old)
+        if not replacement and old.hp:
+            registry.leave(self, old, reason='驱逐' if entering else '主动')
         old.reset_field()
+        if self.experimental and self.rules_version >= 5:
+            # Only the current entry can count as a voluntary switch. A forced
+            # return in this same turn must not inherit the old entry's marker.
+            old.temp.pop('已切换', None)
         if self.rules_version >= 3:
             # A forced return in the same turn is a new entry, with no command.
             for key in ('选择技能', '选择编号', '精灵先制'):
@@ -234,32 +291,52 @@ class Battle(Effects):
             return True
         return False
 
+    def effective_move(self, u, mid):
+        """Preview a legal slot's current move without spending PP or marks."""
+        original = u.skills[mid]
+        return registry.transformed_move(self, u) or original
+
     def priority(self, side, mid, *, against=None):
         u = self.front(side)
-        m = u.skills[mid]
-        if '束缚' in u.status or u.value('失先'):
+        m = self.effective_move(u, mid)
+        if ('束缚' in u.status or u.value('失先')
+                or (self.experimental and self.rules_version >= 5
+                    and u.hp*100 < u.maxhp*u.value('低体失先阈值'))):
             # Glossary 14 also suppresses priority contingent on the opposing move.
             if self.rules_version == 1 and against is not None:
                 return move_rules.opposed_priority(0, mid, self.enemy(u), against)
             return 0
         value = m.priority + u.value('先制') - u.value('降先制') + u.value('登场先制')
+        if self.rules_version >= 5 and u.charges['后继技能强化']:
+            value += u.marks['后继技能先制']
         value += u.temp['先制'] + ('超频' in u.status) + bool(u.value('觉醒'))
         if m.attack:
             value += u.value('攻击先制') + u.temp['攻击先制']
             if u.charges['攻击先制']:
                 value += 2
-        value += move_rules.priority_bonus(self, u, mid)
-        value += registry.priority_bonus(self, u, mid)
+        value += move_rules.priority_bonus(self, u, mid, move=m)
+        value += registry.priority_bonus(self, u, mid, move=m)
+        if self.experimental and self.rules_version >= 5:
+            value += u.value('帝君队友先制')
+            value -= u.value('唱词降先制') + u.value('装备降先制') + u.value('归零屏障降先制')
+            if not m.attack and u.charges['格劳恩斯·属性限制']:
+                value -= 2
         if against is not None:
-            return move_rules.opposed_priority(value, mid, self.enemy(u), against)
+            opposing = registry.transformed_move(self, self.enemy(u)) if isinstance(against, int) else None
+            value = move_rules.opposed_priority(value, m.id, self.enemy(u), against, replacement=opposing)
+        if self.experimental and team_rules.no_priority(self, u, m, value):
+            return 0
         return value
 
     def _priorities(self, commands):
         # Skill priority converts to unit priority only in a skill vs skill turn.
         if not all(isinstance(cmd, int) for cmd in commands):
             return (0, 0)
-        return (self.priority(0, commands[0], against=commands[1]),
-                self.priority(1, commands[1], against=commands[0]))
+        values = (self.priority(0, commands[0], against=commands[1]),
+                  self.priority(1, commands[1], against=commands[0]))
+        if self.experimental and self.rules_version >= 5:
+            return trial.capped_priorities(self, values)
+        return values
 
     def _order_actions(self, commands, priorities=None):
         # Replacing a unit happens before attacks, but never grants first-strike bonuses.
@@ -268,6 +345,15 @@ class Battle(Effects):
             return self.order[::-1]
         if len(skills) == 1:
             return skills[0], 1-skills[0]
+        if self.rules_version >= 5:
+            # 574/754 change the order only. Preserve actual numerical
+            # priority for moves whose power or hit count depends on it.
+            forced = [s for s in skills if self.front(s).value('必先') or self.party[s].get('下招必先必中')
+                      or self.front(s).charges['首招必先必中']
+                      or (self.front(s).trial_only and self.front(s).value('攻击必先')
+                          and self.effective_move(self.front(s), commands[s]).attack)]
+            if len(forced) == 1:
+                return forced[0], 1-forced[0]
         if priorities is None:
             priorities = self._priorities(commands)
         a, b = ((priorities[s], self.front(s).stat('spe')) for s in (0, 1))
@@ -277,10 +363,32 @@ class Battle(Effects):
             first = int(b > a)
         return first, 1-first
 
+    def _before_impact(self, c):
+        """One window after vetoes and before the move's direct damage."""
+        if c.bonus or c.segment or self.rules_version < 5 or not self.experimental:
+            return True
+        if c.move.attack and c.target.trial_only and registry._active_pair(self, c):
+            registry.equipped_event(self, c.target, 'before_opponent_damage', c)
+            if not registry._active_pair(self, c):
+                c.interrupted, c.raw = True, 0
+                return False
+        if c.user.soul == 1718:
+            self.trigger('before_impact', c.user, c)
+            if not registry._active_pair(self, c):
+                c.interrupted = True
+                c.raw = 0
+                return False
+        return True
+
     def strike(self, c):
         u, v, m = c.user, c.target, c.move
         if not m.attack:
             return
+        if self.rules_version >= 5 and c.ignore_defense is None and self._current_attack(c, u, v):
+            c.ignore_defense = u.charges.pop('下次忽略双防', 0)
+        if self.experimental and self.rules_version >= 5 and not c.bonus and u.value('冰呪'):
+            c.crit = True
+            c.ignore_reduction = max(c.ignore_reduction, .2)
         if u.spend('破晓'):
             self.purge(v)
             c.crit = True
@@ -295,7 +403,7 @@ class Battle(Effects):
         stab = attack_rules.power_and_type(self, c)
         mul = c.factor * (1.5 if stab else 1)
         if c.crit:
-            resistance = v.resist['暴击'] + passives.extra_resistance(v)
+            resistance = passives.damage_resistance(self, v, '暴击')
             mul *= 2 * max(0, 100-resistance)/100
         power = c.power // 2 if '烧伤' in u.status else c.power
         attack, defense_stat = attack_rules.stats(c, offense, defense, rules_version=self.rules_version)
@@ -308,6 +416,13 @@ class Battle(Effects):
                 power=power, attack=attack, defense=defense_stat, factor=c.factor, stab=stab,
                 coefficient=mul, roll=roll, base=raw)
         increase = attack_rules.damage_bonus(self, c, u.value('增伤') + u.temp['增伤'])
+        # Preview the 2383 percentage for this roll. Guard or critical vetoes
+        # still leave it available for a later attack.
+        next_bonus = c.next_attack_bonus
+        if next_bonus is None and self.rules_version >= 5 and u.trial_only and self._current_attack(c, u, v):
+            next_bonus = u.charges['下次攻击增伤']
+        if next_bonus:
+            increase += next_bonus/100
         if self.rules_version >= 2 and '星赐' in u.status:
             increase += .3  # Glossary 265 and helper 174: ordinary, additive.
         c.multiplier *= (1 + increase) * (1 + u.value('额外增伤'))
@@ -326,22 +441,64 @@ class Battle(Effects):
             self.set_hp(u, u.hp-c.cost, '消耗')
             self.note(u, f'消耗 {c.cost} 体力')
         attack_rules.pierce_reduction(self, c)
-        if c.crit and not c.bonus and (v.value('免暴') or v.spend('抵暴')):
+        exposed = c.crit and self.attack_immunity_disabled(v)
+        if c.crit and not exposed and not c.bonus and (v.value('免暴') or v.spend('抵暴')):
             attack_rules.crit_blocked(self, v)
             c.invalid = c.blocked = True
+            trial.invoke(self, v, 'crit_blocked', c)
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '免暴或抵暴')
             return
-        if c.crit and v.value('反暴'):
+        if not self._before_impact(c):
+            return
+        # 2240/2336 may change power or an independent factor after the
+        # last veto. Reuse the roll and projected stats. Re-entering stats()
+        # would spend one-use penetration twice.
+        if (u.trial_only and self.rules_version >= 5 and not c.segment
+                and self._current_attack(c, u, v) and registry._active_pair(self, c)):
+            previous = c.power, c.multiplier
+            registry.trial_event(self, u, 'before_damage', c)
+            if not registry._active_pair(self, c):
+                c.interrupted, c.raw = True, 0
+                return
+            if previous != (c.power, c.multiplier):
+                if previous[1]:
+                    c.before_multiplier = c.multiplier / previous[1]
+                power = c.power // 2 if '烧伤' in u.status else c.power
+                raw = base_damage(power, attack, defense_stat, mul, roll)
+                c.raw = max(c.floor, u.value('最低伤害'), int(raw * c.multiplier))
+                if '沸涌' in v.status:
+                    c.raw = max(c.raw, v.maxhp*(5 if c.crit else 3)//10)
+                if self.ledger is not None:
+                    c._formula.update(power=power, base=raw, multiplier=c.multiplier)
+        if c.next_attack_bonus is None and next_bonus is not None:
+            c.next_attack_bonus = next_bonus
+            if next_bonus:
+                u.charges.pop('下次攻击增伤', None)
+        # Soul 2005 needs the attack to land. Damage immunity may still
+        # reduce this attack to zero after the once-per-skill trigger.
+        if (self.rules_version >= 5 and v.soul == 2005 and not c.segment
+                and self._current_attack(c, u, v) and v.spend('古龙减伤')):
+            v.give('古龙非真减半', 1, removable=False)
+        if c.hit_multiplier is None:
+            c.hit_multiplier = registry.before_damage(self, c)
+        if c.hit_multiplier and c.hit_multiplier > 1:
+            # Reuse the original roll. Scale the formula, never a damage floor.
+            c.multiplier *= c.hit_multiplier
+            c.raw = max(c.raw, int(raw * c.multiplier))
+            if self.ledger is not None:
+                c._formula['multiplier'] = c.multiplier
+        # Effect 692 deducts HP as a consequence of critical damage immunity.
+        if c.crit and not exposed and v.value('反暴'):
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '反暴')
             self.set_hp(u, u.hp-c.raw, '反暴', src=v)
             self.blessing(u)
-        elif c.crit and v.value('免暴伤'):
+        elif c.crit and not exposed and v.value('免暴伤'):
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '免疫暴击伤害')
             self.note(v, '免疫暴击伤害')
-        elif c.crit and v.reserve:
+        elif c.crit and not exposed and v.reserve:
             if self.ledger is not None:
                 self.ledger.blocked(self, c, '双人魂印免疫暴击伤害')
             self.note(v, '双人魂印免疫暴击伤害')
@@ -355,24 +512,34 @@ class Battle(Effects):
         return registry.hit(self, c)
 
     def execute(self, u, mid, first):
-        if self.ledger is None:
-            return self._execute(u, mid, first)
-        prior, self.ledger.skill = self.ledger.skill, mid
+        if self.ledger is not None:
+            prior, self.ledger.skill = self.ledger.skill, mid
+        previous = u.temp.pop('属性招禁异常', None)
         try:
             return self._execute(u, mid, first)
         finally:
-            self.ledger.skill = prior
+            u.temp.pop('属性招禁异常', None)
+            if previous is not None:
+                u.temp['属性招禁异常'] = previous
+            if self.ledger is not None:
+                self.ledger.skill = prior
 
     def _execute(self, u, mid, first):
         v, m = self.enemy(u), u.skills[mid]
-        if set(CONTROL).intersection(u.status) or u.value('停动') or move_rules.bound(u, v):
+        if (set(CONTROL).intersection(u.status) or u.value('停动')
+                or self.annihilated(u) or move_rules.bound(u, v)):
             self.note(u, '无法行动')
             return
         if not u.pp[mid] and not self.free_pp(u, mid):
             self.note(u, '技能次数已被清空')
             return
+        replacement = registry.transformed_move(self, u)
+        if replacement:
+            m = replacement
+            if self.ledger is not None:
+                self.ledger.skill = m.id
         self.note(u, '使用 ' + m.name)
-        if u.trial_only:
+        if u.trial_only and not replacement:
             from .trial import missing
             skipped = missing(u.uid, mid, rules_version=self.rules_version)
             if skipped:
@@ -381,23 +548,67 @@ class Battle(Effects):
                     self.ledger.rule(self, u, '试验 · 跳过未实现效果', False, skipped=list(skipped))
         u.temp['本招先制'] = (u.temp['精灵先制'] if '精灵先制' in u.temp
                           else self.priority(u.side, mid))
-        force = bool(self.trigger('before_use',u,m))
+        # 1862 tests the original slot's PP, including legal zero-PP uses.
+        force = bool(self.trigger('before_use', u, u.skills[mid] if u.uid == 4661 else m))
         old_pp = u.pp[mid]
-        u.spend_pp(mid)
+        if not trial.invoke(self, u, 'skip_pp_cost', mid):
+            u.spend_pp(mid)
         if self.ledger is not None:
             self.ledger.pp(self, u, mid, old_pp, u.pp[mid], '出招')
+        if (self.experimental and self.rules_version >= 5 and not m.attack
+                and u.spend('格劳恩斯·属性限制')):
+            u.temp['属性招禁异常'] = 1
+        if replacement:
+            u.memory.pop('入魅', None)
         self.trigger('spent',u,m)
         u.uses[mid] += 1
         u.temp['使用技能'] += 1
         u.streak = u.streak + 1 if mid == u.last_move else 1
         u.last_move = mid
-        c = Cast(u, v, m, first, power=m.power, bypass=force)
+        if u.uid == 3524 and self.rules_version >= 5:
+            if replacement:
+                u.marks['上次入魅'] = True
+            else:
+                u.marks.pop('上次入魅', None)
+        inherited = field_rules.successor_multiplier(self, u, m)
+        c = Cast(u, v, m, first, power=m.power, bypass=force, multiplier=inherited)
+        c.pp_before_use = old_pp
+        if replacement:
+            c.original_id = mid
+            mid = m.id  # All inherent and hit checks below use the actual move.
+        # 574. Reaching actual use spends the first grant even on an invalid
+        # move. Its second grant requires a landed attack, possibly much later.
+        team_grants = self.rules_version >= 5 and u is self.front(u.side)
+        next_sure = team_grants and self.party[u.side].pop('下招必先必中', False)
+        if team_grants and u.spend('首招必先必中'):
+            next_sure = True
+        personal = bool(team_grants and m.attack and u.charges['个人下次必暴'])
+        next_crit = personal or bool(team_grants and m.attack and self.party[u.side].get('下次命中必暴'))
+        if u.trial_only:
+            registry.equipped_event(self, u, 'use', c)
+        if not registry.soul_use(self, c):
+            c.invalid = True
+            return c
         move_rules.on_use(self, c)
         if c.invalid:
             return c
-        c.invalid = bool(u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属') or (m.fifth and '沉默' in u.status)
+        if not registry.opponent_use(self, c):
+            c.invalid = True
+            return c
+        team_seal = not m.attack and self.rules_version >= 5 and self.party[u.side].get('全队封属截止', 0) >= self.turn
+        star_seal = not m.attack and self.rules_version >= 5 and self.experimental and u.value('星海之浸')
+        round_seal = (self.rules_version >= 5 and self.experimental
+                      and self.party[u.side].get('攻击失效回合' if m.attack else '属性失效回合') == self.turn)
+        c.invalid = bool(c.invalid or u.value('技能无效') or u.spend('技能无效') or u.value('封攻' if m.attack else '封属')
+                         or (m.fifth and '沉默' in u.status) or team_seal or star_seal or round_seal
                          or (not m.attack and self.chance(u.value('概率封属'))))
         locked = move_rules.locked(u)
+        if team_seal:
+            self.note(u, '全队封属令属性技能无效')
+        if star_seal:
+            self.note(u, '星海之浸令属性技能无效')
+        if round_seal:
+            self.note(u, '本回合攻击技能无效' if m.attack else '本回合属性技能无效')
         if not m.attack and (locked or u.spend('封属') or self.party[u.side].pop('下一属性无效', False)):
             c.invalid = True
         if m.attack and self.party[u.side].pop('下一攻击无效', False):
@@ -407,22 +618,40 @@ class Battle(Effects):
         if move_rules.dream_blocked(self, c):
             c.invalid = c.blocked = True
         u.temp['限制攻效'] = bool(locked and m.attack)
-        c.pierce = m.attack and move_rules.pierces(u, mid, rules_version=self.rules_version)
+        # 1508 is inherent. Short-circuit before the usual one-use pierce charge.
+        c.pierce = m.attack and (
+            (first and registry.trial_attack_has(c, 1508, rules_version=self.rules_version))
+            or move_rules.pierces(u, mid, rules_version=self.rules_version))
         mute_hit = u.spend('首招附加失效')
         mute_hit |= u.spend('命中失效') if m.attack else bool(u.value('属性命中失效'))
         suppression = move_rules.suppression(c)
-        c.broke_guard = bool(c.pierce and move_rules.has_guard(v))
+        if self.rules_version >= 5 and self.experimental:
+            # 2145 mutes hit clauses. 1776 also suppresses attack damage.
+            mute_hit |= bool(u.value('技能命中失效'))
+            if m.attack and u.value('攻击失效'):
+                suppression = suppression or '攻击失效'
+        exposed = m.attack and self.attack_immunity_disabled(v)
+        c.broke_guard = bool(c.pierce and not exposed and move_rules.has_guard(v))
         if m.attack and not c.pierce:
-            if (v.value('免攻') or v.spend('免攻') or (self.legacy_replay and v.temp.pop('魔君抵挡', 0))
+            if ((not exposed and (v.value('免攻') or v.spend('免攻')))
+                    or (self.legacy_replay and v.temp.pop('魔君抵挡', 0))
                     or move_rules.blocks(self, c)):
                 c.invalid = c.blocked = True
         if m.attack and u.charges['暴击强制命中']:
             c.checked_crit = True
-            c.crit = (bool(u.value('必暴')) or self.party[u.side].get('辛之印记', 0) >= self.turn
+            c.crit = (next_crit or bool(u.value('必暴')) or self.party[u.side].get('辛之印记', 0) >= self.turn
                       or self.chance(m.crit, cast=c, check='crit'))
             c.bypass = c.bypass or (c.crit and u.spend('暴击强制命中'))
-        sure = m.sure or u.value('觉醒') or u.value('必中') or c.bypass or move_rules.sure_hit(u, mid)
-        accuracy = scaled(round(m.accuracy*100), u.stage('acc')) / 100
+        sure = next_sure or m.sure or u.value('觉醒') or u.value('必中') or c.bypass or move_rules.sure_hit(u, mid)
+        if self.experimental and self.rules_version >= 5:
+            sure = (sure or team_rules.sure_attack(self, u, m) or trial.invoke(self, u, 'sure_hit', c)
+                    or registry.trial_sure_hit(self, u, m))
+        if not sure and v.memory['曝'] and registry.trial_attack_has(c, 2382, rules_version=self.rules_version):
+            sure = True
+        accuracy_stage = u.stage('acc')
+        if accuracy_stage < 0 and registry.trial_attack_has(c, 1750, rules_version=self.rules_version):
+            accuracy_stage = 0
+        accuracy = scaled(round(m.accuracy*100), accuracy_stage) / 100
         if m.attack and '混乱' in u.status:
             accuracy *= .2
         if m.attack and '易燃' in u.status:
@@ -454,17 +683,41 @@ class Battle(Effects):
         elif not c.invalid and not c.missed:
             move_rules.before_hit(self, u, v)
             if m.attack:
+                c.crit = c.crit or next_crit
                 registry.prepare(self, c)
                 self.trigger('prepare',u,c)
+            else:
+                self._before_impact(c)
             self.strike(c)
-            for _ in range(c.hits-1):
-                if c.invalid or not u.hp or not v.hp:
+            if m.attack and u.trial_only:
+                registry.trial_event(self, u, 'segment_hit', c, 0)
+            if next_crit and self._current_attack(c, u, v):
+                self.party[u.side].pop('下次命中必暴', None)
+                if personal:
+                    c.personal_crit = u.spend('个人下次必暴')
+            for index in range(1, c.hits):
+                if c.invalid or c.interrupted or not u.hp or not v.hp:
                     break
-                segment = Cast(u, v, m, first, power=c.power, damage_guard=c.damage_guard,
+                segment = Cast(u, v, m, first, power=c.power, segment=index,
+                               original_id=c.original_id,
+                               crit=next_crit, damage_guard=c.damage_guard,
+                               multiplier=inherited*c.before_multiplier, ignore_defense=c.ignore_defense,
+                               ignore_positive_defense=c.ignore_positive_defense, reflect_guard=c.reflect_guard,
+                               immunity_guard=c.immunity_guard, half_guards=c.half_guards,
+                               next_attack_bonus=c.next_attack_bonus, ignored_shield=c.ignored_shield,
+                               ignore_shield=self.rules_version >= 5 and u.trial_only and c.ignore_shield,
+                               hit_multiplier=c.hit_multiplier,
                                pierce=self.rules_version >= 3 and c.pierce,
                                hit_muted=c.hit_muted, bypass=c.bypass)
                 self.strike(segment)
+                if u.trial_only:
+                    registry.trial_event(self, u, 'segment_hit', segment, index)
                 c.damage_guard |= segment.damage_guard
+                c.ignored_positive_defense |= segment.ignored_positive_defense
+                c.reflect_guard |= segment.reflect_guard
+                c.immunity_guard |= segment.immunity_guard
+                c.half_guards = segment.half_guards
+                c.ignored_shield = segment.ignored_shield
                 c.raw += segment.raw
                 c.damage += segment.damage
                 c.crit |= segment.crit
@@ -474,8 +727,8 @@ class Battle(Effects):
             self.ledger.blocked(self, c, '技能无效' if c.invalid else '未命中')
         if c.invalid or c.missed:
             self.note(u, '技能无效' if c.invalid else '未命中')
-        if (not c.invalid and not c.missed) or c.bypass:
-            if m.attack:
+        if not c.interrupted and ((not c.invalid and not c.missed) or c.bypass):
+            if m.attack and c.hit_multiplier is None:
                 self.cleanse(v, ['睡眠'])
             if c.hit_muted and not c.bypass:
                 self.note(u, ('攻击' if m.attack else '属性') + '技能命中效果失效')
@@ -492,16 +745,27 @@ class Battle(Effects):
     def after_use(self, c):
         u, v, m = c.user, c.target, c.move
         if m.attack:
-            v.temp['被攻击'] += 1
+            # Glossary 466. Using an attack and landing it are distinct events.
+            landed = self.rules_version < 5 or self._current_attack(c, u, v)
+            if landed:
+                v.temp['被攻击'] += 1
             move_rules.after_attack(self, c)
             if c.damage and '雷解' in u.status:
                 self.damage(u, v, c.damage*6//10, '真实')
-            self.on_attacked(u, v, c.damage)
+            self.on_attacked(u, v, c.damage, landed)
+            registry.on_attack(self, c)
+            if self.experimental and self.rules_version >= 5 and self._current_attack(c, u, v):
+                trial.landed(self, c)
             if u.value('吸血'):
                 self.heal(u, c.damage*u.value('吸血'))
         move_rules.used(self, c)
+        if self.experimental and self.rules_version >= 5 and not c.bonus:
+            trial.successor_used(self, c)
+            trial.soul_group_c.carrier_used(self, u, v, c)
         if v.hp and v is self.enemy(u):
             self.trigger('opponent_used',v,c)
+            if not c.bonus and v.entries == c.target_entry:
+                registry.trial_event(self, v, 'opponent_used', c)
         move_rules.after_use(self, c)
 
     def action_start(self, u, action):
@@ -537,12 +801,21 @@ class Battle(Effects):
             if with_hooks:
                 if u.hp:
                     self.trigger('after_turn', u, self.enemy(u))
+                    registry.after_turn(self, u)
                 field_rules.after_turn(self, side)
+                if self.experimental and self.rules_version >= 5:
+                    trial.team_after_turn(self, side)
 
     def action_end(self, u):
         if u.hp:
             self.trigger('acted', u)
         field_rules.action_end(self, u)
+        registry.action_end(self, u)
+        if self.rules_version >= 5 and u is self.front(u.side) and self.enemy(u).trial_only:
+            # 841 can reset HP before a fall interrupts the second action.
+            self.trigger('opponent_action_end', self.enemy(u))
+        if self.experimental and self.rules_version >= 5:
+            u.temp['行动结束'] = 1
 
     def end_phase(self, *, interrupted=False):
         # A fall at the first action boundary cancels only the battle-end window.
@@ -553,7 +826,11 @@ class Battle(Effects):
                 u = self.front(side)
                 if u.hp:
                     self.trigger('battle_end', u, self.enemy(u))
+                    registry.finish(self, u)
                     field_rules.battle_end(self, u)
+                    if self.experimental and self.rules_version >= 5:
+                        team_rules.team_finish(self, u)
+                    registry.trial_event(self, u, 'finish')
                 elif not u.temp['不触发遗愿'] and not u.memory['消逝']:
                     self.trigger('fallen_at_end', u, self.enemy(u))
         self._phase('回合结束')
@@ -568,6 +845,8 @@ class Battle(Effects):
         ko = not v.hp and not v.reserve and not v.temp['主动退场']
         registry.move_hook(self, 'verdict', c, ko)
         move_rules.verdict(self, c, ko)
+        if ko:
+            registry.after_ko(self, c)
 
     def team_phase(self):
         for side in self.order:
@@ -610,6 +889,19 @@ class Battle(Effects):
             self.note(u, '退场')
             if not u.temp['不触发遗愿'] and not u.memory['消逝']:
                 self.trigger('defeated', u)
+                registry.trial_event(self, u, 'defeated')
+                if self.experimental and self.rules_version >= 5:
+                    trial.soul_group_c.carrier_defeated(self, u, self.enemy(u))
+                field_rules.grant_successor_resistance(self, u)
+            # Cleanup also applies on the last KO or while awaiting a manual choice.
+            registry.leave(self, u, reason='献祭' if u.temp['主动退场'] else '阵亡')
+        if self.experimental and self.rules_version >= 5:
+            for side in self.order:
+                winner = self.front(side)
+                if winner.hp and self.enemy(winner).out:
+                    if winner.soul == 574:
+                        self.trigger('post_ko', winner)
+                    trial.soul_group_c.carrier_victory(self, winner, self.enemy(winner))
         live = [any(u.hp for u in team) for team in self.teams]
         if not all(live):
             self.done = True
@@ -692,6 +984,16 @@ class Battle(Effects):
             elif cmd.startswith('switch:') and self.front(s).hp:
                 swaps.append((s, int(cmd[7:])))
         self._switch_group(swaps)
+
+        # Practice timing pending a discriminating field observation. A potion
+        # is a non-skill decision. The opposing move retains first-strike rights.
+        if any(cmd in items.COMMANDS for cmd in commands):
+            self._phase('使用药剂')
+            for side in self.initiative:
+                user = selected[side]
+                if (commands[side] in items.COMMANDS and user.hp
+                        and user is self.front(side) and self.enemy(user).hp):
+                    items.use(self, user, commands[side])
 
         casts = {}
         interrupted = False

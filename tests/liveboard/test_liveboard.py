@@ -175,7 +175,10 @@ class LocalOnly(unittest.TestCase):
             code, page = self.request(asset)
             self.assertEqual(code, 200)
             self.assertGreater(len(page), 80)
-        self.assertEqual(self.request('/api/info')[0], 200)
+        code, body = self.request('/api/info')
+        self.assertEqual(code, 200)
+        self.assertEqual(set(json.loads(body)), {'engine', 'error', 'gameWindow', 'key', 'roster'})
+        self.assertEqual(self.request('/api/odds', b'{}', content_type='application/json')[0], 403)
         for path in ('/../start.py', '/.git/config', '/reader.py', '/api/read'):
             self.assertEqual(self.request(path)[0], 404)
         self.assertEqual(self.request('/', host='example.test')[0], 403)

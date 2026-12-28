@@ -1,4 +1,4 @@
-"""Offline PvP rules. The old simulation weights and global arena are independent."""
+"""Offline PvP battle rules."""
 
 from .engine import Battle
 
