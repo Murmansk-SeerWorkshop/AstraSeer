@@ -832,13 +832,19 @@ class Effects:
             amount = trial.pending(self, dst, kind, amount, cast, event)
         if (self.rules_version >= 5 and dst.trial_only and not silent and amount >= dst.hp > 0
                 and dst is self.front(dst.side)):
+            # Resolve the soul first. Only a still-lethal packet reaches an equipped rescue.
+            original = amount
             retained = self.trigger('lethal_damage', dst, kind, amount, cast)
             if retained is not None:
                 if type(retained) is not int or not 0 <= retained <= amount:
                     raise ValueError('致死处理后的伤害应为不超过原值的非负整数')
-                if event and retained < amount:
-                    event['prevented'] = event.get('prevented', 0)+amount-retained
                 amount = retained
+            if amount >= dst.hp > 0:
+                retained = registry.equipped_event(self, dst, 'lethal_damage', kind, amount, cast)
+                if retained is not None:
+                    amount = retained
+            if event and amount < original:
+                event['prevented'] = event.get('prevented', 0)+original-amount
         if event:
             event['pending'] = amount
         loss = min(dst.hp, amount)

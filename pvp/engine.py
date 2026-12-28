@@ -349,7 +349,9 @@ class Battle(Effects):
             # 574/754 change the order only. Preserve actual numerical
             # priority for moves whose power or hit count depends on it.
             forced = [s for s in skills if self.front(s).value('必先') or self.party[s].get('下招必先必中')
-                      or self.front(s).charges['首招必先必中']]
+                      or self.front(s).charges['首招必先必中']
+                      or (self.front(s).trial_only and self.front(s).value('攻击必先')
+                          and self.effective_move(self.front(s), commands[s]).attack)]
             if len(forced) == 1:
                 return forced[0], 1-forced[0]
         if priorities is None:
@@ -642,7 +644,8 @@ class Battle(Effects):
             c.bypass = c.bypass or (c.crit and u.spend('暴击强制命中'))
         sure = next_sure or m.sure or u.value('觉醒') or u.value('必中') or c.bypass or move_rules.sure_hit(u, mid)
         if self.experimental and self.rules_version >= 5:
-            sure = sure or team_rules.sure_attack(self, u, m) or trial.invoke(self, u, 'sure_hit', c)
+            sure = (sure or team_rules.sure_attack(self, u, m) or trial.invoke(self, u, 'sure_hit', c)
+                    or registry.trial_sure_hit(self, u, m))
         if not sure and v.memory['曝'] and registry.trial_attack_has(c, 2382, rules_version=self.rules_version):
             sure = True
         accuracy_stage = u.stage('acc')

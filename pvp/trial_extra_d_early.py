@@ -15,13 +15,17 @@ CLAUSES = {
     (29050, 702, (2,)): ('hit', 'used'),
     (37558, 727, ()): ('hit', 'turn_end', 'leave'),
     (29160, 783, (3, 3)): ('hit', 'boosts_cleared'),
+    (37000, 818, ()): ('prepare', 'hit', 'after_damage'),
+    (25939, 1085, (3, 300, 300)): ('hit', 'after_damage'),
     (25513, 1181, (3, 80, 20, 1)): ('hit', 'used'),
 }
 _KEYS = {
     166: '对手属性降命中', 187: '对手属性回血', 406: '受击定额回复',
     524: '被击败疲惫', 613: '火系攻击无效', 702: '暴击回满',
-    783: '失强附伤', 1181: '随招失明或弱化',
+    783: '失强附伤', 1085: '荒芜之界附伤', 1181: '随招失明或弱化',
 }
+_LOSS_ENTRY, _LOSS = '逆流龙叹入场', '逆流龙叹承伤'
+_RESPONDING = '荒芜之界附伤中'
 
 
 def _current(user, target, c):
@@ -44,6 +48,40 @@ def leave(b, u, v, sid, eid, args, reason):
     return False
 
 
+def after_damage(b, u, v, sid, eid, args, kind, loss, c, reflected):
+    # Helper 169. Unqualified damage means attack damage. Observe actual
+    # loss after protection, excluding immunity, conversion and zero HP loss.
+    if (kind != '攻击' or not u.hp or not v.hp or type(loss) is not int or loss <= 0
+            or (c is not None and (not _current(v, u, c) or not b._current_attack(c, v, u)))):
+        return False
+    if eid == 818 and not reflected:
+        # Glossaries 409, 412. Observe only, before this turn's action. The
+        # turn-local counters survive a forced return, so bind the entry too.
+        if u.temp[_LOSS_ENTRY] != u.entries:
+            u.temp[_LOSS_ENTRY] = u.entries
+            u.temp[_LOSS] = 0
+        u.temp[_LOSS] += loss
+        return False
+    if (eid != 1085 or u.value(_KEYS[eid]) != sid or loss >= args[1]
+            or u.temp[_RESPONDING]):
+        return False
+    # Tag 60828. The new fixed packet is not itself a reflection.
+    u.temp[_RESPONDING] = 1
+    try:
+        return bool(b.damage(u, v, args[2], '固定', reason='荒芜之界'))
+    finally:
+        u.temp.pop(_RESPONDING, None)
+
+
+def prepare(b, c, eid, args):
+    u = c.user
+    if eid != 818 or u.temp[_LOSS_ENTRY] != u.entries or not u.temp[_LOSS]:
+        return False
+    # Freeze before this attack can itself cause HP loss.
+    c._trial_818 = (u.turn, u.temp[_LOSS])
+    return True
+
+
 def hit(b, c, eid, args):
     u, v = c.user, c.target
     if not u.hp or not _current(u, v, c):
@@ -55,6 +93,11 @@ def hit(b, c, eid, args):
             return False
         u.stages.update(old['stages'])
         return True
+    if eid == 818:
+        # Same 51801 feedback group as 580 and 855. Spend before dispatch.
+        turn, amount = c.__dict__.pop('_trial_818', (None, 0))
+        return bool(turn == u.turn and v.hp and amount and b.damage(
+            u, v, amount, '百分比', reflected=True, reason='逆流龙叹'))
     # 313. 702 explicitly starts next turn. 1181 includes this use, as on
     # 1255. The remaining timers extend when the opponent has already acted.
     later = eid == 702 or (eid != 1181 and v.acted)
@@ -68,7 +111,11 @@ def opponent_use(b, u, v, sid, eid, args, c):
         return False
     if c.move.attack:
         # skill_effect_param 22 points to element_type 3 (fire).
-        if eid == 613 and not c.invalid and combat()['elements'][str(args[1])] in parts(c.move.element):
+        # As in H's veto, let a prior ban spend its own charge. Setting
+        # c.invalid first would short-circuit the engine's 技能无效 check.
+        if (eid == 613 and not c.invalid and not v.value('技能无效') and not v.charges['技能无效']
+                and not v.value('封攻') and not v.charges['封攻']
+                and combat()['elements'][str(args[1])] in parts(c.move.element)):
             c.invalid = True
             return True
     elif eid == 166:

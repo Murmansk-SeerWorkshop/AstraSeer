@@ -680,7 +680,7 @@ EXTRAS = (trial_extra_a, trial_extra_b, trial_extra_c, trial_extra_d,
 EXTRA_EVENTS = frozenset({
     'before_opponent_damage', 'after_damage', 'reflect_status', 'after_ko', 'allow_zero_pp', 'use',
     'enemy_heal', 'segment_hit', 'status_removed',
-    'before_damage', 'before_guard',
+    'before_damage', 'before_guard', 'lethal_damage',
     'enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end', 'defeated',
     'enemy_entry', 'used', 'missed', 'after_attack', 'on_attack', 'opponent_use', 'opponent_used',
     'damage_bonus', 'incoming_damage', 'shield_broken', 'boosts_cleared', 'purged', 'status_immunity',
@@ -708,6 +708,10 @@ class _Extra:
 # These inherent mechanics require every listed clock. Do not relax the
 # whitelist for other skills that use the same equipment icon.
 _INHERENT_SEQUENCES = {
+    (37684, 1860, ()): ('priority', 'sure_hit'),
+    (37218, 2000, ()): ('priority', 'sure_hit'),
+    (36744, 2028, ()): ('sure_hit',),
+    (38492, 2028, ()): ('sure_hit',),
     (37087, 2006, ()): ('invalid', 'opponent_use', 'opponent_used'),
     (38086, 2345, ()): ('allow_zero_pp', 'priority'),
     (29149, 2346, ()): ('allow_zero_pp', 'use'),
@@ -771,6 +775,7 @@ class _Plan:
     events: tuple = ()
     opponent_use: tuple = ()
     damage: tuple = ()
+    sure_hit: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -811,7 +816,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
     verdicts, per_turn, priority, deferred = [], [], [], []
     receive, before, events = [], [], []
-    opponent_use, damage = [], []
+    opponent_use, damage, sure_hit = [], [], []
     on_purge = ()
     stage_rows, indices = [], set()
 
@@ -854,7 +859,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
                         events.append((phase, handler))
                     else:
                         {'prepare': prep, 'hit': hits, 'invalid': invalid,
-                         'priority': priority, 'verdict': verdicts}[phase].append(handler)
+                         'priority': priority, 'verdict': verdicts, 'sure_hit': sure_hit}[phase].append(handler)
                 if tag == 'iconInherent':
                     inherent.add(eid)
                 flags[i] = True
@@ -1006,7 +1011,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
                  tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority),
                  tuple(deferred), tuple(receive), tuple((eid, a) for _, eid, a in before), tuple(events),
-                 tuple(opponent_use), tuple(damage))
+                 tuple(opponent_use), tuple(damage), tuple(sure_hit))
 
 
 def listeners(u, phase, rules_version):
@@ -1051,6 +1056,14 @@ def _record(b, c, label, eid, args, triggered):
     if b.ledger is not None:
         b.ledger.rule(b, c.user, label, bool(triggered),
                       seerapi=[dict(effect_id=eid, args=list(args))])
+
+
+def sure_hit(b, u, mid):
+    """Re-evaluate inherent guarantees at accuracy time on the actual move."""
+    if b.rules_version < 5 or mid not in u.skills:
+        return False
+    return any(extra.callback(b, u, mid, extra.eid, extra.args)
+               for extra in _plan(mid, b.rules_version).sure_hit)
 
 
 def priority_bonus(b, u, mid):

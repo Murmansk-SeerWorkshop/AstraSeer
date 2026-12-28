@@ -6,6 +6,7 @@ and logs triggers. Equipped listeners still require their own active source.
 from dataclasses import replace
 from sys import float_info
 
+from . import trial_extra_j_damage as damage, trial_extra_j_order as order, trial_extra_j_rage as rage
 from .catalog import STAGES, effectiveness
 from .state import Cast
 from .terms import status_name
@@ -13,8 +14,9 @@ from .trial_hooks import eligible
 
 
 CLAUSES = {
-    (24184, 81, (3,)): 'hit',
-    (28587, 81, (2,)): 'hit',
+    **order.CLAUSES,
+    **damage.CLAUSES,
+    **rage.CLAUSES,
     (17226, 127, (100, 2)): ('hit', 'incoming_damage'),
     (27981, 127, (100, 3)): ('hit', 'incoming_damage'),
     (24506, 576, (3, 300)): 'hit',
@@ -39,6 +41,7 @@ CLAUSES = {
     (27926, 1469, (3, 30)): 'hit',
     (28601, 1469, (3, 30)): 'hit',
     (28835, 1469, (3, 30)): 'hit',
+    (27925, 1792, (150,)): 'hit',
     (36669, 1840, (100,)): ('prepare', 'damage_bonus'),
     (38625, 1840, (100,)): ('prepare', 'damage_bonus'),
     (37383, 1897, (2, 200, 2, 50)): 'hit',
@@ -56,7 +59,7 @@ CLAUSES = {
     (38677, 2638, ()): 'priority',
     (38678, 2653, ()): 'hit',
 }
-TAGS = {eid: 'iconInherent' if eid in (2458, 2500, 2501, 2638) else 'iconHit'
+TAGS = {eid: 'iconInherent' if eid in (1860, 2000, 2028, 2458, 2500, 2501, 2638) else 'iconHit'
         for _, eid, _ in CLAUSES}
 _REDUCTION = '攻击额外减伤来源'
 _ELEMENTS = ('自然', '光', '冰', '超能', '神灵')
@@ -80,7 +83,13 @@ def _active(b, u, sid, eid, args, phase):
 def priority(b, u, mid, eid, args):
     if not _active(b, u, mid, eid, args, 'priority'):
         return 0
+    if eid in (1860, 2000):
+        return order.priority(b, u, mid, eid, args)
     return int(u.maxhp > b.enemy(u).hp)
+
+
+def sure_hit(b, u, mid, eid, args):
+    return bool(_active(b, u, mid, eid, args, 'sure_hit') and order.sure_hit(b, u, mid, eid, args))
 
 
 def prepare(b, c, eid, args):
@@ -88,6 +97,8 @@ def prepare(b, c, eid, args):
     if (not _active(b, u, c.id, eid, args, 'prepare') or not v.hp or not b._current_attack(c, u, v)
             or not c.allows(eid)):
         return False
+    if eid == 2654:
+        return rage.prepare(b, c)
     if eid == 696:
         # Same curve as 32045. The engine counted this use before prepare.
         # Only this cast's critical roll changes, never the cached panel.
@@ -180,16 +191,23 @@ def _clear_protection(b, u, v, turns):
     return bool(shields or covers)
 
 
+def _landed(b, c, eid, args, phase):
+    u, v = c.user, c.target
+    return (_active(b, u, c.id, eid, args, phase) and not c.bonus
+            and (c.bypass or not (c.invalid or c.missed or c.hit_muted))
+            and b.enemy(u) is v and u.entries == c.user_entry and v.entries == c.target_entry)
+
+
+def verdict(b, c, eid, args, ko):
+    return bool(_landed(b, c, eid, args, 'verdict') and damage.verdict(b, c, eid, args, ko))
+
+
 def hit(b, c, eid, args):
     u, v = c.user, c.target
-    if (not _active(b, u, c.id, eid, args, 'hit') or c.bonus
-            or ((c.invalid or c.missed or c.hit_muted) and not c.bypass)
-            or b.enemy(u) is not v or u.entries != c.user_entry or v.entries != c.target_entry):
+    if not _landed(b, c, eid, args, 'hit'):
         return False
-    # All legal status moves of 3512 and 4600 are already sure hits. 3541
-    # can equip 21698, so 23270 cannot use the shared sure-hit marker.
-    if eid == 81:
-        u.give('必中', args[0], later=True)
+    if eid in (81, 694):
+        return order.hit(b, c, eid, args)
     # Glossary 313, matching fx.ON_ACTION for defensive turn effects.
     elif eid == 127:
         if not b.chance(args[0] / 100):
@@ -214,6 +232,8 @@ def hit(b, c, eid, args):
     elif eid == 850:
         u.give('源生战力', args[0], c.id, later=v.acted)
         start(b, u, v, c.id, eid, args)
+    elif eid in (855, 1068):
+        return damage.hit(b, c, eid, args)
     elif eid == 871:
         u.give('最低伤害', *args, later=True)
     elif eid == 1043:
@@ -239,6 +259,14 @@ def hit(b, c, eid, args):
         # Same effect as 38391 in blade.py. Starts before the next clause
         # (notably 28835 / 57), and only scales fixed and percentage damage.
         u.give('千铭粉伤', args[0], args[1]/100)
+    elif eid == 1792:
+        # Slot 4. As for 1327, the shield matches actual HP loss. Use the
+        # non-stacking rule of glossary 145, retaining a larger existing shield.
+        amount = args[0] if b.effective_shield(u) else 2 * args[0]
+        lost = b.element_damage(u, v, amount, '光暗影', reason='圣临巡礼')
+        if lost and u.hp and b.front(u.side) is u and u.entries == c.user_entry:
+            u.shield = max(u.shield, lost)
+        return bool(lost)
     elif eid == 1897:
         # The two formatted conditions are siblings. Check boosts before
         # removal so success cannot accidentally also grant heal reduction.
@@ -272,6 +300,8 @@ def hit(b, c, eid, args):
         if not b.purge(v):
             return False
         b.pp(u, 99)
+    elif eid in (2654, 2655):
+        return rage.hit(b, c, eid, args)
     else:
         return False
     return True
@@ -305,7 +335,11 @@ def invalid(b, c, eid, args):
 
 
 def used(b, u, v, sid, eid, args, c):
-    if (not _listener(b, u, v, sid, eid, args, 'used') or c is None or c.id != sid or c.user is not u
+    if not _listener(b, u, v, sid, eid, args, 'used'):
+        return False
+    if eid in (2654, 2655):
+        return rage.used(b, u, v, sid, eid, args, c)
+    if (c is None or c.id != sid or c.user is not u
             or c.user_entry != u.entries or '择系' not in u.marks
             or (u.marks['择系'], u.turn) != getattr(c, '_trial_j_element', None)):
         return False
@@ -316,6 +350,22 @@ def used(b, u, v, sid, eid, args, c):
 
 def _listener(b, u, v, sid, eid, args, phase):
     return b.enemy(u) is v and _active(b, u, sid, eid, args, phase)
+
+
+def enter(b, u, v, sid, eid, args):
+    return _listener(b, u, v, sid, eid, args, 'enter') and rage.observe_charges(u)
+
+
+def after_damage(b, u, v, sid, eid, args, kind, loss, c, reflected):
+    if not _listener(b, u, v, sid, eid, args, 'after_damage'):
+        return False
+    return damage.after_damage(b, u, v, sid, eid, args, kind, loss, c, reflected)
+
+
+def lethal_damage(b, u, v, sid, eid, args, kind, amount, c):
+    if not _listener(b, u, v, sid, eid, args, 'lethal_damage'):
+        return amount
+    return damage.lethal_damage(b, u, v, sid, eid, args, kind, amount, c)
 
 
 def after_turn(b, u, v, sid, eid, args):
@@ -349,7 +399,8 @@ def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
     if eid == 127 and u.value('受伤减半') == sid and kind in ('攻击', '固定', '百分比'):
         return amount // 2
     if (eid == 850 and kind == '攻击' and u.value('源生战力') == sid
-            and u.temp['源生免伤入场'] == u.entries and u.temp['源生免伤']):
+            and u.temp['源生免伤入场'] == u.entries and u.temp['源生免伤']
+            and not b.attack_immunity_disabled(u)):
         return 0
     if eid != 1984 or kind != '攻击' or u.value(_REDUCTION) != sid:
         return amount

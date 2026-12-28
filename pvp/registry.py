@@ -207,6 +207,11 @@ def transformed_move(b, u):
     return skill(4808, 13749, experimental=True)
 
 
+def trial_sure_hit(b, u, move):
+    handler = _trial_handler(b, u, 'sure_hit')
+    return bool(handler and ((move.attack and u.value('攻击必中')) or handler(b, u, move.id)))
+
+
 def priority_bonus(b, u, mid, *, move=None):
     """Read-only delta. Previews may query it again before either side spends PP."""
     if move is not None and move.id != mid:

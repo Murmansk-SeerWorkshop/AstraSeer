@@ -297,7 +297,8 @@ class TrialClauses(unittest.TestCase):
         self.assertTrue(trial.has(33404, 760))
         self.assertTrue(trial.has(19102, 699))
         self.assertFalse(trial.has(19102, 760))
-        self.assertFalse(trial.has(36744, 2028))
+        self.assertFalse(trial.has(36744, 2028, rules_version=4))
+        self.assertTrue(trial.has(36744, 2028, rules_version=5))
 
     def test_v1_replay_keeps_historical_coverage_and_inherent_effects(self):
         from pvp.catalog import data, DEFAULT
@@ -329,7 +330,13 @@ class TrialClauses(unittest.TestCase):
     def test_unknown_prefix_does_not_hide_two_different_instances_of_one_id(self):
         b, c = fixture(36744)
         self.assertEqual(trial.covered(36744, rules_version=4), (False, False, False, True, True))
-        self.assertEqual(trial.covered(36744), (False, True, True, True, True))
+        self.assertEqual(trial.covered(36744), (True, True, True, True, True))
+        # Remove the new prefix handler to retain the original partial-coverage regression.
+        trial._plan.cache_clear()
+        self.addCleanup(trial._plan.cache_clear)
+        without_j = tuple(m for m in trial.EXTRAS if not m.__name__.endswith('trial_extra_j'))
+        with patch.object(trial, 'EXTRAS', without_j):
+            self.assertEqual(trial.covered(36744), (False, True, True, True, True))
         trial.hit(b, c)
         self.assertEqual(c.user.attempts, [('害怕', 1), ('烧伤', 1)])
         terms = [term for row in b.ledger.report(b)['rules'] for term in row.get('seerapi', [])]
@@ -420,14 +427,17 @@ class TrialClauses(unittest.TestCase):
         self.assertEqual(set(c.user.stages.values()), {2})
 
     def test_trial_user_with_partial_skill_logs_only_missing_terms(self):
-        for version, expected in ((4, '2028、2055、604'), (5, '2028')):
+        for version, expected in ((4, '2028、2055、604'), (5, None)):
             b = Battle([dict(uid=3724, moves=[36744, 28381, 28380, 14816, 36745])],
                        [3378], experimental=True, seed=2, rules_version=version)
             u, v = b.front(0), b.front(1)
             u.give('必中', 1)
             b.execute(u, 36744, True)
             self.assertTrue({'害怕', '烧伤'} <= v.status.keys())
-            self.assertTrue(any(f'未实现效果 {expected}，已跳过' in text for text in b.log))
+            if expected:
+                self.assertTrue(any(f'未实现效果 {expected}，已跳过' in text for text in b.log))
+            else:
+                self.assertFalse(any('未实现效果' in text for text in b.log))
 
     def test_trial_engine_executes_shared_drain_once_and_inherent_pierce(self):
         b = Battle([dict(uid=3378, panel={'hp': 1200})],
@@ -2347,7 +2357,7 @@ class TrialExtraDispatchV5(unittest.TestCase):
         b, c = TrialTimedEffectsV5.cast(4126, 34594)
         events = ('before_opponent_damage', 'after_damage', 'reflect_status', 'after_ko', 'allow_zero_pp', 'use',
                   'enemy_heal', 'segment_hit', 'status_removed',
-                  'before_guard', 'before_damage',
+                  'before_guard', 'before_damage', 'lethal_damage',
                   'enter', 'start', 'finish', 'turn_end', 'after_turn', 'leave', 'action_end',
                   'defeated', 'enemy_entry', 'used', 'missed', 'after_attack', 'on_attack',
                   'opponent_use', 'opponent_used', 'damage_bonus', 'incoming_damage',

@@ -192,6 +192,12 @@ class JointReactions(unittest.TestCase):
             teams = [[dict(uid=4808, panel=dict(hp=4000, spe=600 if i == fast else 200)), 3056]
                      for i in (0, 1)]
             b = Battle(*teams, rules_version=5, experimental=True, audit=True)
+            # Isolate the skill's purge from 1999's earlier soul purge, bleed and charm.
+            # Use the fourth stay turn for the actual attacks and pin their order.
+            for side in (0, 1):
+                b.front(side).stay = 3
+                b.front(side).give('免异常', 3, removable=False)
+            b.front(fast).give('先制', 2, 6, removable=False)
             b.step(29128, 29128)
             for side in (0, 1):
                 timer = b.front(side).effects[marker]
@@ -203,6 +209,15 @@ class JointReactions(unittest.TestCase):
             self.assertFalse(any(r['residual'] for r in b.ledger.report(b)['net']))
             b.step(38053, 38053)
             self.assertFalse(events(b, 1011))
+
+    def test_1999_purges_1011_before_either_attack_reaction_on_the_opening(self):
+        teams = [[dict(uid=4808, panel=dict(hp=4000, spe=spe)), 3056] for spe in (600, 200)]
+        b = Battle(*teams, rules_version=5, experimental=True, audit=True)
+        b.step(29128, 29128)
+        self.assertTrue(all(b.front(s).value(key(29128, 1011)) for s in (0, 1)))
+        b.step(38053, 38053)
+        self.assertTrue(any('使用攻击消回合' in line for line in b.log))
+        self.assertFalse(events(b, 1011))
 
     def test_1011_exit_clears_the_timer_and_reentry_rejects_the_original_attack(self):
         b, u, v = duel(4808, reserve=True)

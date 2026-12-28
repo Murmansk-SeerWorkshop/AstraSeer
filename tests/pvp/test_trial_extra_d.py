@@ -32,7 +32,7 @@ class ClauseBindings(unittest.TestCase):
     def test_only_reviewed_trial_rows_compile_and_old_versions_stay_missing(self):
         trial_moves = {sid for uid, pet in trial_table()['pets'].items() if int(uid) not in DEFAULT
                        for sid, *_ in pet['moves']}
-        self.assertEqual((len(extra.CLAUSES), len(extra.TAGS)), (74, 57))
+        self.assertEqual((len(extra.CLAUSES), len(extra.TAGS)), (76, 59))
         self.assertEqual(set(extra.TAGS), {eid for _, eid, _ in extra.CLAUSES})
         for (sid, eid, args), phase in extra.CLAUSES.items():
             with self.subTest(sid=sid, eid=eid):
@@ -42,7 +42,7 @@ class ClauseBindings(unittest.TestCase):
                 phases = (phase,) if isinstance(phase, str) else phase
                 primary = ('priority' if eid in (1243, 1807) else
                            'verdict' if eid in (650, 672, 1663) else
-                           'prepare' if eid in (9, 96, 118, 604, 1152, 1315, 1581, 1685, 1718)
+                           'prepare' if eid in (9, 96, 118, 604, 818, 1152, 1315, 1581, 1685, 1718)
                            else 'hit')
                 self.assertEqual(phases[0], primary)
                 self.assertEqual(len(set(phases)), len(phases))

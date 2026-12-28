@@ -23,7 +23,7 @@ _NAMES = {
     'after_turn': '回合结束后', 'leave': '离场', 'action_end': '行动结束', 'defeated': '阵亡',
     'enemy_entry': '对手登场', 'used': '出招后', 'missed': '未命中', 'after_attack': '造成攻击伤害后',
     'on_attack': '受到攻击', 'opponent_use': '对手用招时', 'opponent_used': '对手用招后',
-    'before_damage': '伤害计算前', 'before_guard': '抵挡前减伤',
+    'before_damage': '伤害计算前', 'before_guard': '抵挡前减伤', 'lethal_damage': '致死伤害',
     'damage_bonus': '攻击增伤', 'incoming_damage': '受到伤害时', 'shield_broken': '护盾或护罩消失',
     'boosts_cleared': '强化被消除', 'purged': '回合效果被消除', 'status_immunity': '免疫异常',
 }
@@ -56,6 +56,10 @@ def _valid(b, u, v, phase, args):
         c, index = args
         return (type(index) is int and index >= 0 and c.segment == index
                 and b._current_attack(c, u, v) and c.id in u.skills)
+    elif phase == 'lethal_damage':
+        kind, amount, c = args
+        return (kind in ('攻击', '固定', '百分比', '属性', '真实') and type(amount) is int
+                and amount >= u.hp > 0 and (not c or not c.bonus))
     elif phase in ('incoming_damage', 'before_guard'):
         kind, amount, c = args
         return (kind in ('攻击', '固定', '百分比', '属性') and type(amount) is int and amount > 0
@@ -90,13 +94,15 @@ def dispatch(b, u, phase, *payload):
     if not _valid(b, u, v, phase, payload):
         return
     entry, enemy_entry = u.entries, v.entries
-    incoming, additive = phase in ('incoming_damage', 'before_guard'), phase == 'damage_bonus'
+    incoming = phase in ('incoming_damage', 'before_guard', 'lethal_damage')
+    additive = phase == 'damage_bonus'
     amount = payload[1] if incoming else 0
     called = False
     stack = getattr(b, '_trial_stack', ())
     for sid, extra, callback in _listeners(b, u, phase):
         if (not eligible(b, u, phase) or u.entries != entry or v is not b.enemy(u)
-                or v.entries != enemy_entry or (incoming and not amount)):
+                or v.entries != enemy_entry or (incoming and not amount)
+                or (phase == 'lethal_damage' and amount < u.hp)):
             break
         key = (id(u), entry, phase, sid, extra.eid if extra else u.soul)
         if key in stack:
@@ -127,6 +133,8 @@ def dispatch(b, u, phase, *payload):
         if incoming:
             if type(value) is not int or value < 0:
                 raise ValueError('试验伤害调整应返回非负整数')
+            if phase == 'lethal_damage' and value > amount:
+                raise ValueError('致死处理不得增加伤害')
             triggered = value != amount
             amount = value
         else:

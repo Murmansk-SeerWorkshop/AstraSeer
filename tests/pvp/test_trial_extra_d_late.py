@@ -86,6 +86,23 @@ class DamageAndProtection(unittest.TestCase):
             self.assertEqual(bool(v.memory['宁界之律']), soul == 2072)
             self.assertEqual(bool(u.hp), muted)
 
+    def test_1479_also_removes_four_layer_fixed_immunity(self):
+        from tests.pvp.test_trial_extra_d_early import member
+
+        for uid, sid, opening in ((3886, 33403, 26781), (4187, 34905, 27500)):
+            for soul in (372, 574):
+                with self.subTest(sid=sid, soul=soul):
+                    b, u, v = battle(uid, sid, foe=dict(member(2987, 24640), soul=soul), allies=(4422,))
+                    for _ in range(2):
+                        b.step(opening, 24640)
+                    self.assertEqual(v.memory['神耀能量'], 4)
+                    self.assertEqual(b.damage(u, v, 100, '固定'), 0)
+                    b.step(sid, 19100)
+                    self.assertEqual(b.front(0).uid, 4422)
+                    self.assertEqual(v.memory['神耀能量'], 0)
+                    self.assertFalse(v.value('免固定'))
+                    self.assertEqual(b.damage(b.front(0), v, 100, '固定'), 100)
+
     def test_2270_only_the_armed_immunity_charge_counters_once(self):
         b, u, v = battle(4706, 28989)
         u.charges['免攻'] = 1

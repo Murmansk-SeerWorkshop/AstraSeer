@@ -522,12 +522,14 @@ def _rage_sources(b, c, *, preparing):
         count = u.memory['狂怒之雷']
         c._rage_charged = u.spend('狂怒必暴')
         c._rage_source = count == 6 or bool(count and u.element == '电战斗' and b.override_element(u, '电'))
-    if preparing:
+    # A missed or invalid attack skips prepare but 2655 still needs its observed sources.
+    # Re-evaluate on prepare if it does run, without spending a second charge.
+    if preparing or not hasattr(c, '_rage_triple'):
         grants = b.party[u.side]
         known = sum((c._rage_charged, c._rage_source, bool(u.value('必暴')), bool(u.value('觉醒')),
                      grants.get('辛之印记', 0) >= b.turn, bool(grants.get('下次命中必暴'))))
         c._rage_triple = known >= 3
-        if c._rage_charged or c._rage_source:
+        if preparing and (c._rage_charged or c._rage_source):
             c.crit = True
             _record(b, u, f'狂怒必暴，已识别 {known} 个来源')
 
