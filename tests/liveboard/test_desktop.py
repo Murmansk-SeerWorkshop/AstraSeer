@@ -25,6 +25,19 @@ class Desktop(unittest.TestCase):
         self.view = self.d.Board()
         self.addCleanup(self.view.close)
 
+    def test_astraseer_logo_at_tab_board_and_windows_icon_sizes(self):
+        for size in (16, 28, 36, 42, 57, 128, 256):
+            with self.subTest(size=size):
+                icon = self.d.logo(size).toImage()
+                self.assertEqual((icon.width(), icon.height()), (size, size))
+                self.assertEqual(icon.pixelColor(0, 0).alpha(), 0)
+                star = icon.pixelColor(size * 102 // 128, size * 33 // 128)
+                self.assertGreater(star.alpha(), 200)
+                self.assertGreater(star.red(), star.blue())
+                hull = icon.pixelColor(size * 82 // 128, size * 81 // 128)
+                self.assertGreater(hull.alpha(), 200)
+                self.assertGreater(hull.blue(), hull.red())
+
     def test_no_automatic_capture(self):
         self.assertTrue(self.view.connect_game.isEnabled())
         self.assertIsNone(self.view.target)

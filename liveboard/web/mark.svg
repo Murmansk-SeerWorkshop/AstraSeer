@@ -1,4 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="#ffcb43">
-  <path d="M1 31 19.8 4 29 17l-4.5 6-4.7-6.9L10 31Z"/>
-  <path d="m15 31 4.8-7 3.6 5 8.1-11.7L39 31Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>AstraSeer · 星海</title>
+  <defs>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="60" y1="14" x2="103" y2="107">
+      <stop stop-color="#79FBE1"/>
+      <stop offset=".48" stop-color="#32DECD"/>
+      <stop offset="1" stop-color="#357BFE"/>
+    </linearGradient>
+    <linearGradient id="sea" gradientUnits="userSpaceOnUse" x1="19" y1="113" x2="90" y2="61">
+      <stop stop-color="#3380FA"/>
+      <stop offset=".65" stop-color="#27D9E2"/>
+      <stop offset="1" stop-color="#94FFE2"/>
+    </linearGradient>
+    <linearGradient id="star" x2="0" y2="1">
+      <stop stop-color="#FFF397"/>
+      <stop offset="1" stop-color="#FFAE28"/>
+    </linearGradient>
+    <linearGradient id="hull" x2="0.15" y2="1">
+      <stop stop-color="#CCFFF7"/>
+      <stop offset=".47" stop-color="#89FFF0"/>
+      <stop offset="1" stop-color="#23CEE5"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M4 115 50 15Q56 3 62 15L80 49 65 57 56 40 33 95Z"/>
+  <path fill="url(#sky)" d="M81 100Q94 95 101 84L117 115H89Z"/>
+  <path fill="url(#star)" d="M102 8C105 25 109 29 125 33 109 37 105 41 102 58 99 41 95 37 79 33 95 29 99 25 102 8Z"/>
+  <path fill="url(#sea)" d="M4 115C22 89 38 94 50 85Q53 91 59 95C43 100 29 98 4 115Z"/>
+  <g transform="translate(79 78) rotate(-28)">
+    <path fill="url(#hull)" fill-rule="evenodd" d="
+      M-25 -3 Q-24 -8 -15 -9 L-14 -18 H-17 C-17 -23 -5 -23 -4 -18 H-9
+      V-15 Q-2 -15 -2 -12 H-6 L-5 -10 H3 Q10 -10 14 -5 L21 -4
+      Q29 -3 26 4 Q20 15 2 15 H-3 Q-21 13 -25 -3Z
+      M-14 2 A6.5 6.5 0 1 0 -1 2 6.5 6.5 0 1 0 -14 2Z
+      M0 -8 Q7 -8 11 -4 H4Z M3 -0.5 H25 Q22 3 9 3Z"/>
+    <circle cx="-7.5" cy="2" r="4" fill="url(#star)"/>
+  </g>
 </svg>

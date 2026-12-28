@@ -1,10 +1,12 @@
 """Native widgets for the battle area, team rosters and right-hand scoreboard."""
 from html import escape
 from itertools import groupby
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QPainter,
-                           QPainterPath, QPen, QPixmap, QRadialGradient)
+                           QPen, QPixmap, QRadialGradient)
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
                                QSizePolicy, QStyledItemDelegate, QVBoxLayout, QWidget)
 from .session import readiness, STATES
@@ -105,19 +107,15 @@ def pixels(image):
 
 
 def logo(size=42):
+    """Render the web mark at the requested desktop or Windows icon size."""
+    source = Path(__file__).resolve().parent / 'web' / 'mark.svg'
+    renderer = QSvgRenderer(str(source))
+    if not renderer.isValid():
+        raise ValueError(f'无法读取 AstraSeer 图标 {source}')
     pix = QPixmap(size, size)
     pix.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.scale(size/40, size/40)
-    for color, points in [(AQUA, [(1,31),(20,4),(29,17),(24.5,23),(20,16),(10,31)]),
-                          (GOLD, [(15,31),(20,24),(23.5,29),(31.5,17.5),(39,31)])]:
-        path = QPainterPath(QPointF(*points[0]))
-        for pair in points[1:]:
-            path.lineTo(*pair)
-        path.closeSubpath()
-        p.fillPath(path, QColor(color))
-    p.end()
+    with QPainter(pix) as painter:
+        renderer.render(painter)
     return pix
 
 
