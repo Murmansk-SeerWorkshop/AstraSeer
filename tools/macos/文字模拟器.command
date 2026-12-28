@@ -17,7 +17,7 @@ except ModuleNotFoundError as exc:
 
 from liveboard.text_arena import Arena
 
-app = QApplication(["seer-pvp-ai"])
+app = QApplication(["AstraSeer"])
 window = Arena()
 window.show()
 sys.exit(app.exec())

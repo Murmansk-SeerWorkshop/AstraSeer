@@ -18,8 +18,8 @@
 推荐使用 Python 3.12。以下示例只依赖 Python 标准库和仓库内的数据。
 
 ```sh
-git clone https://github.com/Yozakur4/seer-pvp-ai.git
-cd seer-pvp-ai
+git clone https://github.com/Yozakur4/AstraSeer.git
+cd AstraSeer
 python -B -m pvp --list
 ```
 
@@ -110,7 +110,7 @@ python -B -m unittest tests.pvp.test_pvp_play tests.pvp.test_pvp_evidence
 python -B -m tools.exercise_roster --smoke --teams 1 --items --steps 12 --repeat 2
 ```
 
-欢迎通过 [Issues](https://github.com/Yozakur4/seer-pvp-ai/issues) 报告差异，或从自己的 Fork 提交 Pull Request。请勿提交账号信息、个人录像、运行日志或构建产物。维护者请按[协作说明](AGENTS.md)和[首次配置步骤](docs/modules/README.md#首次使用公开工作树)启用 Git 钩子，暂存后运行 `python -B -m tools.check_public`。版本变更见[更新记录](docs/CHANGELOG.md)。
+欢迎通过 [Issues](https://github.com/Yozakur4/AstraSeer/issues) 报告差异，或从自己的 Fork 提交 Pull Request。请勿提交账号信息、个人录像、运行日志或构建产物。维护者请按[协作说明](AGENTS.md)和[首次配置步骤](docs/modules/README.md#首次使用公开工作树)启用 Git 钩子，暂存后运行 `python -B -m tools.check_public`。版本变更见[更新记录](docs/CHANGELOG.md)。
 
 <details>
 <summary>Windows 桌面版构建与完整测试</summary>

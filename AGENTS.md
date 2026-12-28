@@ -17,7 +17,7 @@
 
 - 本仓库只维护离线文字模拟器与机制测试、公开图鉴和规则、手动 BP 参考、看板读屏、可见战报与实战复核。遵守 [非商业使用许可](LICENSE)，第三方资料单独核实授权和出处。
 - AI 出招、决策搜索、训练与采样、模型推理、胜率估计、模型参数和权重、模型专用测试、数据集、实验计划、日志、私库地址与凭据均留在独立私有仓库。需要跨项目协作时，由私有项目单向读取已发布的公开接口。禁止从私库合并、拣选提交、复制整目录或把私库设为本仓库远端。发现混入时立即停止公开提交和推送，保留原文件，报告总控。
-- 每个新克隆先执行 `git config --local core.hooksPath .githooks`，检查 `git config --get core.hooksPath` 和 `git remote get-url --push origin`。公开目标仅为 `Yozakur4/seer-pvp-ai`。只暂存明确的公开文件，禁止整仓暂存、强制添加、跳过钩子、全分支推送、镜像推送、强推或恢复暂停分支。
+- 每个新克隆先执行 `git config --local core.hooksPath .githooks`，检查 `git config --get core.hooksPath` 和 `git remote get-url --push origin`。公开目标仅为 `Yozakur4/AstraSeer`。只暂存明确的公开文件，禁止整仓暂存、强制添加、跳过钩子、全分支推送、镜像推送、强推或恢复暂停分支。
 - 暂存后运行 `python -B -m tools.check_public` 以及 `git diff --cached --check`，核对文件清单和内容。提交后只推送自己的同名分支。推送拦截时先核对所有待推提交，包括后来删除的文件。不要通过改名、编码或禁用检查放行。四个窗口使用各自日志，历史做法与本节冲突时按本节执行。
 
 ## 目录约定
