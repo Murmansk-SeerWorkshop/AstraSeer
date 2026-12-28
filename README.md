@@ -88,6 +88,7 @@ assert events[1]["side"] == "me" and events[1]["amount"] == 204
 | 调用回合结算、换人和补位 | [`Battle`](pvp/engine.py) · [`Match`](pvp/session.py) | [文字模拟器](pvp/README.md) |
 | 追踪技能和魂印的生效顺序 | [结算账本](pvp/ledger.py) · [事件记录](pvp/trace.py) | [结算依据与保留假设](pvp/README.md#结算依据与保留假设) |
 | 核对精灵、技能和效果词条 | [图鉴](pvp/catalog.py) · [词条](pvp/terms.py) · [SeerAPI 本地数据](data/roster/ranked120/) | [双榜 120 覆盖清单](pvp/双榜120覆盖.md) |
+| 查看 165 只储备精灵与赛季分组 | [储备名单](data/roster/reserve.csv) · [离线查询](tools/roster_pool.py) | [接入进度和核验顺序](data/roster/README.md) |
 | 处理读屏和阵容记录 | [OCR 解析](liveboard/reader.py) · [对局记录](liveboard/session.py) | [对局助手](liveboard/README.md) |
 | 按公开榜单和手填阵容分析禁选 | [BP 模块](pvp/draft/) · [赛季限制表](data/rules/draft/peak_pool.json) | [评分依据](docs/BP.md) |
 | 回归测试、逐招演练与实战复核 | [测试集](tests/) · [实战核对](tools/audit_field.py) | [逐招演练](docs/EXERCISE_ROSTER.md) |

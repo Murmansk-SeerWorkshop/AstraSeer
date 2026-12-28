@@ -158,6 +158,7 @@ SOURCE_ONLY_TESTS = (
     "tests.liveboard.test_battle_report_replay",
     "tests.pvp.test_draft_cli",
     "tests.pvp.test_exercise_roster",
+    "tests.pvp.test_roster_pool",
     "tests.pvp.test_field_audit",
     "tests.pvp.test_field_timing",
     "tests.pvp.test_field_constraints",
