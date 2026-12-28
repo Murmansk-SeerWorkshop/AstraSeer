@@ -1,4 +1,4 @@
-"""Rules 6 and 7. Each example targets a client glossary boundary, not a replay checksum."""
+"""Rules 6–8. Each example targets a client glossary boundary, not a replay checksum."""
 import json
 from pathlib import Path
 import tempfile
@@ -11,7 +11,7 @@ from pvp.session import Match
 class VersionedRules(unittest.TestCase):
     def test_new_matches_use_the_reviewed_resolver(self):
         m = Match([2724], [4468], experimental=True)
-        self.assertEqual(m.setup['rules_version'], 7)
+        self.assertEqual(m.setup['rules_version'], 8)
         self.assertTrue(m.battle.front(0).value('幻影留命'))
         self.assertTrue(m.battle.front(1).charges['永昌玺'])
 
@@ -1369,3 +1369,88 @@ class HeroesGlory(unittest.TestCase):
                     data = json.loads(p.read_text(encoding='utf-8'))
                 u = Match.replay(data, experimental=True).battle.teams[0][0]
                 self.assertEqual((u.hp, u.maxhp), (cap, cap))
+
+
+class Turbulence(unittest.TestCase):
+    """293–295. Each end effect is separate. The bonus is scoped to paid turns."""
+
+    @staticmethod
+    def match(*, rules=None, traits=(), opposing=(), first=(), gone=False):
+        who = dict(uid=4797, panel=dict(hp=3000), traits=list(traits))
+        lead = dict(uid=12, panel=dict(hp=4000), traits=list(first))
+        reserve = dict(uid=4468, traits=list(opposing))
+        opts = dict(rules_version=rules) if rules else {}
+        b = Battle([who, 3432], [lead, reserve], experimental=True, audit=True, **opts)
+        if gone:
+            b.teams[1][1].memory['消逝'] = 1
+        b.start()
+        return b, b.front(0), b.front(1)
+
+    def test_all_five_even_without_shared_trait_and_no_random_draws(self):
+        b, u, v = self.match()
+        self.assertTrue(u.charges['算力限制'])
+        self.assertEqual((u.temp['算力乱流'], u.memory['算力']), (1, 50))
+        u.hp -= 300
+        b.inflict(u, u, '中毒')
+        self.assertIn('中毒', u.status)
+        for mid in u.pp:
+            u.pp[mid] -= 2
+        before, theirs = u.pp.copy(), v.pp.copy()
+        rng = b.rng.getstate()
+        b.finish_conditions(with_hooks=True)
+        self.assertEqual(b.rng.getstate(), rng)
+        self.assertNotIn('中毒', u.status)
+        self.assertEqual(set(u.stages.values()), {1})
+        self.assertEqual(u.pp, {m: n+1 for m, n in before.items()})
+        self.assertEqual(v.pp, {m: n-1 for m, n in theirs.items()})
+        self.assertEqual((u.hp, v.hp, u.memory['算力']), (2900, 3800, 50))
+
+    def test_resonance_checks_bench_without_stacking_or_reading_vanished_slots(self):
+        for key in ('顽强', '回神', '瞬杀'):
+            for first, gone, expected in (((), False, 3300), ((), True, 3000), ((key,), False, 3300)):
+                with self.subTest(key=key, first=first, gone=gone):
+                    b, u, _ = self.match(traits=[key], opposing=[key], first=first, gone=gone)
+                    self.assertEqual((u.maxhp, u.hp), (expected, expected))
+                    self.assertEqual(u.charges['算力限制'], int(expected == 3000))
+                    b.turn += 1
+                    b.start()
+                    self.assertEqual((u.memory['算力'], u.maxhp), (0, expected))
+                    b.switch(0, 1)
+                    self.assertEqual((u.maxhp, u.hp), (3000, 3000))
+        b, u, _ = self.match(traits=['回神'], opposing=['顽强'])
+        self.assertEqual((u.maxhp, u.charges['算力限制']), (3000, 1))
+
+    def test_after_two_paid_turns_roll_independently_and_refund_only_if_all_miss(self):
+        from unittest.mock import patch
+        from pvp import machines
+        for rolls, expected in (([False]*5, (20, 4000, 0)),
+                                ([False, False, True, True, False], (0, 4000, 1))):
+            b, u, v = self.match()
+            for turn in (2, 3):
+                b.turn = turn
+                b.start()
+                self.assertEqual(bool(u.temp['算力乱流']), turn == 2)
+            old = v.pp.copy()
+            with patch.object(b, 'chance', side_effect=rolls) as rng:
+                machines.end(b, u, v)
+            self.assertEqual([c.args for c in rng.call_args_list], [(.2,)]*5)
+            self.assertEqual((u.memory['算力'], v.hp, u.stages['atk']), expected)
+            self.assertEqual(v.pp, {m: n-int(rolls[2]) for m, n in old.items()})
+
+    def test_switch_in_immediately_uses_energy_and_opposing_bench_trait(self):
+        b = Battle([12, dict(uid=4797, traits=['回神'])],
+                   [dict(uid=4468, traits=['回神']), dict(uid=2724, panel=dict(hp=800))],
+                   experimental=True)
+        cap = b.teams[0][1].maxhp
+        b.step('switch:1', 'switch:1')
+        u = b.front(0)
+        self.assertEqual((u.maxhp, u.memory['算力']), (cap+cap//10, 50))
+        self.assertEqual(b.front(1).hp, 600)
+
+    def test_rule_seven_preserves_independent_rolls_and_looks_only_at_active_target(self):
+        from unittest.mock import patch
+        from pvp import machines
+        b, u, v = self.match(rules=7, traits=['回神'], opposing=['回神'])
+        with patch.object(b, 'chance', return_value=False) as rng:
+            machines.end(b, u, v)
+        self.assertEqual((u.maxhp, u.memory['算力'], v.hp, rng.call_count), (3000, 70, 4000, 5))
