@@ -83,10 +83,8 @@ inline void init_runtime() {
     require(!SuitManager::getInstance().registered_suit_ids().empty(), "missing suit plugin");
 }
 
-// These species are the only exceptions in the pinned catalog.
-// No other worker or user-supplied team may choose to omit a soul or a move.
-inline bool four_moves(int uid) { return uid == 12 || uid == 2724; }
-inline bool no_soul(int uid) { return uid == 12; }
+// Only the four-slot member may omit a move. Every member needs a live soul.
+inline bool four_moves(int uid) { return uid == 2724; }
 
 struct Registries {
     std::set<int> effects, souls;
@@ -104,9 +102,6 @@ struct Registries {
     void verify(const ElfPet& pet) const {
         const auto& mark = pet.soulMark;
         const std::string at = " for pet " + std::to_string(pet.id);
-        if (no_soul(pet.id)) {
-            require(mark.id == 0 && !mark.has_program_ && mark.program_.empty(), "unexpected soul" + at);
-        } else
         {
             bool registered = souls.contains(mark.id);
             // 2367 also names a skill. Upstream isolates the soul under a
@@ -127,12 +122,7 @@ struct Registries {
                         "unmasked fifth" + at);
                 continue;
             }
-            if (pet.id == 12 && skill.id == 10008) {
-                require(skill.rawEffectRecords.empty() && skill.power == 40, "invalid plain move" + at);
-                continue;
-            }
-            // Apart from the plain move above, a registration alone
-            // cannot stand in for a node attached to this specific move.
+            // A registry entry by itself does not verify attachment to this move.
             require(!skill.rawEffectRecords.empty(), "empty effect list" + at);
             std::set<int> bound;
             for (const auto& [branch, nodes] : skill.effectBranches)

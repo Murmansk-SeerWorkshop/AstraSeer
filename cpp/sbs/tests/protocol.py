@@ -33,10 +33,12 @@ def check(exe):
         ask(request, lambda r: r.get("ok") is False and bool(r.get("error")))
 
     ask({"op": "info"}, lambda r: r == {"ok": True, "protocol": 1, "backend": "astra-sbs"})
-    ask({"op": "catalog"}, lambda r: r["ok"] and not r["reasons"] and len(set(r["eligible"])) == 242)
+    ask({"op": "catalog"}, lambda r: r["ok"] and not r["reasons"] and len(set(r["eligible"])) == 241 and 12 not in r["eligible"])
     reject(CAST)
     ask(START)
-    reject(dict(START, teams=[LEFT, [12] * 6]))
+    reject(dict(START, teams=[LEFT, [RIGHT[0]] * 6]))
+    reject(dict(START, teams=[[12, *LEFT[1:]], RIGHT]))
+    reject(dict(START, teams=[LEFT, [*RIGHT[:-1], 12]]))
     reject(dict(START, seed=-1))
     reject(dict(START, limit=51))
     reject(dict(START, teams=[[999999, *LEFT[1:]], RIGHT]))
@@ -46,7 +48,7 @@ def check(exe):
     reject(dict(CAST, switch_first=1))
     reject(dict(CAST, actions=[SKILL, dict(type="skill", slot=99)]))
     # 3022 receives the team bonus before its 20% HP soul increase.
-    ordinary = [[12, 3056, 3414, 4676, 3022, 4677]] * 2
+    ordinary = [[2987, 3056, 3414, 4676, 3022, 4677]] * 2
     for bad in (None, [], [{}, {}, {}], [True, {}], [dict(suit=448), {}],
                 [dict(suit=447.0), {}], [dict(title=True), {}],
                 [dict(suit=2**32 + 447), {}], [dict(title=-1), {}],
@@ -70,13 +72,12 @@ def check(exe):
     reject(SKIP)
 
     fifth = dict(type="skill", slot=4)
-    for uid in (12, 2724):
-        ask(dict(START, teams=[[uid, *LEFT[1:]], [uid, *RIGHT[1:]]]),
-            lambda r: all([a["slot"] for a in options if a["type"] == "skill"] == list(range(4))
-                          for options in r["legal"]))
-        reject(dict(CAST, actions=[fifth, WAIT]))
-        reject(dict(CAST, actions=[WAIT, fifth]))
-        ask(SKIP, lambda r: r["ok"] and r["turn"] == 2)
+    ask(dict(START, teams=[[2724, *LEFT[1:]], [2724, *RIGHT[1:]]]),
+        lambda r: all([a["slot"] for a in options if a["type"] == "skill"] == list(range(4))
+                      for options in r["legal"]))
+    reject(dict(CAST, actions=[fifth, WAIT]))
+    reject(dict(CAST, actions=[WAIT, fifth]))
+    ask(SKIP, lambda r: r["ok"] and r["turn"] == 2)
     for uid in (3711, 4661):
         ask(dict(START, teams=[[uid, *LEFT[1:]], RIGHT]),
             lambda r: fifth in r["legal"][0] and r["pp"][0][4] == 0)
@@ -93,7 +94,7 @@ def check(exe):
     for index, (test, reply) in enumerate(zip(checks, results)):
         require(test(reply), (index, requests[index][:100], reply))
     require(results[first] == results[first + 2], "invalid commands affected the next turn")
-    print(f"Verified {len(results)} JSONL responses and 242 catalog entries")
+    print(f"Verified {len(results)} JSONL responses and 241 catalog entries")
 
 
 def sweep(exe):
@@ -110,7 +111,7 @@ def sweep(exe):
         return replies
 
     ids = rows([dict(op="catalog")])[0]["eligible"]
-    require(len(set(ids)) == 242, "incomplete catalog")
+    require(len(set(ids)) == 241, "incomplete catalog")
     starts = []
     for uid in ids:
         for side in (0, 1):
@@ -133,7 +134,7 @@ def sweep(exe):
                 pair = [WAIT, WAIT]
                 pair[side] = move
                 tape.extend((request, dict(op="step", actions=pair)))
-    require(len(tape) == 2 * 2412, f"unexpected number of openings {len(tape) // 2}")
+    require(len(tape) == 2 * 2404, f"unexpected number of openings {len(tape) // 2}")
     after = rows(tape)[1::2]
     for state in after:
         require(state["phase"] in {"turn", "replace", "done"}, state)
