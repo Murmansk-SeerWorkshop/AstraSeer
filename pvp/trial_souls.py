@@ -348,7 +348,17 @@ _V13 = {
 }
 
 
+_V14 = {
+    **_V13,
+    1769: replace(_V13[1769],
+                  active=_V13[1769].active + '，用招后双盾并存时触发灵魂干涉，100% 尝试使对手疲惫',
+                  missing='疲惫持续回合与重复触发时点待核'),
+}
+
+
 def partial_for(rules_version):
+    if rules_version >= 14:
+        return _V14
     if rules_version >= 13:
         return _V13
     if rules_version >= 11:

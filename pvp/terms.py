@@ -149,6 +149,10 @@ def _soul_binding(soul, rules_version):
     from .trial_souls import partial_for
     mark = partial_for(rules_version).get(soul)
     if mark:
+        if soul == 1769:
+            if rules_version < 14:
+                return f'试验池部分接入。{mark.active}。规则 {rules_version} 只提示灵魂干涉，暂不结算疲惫。'
+            return f'试验池部分接入。{mark.active}。按通用异常规则暂用 1 回合，{mark.missing}。'
         return (f'试验池部分接入。{mark.active}。{mark.missing}未实现。'
                 '攻击后分支暂按攻击伤害大于零才判断，零伤、溢出治疗及与其他效果的先后顺序待实战核实。')
     return '仅试验池可选，魂印效果未实现，不参与结算。'
@@ -272,4 +276,8 @@ def explain(kind, uid, *, rules_version=None):
         lines.extend(matches or ['当前索引没有包含该 EID 的魂印。'])
     else:
         raise ValueError(f'本地索引未收录 {kind} {uid}。')
+    if kind in ('skill', 'soul'):
+        tags = expansion()[kind + '_tags'].get(str(uid))
+        if tags is not None:
+            lines.append('扩展图鉴分类（SeerAPI） · ' + ('、'.join(tags) or '未标注'))
     return '\n'.join(lines)

@@ -146,6 +146,26 @@ class FullSnapshotTests(unittest.TestCase):
         self.assertEqual(self.api.triggered_effects(rules, 3541, 38372), [1821])
 
 
+class ExpansionTagImportTests(unittest.TestCase):
+    def test_union_repeated_effect_tags_with_positive_priority_and_sure_hit(self):
+        from tools.import_seerapi_expansion import classification_tags
+        pair = dict(effect={'id': 11})
+        skills = {'1': dict(skill_effect=[pair, pair], must_hit=True, priority=3),
+                  '2': dict(skill_effect=[], must_hit=False, priority=-1)}
+        effects = {'11': dict(tag=[{'id': 1}, {'id': 1}, {'id': 2}])}
+        skill_labels = {'1': dict(name='恢复'), '2': dict(name='先制')}
+        marks = {'7': dict(tag=[{'id': 1}])}
+        skill_tags, soul_tags = classification_tags(skills, marks, effects, skill_labels, {'1': dict(name='减pp')})
+        self.assertEqual(skill_tags, {'1': ['恢复', '先制', '必中'], '2': []})
+        self.assertEqual(soul_tags, {'7': ['减PP']})
+
+    def test_unknown_or_blank_tag_must_not_be_silently_dropped(self):
+        from tools.import_seerapi_expansion import classification_tags
+        for labels in ({}, {'1': dict(name='')}):
+            with self.subTest(labels=labels), self.assertRaises(ValueError):
+                classification_tags({}, {'7': dict(tag=[{'id': 1}])}, {}, {}, labels)
+
+
 class CombatTables(unittest.TestCase):
     def test_entire_roster_is_covered_and_uses_the_skill_snapshot(self):
         table = combat()

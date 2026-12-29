@@ -1,10 +1,17 @@
-"""Rule 11. Per-owner state, action timing and replacement tests."""
+"""Per-owner state, action timing and replacement tests from rule 11 onward."""
 
 import unittest
+from unittest.mock import patch
+
 from pvp import Battle, registry, trial_effects
+from pvp.session import Match
+from pvp.state import CURRENT_RULES
+from pvp.trial import soul_note
+from pvp.trial_souls import partial_for
 from tests.pvp.test_trial_watchers import battle, cast
 from tests.pvp.test_trial_spans import advance
 from tests.pvp.test_trial_classic import paired
+from tests.pvp.test_trial_session import record
 from tests.pvp import NEUTRAL
 
 
@@ -130,6 +137,116 @@ class Covenants(unittest.TestCase):
         u.status['冻伤'] = u.turn + 2
         b.trigger('start', u)
         self.assertTrue(u.value('闪避攻击'))
+
+
+# Allow explicit candidate replays in tests without changing the live default.
+@patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+class SoulInterference(unittest.TestCase):
+    def test_coverage_describes_the_selected_rules(self):
+        for version in (13, 14):
+            mark = partial_for(version)[1769]
+            note = soul_note(3716, 1769, rules_version=version)
+            self.assertEqual((mark.owner, mark.eid), (3716, 2160))
+            self.assertEqual('灵魂干涉' in mark.active, version == 14)
+            self.assertEqual('100% 尝试使对手疲惫' in mark.active, version == 14)
+            self.assertIn(mark.missing, note)
+            self.assertEqual('暂不结算' in note, version == 13)
+            self.assertEqual('疲惫持续回合' in note and note.endswith('待核'), version == 14)
+
+    def test_both_orders_and_historical_replays(self):
+        owner = dict(uid=3716, soul=1769, panel={'hp': 6000})
+        foe = dict(uid=2724, moves=(10390, 10008, 20190, 20030), panel={'hp': 6000})
+        for version in (11, 12, 13, 14):
+            for first, second in ((36878, 28456), (28456, 36878)):
+                with self.subTest(version=version, first=first):
+                    game = Match([owner], [foe], seed=17, experimental=True, rules_version=version)
+                    self.assertNotIn('灵魂干涉', ''.join(game.play(first, 10390)))
+                    # The opening immunity of 2724 lasts through turn two.
+                    log = ''.join(game.play(second, 10390))
+                    self.assertEqual(log.count('灵魂干涉'), 1)
+                    self.assertEqual('附加效果待核' in log, version < 14)
+                    self.assertEqual('免疫疲惫' in log, version >= 14)
+                    pp = game.battle.front(1).pp[10390]
+                    log = ''.join(game.play(first, 10390))
+                    self.assertEqual(log.count('灵魂干涉'), 1)
+                    self.assertEqual('进入疲惫' in log, version >= 14)
+                    self.assertEqual(pp - game.battle.front(1).pp[10390], int(version < 14))
+                    replay = Match.replay(record(game), experimental=True)
+                    self.assertEqual(game.battle.snapshot(), replay.battle.snapshot())
+                    self.assertEqual(game.battle.rng.getstate(), replay.battle.rng.getstate())
+
+    def test_same_shield_refresh_and_expiry(self):
+        b, u, v = battle(3716, rules_version=14)
+        for _ in range(2):
+            registry.move_hook(b, 'used', cast(u, v))
+            self.assertTrue(u.value('暗影魔盾'))
+            self.assertFalse(u.attempts)
+            advance(b)
+        self.assertTrue(u.value('暗影魔盾'))
+        advance(b)
+        registry.move_hook(b, 'used', cast(u, v, False))
+        self.assertFalse(u.value('暗影魔盾'))
+        self.assertTrue(u.value('幽冥魔盾'))
+        self.assertFalse(u.attempts)
+
+    def test_base_soul_opens_both_shields_without_interference(self):
+        b, u, v = battle(dict(uid=3716, soul=993), rules_version=14)
+        for attack in (True, False):
+            c = cast(u, v, attack)
+            b.trigger('use', u, c)
+            registry.move_hook(b, 'used', c)
+        self.assertTrue(u.value('暗影魔盾') and u.value('幽冥魔盾'))
+        self.assertFalse(u.attempts)
+
+    def test_guaranteed_attempt_respects_immunity_resistance_and_reflection(self):
+        for guard in (None, '免异常', '抗性', '弹控'):
+            with self.subTest(guard=guard):
+                b, u, v = battle(3716, rules_version=14)
+                if guard == '抗性':
+                    v.resist['疲惫'] = 100
+                elif guard:
+                    v.give(guard, 1)
+                v.acted = True
+                before = b.rng.getstate()
+                registry.move_hook(b, 'used', cast(u, v))
+                registry.move_hook(b, 'used', cast(u, v, False))
+                self.assertEqual(u.attempts, [('疲惫', 1)])
+                self.assertEqual(v.status.get('疲惫'), v.turn + 2 if not guard else None)
+                self.assertEqual('疲惫' in u.status, guard == '弹控')
+                self.assertEqual(b.rng.getstate(), before)
+
+    def test_replacement_does_not_inherit_interference(self):
+        b, u, v = battle(3716, rules_version=14)
+        registry.move_hook(b, 'used', cast(u, v))
+        c = cast(u, v, False)
+        b.switch(1, 1)
+        registry.move_hook(b, 'used', c)
+        self.assertTrue(u.value('幽冥魔盾'))
+        self.assertFalse(u.attempts)
+        self.assertNotIn('疲惫', b.front(1).status)
+        self.assertNotIn('疲惫', v.status)
+
+    def test_miss_still_counts_once_but_ko_and_bonus_do_not(self):
+        for missed in (True, False):
+            with self.subTest(missed=missed):
+                b, u, v = battle(3716, rules_version=14)
+                b.start()
+                u.give('幽冥魔盾', 2, removable=False)
+                if missed:
+                    v.give('强制落空', 1)
+                else:
+                    v.hp = 1
+                c = b.execute(u, 32549, True)
+                self.assertEqual(c.missed, missed)
+                self.assertEqual(bool(v.hp), missed)
+                self.assertTrue(u.value('暗影魔盾'))
+                self.assertEqual('疲惫' in v.status, missed)
+                if missed:
+                    extra = cast(u, v)
+                    extra.bonus = True
+                    registry.move_hook(b, 'used', extra)
+                self.assertEqual(u.attempts, [('疲惫', 1)] if missed else [])
+                self.assertEqual(sum('灵魂干涉' in line for line in b.log), int(missed))
 
 
 class CounterCarry(unittest.TestCase):

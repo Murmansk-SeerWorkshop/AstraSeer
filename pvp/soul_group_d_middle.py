@@ -70,6 +70,29 @@ _NO_LOW_CHANCE_11 = _NO_LOW_CHANCE | frozenset((
     2062, 2084, 2099, 2103, 2108, 2110, 2120, 2127, 2145, 2153, 2161, 2168, 2169, 2170, 2175,
 ))
 
+# 2009 checks the equipped soul, not the catalogue's control tag. Each of
+# these three alternate marks has a fixed 50% roll (1045 also has a separate
+# escalating roll, but the post-KO fear of the incoming foe is fixed).
+_LOW_CHANCE_14 = _LOW_CHANCE_11 | frozenset((1045, 1073, 1376))
+_NO_LOW_CHANCE_14 = _NO_LOW_CHANCE_11 | frozenset((
+    # No status application. Transformation (1586) is distinct per glossary 310.
+    709, 886, 917, 956, 993, 1197, 1245, 1408, 1559, 1586, 2074,
+    # 100%, 70%, 100%, 100%, respectively. Other percentages modify damage, etc.
+    819, 1466, 1558, 1739,
+    # Once conditions are met there is no probability roll (328, 337).
+    497, 920, 1797, 2100,
+))
+
+
+def hero_groups(rules_version):
+    """Return reviewed marks with and without a low-probability status roll."""
+    if rules_version >= 14:
+        return _LOW_CHANCE_14, _NO_LOW_CHANCE_14
+    if rules_version >= 11:
+        return _LOW_CHANCE_11, _NO_LOW_CHANCE_11
+    return _LOW_CHANCE, _NO_LOW_CHANCE
+
+
 def _active(b, u):
     return b.rules_version >= 5 and b.experimental and u.trial_only and u.hp > 0 and b.front(u.side) is u
 
@@ -111,7 +134,7 @@ def initialize(b, u, v):
         return
     if u.soul == 2009 and '英雄之耀' not in u.memory:
         others = [p.soul for p in party_members(b, u.side) if p is not u]
-        low, clear = (_LOW_CHANCE_11, _NO_LOW_CHANCE_11) if b.rules_version >= 11 else (_LOW_CHANCE, _NO_LOW_CHANCE)
+        low, clear = hero_groups(b.rules_version)
         if any(mark not in low and mark not in clear for mark in others):
             b.note(u, '试验 · 队友特性分类待核，跳过英雄之耀')
             return

@@ -51,10 +51,15 @@ def _preset(entries, advanced):
 
 def _expanded_rows():
     names, _ = terms._names()
-    for key, p in terms.expansion()['pets'].items():
+    extra = terms.expansion()
+    # Classification is for the catalogue. Slot roles and battle triggers
+    # come from the learnset and the original effect table respectively.
+    for key, p in extra['pets'].items():
         souls = [dict(id=sid, name='进阶魂印' if sid == p.get('advanced_soul') else '魂印',
-                      effect_id=terms.references()['souls'][str(sid)][0]) for sid in p['souls']]
-        skills = [dict(id=sid, name=names[sid]) for sid, *_ in p['moves']]
+                      effect_id=terms.references()['souls'][str(sid)][0],
+                      tags=list(extra['soul_tags'][str(sid)]), tag_source='seerapi') for sid in p['souls']]
+        skills = [dict(id=sid, name=names[sid], tags=list(extra['skill_tags'][str(sid)]),
+                       tag_source='seerapi') for sid, *_ in p['moves']]
         # These additions have no all-tier ranking in the pinned two-list chart.
         ranks = {k: dict(appearance_rank=None, ban_rank=None, appearances=None, bans=None)
                  for k in ('season', 'month')}

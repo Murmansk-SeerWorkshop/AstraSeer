@@ -7,6 +7,32 @@ from .import_seerapi_trial import keywords, stats
 from .roster_pool import RESERVE, read_reserve
 
 PIN = '4c7b35c49228fe433658b2287ccb80e8ae56ad65'
+# Display-only classifications stay outside the resource hashes used by replays.
+TAG_HASHES = {'skill_effect_type': '8bc73534', 'skill_effect_type_tag': 'b719e1af',
+              'soulmark_tag': '68d00c8e'}
+
+
+def classification_tags(skills, souls, effects, skill_labels, soul_labels):
+    """Keep source order and explicit empty lists. Never infer roles or triggers."""
+    def names(row, labels):
+        for ref in row['tag']:
+            tid = ref['id']
+            name = labels.get(str(tid), {}).get('name')
+            if type(tid) is not int or not isinstance(name, str) or not name.strip():
+                raise ValueError(f'分类标签 {tid} 未知或缺少名称')
+            yield '减PP' if name == '减pp' else name
+
+    skill_tags = {}
+    for key, skill in skills.items():
+        tags = [name for clause in skill['skill_effect']
+                for name in names(effects[str(clause['effect']['id'])], skill_labels)]
+        if skill['must_hit']:
+            tags.append('必中')
+        if skill['priority'] > 0:
+            tags.append('先制')
+        skill_tags[key] = list(dict.fromkeys(tags))
+    soul_tags = {k: list(dict.fromkeys(names(s, soul_labels))) for k, s in souls.items()}
+    return skill_tags, soul_tags
 
 
 def build(root):
@@ -79,9 +105,18 @@ def build(root):
             raise ValueError(f'共享技能 {k} 与原试验池不一致')
     hints = {k: [keywords(e, base['statuses'].values()) for e in s['skill_effect']]
              for k, s in extra.items() if s['skill_effect']}
+    tag_hashes = {}
+    types = resource(root, 'skill_effect_type', tag_hashes,
+                     {str(e['effect']['id']) for s in skills.values() for e in s['skill_effect']})
+    skill_labels = resource(root, 'skill_effect_type_tag', tag_hashes)
+    soul_labels = resource(root, 'soulmark_tag', tag_hashes)
+    if tag_hashes != TAG_HASHES:
+        raise ValueError('扩展池分类标签与固定的 SeerAPI 版本不一致')
+    skill_tags, soul_tags = classification_tags(skills, souls, types, skill_labels, soul_labels)
     return dict(source=f'https://github.com/SeerAPI/api-data/tree/{PIN}/data/v1/sharded_data',
                 resource_hash=hashes, december=december, added=added, pets=rows, souls=marks, skills=panels, effects=effects,
-                hidden=hidden, hints=hints, effect_tags=effect_tags(skills))
+                hidden=hidden, hints=hints, effect_tags=effect_tags(skills),
+                tag_resource_hash=tag_hashes, skill_tags=skill_tags, soul_tags=soul_tags)
 
 
 if __name__ == '__main__':

@@ -4,8 +4,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from pvp.catalog import DEFAULT, data, loadout
+from pvp.soul_group_d_middle import hero_groups
 from pvp.state import CURRENT_RULES
-from pvp.terms import references, trial_table
+from pvp.terms import expansion, references, trial_table
 from pvp.trial import missing
 from pvp.trial_effects import PHASE_EFFECTS, covered
 from pvp.trial_souls import PARTIAL, partial_for
@@ -132,6 +133,32 @@ def version_review(trial, owners, fifths, moves, version):
     return lines
 
 
+def expansion_labels(trial, defaults):
+    owners = set(map(int, expansion()['pets']))
+    slots = {(uid, m['id']): m['tags'] for uid in owners for m in trial[uid]['skills']}
+    preset = [(uid, m) for uid in owners for m in defaults[uid]]
+    unique = {sid: tags for (_, sid), tags in slots.items()}
+    marks = {s['id']: s['tags'] for uid in owners for s in trial[uid]['souls']}
+    lines = ['', f'## 扩展 {len(owners)} 只的 SeerAPI 分类标签', '',
+             '分类供图鉴查找，独立于配招角色和结算条件。标签为空的技能仍可能有可结算的效果。', '',
+             '| 范围 | 有分类 / 总数 | 覆盖率 |', '|---|---:|---:|']
+    for name, rows in (('默认技能位', [slots[uid, m.id] for uid, m in preset]),
+                       ('默认第五技能位', [slots[uid, m.id] for uid, m in preset if m.fifth]),
+                       ('全部持有者与技能组合', slots.values()),
+                       ('按技能编号去重', unique.values()), ('魂印', marks.values())):
+        count = sum(map(bool, rows))
+        lines.append(f'| {name} | {count} / {len(rows)} | {count / len(rows):.2%} |')
+    old, new = (marks.keys() & (low | clear) for low, clear in (hero_groups(13), hero_groups(14)))
+    pending = '、'.join(map(str, sorted(marks.keys() - new)))
+    lines += ['', ('规则 14 候选待联调，以下变化未计入当前结算。' if CURRENT_RULES < 14 else
+                   '规则 14 已接入以下魂印分支。') +
+              '该洛西斯携带 1769 用招后双盾并存时，灵魂干涉以 100% 概率尝试疲惫。'
+              f'英雄之耀可判定的扩展队友魂印从 {len(old)} 枚增加到 {len(new)} 枚。']
+    if pending:
+        lines += ['', f'扩展魂印 {pending} 仍待核。队友装备其中任一枚时，英雄之耀跳过开局层数判定。']
+    return lines
+
+
 def report(*, ranked_only=False):
     pool = data(experimental=True)
     all_owners = {s['id']: uid for uid, p in pool.items() if uid not in DEFAULT for s in p['souls']}
@@ -177,6 +204,7 @@ def report(*, ranked_only=False):
             lines += version_review(trial, owners, fifths, moves, version)
     else:
         lines += ['', '历史版本对照仅统计当时的双榜名单，可用 `--ranked120` 查看。']
+        lines += expansion_labels(trial, defaults)
     if CURRENT_RULES >= 6:
         lines += ['', '## 规则 6 时点复核', '',
                   '见[608 条术语与 47 个节点](../docs/SETTLEMENT.md)。此表只统计能分派的效果，'

@@ -377,9 +377,19 @@ def used(b, c):
     elif u.soul == 1436 and hit and u.temp['墨影吸取']:
         b.drain(u, v, 350, skill=False)
     elif u.soul == 1769:
-        u.give('暗影魔盾' if c.move.attack else '幽冥魔盾', 2, removable=False)
+        # SeerAPI 1769 desc_formatting_adjustment specifies 100% fatigue.
+        # The duration is unspecified, so use the shared status default.
+        shadow, nether, chance = MARKS[1769][2][4:7]
+        if c.move.attack:
+            u.give('暗影魔盾', shadow, removable=False)
+        else:
+            u.give('幽冥魔盾', nether, removable=False)
         if u.value('暗影魔盾') and u.value('幽冥魔盾'):
-            b.note(u, '灵魂干涉 · 附加效果待核')
+            if b.rules_version < 14:
+                b.note(u, '灵魂干涉 · 附加效果待核')
+            elif v.hp and v is b.enemy(u) and v.entries == c.target_entry:
+                b.note(u, '灵魂干涉 · 尝试使对手疲惫')
+                b.inflict(u, v, '疲惫', chance=chance / 100)
     elif u.soul == 1860 and c.move.attack and not u.value('仿生') and u.marks.get('仿生记录'):
         u.marks['仿生记录'] = u.marks['仿生记录'][1:]
         b.drain(u, v, v.maxhp // 3, skill=False)
