@@ -1,0 +1,118 @@
+cmake_minimum_required(VERSION 3.21)
+project(AstraSeerSBS LANGUAGES CXX)
+include(CTest)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR OR CMAKE_CONFIGURATION_TYPES)
+    message(FATAL_ERROR "Use a separate build directory and a single-configuration generator (Ninja).")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+find_package(SQLite3 REQUIRED)
+find_package(Threads REQUIRED)
+if(NOT WIN32)
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+endif()
+
+set(SBS_ARCHIVE "" CACHE FILEPATH "Pinned upstream 17235 release package")
+set(SBS_ENGINE "" CACHE PATH "Alternative local engine source checkout")
+set(SBS_DATABASE "" CACHE FILEPATH "Matching database for the local checkout")
+set(SEERAPI "" CACHE PATH "Optional SeerAPI checkout for extended diagnostics")
+set(here "${CMAKE_CURRENT_SOURCE_DIR}")
+set(out "${CMAKE_CURRENT_BINARY_DIR}")
+set(src "${out}/code")
+set(db "${src}/scripts/data/processed/seer_unity.sqlite")
+set(catalog "${out}/catalog.json")
+set(terms "${out}/terms.json")
+set(py "${Python3_EXECUTABLE}" -I -S -B -X utf8)
+
+if(SBS_ARCHIVE AND NOT (SBS_ENGINE OR SBS_DATABASE))
+    set(inputs --archive "${SBS_ARCHIVE}")
+elseif(SBS_ENGINE AND SBS_DATABASE AND NOT SBS_ARCHIVE)
+    set(inputs --engine "${SBS_ENGINE}" --database "${SBS_DATABASE}")
+else()
+    message(FATAL_ERROR "Supply -DSBS_ARCHIVE=... or both -DSBS_ENGINE=... and -DSBS_DATABASE=...")
+endif()
+
+# Never run CMake, scripts or chained commands from the upstream distribution.
+file(GLOB_RECURSE overrides CONFIGURE_DEPENDS "${here}/engine/*")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${here}/prepare.py" "${here}/catalog.py" ${overrides})
+execute_process(COMMAND ${py} "${here}/prepare.py" ${inputs} --output "${src}"
+                COMMAND_ERROR_IS_FATAL ANY)
+add_custom_target(astra_catalog
+    COMMAND ${py} "${here}/catalog.py" "${catalog}"
+    VERBATIM)
+if(SEERAPI AND BUILD_TESTING)
+    add_custom_target(astra_terms
+        COMMAND ${py} "${here}/catalog.py" "${terms}" --seerapi "${SEERAPI}"
+        VERBATIM)
+endif()
+
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+add_library(sbs_rand SHARED "${src}/src/utils/sbs_rand.cpp")
+target_include_directories(sbs_rand PRIVATE "${src}/include")
+set_target_properties(sbs_rand PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+file(GLOB core "${src}/src/db/*.cpp" "${src}/src/effects/*.cpp" "${src}/src/entities/*.cpp"
+               "${src}/src/fsm/*.cpp" "${src}/src/primitives/*.cpp")
+add_library(astra_battle STATIC ${core} "${src}/src/utils/dynamic_library.cpp"
+            "${src}/src/server/legal_actions.cpp")
+target_include_directories(astra_battle PUBLIC "${src}/include" "${src}/third_party")
+target_link_libraries(astra_battle PUBLIC SQLite::SQLite3 Threads::Threads ${CMAKE_DL_LIBS} sbs_rand)
+
+# Each registry discovers its own library relative to the runtime directory.
+foreach(kind IN ITEMS moves soul suit)
+    set(target "${kind}_plugin")
+    set(folder "${out}/resources/${kind}_lib")
+    file(GLOB sources "${src}/resources/${kind}_lib/*.cpp")
+    list(SORT sources)
+    add_library(${target} SHARED ${sources})
+    target_include_directories(${target} PRIVATE "${src}/include")
+    target_link_libraries(${target} PRIVATE sbs_rand)
+    set_target_properties(${target} PROPERTIES
+        OUTPUT_NAME "lib_1" RUNTIME_OUTPUT_DIRECTORY "${folder}"
+        LIBRARY_OUTPUT_DIRECTORY "${folder}" ARCHIVE_OUTPUT_DIRECTORY "${folder}")
+    if(NOT kind STREQUAL "suit")
+        target_precompile_headers(${target} PRIVATE <fsm/battleContext.h>)
+    endif()
+endforeach()
+
+function(referee target source)
+    add_executable(${target} "${source}")
+    target_include_directories(${target} PRIVATE "${here}" "${src}/resources")
+    target_compile_definitions(${target} PRIVATE ASTRA_ROOT="${out}" ASTRA_DB="${db}"
+                               ASTRA_CATALOG="${catalog}" ASTRA_TERMS="${terms}")
+    target_link_libraries(${target} PRIVATE astra_battle)
+    add_dependencies(${target} moves_plugin soul_plugin suit_plugin astra_catalog)
+    if(WIN32)
+        target_compile_definitions(${target} PRIVATE NOMINMAX NTDDI_VERSION=0x0A000000)
+        target_link_libraries(${target} PRIVATE bcrypt)
+        if(MINGW)
+            target_link_options(${target} PRIVATE -Wl,--stack,33554432)
+        elseif(MSVC)
+            target_link_options(${target} PRIVATE /STACK:33554432)
+        endif()
+    else()
+        target_link_libraries(${target} PRIVATE OpenSSL::Crypto)
+    endif()
+endfunction()
+
+referee(astra_sbs referee.cpp)
+if(BUILD_TESTING)
+    referee(astra_menu tests/menu.cpp)
+    referee(astra_mechanics tests/mechanics.cpp)
+    add_test(NAME inputs COMMAND ${py} "${here}/tests/test_prepare.py")
+    add_test(NAME menu COMMAND astra_menu)
+    add_test(NAME mechanics COMMAND astra_mechanics)
+    add_test(NAME protocol COMMAND ${py} "${here}/tests/protocol.py" "$<TARGET_FILE:astra_sbs>")
+    add_test(NAME openings COMMAND ${py} "${here}/tests/protocol.py" "$<TARGET_FILE:astra_sbs>" --sweep)
+    if(SEERAPI)
+        add_dependencies(astra_mechanics astra_terms)
+        add_test(NAME learnset COMMAND astra_mechanics --learnset)
+    endif()
+endif()

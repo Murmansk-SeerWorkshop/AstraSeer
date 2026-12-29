@@ -1,0 +1,2308 @@
+// Controlled native probes, not a live game oracle. The catalog and all
+// 5+5 actions come through the real loader and FSM. Where a threshold needs
+// a synthetic wound, shield, identity or stat, only the test copy is changed.
+#include "session.hpp"
+#include <effects/spirit_lifecycle.h>
+#include <wuji_shengwu_runtime.h>
+#include <iostream>
+#include <functional>
+
+namespace {
+using namespace astra;
+using Stat = NumericalPropertyIndex;
+constexpr int pass = -1;
+constexpr int swap_to(int slot) { return -2 - slot; }
+
+Lineup party(int lead, int second) {
+    Lineup result{lead};
+    int at = 1;
+    for (int id : {second, 12, 3056, 3414, 4676, 3022, 4677, 3983}) {
+        if (at == 6) break;
+        if (std::ranges::find(result, id) == result.end()) result[at++] = id;
+    }
+    return result;
+}
+
+struct Trial {
+    Teams teams;
+    Callback callback;
+    BattleFsm fsm{false, BattleFsm::LogMode::Quiet};
+    BattleContext c;
+    std::vector<BattleEvent> events;
+    int priorities[2]{}, boosts[2]{}, drops[2]{};
+    int hits[2]{}, defense[2]{}, sp_defense[2]{}, dodge_pct[2]{};
+    int power[2]{};
+    bool pierced[2]{}, critical[2]{}, certain[2]{}, first[2]{}, guarded[2]{};
+
+    using Arrange = std::function<void(ElfPet&)>;
+    static Teams setup(const Roster& pool, int lead, int enemy, int reserve, Arrange change, Arrange foe) {
+        auto initial = pool.build_teams({party(lead, reserve), party(enemy, 3056)});
+        if (change) change(initial[0].elfPets[0]);
+        if (foe) foe(initial[1].elfPets[0]);
+        return initial;
+    }
+    Trial(const Roster& pool, int lead, int enemy = 12, int reserve = 12, unsigned seed = 991,
+          Arrange change = {}, Arrange foe = {})
+        : teams(setup(pool, lead, enemy, reserve, change, foe)),
+          c(&callback, teams.data(), true, seed) {
+        c.max_rounds = 50;
+        c.effect_arg_fail_fast = true;
+        run();
+        for (auto type : {EventType::EVENT_SKILL_USED, EventType::EVENT_ATTACK_RESOLVED,
+                          EventType::EVENT_ANOMALY_APPLIED, EventType::EVENT_DEATH,
+                          EventType::EVENT_HEAL_RESTORED, EventType::EVENT_TAKE_PINK_DAMAGE,
+                          EventType::EVENT_SKILL_INVALID, EventType::EVENT_SHIELD_BROKEN}) {
+            c.event_center_.register_watcher(type, 0, 0, 0, false,
+                [this](BattleContext* ctx, const BattleEvent& e) {
+                    events.push_back(e);
+                    if (e.type == EventType::EVENT_SKILL_USED) {
+                        for (int s : {0, 1}) {
+                            dodge_pct[s] = int(ctx->ws.dodge_rate[s] * 100 + 0.5f);
+                            guarded[s] = ctx->is_immune(s, ImmunityType::ANOMALY,
+                                                        State::BATTLE_FIRST_SKILL_EFFECT, 0);
+                            priorities[s] = ctx->ws.preemptive_level[s];
+                            boosts[s] = int(ctx->ws.damage_add_pct[s]);
+                            drops[s] = ctx->ws.damage_reduce_add[s][0];
+                            critical[s] = ctx->ws.must_crit[s];
+                            certain[s] = ctx->ws.must_hit_grant[s];
+                            first[s] = ctx->ws.guaranteed_first[s] > 0;
+                        }
+                    }
+                    if (e.type == EventType::EVENT_ATTACK_RESOLVED) {
+                        power[e.actor] = ctx->ws.skill_power_view[e.actor].value;
+                        hits[e.actor] = int(ctx->ws.combo_view[e.actor]);
+                        const auto& foe = ctx->ws.battle_attrs[1 - e.actor];
+                        defense[e.actor] = foe[Stat::DEFENSE];
+                        sp_defense[e.actor] = foe[Stat::SPECIAL_DEFENSE];
+                        pierced[e.actor] = ctx->ws.boost_pierced[1 - e.actor];
+                        boosts[e.actor] = int(ctx->ws.damage_add_pct[e.actor]);
+                    }
+                }, WatcherScope::TEAM);
+        }
+    }
+
+    ElfPet& pet(int side = 0) { return c.getPet(side); }
+    int hp(int side = 0) { return pet(side).hp; }
+    int max_hp(int side = 0) { return pet(side).numericalBase[Stat::HP]; }
+    void large_target(int side = 1, int hp = 5000) {
+        pet(side).numericalBase[Stat::HP] = pet(side).hp = hp;
+    }
+    int count(EventType type, int victim, int amount = -1) const {
+        return int(std::ranges::count_if(events, [&](const BattleEvent& e) {
+            return e.type == type && e.target == victim && (amount < 0 || e.amount == amount);
+        }));
+    }
+    void run() {
+        fsm.run(&c);
+        require(callback.error.empty() && !c.effect_arg_faulted && c.effect_arg_faults.empty(),
+                "FSM failure: " + callback.error);
+        require(c.need_input() && !c.finish_flag, "unexpected terminal state");
+    }
+    void submit(int side, int value) {
+        require(c.current_player_id_ == side, "unexpected side");
+        const Action action = value >= 0 ? Action::SELECT_SKILL :
+            (value == pass ? Action::NONE : Action::CHOOSE_PET);
+        const int slot = value < pass ? -2 - value : value;
+        const int packet[]{side, static_cast<int>(action), slot, 0};
+        const auto* data = reinterpret_cast<const char*>(packet);
+        c.m_buffer.assign(data, data + sizeof packet);
+        c.is_empty = false;
+        run();
+    }
+    void turn(int left = pass, int right = pass) {
+        require(c.currentState != State::CHOOSE_AFTER_DEATH, "missing replacement");
+        events.clear();
+        pierced[0] = pierced[1] = false;
+        const int side = c.current_player_id_;
+        submit(side, side == 0 ? left : right);
+        submit(1 - side, side == 0 ? right : left);
+    }
+    void replace() {
+        require(c.currentState == State::CHOOSE_AFTER_DEATH && hp() == 0, "missing KO");
+        require(count(EventType::EVENT_DEATH, 0) == 1, "incorrect death events");
+        const int successor = c.seerRobot[0].elfPets[1].id;
+        submit(0, swap_to(1));
+        require(c.on_stage[0] == 1 && pet().id == successor, "wrong successor");
+    }
+};
+
+void butterfly(const Roster& pool) {
+    Trial b(pool, 2724);
+    for (int side : {0, 1}) {
+        const auto& blank = b.pet(side).skills[4];
+        b.c.ignore_pp[side] = true;
+        require(blank.id < 0 && !blank.skill_usable(&b.c, side)
+                && blank.query_selectable(&b.c, side) == SkillSelectionResult::LOCKED,
+                "ignore-PP activated empty slot");
+        b.c.ignore_pp[side] = false;
+    }
+    b.large_target();
+    b.turn(2);
+    b.replace();
+    for (int use = 0; use < 3; ++use) {
+        b.turn(0);
+        require(b.critical[0] == (use < 2) && b.certain[0] == (use < 2) && b.first[0] == (use < 2),
+                "754 successor window #" + std::to_string(use) + " critical/certain/first " +
+                std::to_string(b.critical[0]) + "/" + std::to_string(b.certain[0]) + "/" +
+                std::to_string(b.first[0]) + " rolled " + std::to_string(b.c.crit_happened[0]));
+    }
+}
+
+void torres(const Roster& pool) {
+    Trial b(pool, 4887);
+    b.large_target();
+    b.turn(2);
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1) == 1, "1059 needs one control");
+    b.replace();
+    for (int use = 0; use < 3; ++use) {
+        b.turn(0);
+        require(b.priorities[0] == (use < 2 ? 2 : 1) && b.boosts[0] == (use < 2 ? 50 : 0),
+                "1059 relay duration");
+    }
+}
+
+void king_alliance(const Roster& pool) {
+    // No King Alliance species is in the 242. Only override the opponent's
+    // numeric ID in the fixture. 王·萨格罗斯 is an explicit negative control.
+    int baseline = -1;
+    for (int uid : {3054, 3142, 3170, 3190, 3205, 3242}) {
+        Trial b(pool, 3592);
+        b.large_target();
+        b.pet(1).id = uid;
+        b.pet().skills[3].must_hit = true;
+        b.turn(3);
+        if (uid == 3054) baseline = b.boosts[0];  // same soul, same base bonus
+        require(b.count(EventType::EVENT_ATTACK_RESOLVED, 1) == 1 &&
+                b.boosts[0] == baseline + (uid == 3054 ? 0 : 50), "1063 target " + std::to_string(uid) +
+                " resolved/bonus " + std::to_string(b.count(EventType::EVENT_ATTACK_RESOLVED, 1)) +
+                "/" + std::to_string(b.boosts[0]));
+    }
+}
+
+void arctic(const Roster& pool) {
+    Trial b(pool, 3378);
+    b.pet().hp -= 150;
+    int before = b.hp(), loss = b.max_hp(1) / 3;
+    b.turn(pass, 1);
+    require(b.hp() == before + loss && b.hp(1) == b.max_hp(1) - loss &&
+            b.c.ws.skill_exec_result[1] == SkillExecResult::SKILL_INVALID, "975 attribute plus drain");
+    b.turn(pass, 0);
+    require(b.c.ws.skill_exec_result[1] == SkillExecResult::SKILL_INVALID, "975 next attack");
+    b.turn(pass, 0);
+    require(b.c.ws.skill_exec_result[1] == SkillExecResult::HIT && b.boosts[0] == 60, "975 expiry");
+    for (int visit : {2, 3}) {
+        b.turn(swap_to(1));
+        b.turn(swap_to(0), 1);
+        const auto result = b.c.ws.skill_exec_result[1];
+        require((visit == 2) == (result == SkillExecResult::SKILL_INVALID), "975 charges");
+    }
+    b.turn(pass, 1);
+    require(b.boosts[0] == 150, "975 permanent cap");
+    Trial attack(pool, 3378);
+    attack.turn(pass, 0);
+    const auto& grants = attack.c.attack_boost_grants[0];
+    require(grants.size() == 1 && grants.front().pct == 100, "975 attacker response");
+    attack.turn(0);
+    require(grants.empty(), "975 consumes once");
+}
+
+void thunder(const Roster& pool) {
+    Trial alive(pool, 3406);
+    alive.large_target();
+    alive.pet(1).shield_bank_.add(0, 3000, 777, 0);
+    alive.c.ability_levels[1][0] = 4;
+    alive.c.ability_levels[1][3] = 2;
+    alive.turn(0);
+    require(alive.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 130) == 1, "1003 affected kinds");
+    Trial b(pool, 3406);
+    b.large_target();
+    b.pet().hp = 100;
+    b.c.ability_levels[0][2] = -2;
+    b.pet(1).shield_bank_.add(0, 999, 777, 0);
+    b.turn();
+    require(b.hp() == b.max_hp() && b.c.ability_levels[0][2] == 0 &&
+            b.pet(1).shield_bank_.total() == 0 && b.count(EventType::EVENT_HEAL_RESTORED, 0) == 1,
+            "1003 first rescue");
+    b.turn(1);
+    require(b.priorities[0] == b.pet().skills[1].priority + 3, "1003 status consumes boost");
+    b.turn(swap_to(1));
+    b.turn(swap_to(0));
+    for (int i = 0; i < 3; ++i) {
+        b.turn(0);
+        require(b.priorities[0] == b.pet().skills[0].priority + 1 + (i < 2 ? 3 : 0),
+                "1003 count follows caster only");
+    }
+    b.pet().hp = 100;
+    b.turn();
+    require(b.hp() == 100, "1003 repeated rescue");
+}
+
+void ghost(const Roster& pool) {
+    Trial low(pool, 4344);
+    low.pet().hp = 100;
+    low.turn();
+    require(std::ranges::count(low.c.ability_levels[0], 1) == 3, "1928 low HP stat selection");
+    Trial b(pool, 4344);
+    b.turn();
+    require(std::ranges::count(b.c.ability_levels[0], 1) == 2, "1928 normal stat selection");
+    b.large_target(1, 6000);
+    b.turn(4);
+    require(b.hp(1) == 5250, "1780 current HP or premature tick");
+    b.replace();
+    require(b.pet().shield_bank_.total() == 1000, "1780 shield cap");
+    int start = b.hp(1);
+    b.turn();
+    const int tick = start - b.hp(1);
+    require(tick > 0 && b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, tick) == 1, "1928 first tick");
+    for (int use = 0; use < 4; ++use) {
+        b.turn(0);
+        require(b.priorities[0] == (use < 2 ? 3 : 1), "1780 counts skills not passes");
+        require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, tick) == 1, "1928 tick duration");
+    }
+    start = b.hp(1);
+    b.turn();
+    require(b.hp(1) == start, "1928 expiry");
+}
+
+void trace(const Roster& pool) {
+    Trial b(pool, 4502);
+    b.large_target();
+    // The loader caches base priority in a selection node. Raising the
+    // display number alone would not change the priority actually consumed.
+    b.pet().skills[0].must_hit = true;
+    auto& foe = b.pet(1).skills[0];
+    foe.must_hit = true;
+    auto node = std::ranges::find_if(foe.selection_effects_,
+        [](const auto& n) { return Skills::is_base_priority_effect(n.effect); });
+    require(node != foe.selection_effects_.end(), "missing base priority node");
+    foe.priority = node->effect.args.owned_int_args.at(2) = 6;
+    node->effect.args.refresh_views();
+    b.c.ability_levels[1][2] = 4;
+    b.turn(0, 0);
+    require(b.priorities[1] == 3 && b.pierced[0], "2106 first turn " + std::to_string(b.priorities[1]) + "/" + std::to_string(b.pierced[0]));
+    b.turn(0, 0);
+    require(b.priorities[1] == 6 && !b.pierced[0] &&
+            b.count(EventType::EVENT_ATTACK_RESOLVED, 1) == 1,
+            "2106 expiry priority/pierce/attacks " + std::to_string(b.priorities[1]) + "/" +
+            std::to_string(b.pierced[0]) + "/" + std::to_string(b.count(EventType::EVENT_ATTACK_RESOLVED, 1)));
+    b.turn(swap_to(1));
+    b.turn(swap_to(0), 0);
+    require(b.priorities[1] == 3, "2106 cap reopens after re-entry");
+    b.pet().hp = 1;
+    b.c.ability_levels[1][2] = 4;
+    b.turn(pass, 0);
+    require(b.hp() == 0 && b.c.ability_levels[1][2] == -4, "2106 death reversal");
+}
+
+void western(const Roster& pool) {
+    Trial b(pool, 4636);
+    b.large_target();
+    b.pet().hp = 150;
+    b.c.ability_levels[0][0] = -2;
+    b.turn(pass, 1);
+    require(b.hp() == 150 + b.max_hp() * 30 / 100 && b.c.ability_levels[0][0] == 2 &&
+            b.boosts[0] == 0 && b.drops[0] == 0, "2242 reversal only");
+    b.turn(pass, 1);
+    require(b.boosts[0] == 50 && b.drops[0] == 25, "2242 neutral branch");
+    b.pet().hp = 1;
+    b.c.ability_levels[1][0] = 3;
+    b.turn(pass, 0);
+    require(b.c.ability_levels[1][0] == 0, "2242 death cleanse");
+    b.replace();
+    for (int i = 0; i < 4; ++i) {
+        b.turn(0);
+        require(b.critical[0] == (i < 3), "2242 team critical window");
+    }
+}
+
+void borrow(const Roster& pool) {
+    auto actual = [&](int id, int slot, int physical, int special) {
+        Trial b(pool, id);
+        b.large_target();
+        auto& stats = b.pet(1).numericalBase;
+        stats[Stat::PHYSICAL_ATTACK] = physical;
+        stats[Stat::SPECIAL_ATTACK] = special;
+        b.pet(1).numericalProperties[Stat::PHYSICAL_ATTACK] = physical;
+        b.pet(1).numericalProperties[Stat::SPECIAL_ATTACK] = special;
+        b.pet().skills[slot].must_hit = true;
+        b.turn(slot);
+        require(b.count(EventType::EVENT_ATTACK_RESOLVED, 1) == 1 &&
+                stats[Stat::PHYSICAL_ATTACK] == physical && stats[Stat::SPECIAL_ATTACK] == special,
+                "1538 must not rewrite foe");
+        return b.c.ws.raw_attack_damage[0];
+    };
+    for (const int id : {3983, 4680}) {
+        const int slot = id == 3983 ? 4 : 3;
+        const int low = actual(id, slot, 150, 150);
+        const int a = actual(id, slot, 480, 150);
+        const int b = actual(id, slot, 150, 480);
+        require(a > low && a == b, "1538 attack choice " + std::to_string(id) + " " +
+                std::to_string(low) + "/" + std::to_string(a) + "/" + std::to_string(b));
+    }
+}
+
+void dragon_panel(const Roster& pool) {
+    for (int side : {1, 0}) {
+        Trial b(pool, side ? 4745 : 4921, side ? 4921 : 4745, 3056);
+        constexpr int initial = 521 - 521 / 5;
+        constexpr int marked = initial - initial * 60 / 100;
+        require(b.max_hp(side) == marked && b.hp(side) == marked,
+                "dragon must pay original HP cost before hunting mark");
+        require(std::any_cast<int>(b.pet(side).soulmark_storage.at(252701)) == initial,
+                "dragon records own reduced max HP before entries");
+        Trial f(pool, side ? 4972 : 4921, side ? 4921 : 4972, 3056);
+        require(f.max_hp(side) == initial && f.max_hp(1-side) == 381 + 381/5,
+                "dragon compares opponent maximum against the same initial panel");
+    }
+    Trial bench(pool, 12, 12, 4921);
+    auto& p = bench.c.seerRobot[0].elfPets[1];
+    require(p.hp == 417 && std::any_cast<int>(p.soulmark_storage.at(252701)) == 417,
+            "dragon in reserve pays the same amount once");
+    bench.turn(swap_to(1));
+    require(std::any_cast<int>(bench.pet().soulmark_storage.at(252701)) == 417,
+            "dragon entering from reserve must not repay HP");
+}
+
+void xuan_panel(const Roster& pool) {
+    for (int side : {1, 0}) {
+        Trial b(pool, side ? 4921 : 4995, side ? 4995 : 4921, 3056);
+        const int expected = 391 + (276+276) * 15 / 100;
+        require(b.max_hp(side) == expected && b.hp(side) == expected,
+                "dragon must see boosted turtle before comparing HP");
+        require(b.pet(side).numericalProperties[Stat::SPEED] == 216,
+                "turtle speed is excluded");
+        Trial f(pool, side ? 4972 : 4995, side ? 4995 : 4972, 3056);
+        require(f.hp(side) == 381 && f.max_hp(side) == expected,
+                "health exchange must see boosted turtle");
+    }
+}
+
+void protected_bench(const Roster& pool) {
+    for (int side : {0, 1, 2}) {
+        Trial b(pool, side==0 ? 3550 : (side==1 ? 4500 : 12), side==0 ? 4500 : 3550,
+                side==2 ? 4500 : 3056);
+        for (int s : {0, 1}) for (int i=1; i<6; ++i) {
+            auto& p = b.c.seerRobot[s].elfPets[i];
+            require(p.hp == p.numericalBase[Stat::HP],
+                    "off-field protection before first emperor punishment");
+        }
+    }
+    Trial unguarded(pool, 3550, 12);
+    auto& ally = unguarded.c.seerRobot[1].elfPets[1];
+    const int hp = ally.numericalBase[Stat::HP];
+    require(ally.hp == hp - hp/3, "unguarded emperor punishment still resolves");
+}
+
+void glory(const Roster& pool) {
+    // 299 changes the starting panel. Both leads must see it before a
+    // temporary 4745 entry mark, regardless of position or the RNG seed.
+    for (int hero : {1, 0}) {
+        Trial b(pool, hero ? 4745 : 4800, hero ? 4800 : 4745, 3056);
+        const int limit = 508 - 508 * 60 / 100;
+        require(b.max_hp(hero) == limit && b.hp(hero) == limit,
+                "2436 before hunting mark, side " + std::to_string(hero) + " got " +
+                std::to_string(b.hp(hero)) + "/" + std::to_string(b.max_hp(hero)));
+        b.turn();
+        require(b.max_hp(hero) == 508, "2436 restored panel after mark expires");
+    }
+    for (int ally : {3434, 3507, 3584, 3766, 3797, 3806, 3816, 3840, 3941, 4521, 4663, 4972, 4163}) {
+        Trial b(pool, 4800, 12, ally);
+        // 4163 uses its current 70% version. Only the older mark gives 50%.
+        const int layers = ally == 4163 ? 5 : 3;
+        const auto& p = b.pet();
+        require(std::any_cast<int>(p.soulmark_storage.at(kWujiYaoltKey)) == layers,
+                "2436 low-chance teammate " + std::to_string(ally));
+        require(p.hp == (layers == 5 ? 508 : 481) && b.max_hp() == p.hp,
+                "2436 current and maximum HP " + std::to_string(ally));
+    }
+    for (int slot : {0, 1}) {
+        Trial b(pool, slot ? 12 : 4800, 12, slot ? 4800 : 12);
+        const auto& pet = b.c.seerRobot[0].elfPets[slot];
+        require(pet.id == 4800 && std::any_cast<int>(pet.soulmark_storage.at(kWujiYaoltKey)) == 5,
+                "2436 initial clean team");
+    }
+}
+
+// Probe only: install one full official alternate on an otherwise plain
+// subject after entry, without expanding the diagnostic protocol. Narrow
+// unrelated sibling effects only when a specific term is under test.
+void equip(Trial& b, int move, int slot = 0, int side = 0, int isolate = 0) {
+    auto& skill = b.pet(side).skills[slot];
+    skill = Skills(move);
+    skill.must_hit = true;
+    if (!isolate) return;
+    bool found = false;
+    for (auto& [branch, nodes] : skill.effectBranches) {
+        std::erase_if(nodes, [isolate](const auto& node) { return node.effect.id != isolate; });
+        found |= !nodes.empty();
+    }
+    require(found, "isolated term absent: " + std::to_string(isolate));
+}
+
+// Isolate each recovery clause on a neutral, unmarked carrier. A real skill
+// may also damage on hit, so that case checks the independent pink event.
+void equal_recovery(const Roster& pool) {
+    constexpr std::array wounds{0, 37, 600, 601, 1150};
+    struct Expected {
+        int move, term;
+        std::array<int, 5> heal, debit;
+    };
+    constexpr std::array full{0,37,600,601,1150};
+    constexpr std::array half{0,37,600,600,600};
+    constexpr std::array third{0,37,400,400,400};
+    constexpr std::array low_only{0,0,0,601,1150};
+    constexpr std::array enhanced{0,37,400,601,800};
+    const Expected checks[] = {
+        {25605,1005,full,full}, {25534,1005,half,half},
+        {25650,532,third,third}, {25171,1065,enhanced,enhanced},
+        {28339,1875,full,full}, {29211,1695,half,{400,37,600,600,600}},
+        {29456,927,full,low_only}, {29142,1239,full,low_only},
+        {29012,2282,third,third},
+        {29177,1927,{0,37,400,601,800},{400,400,400,800,800}},
+        {32044,799,{0,37,300,600,600},{0,37,300,600,600}},
+    };
+    for (const auto& row : checks) {
+        for (std::size_t i = 0; i < wounds.size(); ++i) {
+            Trial b(pool,12);
+            b.large_target(0,1200);
+            b.large_target();
+            equip(b,row.move,0,0,row.term);
+            b.pet().hp -= wounds[i];
+            b.turn(0);
+            const auto tag = std::to_string(row.move) + " missing " + std::to_string(wounds[i]);
+            require(b.hp() == 1200-wounds[i]+row.heal[i], "recovery credit " + tag);
+            if (row.term == 799) {
+                require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE,1) == int(row.debit[i]>0) &&
+                        (!row.debit[i] || b.count(EventType::EVENT_TAKE_PINK_DAMAGE,1,row.debit[i]) == 1),
+                        "distinct attack and pink packets " + tag);
+            } else {
+                require(5000-b.hp(1) == row.debit[i], "opponent debit " + tag);
+            }
+        }
+    }
+}
+
+void recovery_clock(const Roster& pool) {
+    for (auto [move,term,ticks] : {std::tuple{28339,1875,3}, {29177,1927,4},
+                                  {29012,2282,4}, {25650,532,4}, {25171,1065,4}}) {
+        Trial b(pool,12);
+        b.large_target(0,1200);
+        b.large_target();
+        equip(b,move,0,0,term);
+        for (int i=0; i<=ticks; ++i) {
+            b.pet().hp = 1163;
+            const int before = b.hp(1);
+            b.turn(i ? 1 : 0);
+            const int debit = term == 1927 ? 400 : 37;
+            const auto tag = std::to_string(term) + " use " + std::to_string(i+1);
+            require(b.hp() == (i==ticks ? 1163 : 1200), "time of recovery " + tag);
+            require(before-b.hp(1) == (i==ticks ? 0 : debit), "time of damage " + tag);
+        }
+    }
+}
+
+void blade_fifth_gap(const Roster& pool) {
+    // Missing fifth and a real fifth with zero PP must be distinguishable.
+    for (int other : {12,2724}) {
+        Trial b(pool,4903,other);
+        b.large_target();
+        const int base = b.pet().skills[1].priority;
+        require(b.pet(1).skills[4].id <= 0, "expected absent fifth");
+        b.turn(1);
+        require(b.priorities[0]==base && !b.count(EventType::EVENT_ANOMALY_APPLIED,1) &&
+                b.hp(1)==5000, "2476 cannot count sentinel PP as spent");
+    }
+    for (int gap : {0,1,2,3,4,5}) {
+        Trial b(pool,4903);
+        b.large_target();
+        b.pet(1).skills[4] = Skills(38393);
+        const int base = b.pet().skills[1].priority;
+        b.pet(1).skills[4].pp = b.pet().skills[4].pp-gap;
+        b.turn(1);
+        const int marks = b.count(EventType::EVENT_ANOMALY_APPLIED,1);
+        require(b.priorities[0]-base == gap && marks <= gap && (bool(marks)==bool(gap)),
+                "2476 fifth PP difference controls priority and rolls");
+        for (int end : b.c.abnormal_status_end_round[1]) {
+            require(end <= 1, "2476 multiplying both count and duration");
+        }
+        require(5000-b.hp(1) <= gap*60*(base+gap>3 ? 2 : 1), "2477 excessive drain");
+    }
+}
+
+void penetration(const Roster& pool) {
+    for (const auto [move, pct] : {std::pair{26255, 20}, {29048, 24}, {38173, 25}}) {
+        Trial b(pool, 12);
+        b.large_target();
+        equip(b, move, 1, 0, 1304);
+        b.turn(1);
+        const int def = b.pet(1).numericalBase[Stat::DEFENSE];
+        const int spd = b.pet(1).numericalBase[Stat::SPECIAL_DEFENSE];
+        for (int i = 0; i < 3; ++i) {
+            b.turn(0);
+            int scale = i < 2 ? 100 - pct : 100;
+            require(b.defense[0] == def * scale / 100 && b.sp_defense[0] == spd * scale / 100,
+                    "1304 " + std::to_string(move) + " on turn +" + std::to_string(i + 1) +
+                    " got " + std::to_string(b.defense[0]) + "/" + std::to_string(b.sp_defense[0]));
+        }
+    }
+}
+
+
+void views(const Roster& pool) {
+    for (int term : {1767, 1874}) {
+        auto value = [&](int level) {
+            Trial b(pool, 12);
+            b.large_target();
+            equip(b, 38451, 0, 0, term);
+            const int s = term == 1767 ? 1 : 0, stat = term == 1767 ? 2 : 0;
+            b.c.ability_levels[s][stat] = level;
+            b.turn(0);
+            require(b.c.ability_levels[s][stat] == level &&
+                    b.c.ws.view_levels[s][stat] == level, "level leaked " + std::to_string(term));
+            return b.c.ws.raw_attack_damage[0];
+        };
+        const int positive = value(3), neutral = value(0), negative = value(-3);
+        require(positive == negative && neutral < positive, "as-if levels " + std::to_string(term) +
+            " values " + std::to_string(positive) + "/" + std::to_string(neutral) + "/" +
+            std::to_string(negative));
+    }
+}
+
+void dispel(const Roster& pool) {
+    for (int delay : {0, 4}) {
+        Trial b(pool, 12);
+        b.large_target(0);
+        equip(b, 28700);
+        equip(b, 17226, 0, 1, 180);
+        b.turn(0);
+        for (int n = 0; n < delay; ++n) b.turn();
+        b.turn(pass, 0);
+        require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1) == int(!delay), "1400 purge once");
+        for (const auto& e : b.events)
+            if (e.type == EventType::EVENT_ANOMALY_APPLIED && e.target == 1)
+                require(e.amount == 27, "wrong 1400 status " + std::to_string(e.amount));
+    }
+}
+
+void stat_terms(const Roster& pool) {
+    Trial b(pool, 12);
+    equip(b, 22663);
+    b.pet().hp = 224;
+    b.turn(0);
+    require(b.hp() == 112 && b.c.ability_levels[0][0] == 2 && b.c.ability_levels[0][4] == 2,
+            "137 current HP and attack/speed");
+    Trial d(pool, 12);
+    d.large_target();
+    equip(d, 16321);
+    d.turn(0);
+    require(d.c.ability_levels[1][5] == 0, "621 requires a dispel");
+    d.c.ability_levels[1][1] = 3;
+    d.turn(0);
+    require(d.c.ability_levels[1][1] == 0 && d.c.ability_levels[1][5] == -2,
+            "621 should drop accuracy");
+}
+
+void hp_terms(const Roster& pool) {
+    Trial b(pool, 12);
+    b.large_target();
+    equip(b, 30016);
+    b.turn(0);
+    require(b.hp(1) == 350 && b.max_hp(1) == 5000, "1051 current HP");
+    b.pet(1).hp = 335;
+    b.turn(0);
+    require(b.hp(1) == 335, "1051 below threshold");
+    Trial d(pool, 12);
+    d.large_target();
+    equip(d, 26976);
+    d.turn(0);
+    require(d.hp(1) == 4920 && d.max_hp(1) == 4920 && d.hp() == 0 &&
+            d.count(EventType::EVENT_DEATH, 0) == 1, "1518 max HP and KO");
+}
+
+void charge_combo(const Roster& pool) {
+    for (auto [id, lo, normal, raised] : {std::array{33982, 1, 30, 60}, {36709, 10, 20, 30}}) {
+        bool ever_raised = false;
+        for (unsigned seed = 991; seed < 1039 && !ever_raised; ++seed) {
+            for (int test : {0, 1}) {
+                Trial b(pool, 12, 12, 12, seed);
+                b.large_target(1, 30000);
+                equip(b, id);
+                if (id == 33982) b.pet().soulmark_storage[1770001] = test * 3;
+                else b.pet().skills[0].pp = 10 - test;
+                b.turn(0);
+                require(b.hits[0] >= lo && b.hits[0] <= (test ? raised : normal), "invalid combo");
+                if (test && b.hits[0] > normal) ever_raised = true;
+            }
+        }
+        require(ever_raised, "extra combo cap unreachable " + std::to_string(id));
+    }
+}
+
+void high_hit(const Roster& pool) {
+    for (int high : {0, 1}) {
+        Trial b(pool, 12);
+        b.large_target();
+        equip(b, 19815, 0, 0, 1006);
+        b.pet().numericalBase[Stat::PHYSICAL_ATTACK] =
+            b.pet().numericalProperties[Stat::PHYSICAL_ATTACK] = high ? 950 : 20;
+        b.turn(0);
+        require((b.c.ws.raw_attack_damage[0] > 300) == high, "1006 threshold control");
+        // Round-start effects run after the following joint choice.
+        // 936 uses the modern channel. Ancient 10 is a different path.
+        equip(b, 28278, 0, 1, 936);
+        b.turn(pass, 0);
+        require(b.guarded[0] == high && b.count(EventType::EVENT_ANOMALY_APPLIED, 0) == 1 - high,
+            "1006 shield high=" + std::to_string(high) + " immunity=" + std::to_string(b.guarded[0]) +
+            " status=" + std::to_string(b.count(EventType::EVENT_ANOMALY_APPLIED, 0)) +
+            " opponent attacks=" + std::to_string(b.count(EventType::EVENT_SKILL_USED, 0)));
+        if (high) {
+            b.turn(pass, 0);
+            require(b.count(EventType::EVENT_ANOMALY_APPLIED, 0) == 1, "1006 expiry");
+        }
+    }
+}
+
+void control_sacrifice(const Roster& pool) {
+    for (int guard : {0, 1}) {
+        Trial b(pool, 12);
+        b.large_target();
+        equip(b, 37317);
+        if (guard) b.c.grant_immunity(1, ImmunityType::ANOMALY, coverage_all());
+        b.turn(0);
+        require(b.count(EventType::EVENT_DEATH, 0) == 1 && b.hp() == 0 &&
+                b.count(EventType::EVENT_ATTACK_RESOLVED, 1) == 1 &&
+                b.count(EventType::EVENT_ANOMALY_APPLIED, 1) == 1 - guard &&
+                b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 2500) == guard,
+                "1345 hit, sacrifice, control or fallback " + std::to_string(guard));
+    }
+}
+
+int snow(Trial& b) {
+    const auto it = b.c.plugin_storage.find(1730020);  // 2424, left team
+    return it == b.c.plugin_storage.end() ? 0 : std::any_cast<int>(it->second);
+}
+
+void winter(const Roster& pool) {
+    Trial b(pool, 4657);
+    require(b.max_hp() == 477 && snow(b) == 0, "2424 must wait for the first round");
+    for (int accrued : {4, 8, 12}) {
+        b.turn();
+        require(b.max_hp() == 477 - accrued && b.hp() == b.max_hp() && snow(b) == accrued &&
+                b.pet().shield_bank_.quantity_of(2424) == accrued &&
+                b.pet().hood_bank_.quantity_of(2424) == accrued,
+                "2424 buildup " + std::to_string(accrued) + " hp/snow " +
+                std::to_string(b.max_hp()) + "/" + std::to_string(snow(b)));
+    }
+    b.turn(swap_to(1));
+    require(b.pet().id == 12 && snow(b) == 12, "484 off-stage stacks");
+    equip(b, 36744, 0, 1, 1605);
+    b.turn(pass, 0);
+    // 36744 has two 1605 records. Warm snow must stop burn, never fear.
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 0, 2) == 0 &&
+            b.count(EventType::EVENT_ANOMALY_APPLIED, 0, 6) == 1 && snow(b) == 0,
+            "484 first burn events/snow=" + std::to_string(b.count(EventType::EVENT_ANOMALY_APPLIED, 0)) + "/" +
+            std::to_string(snow(b)));
+    b.turn(pass, 0);
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 0, 2) == 1, "484 empty pool");
+    Trial d(pool, 4657);
+    d.large_target(0, 12000);
+    d.turn();
+    equip(d, 36744, 0, 1, 1605);
+    d.turn(pass, 0);
+    // 12000 -> 11880 -> 11762. Each successful block consumes 50.
+    require(snow(d) == 120 + 118 - 50, "484 cost");
+}
+
+void blades(const Roster& pool) {
+    for (int both : {0, 1}) {
+        auto change = [both](ElfPet& p) {
+            if (both) {
+                p.skills[1] = Skills(37429);  // 2190 [1]
+                p.skills[2] = Skills(28764);  // 2190 [2]
+            }
+        };
+        Trial b(pool, 4657, 12, 12, 991, change);
+        b.large_target();
+        require(!b.pet().skills[0].must_hit, "2197 control must rely on a conditional grant");
+        b.turn(0);
+        require(b.certain[0] && b.boosts[0] == 50, "2254 / 2197 with both=" + std::to_string(both) +
+                " must hit / bonus " + std::to_string(b.certain[0]) + "/" + std::to_string(b.boosts[0]));
+        Trial d(pool, 4657, 12, 12, 991, change);
+        d.pet(1).skills[0].must_hit = true;
+        d.turn(pass, 0);
+        require(d.drops[0] == 50, "2254 response with both=" + std::to_string(both));
+    }
+}
+
+void wuwei(const Roster& pool) {
+    Trial b(pool, 4661);
+    b.turn();
+    require(b.pet().skills[1].pp == 0 && b.pet(1).skills[0].pp == 28, "2190[4] first pass");
+    b.turn();
+    require(b.pet(1).skills[0].pp == 28, "2190[4] cannot spend PP twice");
+    Trial d(pool, 4661);
+    d.pet().hp -= 1;
+    d.turn();
+    require(d.pet().skills[3].pp == 0, "2190[6] missing HP");
+    d.turn(pass, 0);
+    require(d.priorities[1] == -1, "2190[6] priority");
+    d.turn(pass, 0);
+    require(d.priorities[1] == 1, "2190[6] expiry");
+    Trial z(pool, 4661);
+    z.large_target();
+    z.turn(4);
+    require(z.pet().skills[4].pp == 0 && z.pet(1).skills[0].pp == 29 &&
+            z.pet().skills[1].pp == 2 && z.c.ws.skill_exec_result[0] == SkillExecResult::HIT,
+            "2260 PP before triggered 2190=" + std::to_string(z.pet(1).skills[0].pp) + "/" +
+            std::to_string(z.pet().skills[1].pp) + "/" + std::to_string(int(z.c.ws.skill_exec_result[0])));
+}
+
+// The catalog admits one version per species. In a separate test copy,
+// load an earlier effect_icon row belonging to that same species. Strip
+// sibling carry effects and use plain test attacks/attributes. This never
+// changes the catalog or its selected version.
+Trial::Arrange historical(int eid) {
+    return [eid](ElfPet& p) {
+        auto& db = official_data::OfficialDataStore::instance().repository();
+        auto rows = db.load_soul_mark_displays_by_monster(p.id);
+        auto pick = std::ranges::find_if(rows, [eid](const auto& x) { return x.effect_id == eid; });
+        require(pick != rows.end() && p.soulMark.id != eid, "expected a prior soul");
+        p.soulMark = SoulMark(eid, "historical", "", EffectArgs(pick->args));
+        p.soulMark.kind_tags = pick->kind_tags;
+        p.soulMark.monster_id = p.id;
+        require(p.soulMark.has_program_, "historical soul has no program");
+        const std::array<int, 5> plain{10008, 20017, 20016, 10039, 20085};
+        for (int i = 0; i < 5; ++i) p.skills[i] = Skills(plain[i]);
+        p.skills[0].must_hit = true;
+    };
+}
+
+void old_oscar(const Roster& pool) {
+    Trial b(pool, 3425, 12, 12, 991, historical(1024));
+    b.large_target();
+    b.turn(0);
+    require(b.boosts[0] == 0, "1024 first");
+    b.pet().hp = 40;
+    b.turn(0);
+    require(b.boosts[0] == 50 && b.hp() == 40 + b.c.ws.round_taken_attack_damage[1],
+            "1024 doubled drain and historical boost");
+}
+
+void old_knight(const Roster& pool) {
+    Trial b(pool, 3631, 12, 12, 991, historical(1207));
+    b.large_target();
+    b.large_target(0);
+    b.pet().hp -= 600;
+    equip(b, 10008, 0, 1);
+    b.pet(1).skills[0].critical_strike_rate = 100.0f;
+    b.turn(pass, 0);
+    require(b.hp() == 4700 && b.hp(1) < 4700, "1207 reflected attack and drain " + std::to_string(b.hp()) +
+            "/" + std::to_string(b.hp(1)) + " raw " + std::to_string(b.c.ws.raw_attack_damage[1]) +
+            " critical " + std::to_string(b.c.crit_happened[1]));
+    b.turn(0);
+    require(b.priorities[0] == b.pet().skills[0].priority + 3, "1207 next priority");
+}
+
+void old_steed(const Roster& pool) {
+    bool saw_up = false, saw_down = false;
+    for (unsigned seed = 1; seed <= 24 && !(saw_up && saw_down); ++seed) {
+        Trial b(pool, 3670, 12, 12, seed, historical(1245));
+        b.large_target();
+        b.turn(0);
+        const bool up = std::ranges::count(b.c.ability_levels[0], 1) == 6;
+        const bool down = std::ranges::count(b.c.ability_levels[1], -1) == 6;
+        require(up != down && b.critical[0] == down, "1245 exclusive roll");
+        saw_up |= up;
+        saw_down |= down;
+    }
+    require(saw_up && saw_down, "1245 both branches");
+}
+
+void old_shadows(const Roster& pool) {
+    Trial b(pool, 3716, 12, 12, 991, historical(1292));
+    b.large_target();
+    b.pet().hp -= 33;
+    b.turn(0);
+    require(b.hp() == b.max_hp() && b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 33) == 1,
+            "1292 capped recovery");
+    require(b.pet().on_stage_storage.contains(1750003), "1292 physical barrier");
+    b.turn(1);
+    require(b.pet().on_stage_storage.contains(1750004), "1292 special barrier");
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1) == 0, "1292 no extra fatigue");
+}
+
+void old_giant(const Roster& pool) {
+    Trial b(pool, 4525, 12, 12, 991, historical(2120));
+    b.large_target();
+    b.pet().hp -= 55;
+    b.turn(0);
+    require(b.certain[0] && b.hp() == b.max_hp(), "2120 hit + heal");
+    b.pet(1).hp = 1;
+    b.pet().hp = 20;
+    b.turn(0);
+    require(b.hp() == b.max_hp() && b.pet().skills[0].pp == b.pet().skills[0].maxPP,
+            "2120 reset on KO");
+}
+
+void old_flame(const Roster& pool) {
+    Trial b(pool, 4589, 12, 12, 991, historical(2190));
+    require(b.c.has_any_active_abnormal_status(1), "2190 burn at entry");
+    b.large_target();
+    b.pet().hp -= 100;
+    b.turn(0);
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1, int(AbnormalStatusId::Blind)) &&
+            !b.count(EventType::EVENT_HEAL_RESTORED, 0), "2190 blind without upgraded drain");
+}
+
+void old_fire(const Roster& pool) {
+    Trial b(pool, 3407, 12, 12, 991, historical(1007));
+    b.large_target(0, 7000);
+    b.large_target();
+    b.turn(0);
+    require(b.priorities[0] == b.pet().skills[0].priority + 1 && b.boosts[0] == 50, "1007 advantage");
+    b.pet().hp = 400;
+    b.turn();
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 0) == 1 &&
+            b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 2) == 1, "1007 paralysis then burn");
+}
+
+void old_wound(const Roster& pool) {
+    Trial b(pool, 3432, 12, 12, 991, historical(1031));
+    b.large_target();
+    b.pet().hp = 10;
+    b.turn(0);
+    require(b.boosts[0] == 100 && b.priorities[0] == b.pet().skills[0].priority + 1 &&
+            b.hp() == 10 + b.c.ws.round_taken_attack_damage[1] / 2, "1031 low health");
+    b.pet().hp = b.max_hp();
+    b.turn();
+    b.turn(0);
+    require(b.guarded[0] && !b.boosts[0], "1031 recovery window");
+}
+
+void old_earth(const Roster& pool) {
+    Trial b(pool, 3516, 12, 12, 991, historical(1113));
+    b.large_target(1, 1200);
+    b.pet().hp -= 50;
+    b.turn();
+    require(b.hp() == b.max_hp() && b.hp(1) == 800 && b.pet().shield_bank_.total() == 400,
+            "1113 drain and shield");
+    b.c.ability_levels[0][1] = 1;
+    b.turn();
+    require(b.hp(1) == 800 && b.pet().shield_bank_.total() == 400, "1113 shield cap");
+}
+
+void old_guard(const Roster& pool) {
+    Trial b(pool, 3524, 12, 12, 991, historical(1116));
+    b.large_target();
+    require(b.pet().shield_bank_.total() == 600, "1116 full roster");
+    b.turn(0);
+    require(b.critical[0], "1116 first critical");
+    b.turn(0);
+    require(!b.critical[0] && b.priorities[0] == 1 + b.pet().skills[0].priority, "1116 repeat");
+    b.pet().hp -= 23;
+    b.turn(1);
+    require(b.hp() == b.max_hp() && b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 23) == 1,
+            "1116 changed move capped by loss");
+}
+
+void old_shura(const Roster& pool) {
+    Trial b(pool, 3592, 12, 12, 991, historical(1173));
+    b.large_target();
+    b.turn(0);
+    require(b.priorities[0] == 2 + b.pet().skills[0].priority, "1173 full");
+    b.pet().hp -= 50;
+    b.turn(0);
+    require(b.boosts[0] == 50 && b.critical[0], "1173 next critical");
+    b.pet(1).hp = 1;
+    b.turn(0);
+    require(b.c.currentState == State::CHOOSE_AFTER_DEATH, "1173 target KO");
+    b.submit(1, swap_to(1));
+    require(b.hp(1) == b.max_hp(1) - b.max_hp(1) / 3 && b.hp() == b.max_hp(), "1173 drain successor");
+}
+
+void old_speed(const Roster& pool) {
+    Trial b(pool, 3705, 12, 12, 991, historical(1284));
+    b.large_target();
+    int speed = b.pet().numericalBase[Stat::SPEED];
+    b.turn(0);
+    require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, speed / 2) == 1, "1284 first speed");
+    equip(b, 10008, 0, 1);
+    b.turn(1, 0);
+    b.turn(0);
+    require(b.priorities[0] == b.pet().skills[0].priority + 2, "1284 delayed priority");
+}
+
+void old_tide(const Roster& pool) {
+    Trial b(pool, 3740, 12, 12, 991, historical(1316));
+    b.large_target();
+    b.pet().hp -= 37;
+    require(b.pet().shield_bank_.total() == 400, "1316 entry shield");
+    for (int i = 1; i <= 5; ++i) {
+        b.turn(0);
+        require(b.priorities[0] == 1 + b.pet().skills[0].priority &&
+                b.boosts[0] == std::min(100, i * 25), "1316 stack");
+        if (i == 1) require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 37) == 1 &&
+                             b.hp() == b.max_hp(), "1316 fixed chip");
+    }
+}
+
+void old_rider(const Roster& pool) {
+    Trial b(pool, 3766, 12, 12, 991, historical(1344));
+    b.large_target(1, 1200);
+    b.c.grant_immunity(1, ImmunityType::ANOMALY, coverage_all());
+    b.pet().hp -= 20;
+    b.turn(0);
+    require(b.hp() == b.max_hp() && b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 300) == 1,
+            "1344 failed fear drains quarter");
+    b.turn(1);
+    require(!b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1), "1344 attribute excluded");
+}
+
+void old_frost(const Roster& pool) {
+    Trial b(pool, 3886, 12, 12, 991, historical(1473));
+    b.large_target(0);
+    b.large_target();
+    equip(b, 10008, 0, 1);
+    b.turn(pass, 0);
+    const int received = b.max_hp() - b.hp();
+    require(received > 0 && b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, received) == 1,
+            "1473 modest hit reflection");
+    b.c.ability_levels[1][1] = 2;
+    b.turn(0);
+    require(b.pierced[0] && b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 15) == 1,
+            "1473 ignore levels and freeze " + std::to_string(b.pierced[0]) + "/" +
+            std::to_string(b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 15)) + "/" +
+            std::to_string(b.c.ability_levels[1][1]));
+}
+
+void old_seed(const Roster& pool) {
+    Trial b(pool, 3941, 12, 12, 991, historical(1539));
+    b.large_target(1,1200);
+    b.pet().hp = 70;
+    b.c.grant_immunity(1, ImmunityType::ANOMALY, coverage_all());
+    b.turn();
+    require(b.hp(1) == 800 && b.hp() == std::min(470, b.max_hp()), "1539 failed fear");
+    add_mark(b.pet(1).marks,116,"seed",1);
+    b.pet(1).hp = 1;
+    b.turn(0);
+    require(b.c.currentState == State::CHOOSE_AFTER_DEATH, "1539 KO");
+    b.submit(1, swap_to(1));
+    require(std::ranges::count_if(b.pet(1).skills, [](const auto& k) {
+                return k.id > 0 && k.pp == 0;
+            }) == 2, "1539 two separate slots");
+}
+
+void old_fury(const Roster& pool) {
+    Trial b(pool, 3994, 12, 12, 991, historical(1590));
+    b.large_target();
+    b.turn(0);
+    const int hit = b.c.ws.round_taken_attack_damage[1];
+    require(b.critical[0] && b.boosts[0] == 100 && hit > 0 &&
+            b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, hit/2) == 1, "1590 first summon");
+    b.pet().hp = b.max_hp() - (b.max_hp()/2 + 30);
+    const int lost = b.max_hp()-b.hp();
+    b.turn(0);
+    require(!b.critical[0] && !b.boosts[0] &&
+            b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, lost) == 1, "1590 low and first");
+}
+
+void old_bolt(const Roster& pool) {
+    Trial b(pool, 4004, 12, 12, 991, historical(1596));
+    b.large_target();
+    b.turn(1);
+    require(!b.count(EventType::EVENT_ANOMALY_APPLIED, 1), "1596 no consumption by attribute");
+    b.turn(0);
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 0) == 1 && b.boosts[0] >= 50 &&
+            b.boosts[0] <= 100, "1596 paralysis and random bonus");
+}
+
+void old_lion(const Roster& pool) {
+    Trial b(pool, 4125, 12, 12, 991, historical(1715));
+    b.large_target();
+    b.c.grant_immunity(1, ImmunityType::ANOMALY, coverage_all());
+    b.turn(0);
+    b.turn(0);
+    require(b.boosts[0] >= 50 && b.boosts[0] <= 100 &&
+            b.priorities[0] == 1 + b.pet().skills[0].priority, "1715 same type");
+    require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, b.max_hp(1)/3) == 1,
+            "1715 resisted random status");
+    b.pet().hp -= 30;
+    b.turn(1);
+    require(!b.boosts[0] && b.hp() == b.max_hp(), "1715 changed type");
+    Trial control(pool,4125,12,12,991,historical(1715));
+    equip(control,20085,0,1);
+    control.turn(pass,0);
+    require(control.c.has_any_active_abnormal_status(0),"1715 paralysis precondition");
+    control.turn();
+    require(control.pet().shield_bank_.quantity_of(1715)==control.max_hp()/3 &&
+            std::ranges::count_if(control.pet(1).skills,[](const auto& m){return m.id>0 && !m.pp;})==1,
+            "1715 round shield or PP");
+    control.turn(swap_to(1));
+    require(control.c.seerRobot[0].elfPets[0].shield_bank_.quantity_of(1715)==0,
+            "1715 leaked shield after exit");
+}
+
+void old_fortress(const Roster& pool) {
+    Trial b(pool, 4186, 12, 12, 991, historical(1778));
+    require(b.pet().shield_bank_.total() == 750, "1778 five live teammates");
+    equip(b, 10008, 0, 1);
+    b.large_target();
+    b.turn(pass, 0);
+    require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1) == 1 ||
+            b.pet(1).skills[1].pp < b.pet(1).skills[1].maxPP, "1778 reaction");
+    equip(b, 20085, 0, 1);
+    b.turn(pass, 0);
+    require(b.c.has_any_active_abnormal_status(0), "1778 paralysis precondition");
+    b.pet().hp -= 80;
+    b.turn();
+    require(b.hp() == b.max_hp(), "1778 end heal");
+}
+
+void old_ember(const Roster& pool) {
+    Trial b(pool, 4246, 12, 12, 991, historical(1833));
+    b.large_target(1, 1500);
+    b.pet().hp -= 60;
+    const int before = b.hp();
+    b.turn(0);
+    require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 500) == 1 &&
+            b.hp() == before, "1833 extra damage without upgraded healing");
+}
+
+void penalty(const Roster& pool) {
+    for (int id : {10032, 10179, 10930, 10997, 13100, 36384}) {
+        Trial b(pool, 12);
+        b.large_target(1, 10000);
+        equip(b, id);
+        const auto& skill = b.pet().skills[0];
+        const bool physical = skill.type == SkillType::Physical;
+        const int base = skill.power;
+        for (int i = 0; i < 6; ++i) b.c.ability_levels[1][i] = i + 1;
+        b.turn(0);
+        require(b.power[0] == base + (physical ? 80 : 120), "35 type " + std::to_string(id)
+            + " base " + std::to_string(base) + " actual " + std::to_string(b.power[0]));
+        for (auto& value : b.c.ability_levels[1]) value = -1;
+        b.turn(0);
+        require(b.power[0] == base && skill.power == base, "35 did not reset");
+    }
+}
+
+void self_destruct(const Roster& pool) {
+    for (int hp : {900, 190, 1}) {
+        Trial b(pool, 12);
+        b.large_target(1, hp);
+        equip(b, 12009);
+        b.turn(0);
+        const int left = b.hp(1);
+        require(hp <= 250 ? left == 1 : left >= hp-300 && left <= hp-250,
+                "112 nonlethal " + std::to_string(left));
+        b.replace();
+    }
+}
+
+void coin_loss(const Roster& pool) {
+    bool self = false, target = false;
+    for (unsigned seed=1;seed<25 && !(self && target);++seed) {
+        Trial b(pool, 12, 12, 12, seed);
+        b.large_target(0, 1200);
+        b.large_target(1, 1000);
+        equip(b, 28438);
+        b.turn(0);
+        const bool a = b.hp()==900 && b.hp(1)==1000;
+        const bool z = b.hp()==1200 && b.hp(1)==750;
+        require(a != z, "120 one target per use");
+        self |= a;
+        target |= z;
+    }
+    require(self && target, "120 both targets");
+}
+
+void temporary_wild(const Roster& pool) {
+    Trial b(pool, 12);
+    b.large_target(1, 9000);
+    equip(b, 33806, 0, 0, 1516);
+    equip(b, 10008, 1);
+    b.turn(0);
+    require(b.boosts[0] == 0 && b.max_hp(1) == 9000, "1516 not on current attack");
+    for (int i=1;i<=4;++i) {
+        b.turn(1);
+        require(b.priorities[0] == b.pet().skills[1].priority + (i<=3) &&
+                b.boosts[0] == (i<=3 ? 50 : 0) && b.max_hp(1)==9000-20*std::min(i,3),
+                "1516 next three attacks " + std::to_string(i) + " " +
+                std::to_string(b.priorities[0]) + "/" + std::to_string(b.boosts[0]) +
+                "/" + std::to_string(b.max_hp(1)));
+    }
+}
+
+void no_stone(const Roster& pool) {
+    for (int item : {0,1100001,1100105,1100106}) {
+        Trial b(pool, 12);
+        b.large_target();
+        equip(b,37291);
+        if (item) b.pet(1).skills[3].id=item;  // isolated SeerAPI skill_stone item
+        b.turn(0);
+        require(b.boosts[0] == ((item==1100001 || item==1100105) ? 0 : 100), "1744 item boundary");
+    }
+}
+
+void posthumous(const Roster& pool) {
+    for (int move : {36820,36826}) {
+        Trial b(pool,12);
+        b.large_target(1,5000);
+        equip(b,move,0,0,2071);
+        equip(b,10008,0,1);
+        equip(b,20027,1,1);
+        b.turn(0);
+        b.pet(1).hp = 1100;
+        b.turn(pass,1);
+        require(b.hp(1) == 3600, "2071 early suppression");
+        b.pet().hp=1;
+        b.turn(pass,0);
+        b.replace();
+        const int count=move==36820 ? 3 : 1;
+        for(int i=0;i<=count;++i) {
+            b.turn(pass,1);
+            require(b.hp(1) == (i<count ? 3600 : 5000), "2071 charges " + std::to_string(i));
+        }
+    }
+}
+
+void tunnel(const Roster& pool) {
+    Trial b(pool,12);
+    b.large_target(0,9000);
+    b.large_target();
+    equip(b,37640);
+    b.turn(0);
+    for(int i=0;i<6;++i) {
+        const bool touched = i==0 || i==1 || i==4;
+        require(b.c.ability_levels[1][i] == (touched?-2:0),"646 exact stat " + std::to_string(i));
+    }
+}
+
+void butterfly_wings(const Roster& pool) {
+    Trial d(pool,12);
+    d.large_target(0,100);
+    d.large_target(1,220);
+    equip(d,17227);
+    d.turn(0);
+    require(!d.hp() && d.hp(1)==1 && d.count(EventType::EVENT_ANOMALY_APPLIED,1,6)==1,
+            "755 lethal floor and fear");
+    for(bool high : {true,false}) {
+        Trial b(pool,12);
+        b.large_target(0,high?6000:2000);
+        b.large_target();
+        equip(b,17227);
+        b.turn(0);
+        const int loss=5000-b.hp(1);
+        require(high ? b.hp()==1 && loss>=250 && loss<=350 :
+                       b.hp()==0 && loss>=300 && loss<=400,"755 HP branch");
+    }
+}
+
+void cold_sacrifice(const Roster& pool) {
+    for(bool immune : {false,true}) {
+        Trial b(pool,12);
+        b.large_target();
+        const int half = b.max_hp()/2;
+        if (immune) b.c.grant_immunity(1,ImmunityType::ANOMALY,coverage_all());
+        equip(b,35181);
+        b.turn(0);
+        require(!b.hp() && (immune ? b.hp(1)==5000-half :
+                b.count(EventType::EVENT_ANOMALY_APPLIED,1,15)==1),"1698 sacrifice and fallback");
+    }
+}
+
+void fifth_locks(const Roster& pool) {
+    for (int id : {4500,4871}) {
+        Trial b(pool,id);
+        auto legal=[&]() {
+            return std::ranges::any_of(menu(b.c,0),[](const Json& a) {
+                return a.at("type")=="skill" && a.at("slot")==4;
+            });
+        };
+        require(!legal(), "unexpected initial fifth");
+        if (id==4500) {
+            for(int move : {10008,20085,20016}) {
+                require(!legal(), "1995 premature");
+                equip(b,move,0,1);
+                b.turn(pass,0);
+            }
+        } else {
+            equip(b,10007,0,1);
+            b.turn(pass,0);
+            require(!legal(), "2417 premature");
+            b.turn(pass,0);
+            require(b.pet().elementalAttributes[0]==15, "2479 two 10% attempts");
+        }
+        require(legal(),"locked after prerequisites " + std::to_string(id));
+        const int expected=b.pet().skills[4].id;
+        b.turn(4);
+        require(std::ranges::any_of(b.events,[=](const BattleEvent& e) {
+            return e.type==EventType::EVENT_SKILL_USED && e.actor==0 && e.skill_id==expected;
+        }), "unlocked fifth not cast");
+    }
+}
+
+void knight_duel(const Roster& pool) {
+    Trial b(pool,4911);
+    b.large_target();
+    auto last=[&](int id) {
+        return std::ranges::any_of(b.events,[=](const BattleEvent& e) {
+            return e.type==EventType::EVENT_SKILL_USED && e.actor==0 && e.skill_id==id;
+        });
+    };
+    const int pp=b.pet().skills[0].pp, fifth=b.pet().skills[4].pp;
+    b.turn(0);
+    require(last(38419) && b.pet().skills[0].pp==pp && b.pet().skills[4].pp==fifth-1,
+            "524 substitution and actual slot cost");
+    b.turn(0);
+    require(last(38417), "524 consumed once");
+}
+
+void power_elements(const Roster& pool) {
+    Trial b(pool,4661);
+    b.large_target();
+    auto& who=b.pet();
+    b.pet(1).elementalAttributes[0]=who.elementalAttributes[0];
+    b.pet(1).elementalAttributes[1]=who.elementalAttributes[1];
+    b.turn(4);
+    require(b.power[0]==170, "179 same primary type " + std::to_string(b.power[0]));
+}
+
+void threshold(const Roster& pool) {
+    for(int hp : {259,260}) {
+        Trial b(pool,12);
+        b.large_target(1,hp);
+        equip(b,24639,0,0,456);
+        b.turn(0);
+        require(b.hp(1)==(hp<260?0:260),"456 strict threshold");
+    }
+}
+
+void first_toll(const Roster& pool) {
+    Trial b(pool,12);
+    b.large_target();
+    equip(b,32996);
+    int before=b.pet(1).skills[1].pp;
+    b.turn(0);
+    require(b.pet(1).skills[1].pp==before-1, "700 first");
+    equip(b,10008,0,1);
+    b.turn(0,0);
+    require(b.pet(1).skills[1].pp==before-1, "700 later");
+}
+
+void second_clear(const Roster& pool) {
+    Trial b(pool,12);
+    b.large_target();
+    b.large_target(0);
+    equip(b,33978,0,0,1083);
+    equip(b,28700,1,1);
+    equip(b,10008,0,1);
+    b.turn(pass,1);
+    b.turn(0,0);
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED,0,27)==1,"1083 later triggers purge");
+}
+
+void chain_status(const Roster& pool) {
+    Trial b(pool,12);
+    equip(b,28603,0,0,1248);
+    equip(b,20085,1);
+    b.turn(0);
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED,1)==0,"1248 requires condition");
+    b.turn(1);
+    b.turn(0);
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED,1,1)==1,"1248 extra poison");
+}
+
+void no_status(const Roster& pool) {
+    Trial b(pool,12);
+    b.large_target(1,9000);
+    b.pet().hp -= 26;
+    equip(b,31273,0,0,1257);
+    b.turn(0);
+    require(b.hp()==b.max_hp() && b.count(EventType::EVENT_TAKE_PINK_DAMAGE,1,3000)==1,
+            "1257 no status");
+    equip(b,20085,1);
+    b.turn(1);
+    b.turn(0);
+    require(!b.count(EventType::EVENT_TAKE_PINK_DAMAGE,1),"1257 guard");
+}
+
+#include "learnset.inc"
+
+void instant_ko(const Roster& pool) {
+    Trial strong(pool,4942,12,12,991,{},learnset::instant_kill_trait);
+    require(strong.pet().skills[3].accuracy==0,"ice base accuracy");
+    strong.turn(3);
+    require(strong.hp(1)==0 && strong.hp()>0 &&
+            strong.c.ws.skill_exec_result[0]==SkillExecResult::HIT,"ice kill");
+    Trial plain(pool,4942);
+    plain.turn(3);
+    require(plain.hp()==0 && plain.hp(1)>0,"ice miss");
+    require(std::ranges::count_if(plain.pet(1).skills,
+                [](const auto& m){return m.id>0 && !m.pp;})==3 &&
+            std::ranges::count(plain.c.ability_levels[1],-1)==6,
+            "ice miss PP and levels");
+    plain.replace();
+}
+
+void star_flowers(const Roster& pool) {
+    Trial miss(pool,4364);
+    miss.pet().hp=10;
+    require(miss.pet().skills[4].accuracy==0,"flower base accuracy");
+    miss.turn(4);
+    require(miss.hp()==10+2*(miss.max_hp()/3) && miss.c.ws.skill_exec_result[0]==SkillExecResult::SKILL_INVALID,
+            "flower invalid refund: " + std::to_string(miss.hp()));
+    Trial grant(pool,4364);
+    grant.large_target();
+    grant.pet().skills[4].must_hit=true;  // isolate the conditional hit branch
+    grant.turn(4);
+    require(grant.c.ws.skill_exec_result[0]==SkillExecResult::HIT &&
+            grant.count(EventType::EVENT_ANOMALY_APPLIED,1)>0,"flower forced paralysis");
+}
+
+void resonator(const Roster& pool) {
+    Trial b(pool,4816);
+    b.large_target();
+    b.turn(0);
+    require(b.c.ws.skill_exec_result[0]==SkillExecResult::SKILL_INVALID,"first move must be sealed");
+    b.turn(4);
+    require(b.c.ws.skill_exec_result[0]==SkillExecResult::HIT,"fifth clears seal");
+    b.turn(0);
+    require(b.c.ws.skill_exec_result[0]==SkillExecResult::HIT,"normal attack after shutdown");
+}
+
+void critical_guard(const Roster& pool) {
+    Trial b(pool, 12);
+    b.large_target(0);
+    equip(b, 34482);
+    equip(b, 10008, 0, 1);
+    b.pet(1).skills[0].critical_strike_rate = 100.0f;
+    b.turn(0);
+    const int original = b.hp();
+    b.turn(pass, 0);
+    require(b.c.crit_happened[1], "662 control must produce a critical hit");
+    require(b.hp() == original, "662 should protect against a critical attack, lost " +
+            std::to_string(original - b.hp()));
+    for (int i = 0; i < 2; ++i) b.turn(pass, 0);
+    require(b.hp() < original, "662 protection outlasted the stated duration");
+}
+
+void critical_only(const Roster& pool) {
+    Trial b(pool, 12);
+    b.large_target(0);
+    equip(b, 34482);
+    equip(b, 10008, 0, 1);
+    b.pet(1).skills[0].critical_strike_rate = 0;
+    b.turn(0);
+    require(!b.c.is_immune(0, ImmunityType::INSTANT_KILL, State::BATTLE_FIRST_SKILL_EFFECT),
+            "662 incorrectly prevents instant KO");
+    const int hp = b.hp();
+    b.turn(pass, 0);
+    require(!b.c.crit_happened[1] && b.hp() < hp, "662 should allow a normal hit");
+}
+
+void packed_stats(const Roster& pool) {
+    Trial b(pool, 12);
+    equip(b, 20269);
+    b.turn(0);
+    for (int i = 0; i != 6; ++i)
+        require(b.c.ability_levels[0][i] == (i == 5 ? 0 : 1),
+                "20269 unlisted level at " + std::to_string(i) + " changed to " +
+                std::to_string(b.c.ability_levels[0][i]));
+    Trial p(pool, 12);
+    equip(p, 25763);
+    p.turn(0);
+    require(p.c.ability_levels[0][1] == 2 && p.c.ability_levels[0][2] == 1 &&
+            p.c.ability_levels[0][3] == 0, "25763 independent stage gains");
+}
+
+void self_stat_drops(const Roster& pool) {
+    Trial b(pool, 12);
+    equip(b, 28310, 0, 0, 4);
+    b.turn(0);
+    require(b.c.ability_levels[0][4] == -2 && b.c.ability_levels[1][4] == 0,
+            "28310 lowers the user's speed");
+}
+
+void critical_combo(const Roster& pool) {
+    Trial b(pool, 12);
+    b.large_target(0);
+    equip(b, 34482);
+    equip(b, 10022, 0, 1);
+    b.pet(1).skills[0].critical_strike_rate = 100.0f;
+    b.turn(0);
+    b.turn(pass, 0);
+    require(b.hits[1] >= 2 && b.hp() == 5000, "critical damage in a combo");
+}
+
+void critical_purge(const Roster& pool) {
+    for (bool switched : {false, true}) {
+        Trial b(pool, 12);
+        b.large_target(0);
+        equip(b, 34482);
+        equip(b, 17226, 0, 1, 180);
+        equip(b, 10008, 1, 1);
+        b.pet(1).skills[1].critical_strike_rate = 100.0f;
+        b.turn(0);
+        if (switched) b.turn(swap_to(1), 1);
+        else {
+            b.turn(pass, 0);
+            b.turn(pass, 1);
+        }
+        require(b.c.crit_happened[1] && b.hp() < b.max_hp(),
+                switched ? "guard leaked to reserve" : "purged guard remained active");
+    }
+}
+
+void counter_combo(const Roster& pool) {
+    for (bool guard : {false, true}) {
+        Trial b(pool, 12);
+        b.large_target(0);
+        b.large_target();
+        equip(b, 36609, 0, 0, 642);
+        equip(b, 34482, 1);
+        equip(b, 10022, 0, 1);
+        b.pet(1).skills[0].critical_strike_rate = 100.0f;
+        b.pet().numericalProperties[Stat::SPEED] = b.pet().numericalBase[Stat::SPEED] = 999;
+        b.turn(0);
+        const int before = b.hp(1);
+        b.turn(guard ? 1 : pass, 0);
+        require(b.hits[1] >= 2 && (b.hp() == 5000) == guard, "642 control");
+        require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 300) == 1, std::string("642 ") + (guard ? "blocked" : "normal") +
+                " combo return " + std::to_string(before - b.hp(1)));
+    }
+}
+
+void counter_expiry(const Roster& pool) {
+    for (int mode = 0; mode < 4; ++mode) {
+        Trial b(pool, 12);
+        b.large_target(0);
+        b.large_target();
+        equip(b, 36609, 0, 0, 642);
+        equip(b, 10008, 0, 1);
+        equip(b, 17226, 1, 1, 180);
+        b.turn(0);
+        if (mode == 0) {
+            auto& hit = b.pet(1).skills[0];
+            hit.must_hit = false;
+            hit.accuracy = 1;
+        }
+        if (mode == 1) b.turn(pass, 1);
+        if (mode == 2) for (int i = 0; i < 3; ++i) b.turn();
+        if (mode == 3) {
+            b.turn(0);
+        }
+        b.turn(pass, 0);
+        if (mode == 0) require(b.c.ws.skill_exec_result[1] != SkillExecResult::HIT, "642 miss control");
+        require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 300) == (mode == 3),
+                "642 miss, purge, expiry, or refresh " + std::to_string(mode));
+    }
+}
+
+void future_orders(const Roster& pool) {
+    Trial b(pool, 4604);
+    b.large_target();
+    b.pet().numericalProperties[Stat::SPEED] = b.pet().numericalBase[Stat::SPEED] = 900;
+    b.pet().hp = 100;
+    const int power = b.pet().skills[0].power;
+    require(power > 0, "1809 move should have power");
+    b.pet(1).shield_bank_.add(0, 500, 777, 0);
+    b.c.ability_levels[1][1] = 4;
+    b.c.ability_levels[1][3] = 4;
+    b.pet().skills[0].pp = 0;
+    for (int i = 1; i <= 4; ++i) {
+        b.pet().hp = 100;
+        b.turn(0);
+        require(b.c.ws.skill_exec_result[0] == SkillExecResult::HIT && b.certain[0] &&
+                b.priorities[0] == b.pet().skills[0].priority + 1,
+                "1809 speed, PP or accuracy");
+        require(b.hp() == 100 + std::min(3, i) * power,
+                "1809 rolling amount at " + std::to_string(i) + " observed " +
+                std::to_string(b.hp() - 100) + " base " + std::to_string(power));
+        if (i == 1) require(b.pierced[0] && b.pet(1).shield_bank_.total() == 500, "1809 defenses");
+    }
+}
+
+void fire_restore(const Roster& pool) {
+    Trial b(pool, 4875);
+    b.large_target();
+    b.pet().hp -= 77;
+    b.turn();
+    require(b.hp() == b.max_hp() && b.hp(1) == 4923 && !b.pet().shield_bank_.total(),
+            "2062 return actual restored HP");
+    b.turn();
+    require(b.pet().shield_bank_.total() == b.max_hp() / 3 && b.hp(1) == 4923,
+            "2062 empty heal should give shield");
+    equip(b, 10008, 0, 1);
+    b.turn(pass, 0);
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 2) == 1, "2062 burn attack user");
+}
+
+void extra_skeleton(const Roster& pool) {
+    Trial b(pool, 3847);
+    auto shells = [&]() {
+        return std::ranges::count_if(b.c.extra_spirits[0], [](const auto& x) {
+            return x.source_effect_id == 2526 && x.state == ExtraSpiritState::DEAD;
+        });
+    };
+    require(shells() == 1, "2526 opening");
+    b.turn(swap_to(1));
+    b.turn(swap_to(0));
+    require(shells() == 1, "2526 duplicate without a real corpse");
+    b.turn(swap_to(1));
+    b.c.seerRobot[1].elfPets[2].hp = 0;
+    b.turn(swap_to(0));
+    require(shells() == 2, "2526 use one fallen reserve");
+    b.turn(swap_to(1));
+    b.turn(swap_to(0));
+    require(shells() == 2, "2526 reuse of a vanished reserve");
+}
+
+void relic_counter(const Roster& pool) {
+    Trial b(pool, 3847);
+    b.large_target(0);
+    equip(b, 10008);
+    equip(b, 10008, 0, 1);
+    b.turn(pass, 0);
+    require(4700 < b.hp() && b.hp() < 5000, "1620 low damage control");
+    b.turn(0);
+    require(b.boosts[0] == 100 && b.priorities[0] == 1 + b.pet().skills[0].priority, "1620 one round bonus dmg/priority " +
+                std::to_string(b.boosts[0]) + "/" + std::to_string(b.priorities[0]));
+    b.turn(0);
+    require(!b.boosts[0] && b.priorities[0] == b.pet().skills[0].priority, "1620 expired bonus");
+}
+
+void crit_cancel(const Roster& pool) {
+    for (bool sure : {true, false}) for (bool crit : {false, true}) {
+        Trial b(pool, 12);
+        b.large_target(0);
+        equip(b, 36264, 0, 0, 675);
+        equip(b, 10008, 0, 1);
+        auto& atk = b.pet(1).skills[0];
+        atk.must_hit = sure;
+        atk.critical_strike_rate = crit ? 100.0f : 0.0f;
+        b.turn(0);
+        b.turn(pass, 0);
+        require(b.c.crit_happened[1] == crit && (b.hp() == 5000) == (crit && !sure),
+                "675 ordinary, critical or certain hit");
+        if (crit && !sure) require(b.c.ws.skill_exec_result[1] == SkillExecResult::SKILL_INVALID,
+                                   "675 should invalidate the attack");
+    }
+}
+
+void sender_miss(const Roster& pool) {
+    for (bool late : {true, false}) {
+        Trial b(pool, 12);
+        b.large_target(0);
+        b.large_target(1);
+        equip(b, 37862, 0, 0, 721);
+        equip(b, 10022, 0, 1);
+        b.pet().numericalBase[Stat::SPEED] = late ? 30 : 990;
+        b.pet().numericalProperties[Stat::SPEED] = late ? 30 : 990;
+        b.pet(1).skills[0].must_hit = false;
+        b.pet(1).skills[0].accuracy = 100;
+        b.turn(0, 0);
+        auto first = std::ranges::find_if(b.events, [](const auto& e) {
+            return e.type == EventType::EVENT_SKILL_USED;
+        });
+        require(first != b.events.end() && first->actor == int(late), "721 turn order");
+        for (int t = 0; t < 3; ++t) {
+            int before = b.hp();
+            b.turn(pass, 0);
+            require((b.hp() == before) == (late && t < 2), "721 late/t/loss/order " + std::to_string(late) +
+                    "/" + std::to_string(t) + "/" + std::to_string(before-b.hp()) +
+                    "/" + std::to_string(b.priorities[0]) + "/" + std::to_string(static_cast<int>(b.c.ws.skill_exec_result[1])));
+        }
+    }
+}
+
+void damage_stack(const Roster& pool) {
+    Trial b(pool, 12);
+    b.large_target();
+    equip(b, 37551, 0, 0, 829);
+    b.turn(0);
+    int first = (5000 - b.hp(1)) / 3;
+    require(first > 0 && !b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1), "829 initial");
+    const int before = b.hp(1);
+    b.turn(0);
+    const int second = (before - b.hp(1) - first) / 3;
+    for (int expected : {first + second, first + second, second, 0}) {
+        const int prior = b.hp(1);
+        b.turn();
+        require(prior - b.hp(1) == expected, "829 independent timers " +
+                std::to_string(prior - b.hp(1)) + "/" + std::to_string(expected));
+    }
+}
+
+void boost_ladder(const Roster& pool) {
+    Trial b(pool, 12);
+    equip(b, 24559, 0, 0, 730);
+    b.turn(0);
+    for (int t = 0; t <= 4; ++t) {
+        if (t) b.turn();
+        for (int i = 0; i < 6; ++i)
+            require(b.c.ability_levels[0][i] == ((i == 0 || i == 4) ? std::min(t, 3) : 0),
+                    "730 delayed " + std::to_string(t) + "/" + std::to_string(i));
+    }
+}
+
+void drain_return(const Roster& pool) {
+    Trial b(pool, 12);
+    b.large_target(0);
+    b.large_target();
+    b.pet().hp = 500;
+    equip(b, 28505, 0, 0, 153);
+    equip(b, 10008, 1);
+    b.turn(0);
+    const int initial = b.hp(), before = b.hp(1);
+    b.turn(1);
+    require(b.hp() > initial && b.hp() - initial == before - b.hp(1),
+            "153 damage to HP " + std::to_string(b.hp() - initial) + "/" +
+            std::to_string(before - b.hp(1)));
+}
+
+void heal_on_cast(const Roster& pool) {
+    Trial b(pool, 12);
+    b.large_target(0);
+    equip(b, 29190, 0, 0, 615);
+    equip(b, 20017, 1);
+    b.turn(0);
+    b.pet().hp = 2500;
+    b.turn(1);
+    require(b.hp() == 2900, "615 equality");
+    b.pet().hp = 2499;
+    b.turn(1);
+    require(b.hp() == 5000, "615 low HP");
+}
+
+void cleanse_penalty(const Roster& pool) {
+    for (int levels : {0, 1}) {
+        Trial b(pool, 12);
+        b.large_target();
+        equip(b, 38509, 0, 0, 759);
+        b.c.ability_levels[1][0] = levels;
+        b.pet().numericalProperties[Stat::SPEED] = b.pet().numericalBase[Stat::SPEED] = 990;
+        b.turn(0);
+        require(!b.c.ability_levels[1][0], "759 clear " + std::to_string(levels) +
+                " stage/def " + std::to_string(b.c.ability_levels[1][2]) + "/" +
+                std::to_string(b.c.ability_levels[1][1]));
+        b.turn();
+        b.turn();
+        require(b.c.ability_levels[1][2] == -6 * levels, "759 gated drop");
+    }
+}
+
+void cleanse_react(const Roster& pool) {
+    for (bool grant : {false, true}) {
+        Trial b(pool, 12);
+        b.large_target();
+        equip(b, 37168, 0, 0, 915);
+        equip(b, 10008, 1);
+        equip(b, 34482, 0, 1);
+        if (grant) b.turn(pass, 0);
+        b.turn(0);
+        require(!b.count(EventType::EVENT_ANOMALY_APPLIED, 1), "915 applied early");
+        b.turn(1);
+        require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 6) == int(grant), "915 gated fear");
+    }
+}
+
+void levels(const Roster& pool) {
+    Trial b(pool, 3156, 12, 12, 991, historical(801));
+    b.large_target(0);
+    b.pet(1).skills[0].must_hit = true;
+    b.turn(pass, 0);
+    require(std::ranges::count(b.c.ability_levels[1], -1) == 3, "801 random debuff");
+    for (int& x : b.c.ability_levels[1]) x = -1;
+    b.turn();
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 6) == 1, "801 all stats down");
+}
+
+void ancient_king(const Roster& pool) {
+    Trial b(pool, 3396, 12, 12, 991, historical(994));
+    b.pet(1).hp = 300;
+    b.turn(1, 2);
+    require(b.priorities[0] == 1 && b.boosts[0] == 50 &&
+            std::ranges::count(b.c.ability_levels[1], -1) == 6 &&
+            b.c.ability_levels[0][4] == 2, "994 all-stat debuff, immunity or priority");
+    b.large_target();
+    b.pet().hp = 10;  // synthetic wound relative to the preceding turn end
+    const int recovery = b.max_hp() / 3;
+    b.turn();
+    require(b.hp() == 10 + recovery && b.hp(1) == 5000 - recovery,
+            "994 wound threshold");
+    b.turn();
+    require(b.hp() == 10 + recovery, "994 threshold failed to refresh");
+}
+
+void chill(const Roster& pool) {
+    Trial b(pool, 3506, 12, 12, 991, historical(1103));
+    b.large_target(0, 6000);
+    b.large_target(1, 5000);
+    b.pet().numericalProperties[Stat::PHYSICAL_ATTACK] =
+        b.pet().numericalBase[Stat::PHYSICAL_ATTACK] = 2200;
+    b.turn(0);
+    require(b.boosts[0] == 100 && b.c.ws.raw_attack_damage[0] > 300, "1103 high HP threshold " +
+            std::to_string(b.boosts[0]) + "/" + std::to_string(b.c.ws.raw_attack_damage[0]));
+    b.turn();
+    b.turn(1);
+    require(b.priorities[0] == 2, "1103 next skill includes attribute");
+    b.turn(1);
+    require(b.priorities[0] == 0, "1103 next skill once");
+    Trial d(pool, 3506, 12, 12, 991, historical(1103));
+    d.large_target(1, 900);
+    d.pet().hp = 1;
+    d.turn(1);
+    require(d.drops[0] == 50 && d.hp(1) == 600 && d.hp() == 301, "1103 low HP drain");
+    Trial q(pool, 3506, 12, 12, 991, historical(1103));
+    q.large_target(0);
+    q.pet(1).numericalProperties[Stat::PHYSICAL_ATTACK] =
+        q.pet(1).numericalBase[Stat::PHYSICAL_ATTACK] = 3600;
+    q.pet(1).skills[0].must_hit = true;
+    q.turn(pass, 0);
+    require(q.count(EventType::EVENT_ANOMALY_APPLIED, 1, 15) == 1, "1103 incoming threshold");
+}
+
+void moon(const Roster& pool) {
+    bool hit = false;
+    for (unsigned seed = 991; seed < 1011 && !hit; ++seed) {
+        Trial b(pool, 3507, 12, 12, seed, historical(1104));
+        b.large_target(1, 6000);
+        b.turn(0);
+        require(b.priorities[0] == 2, "1104 priority");
+        hit = b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 15) == 1;
+        require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 2000) == int(hit), "1104 frozen damage");
+    }
+    require(hit, "1104 icebound never occurred");
+}
+
+void dodge(const Roster& pool) {
+    Trial b(pool, 3623, 12, 12, 991, historical(1201));
+    b.large_target(0, 6000);
+    b.large_target(1, 5000);
+    b.turn(1);
+    require(b.dodge_pct[0] == 50 && b.drops[0] == 50, "1201 high HP");
+    b.pet().hp = 20;
+    b.turn(0);
+    require(b.dodge_pct[0] == 80 && b.priorities[0] == 3, "1201 lower HP");
+    int gain = -2;  // 20017 contributed speed +2
+    for (int k : b.c.ability_levels[0]) gain += k;
+    require(gain == (b.c.ability_levels[0][1] > 0 ? 6 : 2), "1201 distinct stats");
+}
+
+void round_damage(const Roster& pool) {
+    Trial b(pool, 3724, 12, 12, 991, historical(1299));
+    b.large_target();
+    b.pet().hp -= 40;
+    b.turn(0);
+    require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 18) == 1 &&
+            b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 40) == 1 &&
+            b.hp() == b.max_hp(), "1299 round count/heal " +
+            std::to_string(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 18)) + "/" +
+            std::to_string(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 40)) + "/" +
+            std::to_string(b.hp()) + "/" + std::to_string(b.max_hp()));
+    b.turn(0);
+    require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 36) == 1, "1299 turn two");
+    b.pet(1).hp = 100;
+    b.turn();
+    b.turn(1);
+    require(b.priorities[0] == 1, "1299 priority");
+}
+
+void soul_lord(const Roster& pool) {
+    Trial b(pool, 3847, 12, 12, 991, historical(1436));
+    b.large_target(0);
+    b.large_target(1, 6000);
+    b.pet(1).skills[0].must_hit = true;
+    b.turn(pass, 0);
+    require(b.c.ws.round_taken_attack_damage[0] > 0 &&
+            b.c.ws.round_taken_attack_damage[0] < 300, "1436 low control");
+    b.turn(0);
+    require(b.priorities[0] == 2 && b.boosts[0] == 80, "1436 low branch");
+    b.pet(1).numericalProperties[Stat::PHYSICAL_ATTACK] =
+        b.pet(1).numericalBase[Stat::PHYSICAL_ATTACK] = 3200;
+    b.turn(pass, 0);
+    const auto loss = b.c.ws.round_taken_attack_damage[0];
+    require(loss > 300 && b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1,
+                                  loss * 80 / 100) == 1, "1436 high branch loss " +
+            std::to_string(loss) + " pink " + std::to_string(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1)));
+    Trial d(pool, 3847, 12, 12, 991, historical(1436));
+    d.large_target(0);
+    d.large_target(1, 6000);
+    d.pet().hp = 40;
+    d.turn(4);  // paralyze the target on the previous round
+    d.turn(0);
+    require(d.hp() == 2040, "1436 pre-existing status drain");
+}
+
+void warlord(const Roster& pool) {
+    Trial b(pool, 3940, 12, 12, 991, historical(1538));
+    b.large_target(0, 6000);
+    b.large_target(1, 12000);
+    equip(b, 28278, 0, 1, 936);
+    b.turn(0, 0);
+    require(b.critical[0] && b.guarded[0] && b.count(EventType::EVENT_ANOMALY_APPLIED, 0) == 0,
+            "1538 full HP immunity and critical");
+    b.pet().hp = 100;
+    b.c.ability_levels[0][2] = -1;
+    b.turn();
+    require(b.c.ability_levels[0][2] == 0, "1538 initial cleanse");
+    const int before = b.hp();
+    b.turn(0);
+    require(b.hp() == before + b.c.ws.raw_attack_damage[0] / 2 &&
+            b.boosts[0] == 100 && b.priorities[0] == 4, "1538 drain or surge");
+    b.turn();
+    b.turn(0);
+    require(b.boosts[0] == 100 && b.priorities[0] == 4, "1538 third round");
+    b.turn(0);
+    require(b.boosts[0] == 0 && b.priorities[0] == 1, "1538 expires without repeating");
+}
+
+void maple(const Roster& pool) {
+    Trial b(pool, 3954, 12, 12, 991, historical(1553));
+    b.large_target();
+    b.turn(0);
+    require(b.critical[0], "1553 missing crit");
+    b.c.ability_levels[1][4] = 2;
+    b.turn(0);
+    require(!b.critical[0] && b.c.ability_levels[1][4] == 0 &&
+            b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 2) == 1 &&
+            b.pet(1).skills[0].pp == 28, "1553 dispel, burn and PP");
+}
+
+void ice(const Roster& pool) {
+    Trial b(pool, 4147, 12, 12, 991, historical(1737));
+    b.large_target(1, 6000);
+    b.pet().hp = 2;
+    b.c.grant_immunity(1, ImmunityType::ANOMALY, coverage_all());
+    b.turn(0);
+    require(b.hp() == b.max_hp() && std::ranges::count(b.c.ability_levels[0], 1) == 6 &&
+            b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 1800) == 1, "1737 fallback");
+    b.pet(1).skills[0].must_hit = true;
+    b.turn(pass, 0);
+    b.turn(0);
+    require(b.priorities[0] == 2, "1737 HP loss and priority");
+}
+
+void veil(const Roster& pool) {
+    Trial b(pool, 4332, 12, 12, 991, historical(1917));
+    b.pet().hp = 1;
+    b.turn();
+    require(b.hp() == 1 + b.max_hp() / 3, "1917 healthy branch");
+    equip(b, 20020, 0, 1);
+    b.pet().hp = b.max_hp();
+    b.turn(pass, 0);
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 0) == 1, "1917 paralysis");
+    b.turn(1);
+    require(b.dodge_pct[0] == 70 && b.drops[0] == 50, "1917 status modifiers");
+}
+
+// Carry listeners run during BattleContext creation. The test copy keeps
+// the move's actual record and removes unrelated carry effects and passives.
+Trial::Arrange single_move(int move, bool force_hit = true) {
+    return [=](ElfPet& p) {
+        p.soulMark = SoulMark{};
+        const std::array<int, 5> bar{move, 20017, 10008, 20016, 10039};
+        for (int i = 0; i < 5; ++i) p.skills[i] = Skills(bar[i]);
+        p.skills[0].must_hit = force_hit;
+        if (!force_hit) p.skills[0].accuracy = 1;
+    };
+}
+
+void water(const Roster& pool) {
+    for (int move : {20003, 20360}) {
+        Trial b(pool, 12);
+        b.large_target(0);
+        equip(b, move);
+        equip(b, 10251, 1, 1);
+        b.turn(0);
+        for (int round = 1; round <= 6; ++round) {
+            b.turn(pass, round == 2 ? 0 : 1);
+            const auto& reduction = b.c.ws.damage_reduce_mul[0];
+            require(std::ranges::count(reduction, 50) == int(round <= 4 && round != 2),
+                    "41 wrong type or duration at +" + std::to_string(round));
+        }
+    }
+}
+
+void sacrifices(const Roster& pool) {
+    Trial b(pool, 3389, 12, 12, 991, single_move(21924));
+    b.large_target();
+    b.turn(0);
+    b.replace();
+    b.turn();
+    b.turn(1);
+    require(!b.first[0] && !b.certain[0], "435 consumed on attribute");
+    b.turn(0);
+    require(b.first[0] && b.certain[0] && !b.critical[0], "435 first attack");
+    b.turn(0);
+    require(!b.first[0] && !b.certain[0], "435 repeated");
+    Trial d(pool, 3383, 12, 12, 991, single_move(30819));
+    d.turn(0);
+    require(d.hp(1) == 1, "1182 should leave one HP");
+    d.replace();
+    d.large_target();
+    d.turn(1);
+    for (int i = 0; i < 4; ++i) {
+        d.turn(0);
+        require(d.priorities[0] == (i < 3 ? 2 : 1) &&
+                d.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, d.max_hp() / 3) == int(i < 3),
+                "1182 charge " + std::to_string(i));
+    }
+}
+
+void miss_or_seal(const Roster& pool) {
+    for (int mode : {0, 1, 2}) {
+        Trial b(pool, 3541, 12, 12, 991, single_move(31537, mode != 1));
+        b.large_target();
+        if (mode == 2)
+            b.c.rule_center_.grant_seal(1, 0, 70000, 0, SealKind::SEAL_ATTACK, 1, 0, false);
+        b.turn(0);
+        require((b.hp() == 0) == (mode == 1) &&
+                b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 500) == int(mode == 0),
+                "1282 route " + std::to_string(mode) + " result " +
+                std::to_string(int(b.c.ws.skill_exec_result[0])));
+    }
+}
+
+void river(const Roster& pool) {
+    Trial b(pool, 3564, 12, 12, 991, single_move(31775));
+    b.large_target();
+    equip(b, 24717, 0, 1, 43);
+    b.pet(1).hp = 3000;
+    const int remain = b.hp(1) - b.max_hp();
+    b.turn(0);
+    require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, b.max_hp()) == 1 &&
+            b.hp(1) == remain, "1324 amount");
+    b.replace();
+    for (int i = 0; i < 3; ++i) {
+        b.turn(pass, 0);
+        require((b.hp(1) == remain) == (i < 2),
+                "1324 post-KO window " + std::to_string(i) + " hp " +
+                std::to_string(b.hp(1)) + " baseline " + std::to_string(remain));
+    }
+}
+
+void dragon_bite(const Roster& pool) {
+    Trial b(pool, 3575, 3056);
+    equip(b, 31835, 0, 0, 1331);
+    b.pet(1).hp = 1;
+    b.turn(0);
+    require(b.c.currentState == State::CHOOSE_AFTER_DEATH && b.hp(1) == 0, "1331 KO setup");
+    b.submit(1, swap_to(1));
+    require(b.count(EventType::EVENT_ANOMALY_APPLIED, 1, 6) == 1,
+            "1331 successor fear");
+    b.large_target();
+    equip(b, 10008);
+    for (int i = 0; i < 3; ++i) {
+        b.turn(0);
+        require(b.priorities[0] == (i < 2 ? 2 : 1), "1331 attack charge " + std::to_string(i));
+    }
+}
+
+void tide(const Roster& pool) {
+    bool critical = false, ordinary = false;
+    for (unsigned seed = 991; seed < 1023 && !(critical && ordinary); ++seed) {
+        Trial b(pool, 4521, 12, 12, seed, single_move(36687));
+        b.large_target();
+        b.turn(0);
+        const bool crit = b.c.crit_happened[0];
+        critical |= crit;
+        ordinary |= !crit;
+        require(b.c.ws.crit_rate_add[0] + b.pet().skills[0].critical_strike_rate == 50.f,
+                "1413 must replace base rate");
+        b.turn(1);
+        require(b.priorities[0] == (crit ? 0 : 3), "1413 priority on ordinary hit");
+        b.turn(1);
+        require(b.priorities[0] == 0, "1413 expiry");
+    }
+    require(critical && ordinary, "1413 missing result branch");
+}
+
+// These three empty visible effect arrays have independent SeerAPI
+// skill_hide_effect entries. Isolate the branch from random critical rolls.
+void hidden_power(const Roster& pool) {
+    for (int conditions : {0, 1, 2}) {
+        Trial b(pool, 4750, 12, 12, 991, single_move(11955));
+        b.large_target();
+        b.c.ability_levels[1][0] = -1;
+        if (conditions) b.c.apply_abnormal_status_for_rounds(1, 1, 3);
+        if (conditions > 1) b.c.apply_abnormal_status_for_rounds(1, 2, 3);
+        require(b.c.has_any_active_abnormal_status(1) == (conditions != 0),
+                "hidden 9 abnormal precondition");
+        b.turn(0);
+        require(b.power[0] == (conditions ? 140 : 70),
+                "hidden 9 observed power " + std::to_string(b.power[0]));
+    }
+}
+
+void hidden_critical(const Roster& pool) {
+    for (int id : {10367, 10369}) {
+        for (bool eligible : {false, true}) {
+            Trial b(pool, 12, 12, 3056, 991, single_move(id), single_move(10008));
+            b.large_target();
+            b.large_target(0);
+            b.pet().skills[0].critical_strike_rate = 0;
+            b.pet().hp = eligible && id == 10369 ? 2499 : 2500;
+            // Use the actual priority attached to Quick Attack, not a post-load stat edit.
+            b.turn(0, id == 10367 && !eligible ? 0 : pass);
+            auto event = std::ranges::find_if(b.events, [](auto& e) {
+                return e.type == EventType::EVENT_SKILL_USED;
+            });
+            require(event != b.events.end() && event->actor == int(id == 10367 && !eligible),
+                    "hidden crit order expected " + std::to_string(eligible) + " observed " +
+                    std::to_string(event == b.events.end() ? -1 : event->actor) + " pri " +
+                    std::to_string(b.priorities[0]) + "/" + std::to_string(b.priorities[1]));
+            require(b.c.crit_happened[0] == eligible,
+                    "hidden " + std::to_string(id) + " condition " + std::to_string(eligible));
+        }
+    }
+}
+
+// Six open questions from the signed public snapshot. These checks lock in
+// which *hypothesis* the compiled engine uses, not a verified client result.
+void review_view(const Roster& pool) {
+    for (int id : {36391, 37124}) {
+        auto read = [&](int stage) {
+            Trial b(pool, 12);
+            b.large_target();
+            equip(b, id, 0, 0, 1767);
+            b.pet().skills[0].critical_strike_rate = 0;
+            const int defense = id == 36391 ? 3 : 2;
+            b.c.ability_levels[1][defense] = stage;
+            b.turn(0);
+            require(b.c.ability_levels[1][defense] == stage &&
+                    b.c.ws.view_levels[1][defense] == stage, "1767 changed stored level");
+            return b.c.ws.raw_attack_damage[0];
+        };
+        const int plus = read(3), zero = read(0), minus = read(-3);
+        require(plus == minus && plus > zero && zero > 0,
+                std::to_string(id) + " 1767 different formula " +
+                std::to_string(plus) + "/" + std::to_string(zero) + "/" + std::to_string(minus));
+    }
+}
+
+void review_ceiling(const Roster& pool) {
+    for (int times : {1, 2, 5}) {
+        Trial b(pool, 12);
+        b.large_target(1, 12000);
+        equip(b, 37742);
+        auto& incoming = b.c.seerRobot[1].elfPets[1];
+        incoming.numericalBase[Stat::HP] = incoming.hp = 1000;
+        for (int i = 0; i < times; ++i) b.turn(0);
+        require(b.max_hp(1) == 12000, "883 must wait for a successor");
+        b.turn(pass, swap_to(1));
+        const int expected = std::max(1, 1000 - times * 200);
+        require(b.max_hp(1) == expected && b.hp(1) == expected,
+                "883 observed " + std::to_string(b.hp(1)) + "/" +
+                std::to_string(b.max_hp(1)) + " expected " + std::to_string(expected));
+        b.turn(pass, swap_to(0));
+        require(b.max_hp(1) == 12000, "883 applied twice");
+    }
+}
+
+void review_dispel(const Roster& pool) {
+    for (int id : {38275, 38625}) {
+        Trial b(pool, 12);
+        b.large_target();
+        b.large_target(0);
+        equip(b, 28700, 0, 1);
+        equip(b, id, 0, 0, 1962);
+        b.turn(pass, 0);
+        b.turn(0);
+        require(b.count(EventType::EVENT_ANOMALY_APPLIED, 0, 27) == 1,
+                std::to_string(id) + " expected a single successful timer purge");
+        Trial a(pool, 12);
+        a.large_target();
+        equip(a, id, 0, 0, 1963);
+        a.c.ability_levels[1][0] = 3;
+        a.c.ability_levels[1][1] = -2;
+        a.turn(0);
+        require(!a.c.ability_levels[1][0] && a.c.ability_levels[1][1] == -2,
+                std::to_string(id) + " 1963 expected positive levels removed");
+    }
+}
+
+void review_ice(const Roster& pool) {
+    // Change only the built-in penetration flag. The target is always the
+    // same and has a very low, isolated red-damage cap.
+    auto amount = [&](bool receives_attack, bool ignore_cap) {
+        Trial b(pool, 4000, 12, 12, 991, single_move(29371), single_move(10001));
+        b.large_target();
+        b.large_target(0);
+        auto& credential = b.pet().skills[0].penetration_flags;
+        require(credential.ignore_damage_limit, "697 flag not installed");
+        credential.ignore_damage_limit = ignore_cap;
+        b.c.register_damage_effect(DamagePhase::CAP, 1, DamageEffectCategory::MITIGATE,
+            [](BattleContext* c, int who) {
+                auto& d = c->resolvedDamage;
+                if (d.defenderId == who && d.isRed) d.final = std::min(d.final, 5);
+            });
+        b.turn(pass, receives_attack ? 0 : pass);
+        int before = b.hp(1);
+        b.turn(0);
+        return before - b.hp(1);
+    };
+    int full = amount(true, true), capped = amount(true, false), idle = amount(false, true);
+    require(full > 5 && capped == 5 && idle == 0, "697 white ice damage " +
+            std::to_string(full) + "/" + std::to_string(capped) + "/" + std::to_string(idle));
+}
+
+void pp_tax(const Roster& pool) {
+    Trial h(pool, 4635, 12, 12, 991, single_move(37345));
+    h.large_target();
+    h.turn(0);
+    require(std::ranges::count(h.c.ability_levels[1], -1) == 6 &&
+            std::ranges::count_if(h.pet(1).skills, [](const auto& skill) {
+                return skill.id > 0 && skill.pp == 0;
+            }) == 1, "1509 regular hit");
+    Trial b(pool, 4635, 12, 12, 991, single_move(37345));
+    b.c.rule_center_.grant_seal(1, 0, 70000, 0, SealKind::SEAL_ATTACK, 1, 0, false);
+    b.turn(0);
+    require(std::ranges::count(b.c.ability_levels[1], -1) == 6, "1509 sealed debuff");
+    b.replace();
+    b.turn();
+    for (int expect : {17, 14, 11, 10}) {
+        b.turn(pass, 1);
+        require(b.pet(1).skills[1].pp == expect, "1509 cost expected " + std::to_string(expect) +
+                " got " + std::to_string(b.pet(1).skills[1].pp));
+    }
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        init_runtime();
+        const Roster pool(fs::path(u8"" ASTRA_CATALOG));
+        if (argc == 2 && std::string_view(argv[1]) == "--learnset") {
+            return learnset::sweep(pool, fs::path(u8"" ASTRA_TERMS));
+        }
+        require(argc == 1, "usage: astra_mechanics [--learnset]");
+        int failed = 0;
+        auto test = [&](const char* label, auto scenario) {
+            try {
+                scenario(pool);
+                std::cout << label << " passed\n";
+            } catch (const std::exception& e) {
+                std::cerr << label << " failed: " << e.what() << '\n';
+                ++failed;
+            }
+        };
+        test("754", butterfly);
+        test("1059", torres);
+        test("1063", king_alliance);
+        test("975", arctic);
+        test("1003", thunder);
+        test("1928 + 1780", ghost);
+        test("2106", trace);
+        test("2242", western);
+        test("1538", borrow);
+        test("2436", glory);
+        test("2527 opening", dragon_panel);
+        test("2553 opening", xuan_panel);
+        test("2115 opening", protected_bench);
+        test("1304", penetration);
+        test("1767 + 1874", views);
+        test("1400", dispel);
+        test("2424 + 484", winter);
+        test("2254 + 2190", blades);
+        test("2260 + 2190", wuwei);
+        test("137 + 621", stat_terms);
+        test("1051 + 1518", hp_terms);
+        test("1006", high_hit);
+        test("1345", control_sacrifice);
+        test("1546 + 1577", charge_combo);
+        test("historical 1024", old_oscar);
+        test("historical 1207", old_knight);
+        test("historical 1245", old_steed);
+        test("historical 1292", old_shadows);
+        test("historical 2120", old_giant);
+        test("historical 2190", old_flame);
+        test("historical 1007", old_fire);
+        test("historical 1031", old_wound);
+        test("historical 1113", old_earth);
+        test("historical 1116", old_guard);
+        test("historical 1173", old_shura);
+        test("historical 1284", old_speed);
+        test("historical 1316", old_tide);
+        test("historical 1344", old_rider);
+        test("historical 1473", old_frost);
+        test("historical 1539", old_seed);
+        test("historical 1590", old_fury);
+        test("historical 1596", old_bolt);
+        test("historical 1715", old_lion);
+        test("historical 1778", old_fortress);
+        test("historical 1833", old_ember);
+        test("35", penalty);
+        test("112", self_destruct);
+        test("120", coin_loss);
+        test("1516", temporary_wild);
+        test("1744", no_stone);
+        test("2071", posthumous);
+        test("bound 646", tunnel);
+        test("bound 755", butterfly_wings);
+        test("bound 1698", cold_sacrifice);
+        test("1995 + 2417", fifth_locks);
+        test("2516 + 524", knight_duel);
+        test("SQL 179", power_elements);
+        test("SQL 456", threshold);
+        test("SQL 700", first_toll);
+        test("SQL 1083", second_clear);
+        test("SQL 1248", chain_status);
+        test("SQL 1257", no_status);
+        test("2569 with/without common trait", instant_ko);
+        test("1803 miss and forced hit", star_flowers);
+        test("2432 resonator", resonator);
+        test("critical 662 positive and expiry", critical_guard);
+        test("critical 662 negative", critical_only);
+        test("flat 4 compatibility", packed_stats);
+        test("negative 4 affects user", self_stat_drops);
+        test("662 multihit", critical_combo);
+        test("662 removal", critical_purge);
+        test("642 hit count", counter_combo);
+        test("642 expiry", counter_expiry);
+        test("1809 carry", future_orders);
+        test("2062 healing", fire_restore);
+        test("2526 entry", extra_skeleton);
+        test("1620 light hit", relic_counter);
+        test("675 certainty", crit_cancel);
+        test("721 slower", sender_miss);
+        test("829 independent", damage_stack);
+        test("730 delayed", boost_ladder);
+        test("153 return", drain_return);
+        test("615 use", heal_on_cast);
+        test("759 clear", cleanse_penalty);
+        test("915 dispel", cleanse_react);
+        test("historical 801", levels);
+        test("historical 994", ancient_king);
+        test("historical 1103", chill);
+        test("historical 1104", moon);
+        test("historical 1201", dodge);
+        test("historical 1299", round_damage);
+        test("historical 1436", soul_lord);
+        test("historical 1538", warlord);
+        test("historical 1553", maple);
+        test("historical 1737", ice);
+        test("historical 1917", veil);
+        test("41", water);
+        test("435 + 1182", sacrifices);
+        test("1282", miss_or_seal);
+        test("1324", river);
+        test("1331", dragon_bite);
+        test("1413", tide);
+        test("1509", pp_tax);
+        test("review 1767", review_view);
+        test("review 883", review_ceiling);
+        test("review 1962 1963", review_dispel);
+        test("review 697", review_ice);
+        test("recovery packets", equal_recovery);
+        test("recovery clock", recovery_clock);
+        test("2476 fifth gap", blade_fifth_gap);
+        test("hidden 9", hidden_power);
+        test("hidden 1 + 3", hidden_critical);
+        return failed ? 1 : 0;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 2;
+    }
+}
