@@ -13,6 +13,8 @@ SKILL = dict(type="skill", slot=0)
 SKIP = dict(op="step", actions=[WAIT, WAIT])
 CAST = dict(op="step", actions=[SKILL, SKILL])
 SWITCH = dict(op="step", actions=[dict(type="switch", slot=1)] * 2, switch_first=0)
+ITEMS = [dict(type="item", slot=i) for i in range(4)]
+EMPTY = dict.fromkeys(("300701", "300749", "300750", "300751"), 0)
 
 
 def require(condition, detail):
@@ -84,6 +86,59 @@ def check(exe):
         ask(dict(CAST, actions=[fifth, WAIT]))
     ask(dict(START, teams=[[4661, *LEFT[1:]], RIGHT]),
         lambda r: r["hp"][0][0] == r["max_hp"][0][0] == 160)
+
+    # Fixed item slots on both sides even with sparse, differently ordered bags.
+    stock = [{"300751": 1, "300701": 1}, {"300750": 2, "300749": 1}]
+    ask(dict(START, inventory=stock, equipment=[{}, {}]),
+        lambda r: r["inventory"] == [EMPTY | bag for bag in stock]
+        and [[a for a in moves if a["type"] == "item"] for moves in r["legal"]]
+        == [[ITEMS[0], ITEMS[3]], [ITEMS[1], ITEMS[2]]])
+    for bad in (None, {}, [], [{}], [{}, {}, {}], [[], {}], [{}, None], [{"300750": True}, {}],
+                [{}, {"300701": 1.0}], [{"300701": -1}, {}], [{"300701": 100}, {}],
+                [{}, {"300751": 6}], [{"0300750": 2}, {}], [{"300011": 1}, {}]):
+        reject(dict(START, inventory=bad))
+    reject(dict(START, inventory=stock, extra=0))
+    reject(json.dumps(dict(START, inventory=stock)).replace('"300751": 1', '"300751": 1, "300751": 2').encode())
+    reject(dict(CAST, actions=[ITEMS[0], ITEMS[0]]))
+    reject(dict(CAST, actions=[ITEMS[3], dict(type="item", slot=4)]))
+    ask(CAST, lambda r: r["turn"] == 2 and r["inventory"] == [EMPTY | bag for bag in stock])
+    ask(dict(CAST, actions=[ITEMS[0], ITEMS[2]]),
+        lambda r: r["turn"] == 3 and [row[0] for row in r["pp"]] == [20, 7]
+        and r["inventory"] == [EMPTY | {"300751": 1}, EMPTY | {"300749": 1, "300750": 1}]
+        and ITEMS[0] not in r["legal"][0] and ITEMS[3] in r["legal"][0])
+    reject(dict(CAST, actions=[ITEMS[0], ITEMS[1]]))
+    ask(dict(CAST, actions=[ITEMS[3], ITEMS[1]]),
+        lambda r: r["inventory"] == [EMPTY, EMPTY | {"300750": 1}])
+    ask(dict(START, inventory=[{"300701": 99}, {"300749": 5, "300750": 5, "300751": 5}]))
+    ask(dict(START, inventory=[{}, {"300749": 0}]),
+        lambda r: r["inventory"] == [EMPTY, EMPTY] and
+        not any(a["type"] == "item" for menu in r["legal"] for a in menu))
+    ask(START, lambda r: "inventory" not in r)
+    reject(dict(CAST, actions=[ITEMS[0], WAIT]))
+
+    # A switch lock does not prevent using medicine. Compare identical turns
+    # with a single item in each possible slot to catch sparse-stock misrouting.
+    locked = [[2987, *LEFT[:5]], [4503, *RIGHT[:5]]]
+    for slot, (item, healing) in enumerate(zip(EMPTY, (150, 170, 0, 330))):
+        ask(dict(START, teams=locked, inventory=[{item: 1}, {}]))
+        ask(dict(CAST, actions=[WAIT, SKILL]),
+            lambda r, slot=slot: r["hp"][0][0] == 45 and ITEMS[slot] in r["legal"][0]
+            and all(a["type"] != "switch" for a in r["legal"][0]))
+        ask(dict(CAST, actions=[ITEMS[slot], WAIT]),
+            lambda r, healing=healing: r["hp"][0][0] == 45 + healing and r["inventory"] == [EMPTY, EMPTY])
+
+    # Both the fallen seat and the waiting seat must keep their stock.
+    ask(dict(START, teams=[[4661, *LEFT[1:]], RIGHT], inventory=stock))
+    ask(CAST, lambda r: r["phase"] == "replace" and r["legal"][1] == []
+        and all(a["type"] == "switch" for a in r["legal"][0]))
+    reject(dict(CAST, actions=[ITEMS[0], None]))
+    reject(dict(CAST, actions=[SWITCH["actions"][0], ITEMS[2]]))
+    ask(dict(CAST, actions=[SWITCH["actions"][0], None]),
+        lambda r: r["inventory"] == [EMPTY | bag for bag in stock] and ITEMS[3] in r["legal"][0])
+    ask(dict(START, inventory=stock, limit=1))
+    ask(dict(CAST, actions=[ITEMS[3], ITEMS[1]]),
+        lambda r: r["phase"] == "done" and r["legal"] == [[], []] and
+        r["inventory"] == [EMPTY | {"300701": 1}, EMPTY | {"300750": 2}])
 
     with tempfile.TemporaryDirectory() as cwd:
         run = subprocess.run([exe], cwd=cwd, timeout=90, capture_output=True,
