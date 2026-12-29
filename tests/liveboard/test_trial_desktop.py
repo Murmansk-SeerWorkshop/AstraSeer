@@ -162,6 +162,54 @@ class TrialDesktop(unittest.TestCase):
         cfg.mode.setCurrentIndex(1)
         self.assertEqual(q.currentData(), 4946)
 
+    def test_peak_mode_is_optional_and_rechecks_teams_before_start(self):
+        ui = self.ui
+        setup = ui.Match([4000, 4186, 3311], [4800, 4930], experimental=True).setup
+        cfg = self.dialog(ui.Formation, setup, None)
+        self.assertEqual(cfg.peak_mode.text(), '巅峰模式')
+        self.assertNotIn('peak_mode', cfg.settings())
+        cfg.peak_mode.click()
+        self.assertIs(cfg.settings()['peak_mode'], True)
+        self.assertIn('限 2 组 3/2', cfg.hint.text())
+        self.assertTrue(all('限 2' in q.currentText() for q in cfg.rows[0][:3]))
+        self.assertIn('限 3', cfg.rows[0][0].itemText(cfg.rows[0][0].findData(3056)))
+        with patch.object(ui.QMessageBox, 'warning') as warning:
+            cfg.accept()
+            warning.assert_called_once()
+            self.assertIn('我方限 2', warning.call_args.args[2])
+        self.assertFalse(cfg.result())
+        self.assertEqual([q.currentData() for q in cfg.rows[0][:3]], [4000, 4186, 3311])
+        slot = cfg.rows[0][2]
+        slot.setCurrentIndex(slot.findData(4950))
+        self.assertNotIn('3/2', cfg.hint.text())
+        cfg.accept()
+        self.assertTrue(cfg.result())
+        game = self.dialog(ui.Arena)
+        game.rebuild(**cfg.settings())
+        self.assertIn('巅峰模式', game.windowTitle())
+        again = self.dialog(ui.Formation, game.match.setup, None)
+        self.assertTrue(again.peak_mode.isChecked())
+        before = again.settings()['left']
+        again.peak_mode.click()
+        self.assertNotIn('peak_mode', again.settings())
+        self.assertEqual(again.settings()['left'], before)
+        self.assertNotIn('限 2', again.rows[0][0].currentText())
+
+    def test_peak_mode_missing_snapshot_blocks_start_but_allows_free_practice(self):
+        ui = self.ui
+        cfg = self.dialog(ui.Formation, ui.Match().setup, None)
+        with patch('pvp.draft.rules._TABLE', Path('nonexistent-season.json')):
+            cfg.peak_mode.click()
+            cfg.search.setText('4950')
+            self.assertIn('赛季快照', cfg.hint.text())
+            with patch.object(ui.QMessageBox, 'warning') as warning:
+                cfg.accept()
+                warning.assert_called_once()
+            self.assertFalse(cfg.result())
+            cfg.peak_mode.click()
+            cfg.accept()
+            self.assertTrue(cfg.result())
+
     def test_six_per_side_and_invalid_teams(self):
         ui = self.ui
         cfg = self.dialog(ui.Formation, ui.Match().setup, None)

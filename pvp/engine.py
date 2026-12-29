@@ -28,9 +28,12 @@ class Battle(Effects):
     def __init__(self, left, right, seed=1, *, host=0, limit=50,
                  tie_break='random', turn_end_order='host', audit=False, legacy_replay=False,
                  experimental=False, rules_version=CURRENT_RULES, inventory=None, standby=None,
-                 review_terms=None, equipment=None):
+                 review_terms=None, equipment=None, peak_mode=False):
         if type(experimental) is not bool or (experimental and legacy_replay):
             raise ValueError('试验模式开关须为布尔值且不可用于旧版回放。')
+        if type(peak_mode) is not bool:
+            raise ValueError('巅峰模式开关必须是布尔值。')
+        self.peak_mode = peak_mode
         if type(rules_version) is not int or not 1 <= rules_version <= CURRENT_RULES:
             raise ValueError('不支持的结算规则版本 rules_version。')
         self.rules_version = 1 if legacy_replay else rules_version
@@ -74,6 +77,8 @@ class Battle(Effects):
                     raise ValueError('指定抗性槽需要规则 13 或更新版本。')
                 if 'equipment' in item:
                     raise ValueError('请统一在队伍上设置装备。')
+                if 'peak_mode' in item:
+                    raise ValueError('巅峰模式 peak_mode 只能在对战配置中设置。')
                 if 'experimental' in item:
                     raise ValueError('请在对战设置中启用试验模式。')
                 if (experimental and self.rules_version < 11 and item['uid'] == 3488
@@ -86,6 +91,9 @@ class Battle(Effects):
                     raise ValueError('同队精灵不能重复。')
                 team.append(unit)
             self.teams.append(team)
+        if self.peak_mode:
+            from .draft.rules import validate_peak_teams
+            validate_peak_teams(self.teams)
         from .trial_kings import validate
         self.standby = validate(self,standby)
         self.replay_only = False

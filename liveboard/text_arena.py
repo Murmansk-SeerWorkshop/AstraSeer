@@ -257,6 +257,10 @@ class Formation(QDialog):
         self.mode.addItem('试验版 · 241 只', True)
         self.mode.setCurrentIndex(int(bool(setup.get('experimental'))))
         tools.addWidget(self.mode)
+        self.peak_mode = QCheckBox('巅峰模式')
+        self.peak_mode.setChecked(setup.get('peak_mode', False))
+        self.peak_mode.setToolTip('每方单独计数。原限 0 精灵并入限 2 组，合计最多带 2 只。限 3 组最多带 3 只。')
+        tools.addWidget(self.peak_mode)
         self.search = QLineEdit()
         self.search.setPlaceholderText('按名称或编号筛选双方候选，保留已选精灵')
         self.search.setClearButtonEnabled(True)
@@ -338,6 +342,7 @@ class Formation(QDialog):
         actions.insertWidget(0, note, 3)
         box.addLayout(actions)
         self.mode.currentIndexChanged.connect(self.change_pool)
+        self.peak_mode.toggled.connect(self.update_limits)
         self.search.textChanged.connect(self.filter_choices)
         self.change_pool()
 
@@ -357,9 +362,21 @@ class Formation(QDialog):
         self.pool = data(**self.options)
         with QSignalBlocker(self.search):
             self.search.clear()
+        self.update_limits()
+
+    def update_limits(self):
+        self.peak_groups = ()
+        self.peak_error = ''
+        if self.peak_mode.isChecked():
+            from pvp.draft.rules import SEASON, restrictions
+            try:
+                self.peak_groups = restrictions(SEASON, simulation=True).groups
+            except ValueError as exc:
+                self.peak_error = str(exc)
         self.filter_choices()
 
     def filter_choices(self):
+        limits = {uid: f'   ·   限 {cap}' for cap, group in self.peak_groups for uid in group}
         query = self.search.text().strip().casefold()
         matches = [uid for uid, row in self.pool.items()
                    if query in row['name'].casefold() or query in str(uid)]
@@ -383,7 +400,8 @@ class Formation(QDialog):
                     q.addItem('空位', None)
                     choices = [*matches, uid] if uid and uid not in matches else matches
                     for candidate in choices:
-                        q.addItem(f"{self.pool[candidate]['name']}   ·   {candidate}", candidate)
+                        name = self.pool[candidate]['name']
+                        q.addItem(f"{name}   ·   {candidate}{limits.get(candidate, '')}", candidate)
                     q.setCurrentIndex(max(0, q.findData(uid)))
                 self.edits[slot].setEnabled(bool(q.currentData()))
         self.update_hint()
@@ -400,7 +418,14 @@ class Formation(QDialog):
             text = f'已临时移除 {len(self.parked)} 只试验精灵。切回试验版可恢复未被替换的空位。'
         else:
             text = '双方各选 1 至 6 只，第一只出战。帝皇之戎首发为钺，后备为御。'
-        self.hint.setText(text)
+        if self.peak_groups:
+            counts = []
+            for label, slots in zip(LABELS, self.rows):
+                selected = {q.currentData() for q in slots}
+                usage = '　'.join(f'限 {cap} 组 {len(group & selected)}/{cap}' for cap, group in self.peak_groups)
+                counts.append(f'{label}　{usage}')
+            text += '\n' + '　　　　'.join(counts)
+        self.hint.setText(self.peak_error or text)
         self.hint.setStyleSheet(f'color:{GOLD if self.options or self.parked else DIM}; font-size:13px;')
 
     def edit(self, side, index):
@@ -415,6 +440,8 @@ class Formation(QDialog):
         teams = [[self.items.get((s, i, q.currentData()), q.currentData())
                   for i, q in enumerate(slots) if q.currentData()] for s, slots in enumerate(self.rows)]
         extra = dict(inventory=deepcopy(self.inventory)) if any(self.inventory) else {}
+        if self.peak_mode.isChecked():
+            extra['peak_mode'] = True
         selected = [{k: q.currentData() for k, q in pair.items()} for pair in self.gear]
         if any(any(pair.values()) for pair in selected):
             extra['equipment'] = selected
@@ -619,6 +646,8 @@ class Arena(QDialog):
         b = self.match.battle
         experimental = b.experimental
         title = '巅峰文字模拟器 · ' + ('试验版 241 只' if experimental else '离线练习')
+        if b.peak_mode:
+            title += ' · 巅峰模式'
         if b.archived:
             title = '巅峰文字模拟器 · 历史回放'
         if b.rules_version < CURRENT_RULES:

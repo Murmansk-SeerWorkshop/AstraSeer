@@ -128,6 +128,8 @@ def _check_nested(value):
     if isinstance(value, dict):
         if 'experimental' in value:
             raise ValueError('不能在精灵或嵌套配置中设置 experimental。')
+        if 'peak_mode' in value:
+            raise ValueError('巅峰模式 peak_mode 只能在对战配置中设置。')
         for child in value.values():
             _check_nested(child)
     elif isinstance(value, (tuple, list)):
@@ -183,7 +185,7 @@ class Match:
     def __init__(self, left=LEFT, right=RIGHT, seed=1, host=0, limit=50,
                  tie_break='random', turn_end_order='host', legacy_replay=False, *, experimental=False,
                  rules_version=CURRENT_RULES, inventory=None, standby=None, review_terms=None,
-                 equipment=None):
+                 equipment=None, peak_mode=False):
         if type(seed) is not int:
             raise ValueError('种子需要整数。')
         self.setup = deepcopy(dict(left=list(left), right=list(right), seed=seed, host=host, limit=limit,
@@ -200,6 +202,8 @@ class Match:
             self.setup['inventory'] = items.normalize(inventory)
         if experimental:
             self.setup['experimental'] = True
+        if peak_mode is not False:
+            self.setup['peak_mode'] = peak_mode
         check_setup(self.setup, experimental=experimental)
         self.battle = Battle(**self.setup, audit=True, rules_version=rules_version)
         self.setup['rules_version'] = self.battle.rules_version

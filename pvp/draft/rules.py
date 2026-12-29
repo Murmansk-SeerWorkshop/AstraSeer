@@ -111,7 +111,7 @@ def _unique(pairs):
     return result
 
 
-def _snapshot():
+def _snapshot(*, simulation):
     try:
         table = json.loads(_TABLE.read_text(encoding='utf8'), object_pairs_hook=_unique)
         start, end = (datetime.fromisoformat(table[key]) for key in ('start_time', 'end_time'))
@@ -119,23 +119,42 @@ def _snapshot():
                 or not isinstance(table['groups'], dict)
                 or not start.utcoffset() == end.utcoffset() == timedelta(hours=8)):
             raise ValueError
-        groups, seen = [], set()
+        groups, seen = {}, set()
         for key, ids in table['groups'].items():
             if (not key.isdecimal() or str(int(key)) != key or not isinstance(ids, list) or not ids
                     or any(type(uid) is not int or uid <= 0 for uid in ids)
                     or len(set(ids)) != len(ids) or seen.intersection(ids)):
                 raise ValueError
             seen.update(ids)
-            groups.append((int(key), frozenset(ids)))
+            groups[int(key)] = frozenset(ids)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise ValueError('赛季快照缺失或格式异常，请核对 data/rules/draft/peak_pool.json。') from exc
-    limits = '、'.join(f'{len(group)} 只限 {cap}' for cap, group in groups)
-    return Restrictions(tuple(groups), f'赛季快照 {start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M}'
-                        f'（北京时间），按每方分组上限筛选（{limits}）。')
+    note = ''
+    if simulation and 0 in groups:
+        groups[2] = groups.get(2, frozenset()) | groups.pop(0)
+        note = '模拟组队将限 0 并入限 2，'
+    limits = '、'.join(f'{len(group)} 只限 {cap}' for cap, group in groups.items())
+    return Restrictions(tuple(groups.items()), f'赛季快照 {start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M}'
+                        f'（北京时间），{note}按每方分组上限筛选（{limits}）。')
 
 
-def restrictions(season):
+def restrictions(season, *, simulation=False):
+    """Keep the published snapshot intact for roster reports and historical BP."""
     if season == SEASON:
-        return _snapshot()
+        return _snapshot(simulation=simulation)
     message = '未指定赛季' if season is None else f'未知赛季「{season}」'
     return Restrictions(description=f'{message}，未套用赛季分组，请自行核实禁选规则。')
+
+
+def validate_peak_teams(teams):
+    """Count the selected slots on each side before any battle effects run."""
+    rules = restrictions(SEASON, simulation=True)
+    errors = []
+    for side, team in zip(('我方', '对方'), teams):
+        for cap, group in rules.groups:
+            names = [u.name for u in team if u.uid in group]
+            if len(names) > cap:
+                errors.append(f'{side}限 {cap} 组已选 {len(names)} 只（{"、".join(names)}），'
+                              f'请换掉其中 {len(names) - cap} 只。')
+    if errors:
+        raise ValueError('巅峰模式下，限 0 与限 2 共用名额。\n' + '\n'.join(errors))

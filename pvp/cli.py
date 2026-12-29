@@ -150,6 +150,8 @@ def main(argv=None):
     pool.add_argument('--experimental', action='store_true',
                       help='使用 241 只试验池及独立回放格式，读取试验配置和回放时须指定')
     pool.add_argument('--standard', action='store_true', help='限定原 24 只标准精灵')
+    parser.add_argument('--peak-mode', action='store_true',
+                        help='巅峰模式，双方各自按赛季分组限额组队，限 0 并入限 2')
     parser.epilog = '查表和新对战默认可选 241 只。只有标准精灵时沿用标准格式。'
     parser.add_argument('--left', help='我方精灵名或编号，逗号分隔，第一位首发')
     parser.add_argument('--right', help='对方精灵名或编号，逗号分隔')
@@ -191,6 +193,8 @@ def main(argv=None):
         if args.skills:
             return moves(resolve(args.skills, experimental=full_pool), experimental=full_pool)
         if args.replay:
+            if args.peak_mode:
+                parser.error('回放按原对战的巅峰模式设置复算，请移除 --peak-mode。')
             m = Match.replay(json.loads(args.replay.read_text(encoding='utf-8-sig')),
                              experimental=args.experimental)
             if args.trace:
@@ -212,6 +216,8 @@ def main(argv=None):
             config['inventory'] = practice_inventory()
         if args.experimental:
             config.setdefault('experimental', True)
+        if args.peak_mode:
+            config['peak_mode'] = True
         check_setup(config, experimental=args.experimental)
         if args.choose:
             if args.setup or args.left is not None or args.right is not None:

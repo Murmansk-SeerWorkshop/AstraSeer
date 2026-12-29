@@ -117,6 +117,19 @@ class DraftLegality(unittest.TestCase):
         self.assertIn('未知', ''.join(r.warnings))
         self.assertEqual(recommend(state).team, r.team)
 
+    def test_simulation_shares_two_slots_without_changing_the_snapshot(self):
+        original = rules.restrictions(SEASON)
+        groups = dict(original.groups)
+        self.assertEqual(groups[0], {4186, 4800, 4000})
+        self.assertEqual(len(groups[2]), 12)
+        sim = rules.restrictions(SEASON, simulation=True)
+        self.assertEqual(dict(sim.groups), {2: groups[0] | groups[2], 3: groups[3]})
+        self.assertIn('15 只限 2', sim.description)
+        self.assertEqual(sim.capacity((4000,), {4186, 4800, 3311, 4950}), 2)
+        self.assertEqual(sim.eligible((4000, 3311), {4186, 4800, 3516, 4950}), {4950})
+        self.assertEqual(rules.restrictions(SEASON), original)
+        self.assertEqual(original.eligible((), groups[0]), set())
+
     def test_snapshot_group_zero_and_independent_caps(self):
         state = DraftState(season=SEASON, experimental=True, ours=(3311, 4930),
                            available=(4000, 3516, 4950), revealed=(4000, 3516))
