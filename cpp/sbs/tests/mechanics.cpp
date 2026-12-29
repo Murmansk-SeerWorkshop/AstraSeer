@@ -164,6 +164,68 @@ struct Trial {
     }
 };
 
+// SeerAPI soulmark 128, effect_icon 349. These tests use the actual
+// default moves and separately isolate repeated lethal hits and entry timing.
+void butterfly_first_two(const Roster& pool) {
+    Trial b(pool, 3716, 2724, neutral_id, 1);
+    b.turn(0, 3);
+    const int pp = b.pet(1).skills[3].pp;
+    b.turn(2, 3);
+    require(!b.c.has_active_abnormal_status(1, 7) && b.pet(1).skills[3].pp == pp-1,
+            "349 first two turns must block 2160 fatigue");
+    require(apply_anomaly(&b.c, 1, 7, 2, 0) == ApplyAnomalyResult::SUCCESS,
+            "349 must expire before third action");
+}
+
+void butterfly_lethal(const Roster& pool) {
+    Trial b(pool, 2724);
+    for (int round = 0; round < 2; ++round) {
+        for (int hit = 0; hit < 2; ++hit) {
+            deal_true_damage(&b.c, 0, b.hp()+50, 1);
+            require(b.hp()==1, "349 must retain 1 HP on each lethal damage event");
+        }
+        require(b.count(EventType::EVENT_HEAL_RESTORED, 0)==0, "349 is not healing");
+        b.turn();
+    }
+    deal_true_damage(&b.c, 0, 50, 1);
+    require(b.hp()==0, "349 cannot keep preventing death after expiry");
+}
+
+void butterfly_bench(const Roster& pool) {
+    Trial b(pool, neutral_id, neutral_id, 2724);
+    b.pet().hp -= 110;
+    int before = b.hp();
+    b.c.event_center_.emit({EventType::EVENT_OPPONENT_DEFEATED,0,1});
+    b.c.event_center_.drain(&b.c, b.c.roundCount);
+    require(b.hp()==before, "349 cannot grant unrelated support healing from the bench");
+    b.turn(swap_to(1));
+    require(b.pet().id==2724, "349 first switch");
+    deal_true_damage(&b.c, 0, b.hp(), 1);
+    require(b.hp()==1, "349 reserve first visit needs damage protection");
+    b.turn(swap_to(0));
+    b.turn(swap_to(1));
+    require(apply_anomaly(&b.c,0,7,1,1)==ApplyAnomalyResult::SUCCESS,
+            "349 second visit cannot refresh immunity");
+    deal_true_damage(&b.c, 0, b.hp(), 1);
+    require(b.hp()==0, "349 second visit cannot refresh the lethal floor");
+}
+
+void butterfly_replacement(const Roster& pool) {
+    Trial b(pool, neutral_id, neutral_id, 2724, 17);
+    b.pet().hp = 1;
+    b.turn(pass, 0);
+    b.replace();
+    require(b.pet().id==2724, "349 wrong replacement");
+    for (int i = 0; i < 2; ++i) {
+        require(apply_anomaly(&b.c,0,7,2,1)==ApplyAnomalyResult::TARGET_IMMUNE,
+                "349 immunity needs two action rounds on replacement");
+        b.turn(pass, 0);
+        require(b.hp() > 0, "349 replacement should survive");
+    }
+    require(apply_anomaly(&b.c,0,7,2,1)==ApplyAnomalyResult::SUCCESS,
+            "349 replacement immunity must expire");
+}
+
 void butterfly(const Roster& pool) {
     Trial b(pool, 2724);
     for (int side : {0, 1}) {
@@ -2463,6 +2525,10 @@ int main(int argc, char** argv) {
                 ++failed;
             }
         };
+        test("349 control", butterfly_first_two);
+        test("349 survival", butterfly_lethal);
+        test("349 reserve", butterfly_bench);
+        test("349 replacement", butterfly_replacement);
         test("754", butterfly);
         test("1059", torres);
         test("1063", king_alliance);

@@ -1,3 +1,4 @@
+// Modified by AstraSeer for offline PvP. See cpp/sbs/NOTICE.txt.
 // Modified by twangrbag for DeepSee R Training (2026).
 // J 组 J324 · 击败族九条批产 —— effect_des 187/201/218/273/345/349/362/380/525
 
@@ -152,6 +153,7 @@
 #include <utils/sbs_rand.h>
 
 #include "common.h"
+#include "../entry_window.h"
 #include "add02_water.h"
 #include "../add20_rong.h"
 
@@ -448,11 +450,40 @@ void j324_support_heal_watch(BattleContext* ctx, int side, int mark_id, int audi
         WatcherScope::TEAM);
 }
 
+// SeerAPI soulmark 128 uses effect_icon 349 with [turns, HP, immune turns].
+// This is independent of effect_des 349 (support healing). Only actual damage
+// emits EVENT_HP_EXHAUSTED. A voluntary HP cost must still be able to KO.
+EffectResult butterfly_entry(BattleContext* c, const SoulNodeArgs& a) {
+    const int s = a.owner;
+    if (!c || s < 0 || s > 1 || a.host_slot < 0 || a.host_slot >= 6 ||
+        c->on_stage[s] != a.host_slot) return EffectResult::kOk;
+    auto& pet = c->getPet(s);
+    if (pet.id != 2724 || pet.soulMark.id != kMark349) return EffectResult::kOk;
+    constexpr int first_key = -349128;
+    const int first = entry_window::first(c);
+    if (!pet.soulmark_storage.emplace(first_key, first).second) return EffectResult::kOk;
+    const auto& args = pet.soulMark.args.owned_int_args;
+    const int stop = first + args.at(0), floor = args.at(1);
+    entry_window::immune(c, s, ImmunityType::ANOMALY, args.at(2), kMark349,
+                         true, 349128, 0, -1, ImmunityTier::Ancient);
+    c->event_center_.register_watcher(
+        EventType::EVENT_HP_EXHAUSTED, s, c->roundCount, 0, false,
+        [s, stop, floor](BattleContext* b, const BattleEvent& ev) {
+            if (ev.target != s || b->roundCount >= stop) return;
+            auto& victim = b->getPet(s);
+            if (victim.id == 2724 && victim.soulMark.id == kMark349 && victim.hp <= 0)
+                victim.hp = floor;
+        }, WatcherScope::ON_STAGE, c->watcher_valid_id[s], kMark349, BattleCallbackCopy::Audited);
+    return EffectResult::kOk;
+}
+
 EffectResult j349_arm(BattleContext* ctx, const SoulNodeArgs& a) {
     if (!ctx || a.owner < 0 || a.owner > 1) {
         return EffectResult::kOk;
     }
     const int side = a.owner;
+    if (a.host_slot >= 0 && a.host_slot < 6 && ctx->seerRobot[side].elfPets[a.host_slot].id == 2724)
+        return EffectResult::kOk;
     if (ctx->plugin_storage.count(k349ArmFlagBase + side)) {
         return EffectResult::kOk;   // watcher 幂等
     }
@@ -527,10 +558,11 @@ SOUL_PROGRAM(218, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &j218_arm,
                     SOUL_NODE(State::BATTLE_FIRST_ON_SKILL_HIT, &j218_on_skill_hit),
                     SOUL_NODE(State::BATTLE_SECOND_ON_SKILL_HIT, &j218_on_skill_hit)});
 
-// 349/380 用 ROSTER scope（出战背包存活即注册，TEAM 连续效果）：支援是场下语义
-// （349 持有者在背包时就要挂好监听）、380 的至序圣华可能已阵亡（监听必须在她
-// 死亡期间活着）——STAGE scope 的 owner_on_stage 门两者都不满足。
-SOUL_PROGRAM(349, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &j349_arm,
+// 幻影蝶的首次登场走 STAGE。原有的支援与复活监听保留 ROSTER 范围，
+// j349_arm 排除幻影蝶，避免把魂印效果号和同号支援词条混用。
+SOUL_PROGRAM(349, {SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &butterfly_entry,
+                              /*once=*/false, /*early=*/true, SoulScope::STAGE),
+                   SOUL_NODE(State::OPERATION_ENTER_EXIT_STAGE, &j349_arm,
                               /*once=*/false, /*early=*/true,
                               SoulScope::ROSTER)});
 
