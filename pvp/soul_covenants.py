@@ -119,6 +119,14 @@ def judgment(b, side):
     return next((p for p in b.teams[side] if p.hp and challenged(p)), None)
 
 
+def _add_judgment_mark(b, target):
+    # SeerAPI 1547 caps the marks at two. The separate 377 timer can restart.
+    if b.rules_version >= 14 and target.memory['处决印记'] >= 2:
+        return False
+    target.memory['处决印记'] += 1
+    return True
+
+
 def mark(b, u):
     targets = [p for p in b.teams[1 - u.side] if p.hp and p is not b.enemy(u) and not p.memory['消逝']]
     if not targets:
@@ -127,9 +135,12 @@ def mark(b, u):
     chosen = b.rng.choice([p for p in targets if p.hp == highest])
     for p in targets:
         p.memory.pop('处决截止', None)
-    chosen.memory['处决印记'] += 1
-    chosen.memory['处决截止'] = b.turn + 2
-    b.note(chosen, '处决印记 +1，进入处决')
+    gained = _add_judgment_mark(b, chosen)
+    # 1547, glossary 355/378. A between-turn replacement is already on its
+    # first turn while the battle is still closing the previous one.
+    start = u.turn if b.rules_version >= 14 else b.turn
+    chosen.memory['处决截止'] = start + 2
+    b.note(chosen, '处决印记 +1，进入处决' if gained else '处决印记已满 2 层，进入处决')
     return True
 
 
@@ -242,7 +253,7 @@ def leave(b, u, v, reason):
     elif u.soul == 1547:
         for p in b.teams[v.side]:
             p.memory.pop('处决截止', None)
-        v.memory['处决印记'] += 1
+        _add_judgment_mark(b, v)
 
 
 def start(b, u, v):
@@ -324,6 +335,12 @@ def immune(b, u, v, kind):
 
 def blocks_status(b, u, v, name):
     return name == '石化' if u.soul == 1769 else name in ('焚烬', '烧伤')
+
+
+def magic_shield(b, u, v, c):
+    # Glossary 85/86. The accuracy pipeline still checks guaranteed hits (312/419).
+    if c.move.attack and u.value('幽冥魔盾' if c.move.special else '暗影魔盾'):
+        c.soul_evasion = True
 
 
 def reflect_status(b, u, v, status):

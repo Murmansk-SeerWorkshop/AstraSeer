@@ -1,5 +1,6 @@
 """Verified rule-5 trial signatures for group E, hit clauses 425–1061."""
 from .catalog import STAGES, effectiveness
+from .soul_fire import matches_status
 from .terms import status_name
 from .trial_extra_e_common import applied, feedback
 
@@ -42,7 +43,7 @@ def hit(b, c, eid, args):
         return c.damage < threshold and b.change(u, step, (STAGES[index],))
     if eid == 495:
         code, chance = args
-        if not v.hp or status_name(code) not in v.status or not b.chance(chance/100):
+        if not v.hp or not matches_status(b, v, status_name(code)) or not b.chance(chance/100):
             return False
         b.ko(u, v, instant=True)  # Glossary 354, including normal revival checks.
         return True

@@ -1,5 +1,6 @@
 """Rule 5 trial soulmarks for owners 4364–4706. Registration lives upstream."""
 from . import soul_group_c_early, soul_group_c_late, soul_group_c_middle, soul_group_c_special
+from .soul_fire import matches_status
 from .soul_group_c_common import active, current_cast, members, recorder
 from .soul_terms import _verified
 
@@ -136,7 +137,7 @@ def blocks_status(b, u, v, status):
 def blocks_heal(b, u, v):
     """1829. Query the opposing passive at actual recovery, including drains."""
     return (u.soul == 1829 and active(b, u, MARKS) and v is b.enemy(u)
-            and v.hp > 0 and not v.memory['消逝'] and '烧伤' in v.status)
+            and v.hp > 0 and not v.memory['消逝'] and matches_status(b, v, '烧伤'))
 
 
 def marked_attack(b, u, v, c):

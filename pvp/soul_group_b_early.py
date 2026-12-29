@@ -268,10 +268,12 @@ def _extra_reduction(v, amount, c, rate):
     return int(amount*(100-rate*(1-ignore))//100)
 
 
-def _bypasses_cap(b, v, c):
+def _bypasses_cap(b, v, c, *, uncapped_since=11):
+    """Match the ordinary attack caps. 2265 grants penetration at three souls."""
     from . import passives, registry
     return (v.value('穿限') or passives.ignores_caps(c)
-            or (b.rules_version >= 11 and getattr(c, 'uncapped', False))
+            or (b.rules_version >= uncapped_since and getattr(c, 'uncapped', False))
+            or (b.rules_version >= 14 and getattr(c, 'ice_pierce', False))
             or registry.trial_attack_has(c, 697, rules_version=b.rules_version))
 
 

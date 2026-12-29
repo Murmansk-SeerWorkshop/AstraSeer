@@ -2,6 +2,8 @@
 
 from .catalog import STAGES
 from .soul_closing import _ratio
+from .soul_fire import matches_status
+from .soul_moons import machine_cap
 
 MARKS = {
     497: (
@@ -383,7 +385,7 @@ def old_immune(b, u, v, kind):
 
 
 def prevent_removal(b, u, v, kind):
-    return kind == '强化' and '烧伤' in v.status
+    return kind == '强化' and matches_status(b, v, '烧伤')
 
 
 def guaranteed(b, u, v, c):
@@ -416,8 +418,8 @@ def incoming_damage(b, u, v, kind, amount, c):
             u.give('先制', 1, 3, later=True, removable=False)
             return 0
         if u.soul == 1408 and u.value('机械领域'):
-            return min(amount, u.maxhp * 3 // 5)
-        if u.soul == 1797 and '烧伤' in u.status and not b.attack_immunity_disabled(u):
+            return machine_cap(b, u, v, amount, c, 60)
+        if u.soul == 1797 and matches_status(b, u, '烧伤') and not b.attack_immunity_disabled(u):
             return 0
         if u.soul == 2074 and not (c and getattr(c, 'uncapped', False)):
             from .soul_group_b_early import _bypasses_cap
@@ -497,8 +499,8 @@ def used(b, c):
         if not b.heal(u, c.damage, skill=False):
             b.inflict(u, v, '害怕')
     elif u.soul == 1797 and attack:
-        b.inflict(u, v, '失明' if '烧伤' in v.status else '烧伤')
-        if not c.damage or '烧伤' in u.status:
+        b.inflict(u, v, '失明' if matches_status(b, v, '烧伤') else '烧伤')
+        if not c.damage or matches_status(b, u, '烧伤'):
             b.inflict(u, v, '焚烬')
 
 

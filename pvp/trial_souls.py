@@ -293,7 +293,9 @@ def get_hook(b, u, phase, allow_dead=False):
         return None
     if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
         return None
-    if b.rules_version >= 11 and u.soul == 1879:
+    if b.rules_version >= 14 and u.soul in (993, 1769) and phase == 'opponent_use':
+        hook = soul_covenants.magic_shield
+    elif b.rules_version >= 11 and u.soul == 1879:
         hook = star_dial.HOOKS.get(phase)
     elif b.rules_version >= 11 and u.soul in _V11_HOOKS:
         hook = _V11_HOOKS[u.soul].get(phase)
@@ -348,11 +350,23 @@ _V13 = {
 }
 
 
+_MAGIC_SHIELDS = '暗影魔盾闪避物理攻击，幽冥魔盾闪避特殊攻击，必中除外'
 _V14 = {
     **_V13,
+    993: replace(_V13[993], active=_V13[993].active + '。' + _MAGIC_SHIELDS,
+                 missing='受疗降低时的折算与附伤类型待核'),
+    **{sid: replace(_V13[sid], active=_V13[sid].active + f'。机械领域将攻击伤害限制到最大体力的 {rate}%，穿限除外')
+       for sid, rate in ((1408, 60), (1580, 40))},
+    1547: replace(_V13[1547], active=_V13[1547].active + '。处决印记上限 2 层，满层仍可进入处决，补位从出战回合起算 3 回合'),
+    1729: replace(_V13[1729], active=_V13[1729].active + '。对手无烧伤和流血时令对手双防和速度 +1 并禁疗'),
     1769: replace(_V13[1769],
-                  active=_V13[1769].active + '，用招后双盾并存时触发灵魂干涉，100% 尝试使对手疲惫',
+                  active='免石化，比较护盾增伤减伤，按体力加盾或回血附伤。' + _MAGIC_SHIELDS
+                         + '。用招后双盾并存时触发灵魂干涉，100% 尝试使对手疲惫',
                   missing='疲惫持续回合与重复触发时点待核'),
+    1833: replace(_V13[1833], active=_V13[1833].active + '回合初对手是否烧伤计入炎兽的虚拟烧伤',
+                  missing='自身虚拟烧伤与闪避续时、焚烬免疫和多次挥发次序待核'),
+    2062: replace(_V13[2062], active=_V13[2062].active + '。存活时在场和场下均可触发指明烧伤的条件',
+                  missing='虚拟烧伤的扣血、威力、续时和转化，先手与叠层顺序、比例减疗取整待核'),
 }
 
 

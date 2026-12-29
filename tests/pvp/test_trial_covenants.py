@@ -141,6 +141,109 @@ class Covenants(unittest.TestCase):
 
 # Allow explicit candidate replays in tests without changing the live default.
 @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+class JudgmentMarks(unittest.TestCase):
+    def _check_judgment(self, game, victim, expected):
+        lost = [victim.maxhp - victim.hp]
+        for mid in (35613, 27840, 35619, 27841):
+            game.play(mid, 20030)
+            lost.append(victim.maxhp - victim.hp)
+        self.assertEqual(lost, expected)
+        self.assertEqual(victim.memory['处决印记'], 1)
+        replay = Match.replay(record(game), experimental=True)
+        self.assertEqual(game.battle.snapshot(), replay.battle.snapshot())
+        self.assertEqual(game.battle.rng.getstate(), replay.battle.rng.getstate())
+
+    def test_three_starts_from_switch_or_between_turn_replacement(self):
+        lead = dict(uid=3716, soul=993, panel={'hp': 1, 'spe': 1})
+        owner = dict(uid=4321, panel={'hp': 6000})
+        foe = dict(uid=2724, moves=(10008, 10390, 12007, 20030), panel={'hp': 6000, 'spe': 400})
+        for version in (13, 14):
+            for entry in ('主动', '自动补位', '手动补位'):
+                with self.subTest(version=version, entry=entry):
+                    team = [lead, owner, 3434] if entry == '手动补位' else [lead, owner]
+                    game = Match(team, [foe, 3716], experimental=True, rules_version=version)
+                    bench = game.battle.teams[1][1]
+                    if entry == '主动':
+                        game.play('switch:1', 20030)
+                        expected = [100, 200, 300, 300, 300]
+                    else:
+                        game.play(26373, 12007)
+                        if entry == '手动补位':
+                            self.assertFalse(bench.memory['处决印记'])
+                            game.play('switch:1', 'wait')
+                        expected = [0, 100, 200, 300, 300] if version == 14 else [0, 100, 200, 200, 200]
+                    self.assertEqual(game.battle.front(0).uid, 4321)
+                    self._check_judgment(game, bench, expected)
+
+    def test_35620_restarts_next_turn_after_the_target_switches_in(self):
+        owner = dict(uid=4321, panel={'hp': 6000})
+        front = dict(uid=3716, soul=993, panel={'hp': 6000})
+        bench = dict(uid=2724, moves=(10008, 10390, 12007, 20030), panel={'hp': 6000})
+        for version in (13, 14):
+            with self.subTest(version=version):
+                game = Match([owner], [front, bench], experimental=True, rules_version=version)
+                game.play(35620, 'switch:1')
+                victim, entrant = game.battle.teams[1]
+                self.assertFalse(entrant.memory.get('处决截止'))
+                self.assertFalse(victim.memory['处决印记'])
+                self.assertEqual(game.battle.party[0]['再裁决'], 2)
+                self._check_judgment(game, victim, [0, 100, 200, 300, 300])
+
+    def test_35620_restarts_below_but_not_at_half_on_last_judgment_turn(self):
+        owner = dict(uid=4321, panel={'hp': 6000})
+        foe = dict(uid=2724, moves=(10008, 10390, 12007, 20030), panel={'hp': 6000})
+        for hp in (599, 600):
+            with self.subTest(hp=hp):
+                bench = dict(uid=3716, panel={'hp': hp})
+                game = Match([owner], [foe, bench], experimental=True, rules_version=14)
+                victim = game.battle.teams[1][1]
+                for mid in (35613, 27840, 35620):
+                    game.play(mid, 20030)
+                self.assertEqual(victim.hp, hp - 300)
+                self.assertEqual(game.battle.party[0].get('再裁决'), 4 if hp == 599 else None)
+                game.play(35619, 20030)
+                self.assertEqual(victim.hp, 199 if hp == 599 else 300)
+                self.assertEqual(victim.memory['处决印记'], 2 if hp == 599 else 1)
+
+    def test_both_mark_sources_cap_but_judgment_restarts(self):
+        foe = dict(uid=2724, moves=(10008, 10390, 20030, 12007))
+        for version in (13, 14):
+            with self.subTest(version=version):
+                game = Match([4321, 3716], [foe, 3716], experimental=True, rules_version=version)
+                self.assertEqual('处决印记上限 2 层' in partial_for(version)[1547].active, version >= 14)
+                front, bench = game.battle.teams[1]
+                self.assertEqual(bench.memory['处决印记'], 1)
+                for count in range(1, 4):
+                    game.play('switch:1', 20030)
+                    self.assertFalse(bench.memory.get('处决截止'))
+                    self.assertEqual(front.memory['处决印记'], min(count, 2) if version >= 14 else count)
+                    log = ''.join(game.play('switch:0', 20030))
+                    capped = version >= 14 and count >= 2
+                    self.assertEqual(bench.memory['处决印记'], 2 if capped else count + 1)
+                    self.assertEqual('处决印记 +1' in log, not capped)
+                    self.assertEqual('处决印记已满 2 层' in log, capped)
+                    self.assertEqual(bench.memory['处决截止'], game.battle.turn + 1)
+                    self.assertEqual(bench.maxhp - bench.hp, 100 * count)
+                replay = Match.replay(record(game), experimental=True)
+                self.assertEqual(game.battle.snapshot(), replay.battle.snapshot())
+                self.assertEqual(game.battle.rng.getstate(), replay.battle.rng.getstate())
+
+    def test_two_marks_block_healing_only_while_under_judgment(self):
+        b = Battle([4321, 3716], [2724, 3716], experimental=True, rules_version=14)
+        bench = b.teams[1][1]
+        bench.hp -= 50
+        self.assertEqual(b.heal(bench, 10), 10)
+        b.switch(0, 1)
+        b.switch(0, 0)
+        self.assertEqual(bench.memory['处决印记'], 2)
+        self.assertEqual(b.heal(bench, 10), 0)
+        b.switch(1, 1)
+        self.assertFalse(bench.memory.get('处决截止'))
+        self.assertEqual(bench.memory['处决印记'], 2)
+        self.assertEqual(b.heal(bench, 10), 10)
+
+
+@patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
 class SoulInterference(unittest.TestCase):
     def test_coverage_describes_the_selected_rules(self):
         for version in (13, 14):
@@ -152,6 +255,30 @@ class SoulInterference(unittest.TestCase):
             self.assertIn(mark.missing, note)
             self.assertEqual('暂不结算' in note, version == 13)
             self.assertEqual('疲惫持续回合' in note and note.endswith('待核'), version == 14)
+            for soul in (993, 1769):
+                description = partial_for(version)[soul].active
+                self.assertEqual('暗影魔盾' in description and '幽冥魔盾' in description, version == 14)
+
+    def test_magic_shields_distinguish_attack_types_and_sure_hits(self):
+        foe = dict(uid=2724, moves=(10008, 10390, 12007, 20190), panel={'hp': 6000})
+        for version in (13, 14):
+            for soul, attack, attribute in ((993, 32547, 26373), (1769, 36878, 28456)):
+                for opener, blocked in ((attack, 10008), (attribute, 10390)):
+                    # 12007 is a guaranteed physical attack, 20190 is an attribute move.
+                    for mid in foe['moves']:
+                        with self.subTest(version=version, soul=soul, opener=opener, mid=mid):
+                            b = Battle([dict(uid=3716, soul=soul)], [foe], seed=17,
+                                       experimental=True, rules_version=version, audit=True)
+                            b.start()
+                            u, v = b.front(0), b.front(1)
+                            b.execute(u, opener, True)
+                            before = b.rng.getstate()
+                            c = b.execute(v, mid, False)
+                            expected = version >= 14 and mid == blocked
+                            self.assertEqual((c.evaded, c.invalid, c.missed), (expected, expected, False))
+                            self.assertEqual(c.damage > 0, c.move.attack and not expected)
+                            if expected:
+                                self.assertEqual(before, b.rng.getstate())
 
     def test_both_orders_and_historical_replays(self):
         owner = dict(uid=3716, soul=1769, panel={'hp': 6000})

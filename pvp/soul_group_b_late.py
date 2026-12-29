@@ -1,6 +1,7 @@
 """Trial soulmarks of owners 4125–4219, verified against SeerAPI 4c7b35c4."""
 from .oracle import draw as draw_statuses
 from .catalog import STAGES, effectiveness, parts
+from .soul_fire import matches_status
 from .soul_group_b_roster import members
 from .soul_terms import _verified
 from .state import CONTROL, RESTRICT
@@ -658,7 +659,7 @@ def _recover_and_damage(b, u, v):
 
 
 def _anka(b, u, v):
-    if '烧伤' in v.status:
+    if matches_status(b, v, '烧伤'):
         # A single all-stage decrease must not bypass one-use immunity by
         # retrying on individual stats. Only deepen remaining positive stages.
         if b.change(v, -1) and u.soul == 1992:

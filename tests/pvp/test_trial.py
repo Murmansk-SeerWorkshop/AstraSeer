@@ -17,9 +17,11 @@ class TrialReport(unittest.TestCase):
     def test_expanded_tags_are_reported_outside_effect_coverage(self):
         report = audit_trial.report()
         self.assertNotIn('扩展 121 只的 SeerAPI 分类标签', audit_trial.report(ranked_only=True))
-        self.assertEqual('规则 14 候选待联调' in report, CURRENT_RULES < 14)
-        self.assertIn('从 117 枚增加到 139 枚', report)
-        self.assertIn('864、984、1043、1257、1859、1920、2133 仍待核', report)
+        self.assertEqual('当前版本尚未启用规则 14' in report, CURRENT_RULES < 14)
+        self.assertIn('从 117 枚增加到 143 枚', report)
+        self.assertIn('1257、1920、2133 仍待核', report)
+        for change in ('双魔盾', '处决印记', '穿限攻击', '虚拟烧伤'):
+            self.assertIn(change, report.split('## 规则 14 的结算变化')[1])
         for row in ('默认技能位 | 604 / 605 | 99.83%', '默认第五技能位 | 121 / 121 | 100.00%',
                     '全部持有者与技能组合 | 2069 / 2355 | 87.86%', '按技能编号去重 | 1814 / 1957 | 92.69%',
                     '魂印 | 146 / 146 | 100.00%'):

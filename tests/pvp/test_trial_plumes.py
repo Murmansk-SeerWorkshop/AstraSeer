@@ -97,7 +97,7 @@ class PlumeTiming(unittest.TestCase):
         self.assertEqual(u.hp, u.maxhp)
 
     def test_ring_pp_sum(self):
-        b, u, v = battle(4517)
+        b, u, v = battle(4517, rules_version=11)
         b.trigger('start', u)
         self.assertEqual(u.shield, 5 * (len(u.pp) + len(v.pp)))
         self.assertEqual(u.shield, u.cover)

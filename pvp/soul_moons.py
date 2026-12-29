@@ -207,10 +207,19 @@ def extra_attack_reduction(b, u, v, c):
     return u.temp['孢子减伤'] / 100
 
 
+def machine_cap(b, u, v, amount, c, percent):
+    """Glossary 126. Both Bedivere marks limit attack damage during the domain."""
+    from .soul_group_b_early import _bypasses_cap
+
+    if b.rules_version >= 14 and _bypasses_cap(b, v, c):
+        return amount
+    return min(amount, u.maxhp * percent // 100)
+
+
 def incoming_damage(b, u, v, kind, amount, c):
     if kind == '攻击':
         if u.soul == 1580 and u.value('机械领域'):
-            return min(amount, u.maxhp * 4 // 10)
+            return machine_cap(b, u, v, amount, c, 40)
         if u.soul == 2110 and not owns(b, u.side, '血月') and c and c.move.priority > 0:
             return amount // 2
     return amount

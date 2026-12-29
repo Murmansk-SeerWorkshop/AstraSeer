@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from pvp import Battle, terms
 from pvp.soul_group_d_middle import _LOW_CHANCE_11, _NO_LOW_CHANCE_11
-from pvp.state import CURRENT_RULES
+from pvp.state import CURRENT_RULES, Cast
 from tests.pvp import NEUTRAL
 
 
@@ -61,7 +61,7 @@ class HeroExpansion(unittest.TestCase):
                         layers.append(value)
                     changes.setdefault(tuple(layers), set()).add((uid, sid))
         self.assertEqual({k: len(v) for k, v in changes.items()},
-                         {(3, 3): 107, (1, 1): 10, (None, 3): 19, (None, 1): 3, (None, None): 7})
+                         {(3, 3): 107, (1, 1): 10, (None, 3): 23, (None, 1): 3, (None, None): 3})
         self.assertEqual({sid for _, sid in changes[1, 1]},
                          {750, 885, 1081, 1091, 1113, 1733, 1867, 1936, 1952, 2173})
         self.assertEqual(changes[None, 1], {(3766, 1045), (3797, 1073), (4147, 1376)})
@@ -70,11 +70,9 @@ class HeroExpansion(unittest.TestCase):
             (3631, 920), (3670, 956), (3716, 993), (3932, 1197), (3983, 1245),
             (4184, 1408), (4246, 1466), (4332, 1558), (4333, 1559), (4361, 1586),
             (4525, 1739), (4589, 1797), (4887, 2074), (4915, 2100),
+            (3564, 864), (3705, 984), (3763, 1043), (4657, 1859),
         })
-        self.assertEqual(changes[None, None], {
-            (3564, 864), (3705, 984), (3763, 1043), (4001, 1257),
-            (4657, 1859), (4716, 1920), (4938, 2133),
-        })
+        self.assertEqual(changes[None, None], {(4001, 1257), (4716, 1920), (4938, 2133)})
 
     def test_mixed_party_and_same_owner_alternate_marks_at_three_layers(self):
         # 497 gives one layer. The two marks of 4147 contribute opposite signs.
@@ -83,15 +81,66 @@ class HeroExpansion(unittest.TestCase):
             u = b.front(0)
             self.assertEqual((u.memory['英雄之耀'], u.hp, u.maxhp), (layers, hp, hp))
             self.assertEqual(b.priority(0, 38086), 3 + int(layers >= 3))
-        # 864 and 912 share EID 1151. Only 864 still makes the entire opening uncertain.
-        for sid, layers in ((864, None), (912, 3)):
-            b = self.battle(14, dict(uid=3156, soul=497), dict(uid=4147, soul=1376),
-                            dict(uid=3564, soul=sid))
+        for ally, layers in ((dict(uid=3564, soul=864), 3), (4001, None), (4716, None), (4938, None)):
+            b = self.battle(14, dict(uid=3156, soul=497), dict(uid=4147, soul=1376), ally)
             self.assertEqual(b.front(0).memory.get('英雄之耀'), layers)
             self.assertEqual(b.front(0).maxhp, 441 if layers is None else 481)
             self.assertEqual(b.priority(0, 38086), 3 if layers is None else 4)
             b.front(0).pp[38086] = 0
             self.assertEqual(38086 in b.actions(0), layers == 3)
+
+    def test_shared_eid_keeps_both_signatures_and_the_old_opening(self):
+        for sid, args in ((864, [60, 1, 40, 2, 1]), (912, [70, 1, 40, 2, 1, 1])):
+            self.assertEqual(terms.references()['souls'][str(sid)], [1151, args])
+            for version in (13, 14):
+                b = self.battle(version, dict(uid=3564, soul=sid))
+                available = sid == 912 or version >= 14
+                self.assertEqual(b.front(0).memory.get('英雄之耀'), 3 if available else None)
+                b.front(0).pp[38086] = 0
+                self.assertEqual(38086 in b.actions(0), available)
+
+    def test_random_selection_and_blade_triggers_do_not_scale_the_status_roll(self):
+        for ally, chance in (
+            (dict(uid=3705, soul=984), .6),
+            (dict(uid=4657, moves=[37429, 37430, 28765, 28766, 37432]), 1),
+            (dict(uid=4657, moves=[28764, 37430, 28765, 28766, 38296]), None),
+        ):
+            with self.subTest(ally=ally):
+                b = self.battle(14, ally)
+                hero = b.front(0)
+                self.assertEqual(hero.memory.get('英雄之耀'), 3)
+                b.switch(0, 3)
+                u, v = b.front(0), b.front(1)
+                u.shield = 100
+                # Select fear for 984. For 1859, 0.8 passes the sun gate,
+                # but fails the moon gate even with the upgraded fifth.
+                mid = 32488 if u.soul == 984 else 37430
+                with patch.object(b.rng, 'randrange', return_value=2), patch.object(
+                        b.rng, 'random', return_value=.8), patch.object(b, 'inflict') as inflict:
+                    b.trigger('use', u, Cast(u, v, u.skills[mid], False))
+                if chance is None:
+                    inflict.assert_not_called()
+                else:
+                    inflict.assert_called_once_with(u, v, '害怕' if u.soul == 984 else '焚烬', chance=chance)
+                self.assertEqual(hero.memory['英雄之耀'], 3)
+
+    def test_mirrored_reflection_has_no_second_probability_roll(self):
+        ally = dict(uid=3763, soul=1043)
+        b = Battle([ally, 4800], [ally, 4800], experimental=True, seed=17, rules_version=14)
+        u, v = b.front(0), b.front(1)
+        for side in (0, 1):
+            self.assertEqual(b.teams[side][1].memory.get('英雄之耀'), 1)
+        v.hp -= 1
+        b.trigger('battle_end', u)
+        u.hp -= 2
+        b.trigger('battle_end', v)
+        self.assertTrue(u.value('弹控') and v.value('弹控'))
+        with patch.object(b, 'inflict', wraps=b.inflict) as inflict:
+            self.assertFalse(b.inflict(v, u, '麻痹'))
+        self.assertEqual(inflict.call_count, 2)
+        self.assertTrue(inflict.call_args.kwargs['reflected'])
+        self.assertEqual(inflict.call_args.kwargs.get('chance', 1), 1)
+        self.assertFalse(u.status or v.status)
 
     def test_rule_14_unlocks_only_the_three_inherent_moves_at_zero_pp(self):
         for mid in (38086, 29149, 29150):

@@ -1,4 +1,6 @@
-"""Rule 11. Burn perception is separate from real durations and periodic loss."""
+"""Burn perception for 2062 and explicit burn conditions on other kits."""
+
+from .soul_terms import _verified
 
 MARKS = {
     2062: (
@@ -12,14 +14,32 @@ MARKS = {
 }
 
 
+def _source(b, u):
+    if not u.hp or u.soul != 2062:
+        return False
+    if b.rules_version >= 14:
+        owner, eid, args, *_ = MARKS[2062]
+        if not u.trial_only or (u.uid, u.soul_eid) != (owner, eid):
+            return False
+        _verified(2062, eid, args)
+    return True
+
+
 def burning(b, v):
     return '烧伤' in v.status or (
         b.experimental
         and b.rules_version >= 11
         and v is b.front(v.side)
-        and any(m.hp and m.soul == 2062 for m in b.members(1 - v.side))
+        and any(_source(b, m) for m in b.members(1 - v.side))
         and b.immune(v, '弱化')
     )
+
+
+def matches_status(b, u, name):
+    """Only named conditions. Never synthesize a status, duration or cleanse target."""
+    if name == '烧伤' and b.rules_version >= 14:
+        return burning(b, u)
+    return name in u.status
 
 
 def opponent_use(b, u, v, c):

@@ -1,6 +1,7 @@
 """Rule 11. Relative health, entry-specific reactions and queued handoffs."""
 
 from .catalog import STAGES
+from .soul_fire import matches_status
 
 MARKS = {
     393: (3033, 723, (1, 0), "阵亡清对手回合和 PP，转存强化至下一只。", "双方同时退场、锁强化顺序待核。"),
@@ -195,7 +196,7 @@ def start(b, u, v):
     elif mark == 1833:
         if '烧伤' in u.status:
             b.change(u, max(0, u.status['烧伤'] - u.turn), ('spa', 'spe'))
-        u.temp['无焰'] = '烧伤' not in v.status
+        u.temp['无焰'] = not matches_status(b, v, '烧伤')
     elif mark == 1939:
         if u.up:
             v.give('封属', 1, removable=False)

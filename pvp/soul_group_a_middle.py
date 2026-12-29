@@ -1,4 +1,5 @@
 """Trial soulmarks for 3406–3491. The caller binds rules, owner, EID and args."""
+from .soul_fire import matches_status
 from .state import WEAK, attached_names
 
 
@@ -345,7 +346,7 @@ def after_turn(b, u, v):
             b.heal(u, u.maxhp // 3, skill=False)
         if not u.hp or not v.hp or u is not b.front(u.side) or v is not b.enemy(u):
             return
-        if u.hp < v.hp and '烧伤' not in v.status:
+        if u.hp < v.hp and not matches_status(b, v, '烧伤'):
             u.charges['格劳恩斯·攻击余次'] = 2
             _record(b, u, '下两次攻击先制 +2，使用后尝试焚烬')
         elif u.hp > v.hp and '雷解' not in u.status:

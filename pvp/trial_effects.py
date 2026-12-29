@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from .oracle import draw as draw_statuses
+from .soul_fire import matches_status
 from . import primitives as fx, skill_terms as shared, trial_owner_terms as owners, trial_souls
 from . import ember, entry_fields, poluo, resonator, soul_arrivals, trial_bindings
 from .trial_hooks import dispatch as events
@@ -299,7 +300,7 @@ def _chance(b, u, v, percent):
 
 @fx.primitive('对手异常判定')
 def _has_status(b, u, v, status):
-    return status in v.status
+    return matches_status(b, v, status)
 
 
 @fx.primitive('自身未免疫')
@@ -332,7 +333,7 @@ def _boost(b, u, v, eid, step, condition):
     elif eid == 962:
         double = not u.up
     elif eid == 993:
-        double = status_name(condition) in v.status
+        double = matches_status(b, v, status_name(condition))
     elif eid == 1001:
         double = bool(v.status)
     elif eid == 1326:
@@ -1988,7 +1989,7 @@ def _cast_effect(b, c, eid, a):
         return True
     if eid == 2096:
         applied = _applied(b, u, v, status_name(a[1]), a[0]/100)
-        if not applied or status_name(a[2]) in v.status:
+        if not applied or matches_status(b, v, status_name(a[2])):
             # Glossary 318 invalidates the attack, including its on-hit effects.
             u.give('免攻', a[3], missed_window=v.acted)
         return True

@@ -7,6 +7,7 @@ below are eligible. No import of the compiler from its extension modules.
 from . import (soul_group_d_forms as forms, trial_extra_b_clock as clock, trial_extra_b_early as early,
                trial_extra_b_late as late, trial_extra_b_middle as middle,
                trial_extra_b_reactions as reactions, trial_extra_b_snapshot as snapshot)
+from .soul_fire import matches_status
 from .state import Cast
 from .terms import status_name
 from .trial_extra_h_common import applied
@@ -110,7 +111,7 @@ def hit(b, c, eid, args):
         # Ordinary field charges survive purge and are discarded on departure.
         u.charges['主动切换后继护罩'] = c.id
         return True
-    if eid == 2022 and status_name(args[0]) in v.status:
+    if eid == 2022 and matches_status(b, v, status_name(args[0])):
         v.give('属性命中失效', args[1], missed_window=v.acted)
         return True
     if eid == 2171 and u.down:

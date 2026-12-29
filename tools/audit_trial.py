@@ -150,10 +150,14 @@ def expansion_labels(trial, defaults):
         lines.append(f'| {name} | {count} / {len(rows)} | {count / len(rows):.2%} |')
     old, new = (marks.keys() & (low | clear) for low, clear in (hero_groups(13), hero_groups(14)))
     pending = '、'.join(map(str, sorted(marks.keys() - new)))
-    lines += ['', ('规则 14 候选待联调，以下变化未计入当前结算。' if CURRENT_RULES < 14 else
-                   '规则 14 已接入以下魂印分支。') +
-              '该洛西斯携带 1769 用招后双盾并存时，灵魂干涉以 100% 概率尝试疲惫。'
-              f'英雄之耀可判定的扩展队友魂印从 {len(old)} 枚增加到 {len(new)} 枚。']
+    lines += ['', '## 规则 14 的结算变化', '',
+              ('当前版本尚未启用规则 14，以下变化未计入当前结算。' if CURRENT_RULES < 14 else
+               '规则 14 已启用以下分支。') + '这些分支不增加普通效果条数。', '',
+              f'- 英雄之耀可判定的扩展队友魂印从 {len(old)} 枚增加到 {len(new)} 枚。',
+              '- 该洛西斯双魔盾按物理或特殊攻击分别闪避，必中除外。携带 1769 用招后双盾并存时，灵魂干涉以 100% 概率尝试疲惫。',
+              '- 至序圣华的处决印记最多 2 层，补位从出战回合起算 3 回合。贝狄薇尔的机械领域和尤莉米特的繁星赞美诗识别穿限攻击。',
+              '- 上古炎兽存活时，对手免弱可满足指明烧伤的技能和魂印条件。虚拟烧伤不计入异常种数，也没有可清除的回合数。',
+              '- 铃熙战阶末遇到无烧伤和流血的对手时，给对手双防和速度 +1 并禁疗。']
     if pending:
         lines += ['', f'扩展魂印 {pending} 仍待核。队友装备其中任一枚时，英雄之耀跳过开局层数判定。']
     return lines

@@ -1,13 +1,13 @@
 """Rule 11. Per-owner state, action timing and replacement tests."""
 
 import unittest
+from unittest.mock import patch
+
 from pvp import Battle, registry
-
-
 from pvp.session import Match, describe
 from pvp.catalog import loadout, skill, scaled
 from pvp.trial import missing
-from pvp.state import Cast
+from pvp.state import CURRENT_RULES, Cast
 from tests.pvp.test_trial_session import record
 from tests.pvp import NEUTRAL
 
@@ -67,6 +67,33 @@ class Disputed(unittest.TestCase):
                 n = stats(c, 'spa' if c.move.special else 'atk', key)[1]
                 self.assertEqual(n, scaled(v.base[key], -2 if active else 2))
                 self.assertEqual(v.stages[key], 2)
+
+    @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+    def test_37124_execution_respects_orders_and_opt_in_projection(self):
+        """手动设置未来指令，仅核对模拟器的两条结算路径，不能作为正式服证据。"""
+        owner = dict(uid=4604, soul=1809, moves=(37124, 28599, 28598, 37113, 37114))
+        foe = dict(uid=3716, panel={'hp': 6000, 'def': 232})
+        for version in (13, 14):
+            for orders, default_defense in enumerate((464, 464, 232, 232)):
+                for opted in (False, True):
+                    with self.subTest(version=version, orders=orders, opted=opted):
+                        b = Battle([owner], [foe], seed=17, experimental=True, audit=True,
+                                   rules_version=version, review_terms=[37124] if opted else None)
+                        b.start()
+                        u, v = b.front(0), b.front(1)
+                        u.memory['未来指令'] = orders
+                        v.stages['def'] = 2
+                        c = b.execute(u, 37124, True)
+                        self.assertFalse(c.crit)
+                        self.assertEqual(c.ignore_positive_defense, orders >= 2)
+                        report = b.ledger.report(b)
+                        attack, = (e for e in report['events'] if e['kind'] == '攻击')
+                        self.assertEqual(attack['formula']['defense'], 116 if opted else default_defense)
+                        self.assertEqual((v.stages['def'], v.stat('def')), (2, 464))
+                        reviews = [r['seerapi'] for r in report['rules'] if r.get('review')]
+                        self.assertEqual(reviews, [[dict(effect_id=1767, args=[0])]] if opted else [])
+                        skipped = any('1767' in r.get('skipped', ()) for r in report['rules'])
+                        self.assertEqual(skipped, not opted)
 
     def test_drain_next_at_cap_does_not_fake_a_vanish(self):
         b, c = setup(4712, 37742)

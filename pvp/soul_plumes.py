@@ -1,6 +1,7 @@
 """Rule 11. Snapshot full PP before costs and resolve team grants on actual switches."""
 
 from .catalog import effectiveness, same_type
+from .soul_fire import matches_status
 from .state import CONTROL, WEAK
 
 MARKS = {
@@ -163,7 +164,7 @@ def immune(b, u, v, kind):
 
 
 def prevent_removal(b, u, v, kind):
-    return kind == '强化' and '烧伤' in v.status
+    return kind == '强化' and matches_status(b, v, '烧伤')
 
 
 def priority_bonus(b, u, mid):
@@ -215,7 +216,7 @@ def incoming_damage(b, u, v, kind, amount, c):
             b.heal(u, 300, skill=False)
             u.give('先制', 1, 3, later=True, removable=False)
             return 0
-        if u.soul == 1864 and '烧伤' in u.status:
+        if u.soul == 1864 and matches_status(b, u, '烧伤'):
             if u.hp < v.hp:
                 b.heal(u, amount, skill=False)
             return 0
@@ -304,8 +305,8 @@ def used(b, c):
         elif u.soul == 1783:
             b.drain(u, v, v.maxhp * u.temp['寂娆吸取'] // 5, skill=False)
         elif u.soul == 1864:
-            b.inflict(u, v, '失明' if '烧伤' in v.status else '烧伤')
-            if not c.damage or '烧伤' in u.status:
+            b.inflict(u, v, '失明' if matches_status(b, v, '烧伤') else '烧伤')
+            if not c.damage or matches_status(b, u, '烧伤'):
                 b.inflict(u, v, '焚烬')
             b.drain(u, v, 200 * len(v.status), skill=False)
         elif u.soul == 1729 and u.value('铃熙流血'):
@@ -321,13 +322,15 @@ def finish(b, u, v):
         for _ in range(u.temp['魔钰吸取']):
             b.drain(u, v, v.maxhp // 3, skill=False)
     elif u.soul == 1729:
-        if '烧伤' in v.status:
+        burn = matches_status(b, v, '烧伤')
+        if burn:
             u.give('铃熙强攻', 1, later=True, removable=False)
         if '流血' in v.status:
             u.give('铃熙流血', 1, later=True, removable=False)
-        if not {'烧伤', '流血'}.intersection(v.status):
+        if not burn and '流血' not in v.status:
             v.give('禁疗', 2)
-            b.change(u, 1, ('def', 'spd', 'spe'))
+            # The formatted 1729 clause names the opponent for both effects.
+            b.change(v if b.rules_version >= 14 else u, 1, ('def', 'spd', 'spe'))
     elif u.soul == 1842:
         weak = sum(k in WEAK for k in u.status)
         for k in tuple(u.status):

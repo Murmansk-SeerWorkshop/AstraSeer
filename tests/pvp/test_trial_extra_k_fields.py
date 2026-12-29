@@ -1,12 +1,13 @@
 """Rule-5 trial callbacks with the real holders, panels and source arguments."""
 from dataclasses import replace
 from unittest import TestCase
+from unittest.mock import patch
 
-from pvp import Battle, trial_effects, trial_extra_k, trial_extra_k_fields as fields
+from pvp import Battle, registry, trial_effects, trial_extra_k, trial_extra_k_fields as fields
 from pvp.catalog import STAGES
-from pvp.state import Cast
+from pvp.state import CURRENT_RULES, Cast
 from pvp.terms import references
-from tests.pvp.test_trial_extra_k import cast
+from tests.pvp.test_trial_extra_k import cast, equipped
 
 
 def _cast(uid, sid, *, bench=(), **kw):
@@ -213,6 +214,36 @@ class DamageHistory(TestCase):
         _advance(b)
         self.assertEqual(incoming('攻击', 433), 100)
         self.assertEqual(incoming('攻击', 433), 433)
+
+    @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+    def test_1802_keeps_its_charge_when_first_move_or_three_souls_pierce(self):
+        for version in (13, 14):
+            for uid, mid, layers, first in (
+                (3886, 37811, 2, True), (3886, 37811, 3, True),
+                (4974, 30666, 0, False), (4974, 30666, 0, True),
+                (4125, 30749, 0, True), (2987, 19103, 0, True),
+            ):
+                with self.subTest(version=version, mid=mid, first=first, layers=layers):
+                    b = Battle([equipped(4364, 35846, hp=2000)], [equipped(uid, mid, hp=3000)],
+                               experimental=True, rules_version=version)
+                    u, v = b.front(0), b.front(1)
+                    ordinary = next(m for m in v.skills.values() if m.attack and m.id != mid)
+                    b.damage(v, u, 400, '攻击', cast=Cast(v, u, ordinary, True))
+                    grant = Cast(u, v, u.skills[35846], True)
+                    _event(b, grant, 1802, fields.after_turn)
+                    _advance(b)
+                    self.assertTrue(_hit(b, grant, 1802))
+                    if layers:
+                        v.memory['寂杀之魄'] = layers
+                    c = Cast(v, u, v.skills[mid], first)
+                    registry.prepare(b, c)
+                    first_pierce = mid in (30666, 30749) and first
+                    bypass = mid == 19103 or (version == 14 and (layers == 3 or first_pierce))
+                    self.assertEqual(registry.incoming_damage(b, u, '攻击', 900, c), 900 if bypass else 400)
+                    self.assertEqual(u.charges['繁星限伤次数'], int(bypass))
+                    plain = Cast(v, u, ordinary, True)
+                    self.assertEqual(registry.incoming_damage(b, u, '攻击', 900, plain), 400 if bypass else 900)
+                    self.assertFalse(u.charges['繁星限伤次数'])
 
 
 class FieldAndParty(TestCase):

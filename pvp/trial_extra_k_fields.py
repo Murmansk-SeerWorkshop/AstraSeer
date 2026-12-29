@@ -64,10 +64,9 @@ def incoming_damage(b, u, v, sid, eid, args, kind, amount, c):
     if key not in u.temp:
         if not u.charges['繁星限伤次数']:
             return amount
-        # As in the engine's ordinary attack caps, a bypass spends nothing.
-        from . import passives, registry
-        if (v.value('穿限') or passives.ignores_caps(c)
-                or registry.trial_attack_has(c, 697, rules_version=b.rules_version)):
+        # Earlier replays consumed 1802 despite a first-move bypass (750).
+        from .soul_group_b_early import _bypasses_cap
+        if _bypasses_cap(b, v, c, uncapped_since=14):
             return amount
         u.spend('繁星限伤次数')
         remaining = u.charges.pop('繁星限伤')

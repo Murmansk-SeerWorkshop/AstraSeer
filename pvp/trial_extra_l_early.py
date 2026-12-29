@@ -1,4 +1,5 @@
 """Rule 5 trial clauses 860–1876 in group L, after source and phase checks."""
+from .soul_fire import matches_status
 from .terms import status_name
 
 
@@ -75,7 +76,7 @@ def hit(b, c, eid, args) -> bool:
     if eid == 862:
         turn, cost = c.__dict__.pop('_trial_862_cost', (None, 0))
         return bool(cost and turn == b.turn and u.entries == c.user_entry and _change_energy(b, u, -cost))
-    if eid == 914 and status_name(args[0]) in v.status and b.chance(args[2]/100):
+    if eid == 914 and matches_status(b, v, status_name(args[0])) and b.chance(args[2]/100):
         v.give('技能无效', args[1], missed_window=v.acted)
         return True
     if eid == 1438 and v.down:

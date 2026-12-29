@@ -6,6 +6,7 @@ Each registration covers all required phases of its original row.
 from . import trial_extra_c_early as early, trial_extra_c_late as late, trial_extra_c_lotus as lotus
 from .catalog import STAGES, effectiveness
 from .peak_terms import stage_change
+from .soul_fire import matches_status
 from .terms import status_name
 from .trial_extra_c_common import male
 from .trial_extra_i_common import acted, actual_cast
@@ -110,7 +111,7 @@ def before_damage(b, u, v, sid, eid, args, c):
     if callback := _CALLBACKS.get((eid, 'before_damage')):
         return callback(b, u, v, sid, eid, args, c)
     # Glossary 3 halves power for a burn. These multiply damage once.
-    if ((eid == 64 and {'烧伤', '冻伤', '中毒'}.intersection(u.status))
+    if ((eid == 64 and ('冻伤' in u.status or '中毒' in u.status or matches_status(b, u, '烧伤')))
             or (eid == 193 and status_name(args[0]) in v.status)
             or (eid == 1701 and b.chance(args[0] * (1 if c.first else 2) / 100))):
         c.multiplier *= 2

@@ -6,6 +6,7 @@ ledger. Active listeners check the equipped source and its activation.
 from . import trial_extra_d_early as early, trial_extra_d_late as late
 from .catalog import STAGES
 from .peak_terms import stage_change
+from .soul_fire import matches_status
 from .terms import status_name
 from .trial_extra_a_common import inflict
 from .trial_hooks import eligible
@@ -121,7 +122,7 @@ def prepare(b, c, eid, args):
         triggered = eid == 604 or power != c.power
         c.power = power
         return triggered
-    if eid == 96 and '烧伤' in v.status:
+    if eid == 96 and matches_status(b, v, '烧伤'):
         c.power *= 2
     elif eid == 118:
         c.power = b.rng.randint(*args)
@@ -163,7 +164,7 @@ def hit(b, c, eid, args):
     u, v = c.user, c.target
     if eid == 32:
         u.give('暴击率', args[0], 1 / 16, later=True)
-    elif eid == 133 and '烧伤' in v.status:
+    elif eid == 133 and matches_status(b, v, '烧伤'):
         return bool(b.damage(u, v, args[0], '固定'))
     elif (eid == 147 and not c.first) or (eid == 449 and v.down):
         return b.inflict(u, v, status_name(args[1]), chance=args[0] / 100)

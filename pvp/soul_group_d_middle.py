@@ -81,7 +81,16 @@ _NO_LOW_CHANCE_14 = _NO_LOW_CHANCE_11 | frozenset((
     819, 1466, 1558, 1739,
     # Once conditions are met there is no probability roll (328, 337).
     497, 920, 1797, 2100,
+    # 864 shares EID 1151 with 912. Both descriptions specify >50% for 焚烬
+    # (60% and 70% respectively). The 40% roll affects attack damage.
+    864,
+    # Glossaries 328/337 separate selection from the status roll. The fear
+    # option is 60%. Each blade's own status chance is 100% (482/483).
+    984, 1859,
+    # Like 1816, 1043 reflects without rolling for a second attachment (409).
+    1043,
 ))
+# HP-dependent 1257, PP-dependent 1920 and self-only 2133 await verification.
 
 
 def hero_groups(rules_version):

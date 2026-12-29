@@ -1,11 +1,13 @@
 """Rule 11. Per-owner state, action timing and replacement tests."""
 
 import unittest
+from unittest.mock import patch
 from pvp import Battle, registry, trial_souls, trial_passives as trial
 
-
-from pvp.state import Cast
+from pvp.session import Match
+from pvp.state import CURRENT_RULES, Cast
 from tests.pvp import NEUTRAL
+from tests.pvp.test_trial_session import record
 
 
 def old(uid, sid, **data):
@@ -69,6 +71,38 @@ class AlternateMarks(unittest.TestCase):
             self.assertEqual(trial.invoke(b, u, 'incoming_damage', '攻击', 2000, None), cap)
             b, u, v, c = old(4184, sid)
             self.assertFalse(v.temp['领域耗气'])
+
+    @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+    def test_bedivere_domain_respects_697_and_preserves_old_replays(self):
+        attacker = dict(uid=2987, panel={'hp': 3000, 'atk': 3000, 'spa': 3000, 'spe': 500})
+        for version in (13, 14):
+            for soul, cap in ((1408, 600), (1580, 400)):
+                owner = dict(uid=4184, soul=soul, panel={'hp': 1000})
+                for mid in (19100, 19103):
+                    with self.subTest(version=version, soul=soul, mid=mid):
+                        game = Match([attacker], [owner], experimental=True, seed=37, rules_version=version)
+                        target = game.battle.front(1)
+                        self.assertTrue(target.value('机械领域'))
+                        game.play(mid, 27495)
+                        self.assertEqual(target.hp, 0 if version == 14 and mid == 19103 else 1000 - cap)
+                        replay = Match.replay(record(game), experimental=True)
+                        self.assertEqual(replay.battle.snapshot(), game.battle.snapshot())
+                        self.assertEqual(replay.battle.rng.getstate(), game.battle.rng.getstate())
+
+    @patch('pvp.engine.CURRENT_RULES', max(CURRENT_RULES, 14))
+    def test_three_souls_pierce_frost_cap_without_removing_reduction(self):
+        for version in (13, 14):
+            for layers in (2, 3):
+                owner = dict(uid=3886, soul=1971, panel={'hp': 2000})
+                b = Battle([owner], [owner], experimental=True, rules_version=version)
+                u, v = b.front(0), b.front(1)
+                b.party[0]['肃霜之禁'] = 200
+                u.memory['寂杀之魄'] = layers
+                c = Cast(u, v, u.skills[37811], True)
+                registry.prepare(b, c)
+                bypass = version == 14 and layers == 3
+                self.assertEqual(registry.incoming_damage(b, v, '攻击', 900, c), 360 if bypass else 200)
+                self.assertEqual(b.party[0].get('肃霜之禁', 0), 200 if bypass else 0)
 
     def test_dawn_is_once_and_does_not_activate_alternate(self):
         b, u, v, c = old(3763, 1043)

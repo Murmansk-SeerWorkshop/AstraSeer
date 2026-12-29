@@ -1,5 +1,6 @@
 """Rules 5 trial callbacks for seven verified soulmarks, SeerAPI 4c7b35c4."""
 from .catalog import parts
+from .soul_fire import matches_status
 from .soul_group_c_common import active, attack_bonus, current_cast, landed, members, recorder
 from .soul_group_c_special import STANCE, marked_attack
 from .soul_terms import _verified
@@ -230,7 +231,7 @@ def after_turn(b, u, v):
     if u.soul != 1829:
         return
     old = u.memory['战意']
-    if old and v.hp and '烧伤' in v.status:
+    if old and v.hp and matches_status(b, v, '烧伤'):
         b.damage(u, v, old*10, '真实', reason='战意')
     # No living-only qualifier in the source. Vanished members cease to exist.
     fire = sum('火' in parts(p.element) for p in members(b, u.side) if p is not u)

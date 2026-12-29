@@ -2,6 +2,7 @@
 
 from .oracle import draw
 from .soul_arrivals import carries
+from .soul_fire import matches_status
 from .state import control_names
 from .terms import status_name
 from .trial_extra_i_common import active, applied, acted, key
@@ -227,7 +228,7 @@ def hit(b, c, eid, a):
         for _ in range(n):
             if not u.hp or not v.hp:
                 break
-            if '烧伤' in v.status:
+            if matches_status(b, v, '烧伤'):
                 b.damage(u, v, v.maxhp // 8, '百分比', reason='烧伤')
             else:
                 b.drain(u, v, v.maxhp // 8)
