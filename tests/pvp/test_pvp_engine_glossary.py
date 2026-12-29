@@ -461,7 +461,10 @@ class FinalWings(unittest.TestCase):
 class VersionedRules(unittest.TestCase):
     def test_new_matches_use_the_reviewed_resolver(self):
         m = Match([2724], [4468], experimental=True)
-        self.assertEqual(m.setup['rules_version'], 13)
+        self.assertEqual(m.setup['rules_version'], 14)
+        self.assertEqual(m.battle.rules_version, m.setup['rules_version'])
+        for side in (0, 1):
+            self.assertEqual(m.battle.front(side).rules_version, m.battle.rules_version)
         self.assertTrue(m.battle.front(0).value('幻影留命'))
         self.assertTrue(m.battle.front(1).charges['永昌玺'])
 

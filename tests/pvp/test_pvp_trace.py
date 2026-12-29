@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from pvp import Battle, trial_effects
+from pvp.engine import trial_notice
 from pvp.session import Match
 from pvp.state import CURRENT_RULES
 
@@ -177,6 +178,47 @@ class Trace(unittest.TestCase):
                 self.assertEqual((replacement.maxhp, replacement.hp),
                                  (405, 249) if version == 4 else (364, 208))
         self.assertEqual(draws[0], draws[1])
+
+    def test_pre_14_double_shield_replays_keep_their_draws_and_pending_note(self):
+        # Recorded on 9533a55. Resume before the second shield is granted.
+        for version in range(1, 14):
+            with self.subTest(version=version):
+                m = Match([3716], [2724], seed=1, experimental=True, rules_version=version)
+                m.play(36878, 12011)
+                resumed = Match.replay(record(m), experimental=True)
+                self.assertEqual(resumed.battle.rules_version, version)
+                resumed.play(28455, 12011)
+                step = resumed.steps[-1]
+                self.assertEqual(step['trace']['draws'], [
+                    ['random', 0.47224524357611664], ['bits', 6, 24], ['random', 0.7887233511355132]])
+                user, target = map(resumed.battle.front, (0, 1))
+                self.assertEqual((target.hp, target.pp[12011], target.status), (312, 3, {}))
+                self.assertEqual((user.hp, user.shield), (491, 521) if version >= 11 else (386, 0))
+                self.assertEqual(step['events'].count('我方 该洛西斯 灵魂干涉 · 附加效果待核'),
+                                 int(version >= 11))
+                if version >= 11:
+                    self.assertIn('灵魂干涉的附加效果缺乏明确资料，暂不结算未实现', resumed.battle.opening[2])
+                saved = record(resumed)
+                self.assertEqual(record(Match.replay(saved, experimental=True)), saved)
+
+    def test_only_rule_13_accepts_the_old_reserve_retirement_ledger(self):
+        # Early rule 13 included the retiring reserve's HP in residual.
+        for trial in (False, True):
+            with self.subTest(trial=trial):
+                m = Match([3056], [dict(uid=4950, panel={'hp': 500})], seed=7,
+                          experimental=trial, rules_version=13)
+                m.play(24779, 29467)
+                saved = record(m)
+                if trial:
+                    saved['opening'][0] = trial_notice(242)
+                reserve, = [r for r in saved['steps'][0]['trace']['net'] if r['role'] == '御']
+                self.assertEqual((reserve.pop('retired_hp'), reserve['residual']), (500, 0))
+                reserve['residual'] = 500
+                replay = Match.replay(saved, experimental=trial)
+                self.assertEqual(replay.battle.rules_version, 13)
+                saved['setup']['rules_version'] = 14
+                with self.assertRaisesRegex(ValueError, r'trace\.net.*residual'):
+                    Match.replay(saved, experimental=trial)
 
     def test_separate_pp_cost_and_enemy_effect(self):
         m = Match([dict(uid=4950, panel={'atk': 160})],
