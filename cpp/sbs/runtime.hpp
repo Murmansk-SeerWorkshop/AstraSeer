@@ -63,6 +63,7 @@ inline void init_runtime() {
     // Always load this build's plugins, regardless of the caller's directory.
     fs::current_path(fs::path(u8"" ASTRA_ROOT));
     std::ifstream input(path, std::ios::binary);
+    require(bool(input), "missing battle database, configure with SBS_DATABASE or SBS_ARCHIVE");
     pinned_input(input, 8585216,
         "cc3d2cf48661290d38ca42eab1b36bbd53db10141f757cb29612c6560e2ff9b5");
     const auto bytes = path.u8string();

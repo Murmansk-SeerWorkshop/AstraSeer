@@ -13,13 +13,15 @@
 | 检查双方动作、返回可复现状态 | [会话](session.hpp)、[阵容](roster.hpp)、[JSONL 入口](referee.cpp) |
 | 追查具体判定 | [机制用例](tests/mechanics.cpp)、[换人菜单](tests/menu.cpp)、[动作协议](tests/protocol.py) |
 
-这里公开了 AstraSeer 对引擎的全部 33 个新增或改写文件、离线接口、构建脚本和相应测试。[准备脚本](prepare.py) 从固定上游读取 1,287 个战斗依赖文件及配套 SQLite，核对内容后替换 27 个文件并新加 6 个。构建目录里的 `code/` 是完整的可读 C++ 源码树。开发时修改仓库内 [engine/](engine/)，重新构建即可。数据库、外部发行包和编译结果都不入库。
+[engine/](engine/) 含 1,106 个 C++ 源文件和 185 个头文件。开发时直接修改这里的文件，构建目录中的 `code/` 会由[准备脚本](prepare.py)更新。无需单独下载上游引擎。
+
+[来源清单](upstream.sha256)记录选入的 1,285 个上游文件在本项目修改前的 SHA-256，按 LF 换行计算。另有 6 个本项目新增的引擎文件。联机房间的序列化声明和仅供批量自博弈使用的药品库存辅助头不参与离线对战。展示注册表使用自带的 JSON 库，链接时不依赖服务器。来源和改动范围见 [NOTICE](NOTICE.txt)。
 
 ## 第一次构建
 
 需要 Python 3.10 以上、CMake 3.21 以上、Ninja、C++20 编译器和 SQLite 3 开发库。Windows 已用 64 位 LLVM-MinGW 的 Clang 和 Python 3.12 验证。其他系统还需 OpenSSL 的 Crypto 开发库，当前未做跨平台验收。
 
-1. 下载 [DeepSee-R 17235 发行包](https://github.com/twangrbag/DeepSeer/releases/tag/training-17235) 中的 `DeepSee-R-Training-17235.tar.gz`，放在仓库外。不需要解压或运行其中程序。构建只读取战斗源文件和数据库，跳过权重及其他内容。
+1. 克隆后即可编译引擎，检查来源并运行展示测试。若要直接运行对局，请按下文[接入数据](#接入对战数据)的说明选择一种数据库输入，配置时一并传入。
 2. 在仓库根目录配置并编译。下例假定 Windows 的 SQLite 开发包有 `include`、`lib` 和 `bin` 子目录，路径按本机调整。编译器和 Ninja 应能从 PATH 启动。内存不足可将并行数改为 2。
 3. 本机 CMake 3.31.6 从中文工作目录启动时可能直接退出。示例先切到临时目录，完成后自动返回。若临时目录或构建目录也含中文，请将这两个路径换成有写权限的英文目录，仓库名和源码路径可以保留。
 4. 运行测试。程序与三个插件、随机数库、数据库及图鉴共用一个构建目录。移动目录后请重新构建。
@@ -27,14 +29,13 @@
 ```powershell
 $source = (Resolve-Path -LiteralPath "cpp/sbs").ProviderPath
 $build = "$env:LOCALAPPDATA/AstraSeer/sbs-public"
-$pkg = "$HOME/Downloads/DeepSee-R-Training-17235.tar.gz"
 $sqlite = "C:/deps/sqlite"
 $env:PATH = "$sqlite/bin;$env:PATH"
 $env:CXX = "clang++"
 Push-Location -LiteralPath $env:TEMP
 try {
     cmake -S $source -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-      "-DCMAKE_CXX_FLAGS_RELEASE=-O2" "-DSBS_ARCHIVE=$pkg" `
+      "-DCMAKE_CXX_FLAGS_RELEASE=-O2" `
       "-DSQLite3_INCLUDE_DIR=$sqlite/include" "-DSQLite3_LIBRARY=$sqlite/lib/sqlite3.lib"
     if ($LASTEXITCODE) { throw "CMake 配置失败" }
     cmake --build $build --parallel 4
@@ -46,7 +47,11 @@ try {
 }
 ```
 
-若已有[配套上游源码](https://github.com/twangrbag/DeepSeer/tree/506749fd23a7d5f425b01c82121bbfb3a06aa192/training/engine)和数据库，也可以在新的构建目录将 `-DSBS_ARCHIVE` 换成 `-DSBS_ENGINE=<上游 engine 目录>` 与 `-DSBS_DATABASE=<seer_unity.sqlite 路径>`。只使用一种输入。上游 Git 源码不含这份数据库。已有本地依赖时可全程离线构建。
+### 接入对战数据
+
+如已有配套的 `seer_unity.sqlite`，在上述 `cmake -S` 配置命令中增加 `"-DSBS_DATABASE=C:/data/seer_unity.sqlite"` 并重新构建。若使用 [DeepSee-R 17235 发行包](https://github.com/twangrbag/DeepSeer/releases/tag/training-17235)，可改用 `"-DSBS_ARCHIVE=$HOME/Downloads/DeepSee-R-Training-17235.tar.gz"`。两种输入任选一种，切换时请使用新构建目录或清除另一项 CMake 缓存。准备脚本先校验压缩包，只从中提取配套数据库。无论采用哪种方式，均编译仓库中的源码。
+
+旧命令中的 `-DSBS_ENGINE=<原始 engine 目录>` 仍可与 `-DSBS_DATABASE` 搭配，额外比对[固定上游版本](https://github.com/twangrbag/DeepSeer/tree/506749fd23a7d5f425b01c82121bbfb3a06aa192/training/engine)的源文件。上游 Git 源码不含配套数据库。已有本地数据时可全程离线运行。
 
 | 输入 | SHA-256 |
 | --- | --- |
@@ -85,9 +90,9 @@ try {
 
 ## 如何核对机制
 
-默认 CTest 验证来源过滤、换人菜单、128 个结算场景、JSONL 错误恢复及 482 次双侧首发下的 2,404 个合法首回合技能。回归只反映固定版本的行为。可结合[机制实测资料](../../docs/MECHANICS_REFERENCES.md)对照判定依据。发现与客户端不一致的地方，请附双方配置、技能 ID、实际先后手、前后体力、护罩和录像时间点。
+未接入数据库时，CTest 仅运行来源与展示测试，对战测试标记为禁用。接入后还会验证换人菜单、128 个结算场景、JSONL 错误恢复及 482 次双侧首发下的 2,404 个合法首回合技能。回归只反映固定版本的行为。可结合[机制实测资料](../../docs/MECHANICS_REFERENCES.md)对照判定依据。发现与客户端不一致的地方，请附双方配置、技能 ID、实际先后手、前后体力、护罩和录像时间点。
 
-可选的全技能核对需要本地 [SeerAPI 数据快照](https://github.com/SeerAPI/api-data/tree/4c7b35c49228fe433658b2287ccb80e8ae56ad65)。在上面的配置命令中追加 `-DSEERAPI=<快照根目录>` 后重新构建，运行 `ctest --test-dir $build -R learnset -V`。默认图鉴取自本仓库，额外快照仅供此项测试。6,061 个技能和魂印组合中，3 个在该条件下无法施放，另有 2 个零命中组合。部分跨代组合仅用于触发检查。能执行不代表所有效果符合正式服。
+可选的全技能核对需要本地 [SeerAPI 数据快照](https://github.com/SeerAPI/api-data/tree/4c7b35c49228fe433658b2287ccb80e8ae56ad65)。在已接入数据库的配置命令中追加 `-DSEERAPI=<快照根目录>` 后重新构建，运行 `ctest --test-dir $build -R learnset -V`。默认图鉴取自本仓库，额外快照仅供此项测试。6,061 个技能和魂印组合中，3 个在该条件下无法施放，另有 2 个零命中组合。部分跨代组合仅用于触发检查。能执行不代表所有效果符合正式服。
 
 目前优先核对超维·瑞泽低体力目标的反向扣血、龙琰变系与附伤顺序、缔笙施放当次的附伤。请把实测和模拟结果分开记录。
 
