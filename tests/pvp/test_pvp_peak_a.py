@@ -104,7 +104,7 @@ class SkillValues(unittest.TestCase):
             u.hp = 1
             b.execute(u, sid, True)
             self.assertEqual(u.hp, u.maxhp)
-            self.assertEqual(v.maxhp-v.hp, u.maxhp if sid == 25605 else 0)
+            self.assertEqual(v.maxhp-v.hp, u.maxhp-1 if sid == 25605 else 0)
             self.assertEqual(set(u.stages.values()), {1})
             self.assertEqual(u.effects['额外增伤'].value, 1.5)
 

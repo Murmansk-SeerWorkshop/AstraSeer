@@ -196,8 +196,7 @@ def used(b, c):
             n = u.maxhp*(multiplier if u.hp*threshold < u.maxhp else 1)//divisor
         else:
             n = u.maxhp//params(25339, 532)[1]
-        b.heal(u, n)
-        b.damage(u, v, n, '百分比')
+        b.heal_with_damage(u, v, n)
 
 
 def end(b, u, v):

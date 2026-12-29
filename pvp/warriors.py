@@ -130,8 +130,7 @@ def gaia_after(b, c):
             n = u.maxhp//3
         else:
             n = u.maxhp * (factor if u.hp*LOW_DIVISOR < u.maxhp else 1) // RESTORE_DIVISOR
-        b.heal(u, n)
-        b.damage(u, v, n, '百分比')
+        b.heal_with_damage(u, v, n)
     if u.value('终末') and c.move.attack:
         b.damage(u, v, max(u.stat('atk'), u.stat('spa'))*3//10, '百分比')
     b.damage(u, v, v.maxhp*(2 if u.marks['武道'] == '邪' else 1)//GAIA_DAMAGE, '百分比')
@@ -166,9 +165,13 @@ def incaros(b, c):
         b.change(u, params(26057, 885)[0] * (2 if u.hp > v.hp else 1))
         divisor, threshold = params(26057, 1239)
         amount = u.maxhp//divisor
-        if u.hp*threshold < u.maxhp:
-            b.damage(u, v, amount, '百分比')
-        b.heal(u, amount)
+        low = u.hp*threshold < u.maxhp
+        if b.rules_version >= 12:
+            b.heal_with_damage(u, v, amount, attach=low)
+        else:
+            if low:
+                b.damage(u, v, amount, '百分比')
+            b.heal(u, amount)
         u.shield += BLOOD_SHIELD
         u.charges['血色护盾'] = 1
     elif sid == 31896:

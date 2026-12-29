@@ -563,6 +563,9 @@ _EXTENSIONS = {
 
 def resolve(compile_clause, tags, version, sid, eid, args):
     phases = compile_clause(sid, eid, args)
+    if version >= 12 and eid in (1875, 1927, 2282) and phases == ('hit', 'use'):
+        # The granting move also counts. Subscribe only after the hit installs the timer.
+        return ('hit', 'used')
     if (
         phases is not None
         or version < 11

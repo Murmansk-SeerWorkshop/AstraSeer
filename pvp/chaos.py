@@ -101,8 +101,7 @@ def hit(b, c):
     elif sid == 25605:
         b.change(u, *stage_change(params(25605, 585)))
         amount = u.maxhp//params(25605, 1005)[0]
-        b.heal(u, amount)
-        b.damage(u, v, amount, '百分比')
+        b.heal_with_damage(u, v, amount)
         turns, extra = params(25605, 693)
         u.give('额外增伤', turns, extra/100, later=True)
         u.give('先制', *params(25605, 843), later=True)

@@ -361,6 +361,8 @@ def _hp(b, u, v, eid, base, threshold):
     if eid == 1241:
         return b.drain(u, v, base*(2 if low else 1), '固定')
     n = u.maxhp*base*(2 if low else 1)//100 if eid == 852 else u.maxhp//base
+    if b.rules_version >= 12 and eid in (1005, 1239):
+        return b.heal_with_damage(u, v, n, attach=eid == 1005 or low)
     damage = b.damage(u, v, n, '百分比') if eid != 1239 or low else 0
     return b.heal(u, n) or damage
 
@@ -2068,7 +2070,9 @@ def _cast_effect(b, c, eid, a):
     if eid == 1249:
         amount = c.damage*a[0]//100
         gain = b.heal(u, amount)
-        damage = b.damage(u, v, amount, '百分比') if v.status else 0
+        if b.rules_version >= 12:
+            amount = gain
+        damage = b.damage(u, v, amount, '百分比') if v.status and (amount or b.rules_version < 12) else 0
         return gain or damage
     if eid == 1613 and not u.up:
         return b.drain(u, v, a[0]+(a[1] if c.first else 0), '固定')
@@ -2275,7 +2279,5 @@ def used(b, c):
         else:
             double = eid in (707, 1065) and u.hp*args[2] < u.maxhp
             n = u.maxhp*(2 if double else 1)//args[1]
-            result = b.heal(u, n)
-            if eid in (532, 1065, 1695):
-                result += b.damage(u, v, n, '百分比')
+            result = b.heal_with_damage(u, v, n) if eid in (532, 1065, 1695) else b.heal(u, n)
         _record(b, c, '试验·'+key, eid, args, result)

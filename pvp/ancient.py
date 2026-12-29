@@ -136,9 +136,13 @@ def hit(b, c):
             v.give('禁换', params(29142, 2332)[0], later=True)
         divisor, threshold = params(29142, 1239)
         amount = u.maxhp//divisor
-        if u.hp*threshold < u.maxhp:
-            b.damage(u, v, amount, '百分比')
-        b.heal(u, amount)
+        low = u.hp*threshold < u.maxhp
+        if b.rules_version >= 12:
+            b.heal_with_damage(u, v, amount, attach=low)
+        else:
+            if low:
+                b.damage(u, v, amount, '百分比')
+            b.heal(u, amount)
         b.damage(u, v, params(29142, 2330)[0]*b.previous_fixed//100, '百分比')
     elif sid == 38075:
         if b.purge(v):

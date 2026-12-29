@@ -184,9 +184,13 @@ def used(b, c):
                 b.drain(u, v, n, skill=False)
     if u.value('雷怒'):
         amount = u.maxhp//HEAL_DIVISOR
-        if u.hp*LOW_DIVISOR < u.maxhp:
-            b.damage(u, v, amount, '百分比')
-        b.heal(u, amount)
+        low = u.hp*LOW_DIVISOR < u.maxhp
+        if b.rules_version >= 12:
+            b.heal_with_damage(u, v, amount, attach=low)
+        else:
+            if low:
+                b.damage(u, v, amount, '百分比')
+            b.heal(u, amount)
 
 
 def verdict(b, c, ko):

@@ -857,6 +857,7 @@ class Replacement(unittest.TestCase):
     def test_selected_move_immunity_ends_before_replacement_entry(self):
         # Soul 1825 grants immunity on this turn only. The selection is not repeated.
         b = Battle([3613], [dict(uid=4422, panel={'hp': 1}), 4930], seed=42)
+        b.front(0).hp -= 7  # Actual recovery supplies the lethal damage on the first hit.
         b.step(26131, 28090)
         self.assertEqual((b.turn, b.front(1).uid), (2, 4930))
         self.assertTrue(any('免疫沉默' in s for s in b.log))

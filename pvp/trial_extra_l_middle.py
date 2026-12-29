@@ -55,10 +55,7 @@ def hit(b, c, eid, args) -> bool:
             u.memory['命起'] += 1
             u.memory['魂落'] -= 1
         if u.memory['命起'] > u.memory['魂落']:
-            # 同 25605 的 1005，伤害基数为回复请求值。
-            amount = u.maxhp//args[0]
-            healed = b.heal(u, amount)
-            loss = b.damage(u, v, amount, '百分比')
-            return bool(down or healed or loss)
+            credit = b.heal_with_damage(u, v, u.maxhp//args[0])
+            return bool(down or credit)
         return True
     return False

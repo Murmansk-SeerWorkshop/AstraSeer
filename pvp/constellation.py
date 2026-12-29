@@ -128,8 +128,7 @@ def used(b, c):
         b.heal(u, u.maxhp//4)
     if u.value('星河'):
         amount = u.maxhp//u.value('星河')
-        b.heal(u, amount)
-        b.damage(u, v, amount, '百分比')
+        b.heal_with_damage(u, v, amount)
     if u.value('星幕') and b.chance(_SKY_CHANCE/100):
         for status in b.rng.sample(WEAKNESS, _SKY_COUNT):
             b.inflict(u, v, status)

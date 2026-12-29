@@ -110,8 +110,8 @@ class PeakBoundaries(unittest.TestCase):
                 b.execute(u, 28722, True)
                 self.assertEqual(b.priority(0, 28722), 0)
 
-    def test_low_hp_blade_doubles_both_recovery_and_damage(self):
-        for hp, loss in ((599, 1200), (600, 600)):
+    def test_low_hp_blade_caps_the_doubled_amount_before_damage(self):
+        for hp, loss in ((1, 1199), (599, 601), (600, 600), (1199, 1), (1200, 0)):
             b, u, v = pair(4903)
             u.hp = hp
             b.execute(u, 29352, True)

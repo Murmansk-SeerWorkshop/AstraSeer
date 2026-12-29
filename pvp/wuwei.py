@@ -115,8 +115,7 @@ def opponent_used(b,u,c):
         if c.move.attack:
             b.inflict(u, c.user, status_name(_BIND_STATUS), chance=_BIND_CHANCE/100, later=True)
         else:
-            b.heal(u, u.maxhp//_RECOVERY)
-            b.damage(u, c.user, u.maxhp//_RECOVERY, '百分比')
+            b.heal_with_damage(u, c.user, u.maxhp//_RECOVERY)
 
 
 def battle_end(b,u,v):

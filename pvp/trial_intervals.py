@@ -288,6 +288,12 @@ def shield_broken(b, u, v, sid, eid, args, kind):
     return False
 
 
+def used(b, u, v, sid, eid, args, c):
+    if eid in (1875, 1927):
+        return use(b, u, v, sid, eid, args, c)
+    return False
+
+
 def use(b, u, v, sid, eid, args, c):
     if not active(b, u, sid, eid):
         return False
@@ -299,8 +305,7 @@ def use(b, u, v, sid, eid, args, c):
         return bool(b.drain(u, v, args[1] * (2 if u.hp * args[2] < u.maxhp else 1), '固定'))
     if eid == 1875:
         amount = (u.maxhp // args[1]) * (2 if u.hp * args[2] < u.maxhp else 1)
-        gained = b.heal(u, amount)
-        return bool(b.damage(u, v, amount, '百分比') or gained)
+        return bool(b.heal_with_damage(u, v, amount))
     return False
 
 

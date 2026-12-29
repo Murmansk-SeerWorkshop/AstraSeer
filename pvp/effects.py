@@ -568,6 +568,15 @@ class Effects:
     def heal(self, u, n, *, skill=True):
         return self._recover(u, n, skill=skill)
 
+    def heal_with_damage(self, u, v, n, *, attach=True):
+        """Recovery-first clauses only. A drain has the opposite dependency."""
+        gained = self.heal(u, n)
+        # Use the credit before any reaction, not a before/after HP snapshot.
+        amount = gained if self.rules_version >= 12 else n
+        if attach and (amount or self.rules_version < 12):
+            return gained + self.damage(u, v, amount, '百分比')
+        return gained
+
     def _recover(self, u, n, *, skill, lethal=False):
         event = self.ledger.begin(self, None, u, '恢复', n) if self.ledger is not None else None
         gain = self._heal(u, n, skill, event, lethal=lethal)

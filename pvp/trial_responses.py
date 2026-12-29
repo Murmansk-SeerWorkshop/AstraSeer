@@ -61,8 +61,8 @@ def compile_clause(sid, eid, args):
 def hit(b, c, eid, a):
     u, v, sid = c.user, c.target, c.id
     if eid in (1353, 1376, 1531, 1602, 1836, 2160, 2282):
-        # The use clock is already past for the granting cast.
-        return arm(b, u, sid, eid, a[0], later=True)
+        # In rule 12 the 2282 after-use hook still runs on the granting cast.
+        return arm(b, u, sid, eid, a[0], later=not (eid == 2282 and b.rules_version >= 12))
     if eid in (1585, 1622, 1637, 1833, 2221, 2233):
         u.give(key(sid, eid), a[0], sid, missed_window=acted(v))
         if eid == 2221:
@@ -199,7 +199,11 @@ def use(b, u, v, sid, eid, a, c):
         return True
     if eid == 2282:
         n = u.maxhp // a[1]
-        b.heal(u, n)
+        gained = b.heal(u, n)
+        if b.rules_version >= 12:
+            if not gained or not v.hp:
+                return bool(gained)
+            n = gained
         immune = b.immune(v, '百分比')
         b.damage(u, v, n, '百分比')
         if immune:
@@ -208,6 +212,8 @@ def use(b, u, v, sid, eid, a, c):
 
 
 def used(b, u, v, sid, eid, a, c):
+    if eid == 2282:
+        return use(b, u, v, sid, eid, a, c)
     if eid == 2306 and c.invalid and u.spend(key(sid, eid)):
         b.inflict(u, v, status_name(a[1]))
         if c.move.attack and c.damage < a[2]:

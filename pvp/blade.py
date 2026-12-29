@@ -144,8 +144,7 @@ def used(b, c):
         if u.value(key):
             double = key == '喰锋' and u.hp*_HEAL_THRESHOLD < u.maxhp
             n = u.maxhp*(2 if double else 1)//d
-            b.heal(u, n)
-            b.damage(u, v, n, '百分比')
+            b.heal_with_damage(u, v, n)
 
 
 def battle_end(b, u, v):

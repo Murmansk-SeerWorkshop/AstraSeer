@@ -113,7 +113,8 @@ def hit(b, c):
         turns, divisor = params(26131, 532) if sid == 26131 else (4, 3)
         drain = params(26131, 597) if sid == 26131 else (4, 3)
         b.change(u, stage*(2 if u.hp*threshold > u.maxhp else 1))
-        u.give('用招回复', turns, u.maxhp//divisor)
+        if sid == 25364 or b.rules_version < 12:
+            u.give('用招回复', turns, u.maxhp//divisor)
         u.give('繁花', *drain)
         if sid == 25364:
             u.give('免小伤', 3, 300, missed_window=v.acted)
@@ -133,8 +134,7 @@ def hit(b, c):
             v.give('降先制', *params(32044, 1207), later=True)
         divisor, threshold = params(32044, 799)
         n = u.maxhp*(2 if u.hp*threshold < u.maxhp else 1)//divisor
-        b.heal(u, n)
-        b.damage(u, v, n, '百分比')
+        b.heal_with_damage(u, v, n)
     elif sid == 37193:
         u.cover += params(37193, 2122)[0]
         u.charges['琼林'] = 1
@@ -164,7 +164,11 @@ def hit(b, c):
 def used(b, c):
     u, v = c.user, c.target
     if u.value('芳馨'):
-        b.damage(u, v, u.maxhp//u.value('芳馨'), '百分比')
+        n = u.maxhp//u.value('芳馨')
+        if b.rules_version >= 12:
+            b.heal_with_damage(u, v, n)
+        else:
+            b.damage(u, v, n, '百分比')
     if u.value('繁花'):
         b.drain(u, v, v.maxhp//u.value('繁花'))
 

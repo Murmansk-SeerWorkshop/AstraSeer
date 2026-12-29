@@ -254,7 +254,7 @@ def hit(b, c, eid, args):
         if not shield:
             return False
         b.damage(u, v, shield, '固定')
-        # As in 532 and 1005, the paired damage uses the requested amount.
+        # The shield conversion and the exact-300 boundary are separate cases.
         amount = u.maxhp//3
         if shield < 300:
             b.heal(u, amount)

@@ -252,9 +252,9 @@ class TrialClauses(unittest.TestCase):
         c.user.hp = 1199
         trial.hit(b, c)
         trial.used(b, c)
-        self.assertEqual((c.user.hp, c.target.hp), (1200, 800))
+        self.assertEqual((c.user.hp, c.target.hp), (1200, 1199))
         trial.used(b, c)
-        self.assertEqual((c.user.hp, c.target.hp), (1200, 500))
+        self.assertEqual((c.user.hp, c.target.hp), (1200, 899))
 
     def test_924_requires_a_landed_attack_during_the_next_turns(self):
         b, c = fixture(29502)
@@ -376,7 +376,10 @@ class TrialClauses(unittest.TestCase):
         trial.used(b, c)
         self.assertEqual((c.user.hp, c.target.hp), (1200, 400))
         trial.used(b, c)
-        self.assertEqual(c.target.hp, 0)
+        self.assertEqual(c.target.hp, 400)
+        c.user.hp -= 31
+        trial.used(b, c)
+        self.assertEqual(c.target.hp, 369)
         b, c = fixture(25502)
         c.user.hp = 400
         trial.hit(b, c)
@@ -567,9 +570,9 @@ class TrialConditionalHits(unittest.TestCase):
         self.assertNotIn('瘫痪', c.target.status)
         self.assertFalse(c.target.charges['免异常'])
 
-    def test_1249_extra_damage_uses_calculated_recovery_even_when_capped(self):
+    def test_1249_extra_damage_uses_credited_recovery_before_resistance(self):
         for status, hp, gain, damage in ((False, 500, 150, 0), (True, 500, 150, 150),
-                                         (True, 1199, 1, 150), (True, 1200, 0, 150)):
+                                         (True, 1199, 1, 1), (True, 1200, 0, 0)):
             with self.subTest(status=status, hp=hp):
                 b, c = fixture(34593, damage=301)
                 c.user.hp = hp
@@ -578,6 +581,7 @@ class TrialConditionalHits(unittest.TestCase):
                 trial.hit(b, c)
                 self.assertEqual((c.user.hp, c.target.hp), (hp+gain, 1200-damage))
         b, c = fixture(34593, damage=300)
+        c.user.hp -= 150
         c.target.status['烧伤'] = 3
         c.target.resist['百分比'] = 50
         trial.hit(b, c)
