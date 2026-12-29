@@ -3,10 +3,12 @@
 The caller owns learnset and tag validation, slot order and trigger logging.
 Only the exact observed (skill, effect, arguments) triples are eligible.
 """
+from .oracle import draw as draw_statuses
 from . import trial_extra_e_early as early, trial_extra_e_late as late, trial_extra_e_middle as middle
 from .catalog import STAGES
 from .trial_extra_b_middle import _STATUS_POOL
 from .trial_extra_e_common import applied
+from .trial_bindings import resolve
 
 
 _PREPARE = {
@@ -45,7 +47,7 @@ def _current(b, u, v, c):
 
 
 def _enabled(b, c, eid, args, phase):
-    stages = compile_clause(c.id, eid, args)
+    stages = resolve(compile_clause, TAGS, b.rules_version, c.id, eid, args)
     return (_current(b, c.user, c.target, c)
             and (c.bypass or not (c.invalid or c.missed or c.hit_muted))
             and (stages == phase or (isinstance(stages, tuple) and phase in stages)))
@@ -83,8 +85,7 @@ def hit(b, c, eid, args) -> bool:
         if not v.hp or not v.down:
             return False
         # Same wording as 36134 / 786, gated by the target's negative stages.
-        status, = b.rng.sample(_STATUS_POOL, args[0])
-        return applied(b, u, v, status)
+        return any([applied(b, u, v, s) for s in draw_statuses(b, u, _STATUS_POOL, args[0])])
     if eid == 1850:
         # Evaluate both sides in order, including independent purge reactions.
         cleared = b.purge(u)
@@ -106,7 +107,7 @@ def hit(b, c, eid, args) -> bool:
 
 def _source(b, u, v, sid, eid, args, c):
     return (c is not None and u.hp and _current(b, u, v, c) and sid in u.skills
-            and compile_clause(sid, eid, args) == _NEXT_ATTACK)
+            and resolve(compile_clause, TAGS, b.rules_version, sid, eid, args) == _NEXT_ATTACK)
 
 
 def damage_bonus(b, u, v, sid, eid, args, c):

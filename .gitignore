@@ -81,3 +81,15 @@ policy.json
 *.gz
 *.7z
 *.rar
+
+# Local C++ dependencies, build trees and game data
+/cpp/sbs/build/
+/cpp/sbs/cmake-build-*/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.obj
+*.o
+*.a
+*.lib
+*.pdb

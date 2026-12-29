@@ -1,4 +1,5 @@
 """Rules-5 B timers, reviewed against the 4c7b35c4 skill rows."""
+from .oracle import draw as draw_statuses
 from .catalog import STAGES
 from .peak_terms import stage_change
 from .trial_extra_a_common import inflict
@@ -65,7 +66,7 @@ def used(b, u, v, sid, eid, args, c):
     if (u.value(_TIMERS[eid]) != sid or not v.hp or not actual_use(u, v, c)
             or not c.move.attack or not b.chance(args[1]/100)):
         return False
-    return inflict(b, u, v, b.rng.choice(_STATUS_POOL))
+    return any([inflict(b, u, v, s) for s in draw_statuses(b, u, _STATUS_POOL)])
 
 
 def _restore(u):

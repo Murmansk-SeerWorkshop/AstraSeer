@@ -76,10 +76,10 @@ def hit(b, c, eid, args) -> bool:
         turn, cost = c.__dict__.pop('_trial_862_cost', (None, 0))
         return bool(cost and turn == b.turn and u.entries == c.user_entry and _change_energy(b, u, -cost))
     if eid == 914 and status_name(args[0]) in v.status and b.chance(args[2]/100):
-        v.give('技能无效', args[1], later=v.acted)
+        v.give('技能无效', args[1], missed_window=v.acted)
         return True
     if eid == 1438 and v.down:
-        v.give('封属', args[0], later=v.acted)
+        v.give('封属', args[0], missed_window=v.acted)
         return True
     if eid == 1738:
         # Both sides, both kinds of removal, even if the first succeeds.

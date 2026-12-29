@@ -1,4 +1,5 @@
 """Trial soulmarks of owners 4125–4219, verified against SeerAPI 4c7b35c4."""
+from .oracle import draw as draw_statuses
 from .catalog import STAGES, effectiveness, parts
 from .soul_group_b_roster import members
 from .soul_terms import _verified
@@ -93,7 +94,8 @@ def _tether(b, u, v, count):
     # as the bearer. No off-field persistence is asserted for these layers.
     old = v.charges['宙变之殢']
     v.charges['宙变之殢'] = min(5, old + count)
-    _record(b, u, f"对手宙变之殢 {v.charges['宙变之殢']} 层", old < 5)
+    if u.uid==4125 and u.soul in MARKS:
+        _record(b, u, f"对手宙变之殢 {v.charges['宙变之殢']} 层", old < 5)
 
 
 def tether_damage(b, src, dst, kind, amount, c):
@@ -157,7 +159,11 @@ def start(b, u, v):
         if u.soul == 2051:
             if not u.charges['本次获得旧日之晷']:
                 u.give('洪荒衰弱', 1, removable=False)
-            if u.memory['旧日之晷'] and sum(m.pp-u.pp[i] for i, m in u.skills.items()) >= 12:
+            threshold = 12
+            if b.rules_version >= 11 and 38248 in u.skills:
+                from .trial_oaths import vanished
+                threshold = max(0, threshold-vanished(b))
+            if u.memory['旧日之晷'] and sum(m.pp-u.pp[i] for i, m in u.skills.items()) >= threshold:
                 b.heal(u, u.maxhp, skill=False)
                 b.pp(u, 99)
                 u.charges['旧日之晷额外次数'] += 1
@@ -179,7 +185,7 @@ def start(b, u, v):
         elif v.hp and v.up:
             _record(b, u, '吸取能力提升', b.steal(u, v))
         elif v.hp:
-            for name in b.rng.sample(_POOL, count):
+            for name in draw_statuses(b, u, _POOL, count):
                 _record(b, u, '随机异常·' + name, _applied(b, u, v, name))
 
 
@@ -588,9 +594,9 @@ def _leonidas(b, c):
         _recover_and_damage(b, u, v if _target(b, c) else None)
     if not u.hp or not _target(b, c):
         return
-    status = b.rng.choice(_POOL if u.soul == 1356 else _NON_RESTRICT)
+    statuses = draw_statuses(b, u, _POOL if u.soul == 1356 else _NON_RESTRICT)
     chance = MARKS[1356][2][4]/100 if u.soul == 1356 else 1
-    if not _applied(b, u, v, status, chance):
+    if not any([_applied(b, u, v, status, chance) for status in statuses]):
         if u.soul == 1356:
             u.give('洪荒吸取', 1, removable=False)
         elif u.hp and _target(b, c):

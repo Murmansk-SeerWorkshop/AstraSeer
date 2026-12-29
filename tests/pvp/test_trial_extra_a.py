@@ -27,7 +27,7 @@ def hit(b, c, eid, size):
 
 class ClauseContract(unittest.TestCase):
     def test_only_known_signatures_and_tags_in_trial_learnsets(self):
-        moves = {sid for uid, pet in trial_table()['pets'].items() if int(uid) not in DEFAULT
+        moves = {sid for uid, pet in trial_table(ranked_only=True)['pets'].items() if int(uid) not in DEFAULT
                  for sid, *_ in pet['moves']}
         stages = Counter()
         bindings = set()

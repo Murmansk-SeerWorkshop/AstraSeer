@@ -1,4 +1,5 @@
 """Skill-specific conditions before, during and after the shared cast pipeline."""
+from .oracle import draw as draw_statuses
 from . import (ancient, armor, blade, captain, constellation, dragon, forest, machines, monica,
                mystic, registry, rong, sand, star, tide, trial_effects, warriors)
 from .catalog import effectiveness
@@ -66,6 +67,9 @@ def bound(u, v):
 
 
 def on_use(b, c):
+    if b.experimental and b.rules_version >= 11:
+        from .soul_watchers import ember
+        ember(b,c)
     u, v, m, mid = c.user, c.target, c.move, c.id
     # Soul 832 describes the opponent using an attack, before the hit and
     # invalidation checks (glossary 476). The granted rate lasts this turn.
@@ -111,6 +115,7 @@ def dream_blocked(b, c):
 
 def pierces(u, mid, *, rules_version=CURRENT_RULES):
     return (mid in PIERCE or (u.trial_only and trial_effects.has(mid, 699, rules_version=rules_version))
+            or (rules_version >= 6 and bool(u.value('彻霄穿免攻')))
             or u.spend('穿免攻'))
 
 
@@ -145,6 +150,31 @@ def record_suppression(b, c, reason):
         b.ledger.rule(b, c.user, reason + '与技能无效分开处理（待实战核对）', True, effect_id=738)
 
 
+def check_evasion(b, c, sure):
+    """312, 419, 433. A failed accuracy roll never counts as a successful dodge."""
+    m, v = c.move, c.target
+    if not sure and (c.soul_evasion or (m.special and v.value('避特攻')) or b.chance(v.temp['闪避'])):
+        c.evaded = True
+    elif m.attack:
+        # A guaranteed hit can still trigger the alternate clause of 1235.
+        evade(b, c, sure)
+        c.evaded = c.missed or (not sure and b.chance(v.value('闪避攻击')))
+    if m.attack and b.rules_version>=11 and v.value('契约闪避') and not c.evaded:
+        if not sure and b.chance(v.value('契约闪避')/100):
+            c.evaded = True
+        else:
+            v.give('减伤',1,v.value('契约减伤')/100)
+    if m.attack and b.rules_version >= 11 and c.user.spend('被闪避次数'):
+        chance = c.user.charges['被闪避概率']
+        if not c.user.charges['被闪避次数']:
+            del c.user.charges['被闪避概率']
+        if not c.evaded and not sure and b.chance(chance/100):
+            c.evaded = True
+    if c.evaded:
+        c.invalid = m.attack
+        c.missed = not m.attack
+
+
 def evade(b, c, sure):
     u, v = c.user, c.target
     if v.value('星霞'):
@@ -158,6 +188,12 @@ def evade(b, c, sure):
             c.missed = True
         else:
             b.pp(u, -99, b.rng.sample(list(u.pp), drain_count))
+    if b.rules_version >= 11 and v.value('概率闪避削次'):
+        percent, n = divmod(v.value('概率闪避削次'), 10)
+        if not sure and b.chance(percent/100):
+            c.missed = True
+        else:
+            b.pp(u,-99,b.rng.sample(list(u.pp),min(n,len(u.pp))))
     if v.value('煞白之影'):
         _, evade, drain_count = params(31086, 1235)
         if not sure and b.chance(evade/100):
@@ -176,7 +212,7 @@ def after_hit(b, c):
     if mid == 38567 and u.lead == '钺' and c.damage and c.allows(2589):
         b.heal(u, c.damage)
     if m.attack and v.hp and machines.trait(b, u, '瞬杀'):
-        b.ko(u, v)
+        b.ko(u, v, instant=True)
 
 
 def after_attack(b, c):
@@ -221,7 +257,7 @@ def after_use(b, c):
     if v.hp and not m.attack and v.value('属惫'):
         b.inflict(v, u, '疲惫', chance=v.value('属惫'), later=True)
     if v.hp and not m.attack and v.value('古语'):
-        procs = [b.inflict(v, u, key, later=True) for key in b.rng.sample(CONTROL, 2)]
+        procs = [b.inflict(v, u, key, later=True) for key in draw_statuses(b, v, CONTROL, 2)]
         if not any(procs):
             b.purge(u)
     if u.hp and v.hp and u.value('吸取'):
@@ -232,10 +268,30 @@ def after_use(b, c):
         b.damage(v, u, u.maxhp//3, '百分比')
     if v.hp and not m.attack and v.value('神灵涤荡'):
         monica.on_attribute(b, u)
-    if u.uid == 3291:
+    if u.uid == 3291 and (b.rules_version < 6 or b._acting is None):
         star.rage(b, c)
     if b.party[u.side].get('星执者'):
         constellation.spend(b, u)
+
+
+def attack_end(b, c):
+    """437. Only the cast that still belongs to this pair can settle."""
+    u, v = c.user, c.target
+    if u.uid == 4950:
+        rong.attack_end(b, c)
+    if b.rules_version>=11 and c.id in (38676,38678) and b._current_attack(c,u,v):
+        from .trial_history import end_attack
+        end_attack(b,c)
+    # 606 follows the marked target across switches and changes of attacker.
+    if (v.hp and c.crit and c.damage and v.memory['鸣銮之罚']
+            and b._current_attack(c, u, v)):
+        v.memory['鸣銮之罚'] -= 1
+        b.damage(u, v, c.damage//5, '百分比', reason='鸣銮之罚')
+
+
+def extra_action(b, c):
+    if c.user.uid == 3291:
+        star.rage(b, c)
 
 
 def drain(b, u, v):

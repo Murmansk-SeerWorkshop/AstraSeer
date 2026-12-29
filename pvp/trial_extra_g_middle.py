@@ -62,7 +62,7 @@ def hit(b, c, eid, args):
             u.charges['翻倍'] = args[2]
         return True
     if eid == 1295 and c.first:
-        u.give('弹控', args[0], later=v.acted)
+        u.give('弹控', args[0], missed_window=v.acted)
         return True
     if eid == 1343 and b.purge(v):
         u.charges['转化'] = args[0]
@@ -74,19 +74,19 @@ def hit(b, c, eid, args):
             if inflict(b, u, v, status) and status in CONTROL:
                 controlled = True
         if not controlled:
-            v.give('封属', 2, later=v.acted)
+            v.give('封属', 2, missed_window=v.acted)
         return True
     if eid == 1367 and v.hp:
         if not random_statuses(b, u, v, args[0]):
-            v.give('封属', args[1], later=v.acted)
+            v.give('封属', args[1], missed_window=v.acted)
         return True
     if eid == 1370:
         # As on 1399, either an empty purge or failed control gets the fallback.
         if not (b.purge(v) and inflict(b, u, v, status_name(args[0]))):
-            v.give('禁疗', args[1], later=v.acted)
+            v.give('禁疗', args[1], missed_window=v.acted)
         return True
     if eid == 1483 and c.crit:
-        v.give('封属', args[0], later=v.acted)
+        v.give('封属', args[0], missed_window=v.acted)
         return True
     if eid == 1570 and getattr(c, '_trial_1570_higher', False):
         c._trial_1570_higher = False

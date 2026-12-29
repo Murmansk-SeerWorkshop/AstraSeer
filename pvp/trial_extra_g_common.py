@@ -1,4 +1,5 @@
 """Status resolution for opponent-directed ailments in A and G."""
+from .oracle import draw as draw_statuses
 from .trial_extra_b_middle import _STATUS_POOL
 
 
@@ -14,6 +15,6 @@ def random_statuses(b, u, v, count):
     # Draw once, try both kinds, and never redraw on immunity or conversion.
     applied = False
     if v.hp:
-        for name in b.rng.sample(_STATUS_POOL, count):
+        for name in draw_statuses(b, u, _STATUS_POOL, count):
             applied |= inflict(b, u, v, name)
     return applied

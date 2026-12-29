@@ -114,7 +114,7 @@ def used(b, c):
     if c.id == 29419 and c.invalid:
         turns = 2 + (u.hp*2 > u.maxhp)
         b.heal(u, u.maxhp*(2 if u.low else 1)//3)
-        v.give('封属' if b.legacy_replay else '属性命中失效', turns, later=v.acted)
+        v.give('封属' if b.legacy_replay else '属性命中失效', turns, missed_window=v.acted)
     if u.value('吸取') and u.hp == u.maxhp:
         for p in b.teams[u.side]:
             if p is not u:

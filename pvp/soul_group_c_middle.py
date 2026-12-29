@@ -146,7 +146,7 @@ def _opening(b, u):
 
 
 def initialize(b, u, v):
-    if (u.soul in (1805, 1806) and b.rules_version == 5 and b.experimental
+    if (u.soul in (1805, 1806) and b.rules_version >= 5 and b.experimental
             and b.phase == '开局' and b.turn == 1 and not u.entries and u.trial_only
             and u.hp and not u.memory['消逝'] and b.enemy(u) is v
             and 0 <= u.slot < len(b.teams[u.side]) and b.teams[u.side][u.slot] is u
@@ -277,7 +277,7 @@ def pending_damage(b, u, v, kind, amount, c):
 
 
 def _front(b, u, v):
-    return (u.soul in MARKS and b.rules_version == 5 and b.experimental and u.trial_only
+    return (u.soul in MARKS and b.rules_version >= 5 and b.experimental and u.trial_only
             and b.front(u.side) is u and b.enemy(u) is v and not u.memory['消逝']
             and (u.uid, u.soul_eid) == MARKS[u.soul][:2])
 
@@ -324,7 +324,7 @@ def _issuer(b, side, sid):
 
 
 def _carrier(b, u, v):
-    return (b.rules_version == 5 and b.experimental and not b.done and u.entries
+    return (b.rules_version >= 5 and b.experimental and not b.done and u.entries
             and b.front(u.side) is u and b.enemy(u) is v and not u.memory['消逝'])
 
 

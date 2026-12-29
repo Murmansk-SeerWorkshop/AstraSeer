@@ -33,7 +33,7 @@ def enemy_entry(b, u, v, sid, eid, args):
     # 334. The entry batch runs after _arrive sets 已切换 for chosen switches.
     # A forced arrival during another entry is not itself a voluntary switch.
     slot = b.previous[v.side]
-    if (u.value(_SWITCH) != sid or b.phase != '切换' or not v.temp['已切换'] or slot is None
+    if (u.value(_SWITCH) != sid or b.phase not in ('切换', '登场时') or not v.temp['已切换'] or slot is None
             or slot == v.slot or not b.teams[v.side][slot].hp or not v.hp):
         return False
     return inflict(b, u, v, *args[-2:])

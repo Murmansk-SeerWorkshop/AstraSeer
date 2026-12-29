@@ -3,6 +3,7 @@ from . import (trial_extra_h_early as early, trial_extra_h_events as events, tri
                trial_extra_h_middle as middle, trial_extra_h_snapshot as snapshot, trial_extra_h_tail as tail)
 from .state import Cast
 from .trial_extra_h_common import actual_use
+from .trial_bindings import resolve
 
 
 _AT_USE = {1708: 'damage_taken_at_use', 2461: 'user_up_at_use'}
@@ -41,7 +42,7 @@ def compile_clause(sid, eid, args: tuple):
 
 def _handler(b, u, sid, eid, args, phase):
     if (b.rules_version >= 5 and b.experimental and u.trial_only and u.hp and b.front(u.side) is u
-            and compile_clause(sid, eid, args) and sid in u.skills):
+            and resolve(compile_clause, TAGS, b.rules_version, sid, eid, args) and sid in u.skills):
         return _HANDLERS.get((eid, phase))
 
 

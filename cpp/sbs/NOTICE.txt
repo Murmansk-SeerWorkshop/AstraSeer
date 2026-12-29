@@ -1,0 +1,69 @@
+AstraSeer offline PvP engine
+
+This directory distributes offline battle sources derived from
+https://github.com/twangrbag/DeepSeer/tree/506749fd23a7d5f425b01c82121bbfb3a06aa192/training/engine
+and the original simulation-battle-system by zhr and contributors at
+https://github.com/deepdiver-997/simulation-battle-system/tree/78049265b49cda9c0df2e118c035fb1fbd2f0e2b
+The upstream engine retains its Apache-2.0 license. See Apache-2.0.txt.
+AstraSeer original contributions are subject to ../../LICENSE. No rights
+under the upstream licenses are restricted by the project license.
+
+The upstream.sha256 file lists the original SHA-256 digests of offline inputs
+under engine/ before local edits, with LF line endings. Existing copyright
+and modification notices are retained. Files with AstraSeer changes carry
+a notice at the top. Changes cover turn order, switching, match end, skill
+and soul effects, damage, recovery, resistance, team suits and titles.
+The display registry serializes locally without the network server.
+Four imported files received whitespace-only cleanup plus a change notice.
+The network service, self-play utilities, game database, models and player
+records are not distributed here.
+
+engine/third_party/nlohmann/json.hpp is JSON for Modern C++ v3.11.3 by
+Niels Lohmann (2013-2023), MIT. The embedded notices also credit Evan
+Nemerson (2016-2021), Björn Hoehrmann (2008-2009), Florian Loitsch (2009)
+and The Abseil Authors (2018). The compatibility excerpt from abseil-cpp
+10cb35e459f5ecca5b2ff107635da0bfa41011b4, absl/utility/utility.h, is
+licensed under Apache-2.0. The upstream MIT text is reproduced below.
+
+The following unmodified upstream notice describes the upstream release.
+Its component names and paths are relative to that release.
+
+---------------------------- Upstream NOTICE ----------------------------
+
+本包由几部分组成，各自的许可证如下。
+
+1. engine/ 对战引擎
+   源自 zhr 等人的 simulation-battle-system，https://github.com/deepdiver-997/simulation-battle-system
+   起点版本 78049265b49cda9c0df2e118c035fb1fbd2f0e2b，Copyright (c) zhr and the upstream contributors，Apache License 2.0。
+   许可证全文：licenses/Apache-2.0-simulation-battle-system.txt
+   本包对引擎、效果插件、数据库和构建文件作了大量修改，并删去了测试目录和部分注释。改过的上游文件开头都有 “Modified by twangrbag” 一行。
+
+2. engine/third_party/nlohmann/json.hpp
+   JSON for Modern C++ v3.11.3，MIT，全文见下。
+
+3. SQLite，公有领域，用系统自带的库。
+
+4. 训练代码（see/、tools/、configs/ 和根目录脚本）及随包的两个第 17235 步存档，按 Apache License 2.0 提供，许可证全文同上。
+
+游戏名称、数值和说明文字的权利归原权利人。随包配置数据范围和来源见 ASSET_AUDIT.md。
+
+MIT license for JSON for Modern C++
+Copyright (c) 2013-2023 Niels Lohmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

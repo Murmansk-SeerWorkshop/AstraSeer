@@ -102,8 +102,9 @@ def used(b, u, v, sid, eid, args, c):
     if u.value(_KEYS[eid]) != sid:
         return False
     if eid == 927:
-        # Same EID as 29456. Test pre-heal HP and use the nominal recovery.
         amount = u.maxhp//args[1]
+        if b.rules_version >= 12:
+            return bool(b.heal_with_damage(u, v, amount, attach=u.hp*args[2] < u.maxhp))
         loss = b.damage(u, v, amount, '百分比') if u.hp*args[2] < u.maxhp else 0
         return bool(b.heal(u, amount) or loss)
     if not v.hp:
@@ -128,7 +129,7 @@ def used(b, u, v, sid, eid, args, c):
         # 354. The generic KO operation also serves non-instant-KO effects.
         if b.immune(v, '秒杀'):
             return False
-        b.ko(u, v)
+        b.ko(u, v, instant=True)
         return True
     if eid == 1035:
         return applied(b, u, v, status_name(args[4]), args[3]/100)

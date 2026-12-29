@@ -158,7 +158,7 @@ def start(b, u, v):
 
 def defeated(b, u, v):
     # Glossary 413. The final retirement still occupies the front slot.
-    if (u.soul not in (1841, 1901, 1940) or b.rules_version != 5 or not b.experimental
+    if (u.soul not in (1841, 1901, 1940) or b.rules_version < 5 or not b.experimental
             or not u.trial_only or (u.uid, u.soul_eid) != MARKS[u.soul][:2]
             or u is not b.front(u.side) or v is not b.enemy(u) or u.hp or not u.out
             or u.reserve or u.memory['消逝'] or u.temp['不触发遗愿'] or u.temp['主动退场']):
@@ -205,7 +205,7 @@ def _wish(b, owner, fallen, v):
 
 def _support_star(b, owner):
     if (not owner.hp or owner.out or owner.memory['消逝']
-            or (owner.soul == 1901 and owner.memory['赫星黎明转化'])):
+            or (b.rules_version < 11 and owner.soul == 1901 and owner.memory['赫星黎明转化'])):
         return
     owner.memory['命运晨星'] = min(_STAR_LIMIT[owner.soul], owner.memory['命运晨星'] + 1)
     if owner is b.front(owner.side):
@@ -224,9 +224,91 @@ def _supporter(b, u):
             return owner
 
 
+def _factor(b, owner, *, spend=True):
+    # 2236 doubles a numeric benefit, without repeating the support event.
+    # 346 dispels turns and clears a slot, it has no doubled variant.
+    if b.rules_version < 11 or not owner.memory['赫星黎明翻倍']:
+        return 1
+    if spend:
+        owner.memory['赫星黎明翻倍'] -= 1
+    return 2
+
+
+def _can_receive(b, owner, u):
+    return owner is u or b.bench_target(owner, u)
+
+
+def _recipient(b, u):
+    return b.rules_version >= 11 and b.experimental and u.hp > 0 and u is b.front(u.side)
+
+
+def status_support(b, u):
+    """344, 348. Only a newly applied status can start this reaction."""
+    if not _recipient(b, u):
+        return
+    owner = _supporter(b, u)
+    if (not owner or owner.memory['宿命支援回合'] == b.turn or not _can_receive(b, owner, u)):
+        return
+    owner.memory['宿命支援回合'] = b.turn
+    n = (100 if owner.soul == 1901 else 140)*_factor(b, owner)
+    u.shield += n
+    u.cover += n
+    _support_star(b, owner)
+    _record(b, owner, '宿命之护' if owner.soul == 1901 else '宿命之佑')
+
+
+def invalid_support(b, c):
+    """343, 347. Keep the invalid verdict. Only substitute the attack damage."""
+    u, v = c.user, c.target
+    if (not c.move.attack or not c.invalid or c.bypass or c.bonus or not _recipient(b, u)
+            or not v.hp or v is not b.enemy(u) or v.entries != c.target_entry
+            or getattr(c, '_dawn_granted', False)):
+        return
+    owner = _supporter(b, u)
+    if not owner or not _can_receive(b, owner, u):
+        return
+    c._dawn_granted = True
+    c.floor = c.raw = (300 if owner.soul == 1901 else 350)*_factor(b, owner)
+    _support_star(b, owner)
+    _record(b, owner, '逆命之曦' if owner.soul == 1901 else '逆命之曙')
+    c.damage = b.damage(u, v, c.raw, '攻击', cast=c, reason='逆命支援')
+    c.limited = c.damage < c.raw
+
+
+def ally_critical(b, c):
+    """350. A transformed user's self-support is handled by damage_bonus/used."""
+    u = c.user
+    if (not c.crit or c.segment or c.bonus or not _recipient(b, u)
+            or c.raw <= 0 or getattr(c, '_morning_star_granted', False)):
+        return 0
+    owner = _supporter(b, u)
+    if not owner or owner is u or owner.soul != 1940 or not _can_receive(b, owner, u):
+        return 0
+    c._morning_star_granted = True
+    value = .35*_factor(b, owner)
+    _support_star(b, owner)
+    _record(b, owner, '天命之耀')
+    return value
+
+
+def intercept_instant_ko(b, u):
+    # A team protection independent of the support cap and the support count.
+    if not _recipient(b, u):
+        return False
+    for owner in members(b, u.side):
+        if (owner.uid == 4706 and owner.soul in _STAR_LIMIT and owner.hp and not owner.out
+                and not owner.memory['免疫首次秒杀'] and owner.soul_eid == MARKS[owner.soul][1]):
+            _verified(owner.soul, owner.soul_eid, MARKS[owner.soul][2])
+            owner.memory['免疫首次秒杀'] = 1
+            u.charges['免异常'] += 2
+            _record(b, owner, '免疫首次秒杀，免疫下两次异常')
+            return True
+    return False
+
+
 def carrier_defeated(b, u, v):
     """Glossaries 342, 346, 413. The fallen teammate can be a standard unit."""
-    if (b.rules_version != 5 or not b.experimental or b.done or u is not b.front(u.side)
+    if (b.rules_version < 5 or not b.experimental or b.done or u is not b.front(u.side)
             or v is not b.enemy(u) or u.hp or not u.out or u.reserve or not v.hp
             or u.memory['消逝'] or v.memory['消逝'] or u.temp['主动退场']
             or u.temp['不触发遗愿'] or u.temp['星命之愿判定']):
@@ -237,7 +319,7 @@ def carrier_defeated(b, u, v):
 
 def carrier_victory(b, u, v):
     """345, 349, 414. After final wishes, before replacing the defeated foe."""
-    if (b.rules_version != 5 or not b.experimental or b.done or u is not b.front(u.side)
+    if (b.rules_version < 5 or not b.experimental or b.done or u is not b.front(u.side)
             or v is not b.enemy(u) or not u.hp or u.out or v.hp or not v.out or v.reserve
             or u.memory['消逝'] or v.memory['消逝'] or v.temp['主动退场']
             or v.temp['不触发遗愿'] or v.temp['终命支援判定']):
@@ -250,7 +332,7 @@ def carrier_victory(b, u, v):
     if owner is not u and not b.bench_target(owner, u):
         return
     label, percent = ('终命之辉', 30) if owner.soul == 1901 else ('终命之璨', 35)
-    b.heal(u, u.maxhp * percent // 100, skill=False)
+    b.heal(u, u.maxhp * percent * _factor(b, owner) // 100, skill=False)
     # Provisionally count the support attempt even when recovery is zero.
     _support_star(b, owner)
     _record(b, owner, label)
@@ -269,17 +351,23 @@ def action_end(b, u, v):
             or b.annihilated(u) or move_rules.bound(u, v)):
         return
     u.temp['德莱赫默追击'] = 1
+    extra_action(b, u, v)
+
+
+def extra_action(b, u, v):
     if _structures(u) < 2:
         b.inflict(u, v, '麻痹')
         if active(b, u, MARKS):
             u.shield += 300
-        _record(b, u, '激鸣雷封')
+        if u.soul==1845:
+            _record(b, u, '激鸣雷封')
     else:
         # Glossaries 267, 331, 489. Resolve ties in description order.
         # The engine applies the matchup to the original 300 exactly once.
         element = max(('电', '机械', '电机械'), key=lambda name: effectiveness(name, v.element))
         b.element_damage(u, v, 300, element, reason='核威强袭')
-        _record(b, u, f'核威强袭，{element}系属性伤害')
+        if u.soul==1845:
+            _record(b, u, f'核威强袭，{element}系属性伤害')
 
 
 def extra_damage_bonus(b, u, v, kind):
@@ -308,7 +396,7 @@ def damage_bonus(b, u, v, c):
     # repeat and must never generate a star or consume the support.
     if (u.soul == 1940 and active(b, u, MARKS) and v.hp and c.crit
             and _self_support(u) and b._current_attack(c, u, v)):
-        return .35
+        return .35 * _factor(b, u, spend=False)
     return 0
 
 
@@ -349,7 +437,7 @@ def opponent_used(b, u, c):
 
 def tangle_hit(b, u, v, c):
     """Glossary 268. u bears 星芳之缠, v landed this attack. Once per cast."""
-    if (b.rules_version != 5 or not b.experimental or b.done or not u.hp or not v.hp
+    if (b.rules_version < 5 or not b.experimental or b.done or not u.hp or not v.hp
             or u.memory['消逝'] or v.memory['消逝'] or not b._current_attack(c, v, u)
             or getattr(c, '_tangle_checked', False) or c.damage <= 0
             or c.id not in v.skills):
@@ -391,6 +479,7 @@ def used(b, c):
           and b._current_attack(c, u, v)):
         # The engine aggregates critical segments onto the original cast.
         c._morning_star_granted = True
+        _factor(b, u)
         u.memory['命运晨星'] += 1
         _star_bonuses(u)
         _record(b, u, '天命之耀，命运晨星 +1')
@@ -423,10 +512,10 @@ def turn_end(b, u, v):
 def after_turn(b, u, v):
     if not active(b, u, MARKS):
         return
-    if u.soul == 1845 and u.value('德莱赫默守备'):
+    if u.soul == 1845 and u.due_value('德莱赫默守备'):
         b.pp(u, 1, [m.id for m in u.skills.values() if m.attack])
-    elif u.soul == 1847 and u.value('星芳回复'):
-        b.heal(u, u.maxhp * u.value('星芳回复') // 100, skill=False)
+    elif u.soul == 1847 and (amount := u.due_value('星芳回复')):
+        b.heal(u, u.maxhp * amount // 100, skill=False)
     elif u.soul == 1898:
         heal, priority = MARKS[1898][2][2:]
         b.heal(u, heal, skill=False)

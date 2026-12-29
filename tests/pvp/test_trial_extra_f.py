@@ -33,7 +33,7 @@ trial_cast = partial(battle, hp=1200)
 
 class ClauseBindings(unittest.TestCase):
     def test_all_trial_rows_use_real_tags_and_exact_skill_argument_pairs(self):
-        trial = {mid for uid, pet in trial_table()['pets'].items() if int(uid) not in DEFAULT
+        trial = {mid for uid, pet in trial_table(ranked_only=True)['pets'].items() if int(uid) not in DEFAULT
                  for mid, *_ in pet['moves']}
         seen = set()
         bound = set()

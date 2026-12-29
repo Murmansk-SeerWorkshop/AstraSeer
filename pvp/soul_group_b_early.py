@@ -78,6 +78,8 @@ def start(b, u, v):
         return
     a = MARKS[u.soul][2]
     if u.soul == 1016:
+        if u.charges['符文替换']:
+            return  # 2395 reads the live condition at each settlement instead.
         if u.status:
             u.give('魔尊保命', 1, a[0], removable=False)
         if v.hp and u.hp > v.hp:
@@ -150,7 +152,8 @@ def pre_use(b, u, v, c):
     if (c.bonus or not u.hp or not v.hp or c.user is not u or c.target is not v
             or u.entries != c.user_entry or v.entries != c.target_entry):
         return
-    if u.soul == 1016 and u.value('魔尊增伤') and v.hp < v.maxhp:
+    if (u.soul == 1016 and v.hp < v.maxhp
+            and (u.value('魔尊增伤') or (u.charges['符文替换'] and u.hp > v.hp))):
         rate = b.rng.randint(*MARKS[1016][2][2:4])
         loss = b.damage(u, v, (v.maxhp-v.hp)*rate//100, '百分比')
         _record(b, u, '用招时按对手已失体力附伤', loss, rate=rate, loss=loss)
@@ -188,6 +191,8 @@ def crit_blocked(b, u, v, c):
 def _retention(b, u, v, kind, c):
     if u.out or (c and c.bonus) or (kind == '攻击' and c and not b._current_attack(c, v, u)):
         return
+    if u.soul == 1016 and u.charges['符文替换'] and u.status and kind == '攻击':
+        return '符文替换·异常时保命', MARKS[1016][2][0], None
     if u.soul == 1016 and kind == '攻击' and u.value('魔尊保命'):
         return '魔尊致死攻击留一', u.value('魔尊保命'), None
     if u.soul == 1959 and kind in ('攻击', '属性', '固定', '百分比', '真实'):
@@ -224,6 +229,8 @@ def damage_bonus(b, u, v, c):
     if not b._current_attack(c, u, v):
         return
     if u.soul == 1016:
+        if u.charges['符文替换']:
+            return MARKS[1016][2][1]/100 if u.hp > v.hp else 0
         return u.value('魔尊增伤')/100
     if ((u.soul in (1120, 1620) and u.value('天循道先制'))
             or (u.soul in (1203, 1241) and u.value('横扫千军'))
@@ -264,6 +271,7 @@ def _extra_reduction(v, amount, c, rate):
 def _bypasses_cap(b, v, c):
     from . import passives, registry
     return (v.value('穿限') or passives.ignores_caps(c)
+            or (b.rules_version >= 11 and getattr(c, 'uncapped', False))
             or registry.trial_attack_has(c, 697, rules_version=b.rules_version))
 
 
@@ -365,7 +373,9 @@ def _chill(b, u, v, kind, amount, c):
         applied = _inflict(b, u, v, '冻伤', turns=3)
         _record(b, u, '有魄减伤超过 200 时冻伤', applied)
     cap = b.party[v.side].get('肃霜之禁')
-    if cap and adjusted > cap and (kind == '属性' or not _bypasses_cap(b, v, c)):
+    candidate = (kind=='属性' and c and c.id==29371 and c.user is v and c.target is u
+                 and c.id in getattr(b,'review_terms',()))
+    if not candidate and cap and adjusted > cap and (kind == '属性' or not _bypasses_cap(b, v, c)):
         adjusted = cap
         _decay(b, u, v)
     return adjusted
@@ -495,7 +505,7 @@ def opponent_used(b, u, c):
 
 
 def finish(b, u, v):
-    if u.soul == 1016 and u.value('魔尊回复'):
+    if u.soul == 1016 and (u.value('魔尊回复') or (u.charges['符文替换'] and u.hp < v.hp)):
         amount = b.rng.randint(*MARKS[1016][2][5:7])
         gained = b.heal(u, amount, skill=False)
         _record(b, u, '魔尊战阶末回复', gained, amount=amount, recovered=gained)

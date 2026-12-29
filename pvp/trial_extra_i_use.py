@@ -79,8 +79,5 @@ def opponent_used(b, u, v, sid, eid, args, c):
         # Same timing as 23685 / 469 on 3311 (属惫 in move_rules.after_use).
         return applied(b, u, v, status_name(args[2]), args[1], later=True)
     elif eid == 2099:
-        # 28780 / 2099 bases both requests on the owner's maximum HP.
-        amount = u.maxhp//args[1]
-        gain = b.heal(u, amount)
-        return bool(b.damage(u, v, amount, '百分比') or gain)
+        return bool(b.heal_with_damage(u, v, u.maxhp//args[1]))
     return False

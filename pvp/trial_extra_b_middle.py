@@ -1,4 +1,5 @@
 """Reviewed B clauses 561–957, using the SeerAPI 4c7b35c4 trial signatures."""
+from .oracle import draw as draw_statuses
 from .catalog import effectiveness
 from .peak_terms import stage_change
 from .state import CONTROL, WEAK
@@ -50,7 +51,7 @@ def hit(b, c, eid, args):
         return True
     if eid in (593, 831):
         # 593: skill_effect_param 4[0] = 自身, 2[0] = 攻击.
-        base = u.stat('atk') if eid == 593 else u.maxhp
+        base = (v.stat('spd') if args[0] else u.stat('atk')) if eid == 593 else u.maxhp
         return bool(b.damage(u, v, base*args[-1]//100, '百分比'))
     if eid == 640:
         chance = args[0]*(2 if effectiveness(v.element, u.element) > 1 else 1)
@@ -67,7 +68,7 @@ def hit(b, c, eid, args):
         return b.change(u, *stage_change(args))
     if eid == 786 and v.hp:
         applied = False
-        for status in b.rng.sample(_STATUS_POOL, args[0]):
+        for status in draw_statuses(b, u, _STATUS_POOL, args[0]):
             applied |= inflict(b, u, v, status)
         return applied
     if eid == 808 and u.up:

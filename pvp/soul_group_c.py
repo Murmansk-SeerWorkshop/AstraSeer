@@ -20,7 +20,7 @@ def _handler(u, name):
 
 def _phase(name, b, u, v, *payload):
     handler = _handler(u, name)
-    if (handler and b.rules_version == 5 and b.experimental and u.trial_only
+    if (handler and b.rules_version >= 5 and b.experimental and u.trial_only
             and (u.uid, u.soul_eid) == MARKS[u.soul][:2] and u is b.front(u.side)
             and b.enemy(u) is v and not u.memory['消逝']
             and (u.hp or name in ('defeated', 'leave', 'opponent_action_end'))):
@@ -30,7 +30,7 @@ def _phase(name, b, u, v, *payload):
 def initialize(b, u, v):
     """Before either entry, including a verified owner on the bench."""
     handler = _handler(u, 'initialize')
-    if (handler and b.experimental and b.rules_version == 5 and b.phase == '开局'
+    if (handler and b.experimental and b.rules_version >= 5 and b.phase == '开局'
             and u.trial_only and not u.entries and u.hp and not u.memory['消逝']
             and u in b.teams[u.side] and b.enemy(u) is v
             and (u.uid, u.soul_eid) == MARKS[u.soul][:2]):
@@ -218,7 +218,7 @@ def switch_transfer(b, u, v, reason, successor):
 # These events concern transferable markers. A carrier may be a standard
 # unit in a trial battle. Never resolve it as the owner of the original soul.
 def _carrier(b, u, v, event, *args):
-    if (b.rules_version != 5 or not b.experimental or b.done or u is not b.front(u.side)
+    if (b.rules_version < 5 or not b.experimental or b.done or u is not b.front(u.side)
             or v is not b.enemy(u) or u.memory['消逝'] or not u.entries):
         return
     if event == 'carrier_defeated':
@@ -270,7 +270,7 @@ def carrier_victory(b, u, v):
 def carrier_used(b, u, v, c):
     if (c.user is not u or c.target is not v or not current_cast(b, c)
             or c.id not in u.skills or getattr(c, '_c_carrier_used', False)
-            or b.rules_version != 5 or not b.experimental):
+            or b.rules_version < 5 or not b.experimental):
         return
     c._c_carrier_used = True
     _carrier(b, u, v, 'carrier_used', c)

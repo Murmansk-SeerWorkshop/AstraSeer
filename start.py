@@ -32,9 +32,9 @@ def main():
         print("""
 巅峰文字模拟器与对局助手   ·   仅限非商业使用
 
- 1   巅峰 24 只 · 双方手动选招
- 2   查看 24 只精灵和技能数量
- 3   双榜 120 只 · 手动试验，含未实现的效果
+ 1   巅峰 241 只 · 自选双方阵容与招式，未实现效果会跳过
+ 2   查看 241 只精灵和技能数量
+ 3   标准 24 只 · 自选双方阵容与招式
  4   从本地录屏提取候选读数（macOS）
  5   验证结算、读屏和数据记录
  6   录像片段与实机结算核对
@@ -51,11 +51,11 @@ def main():
         if choice in ('q', 'quit', 'exit'):
             break
         if choice in ('1', '21'):
-            run('pvp/__main__.py', '--both')
+            run('pvp/__main__.py', '--choose')
         elif choice == '2':
             run('pvp/__main__.py', '--list')
         elif choice == '3':
-            run('pvp/__main__.py', '--experimental', '--both')
+            run('pvp/__main__.py', '--standard', '--choose')
         elif choice=='4':
             if sys.platform!='darwin':
                 print('此工具依赖 macOS 的 Apple Vision。在 Windows 上可用菜单 20 导入录屏。')

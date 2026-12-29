@@ -7,6 +7,7 @@ also found in standard kits. Secondary events require a specific activation.
 from .catalog import STAGES, parts
 from .peak_terms import stage_change
 from .terms import combat, status_name
+from .trial_bindings import resolve
 
 
 _RATE = ('prepare', 'damage_bonus')
@@ -99,7 +100,7 @@ def compile_clause(sid: int, eid: int, args: tuple) -> str | tuple[str, ...] | N
 
 
 def _source(b, u, v, sid, eid, args, phase):
-    stages = compile_clause(sid, eid, args)
+    stages = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return ((stages == phase or isinstance(stages, tuple) and phase in stages)
             and b.rules_version >= 5 and u.trial_only and sid in u.skills
             and u is b.front(u.side) and v is b.enemy(u))
@@ -357,7 +358,7 @@ def hit(b, c, eid, args) -> bool:
 
     if eid == 1591:
         if v.hp and b.chance(args[0]/100):
-            b.ko(u, v)  # Glossary 354. A later revival does not undo the KO action.
+            b.ko(u, v, instant=True)  # Glossary 354. A later revival does not undo the KO action.
             return True
         return b.change(u, args[1])
     if eid == 1659:

@@ -8,6 +8,13 @@ from unittest.mock import patch
 
 
 class PlaybackTrace(unittest.TestCase):
+    def test_recorded_double_switch_survives_visualization(self):
+        from liveboard.simulation import Timeline
+        from pvp.session import Match
+        m = Match([2987, 3740], [4866, 3512], experimental=True)
+        m.play('switch:1', 'switch:1', switch_first=0)
+        self.assertEqual(Timeline(m).match.steps, m.steps)
+
     def test_recorded_phases_are_isolated_and_preserve_the_exact_battle(self):
         from liveboard.simulation import Timeline, demo
         game = demo()
@@ -78,6 +85,28 @@ class TrialDesktop(unittest.TestCase):
         self.addCleanup(dialog.close)
         return dialog
 
+    def test_double_switch_picker_is_per_step_and_survives_undo(self):
+        game = self.dialog(self.ui.Arena)
+        game.rebuild(left=[2987, 3740], right=[4866, 3512], experimental=True)
+        self.assertTrue(game.switch_order.isHidden())
+        for q in game.move:
+            q.setCurrentIndex(q.findData('switch:1'))
+        self.assertFalse(game.switch_order.isHidden())
+        game.switch_order.setCurrentIndex(game.switch_order.findData(0))
+        game.step()
+        self.assertTrue(game.switch_order.isHidden())
+        self.assertEqual(game.match.steps[-1]['switch_first'], 0)
+        first = game.match.steps[0]
+        game.step()
+        game.back()
+        self.assertEqual(game.match.steps, [first])
+        game.rebuild(left=[2987, 3740], right=[4866, 3512], experimental=True, rules_version=5)
+        for q in game.move:
+            q.setCurrentIndex(q.findData('switch:1'))
+        self.assertTrue(game.switch_order.isHidden())
+        game.step()
+        self.assertNotIn('switch_first', game.match.steps[-1])
+
     def test_inventory_dialog_preserves_sides_and_undo_restores_item(self):
         ui = self.ui
         game = self.dialog(ui.Arena)
@@ -110,7 +139,8 @@ class TrialDesktop(unittest.TestCase):
         self.assertNotIn('experimental', cfg.settings())
         self.assertTrue(all(q.count() == 25 for team in cfg.rows for q in team))
         cfg.mode.setCurrentIndex(cfg.mode.findData(True))
-        self.assertTrue(all(q.count() == 121 for team in cfg.rows for q in team))
+        self.assertTrue(all(q.count() == 242 for team in cfg.rows for q in team))
+        self.assertGreater(cfg.rows[0][1].findData(4646), 0)
         q = cfg.rows[0][1]
         for search, count in (('艾欧丽娅', 3), ('3437', 2)):
             cfg.search.setText(search)
@@ -212,10 +242,61 @@ class TrialDesktop(unittest.TestCase):
         select.setCurrentIndex(original)
         self.assertEqual(note.text(), skill_note(4712, select.currentData()))
 
+    def test_default_arena_finds_both_forms_and_excludes_retired_members(self):
+        ui = self.ui
+        game = self.dialog(ui.Arena)
+        cfg = self.dialog(ui.Formation, game.match.setup, game)
+        self.assertTrue(cfg.mode.currentData())
+        self.assertEqual(len(cfg.pool), 241)
+        self.assertIn('241', cfg.count.text())
+        cfg.search.setText('咤克斯')
+        q = cfg.rows[0][0]
+        self.assertTrue(all(q.findData(uid) >= 0 for uid in (3665, 4762)))
+        q.setCurrentIndex(q.findData(3665))
+        cfg.search.setText('波克尔')
+        q = cfg.rows[1][0]
+        self.assertEqual(q.findData(12), -1)
+        cfg.search.setText('幻影蝶')
+        q.setCurrentIndex(q.findData(2724))
+        editor = self.dialog(ui.Loadout, 2724, None, experimental=True)
+        self.assertEqual(len(editor.slots), 4)
+        game.rebuild(**cfg.settings())
+        self.assertEqual(game.match.battle.front(0).uid, 3665)
+        self.assertEqual(game.match.battle.front(1).uid, 2724)
+        game.step()
+        self.assertEqual(len(game.match.steps), 1)
+
+    def test_historical_replay_can_be_watched_but_not_restarted(self):
+        from liveboard.simulation_view import Playback
+        from tests.pvp import NEUTRAL
+        from tests.pvp.test_trial_session import record
+
+        ui = self.ui
+        game = self.dialog(ui.Arena)
+        prior = ui.Match([NEUTRAL, 3740], [4866, 3512], experimental=True)
+        prior.play('switch:1', 'switch:1', switch_first=0)
+        game.match = ui.Match.replay(record(prior), experimental=True)
+        game.update_match()
+        self.assertTrue(game.match.battle.archived)
+        for button in (game.advance, game.undo, game.restart_btn):
+            self.assertFalse(button.isEnabled())
+        view = self.dialog(Playback, game.match, game)
+        view.timeline.advance()
+        self.assertEqual(len(view.timeline.match.steps), len(prior.steps))
+        self.assertEqual(view.source.findData('auto'), -1)
+        self.assertEqual(len(view.timeline.match.steps), 1)
+        cfg = self.dialog(ui.Formation, game.match.setup, game)
+        self.assertIsNone(cfg.rows[0][0].currentData())
+        self.assertEqual(cfg.rows[0][0].findData(12), -1)
+        self.assertEqual(cfg.rows[0][1].currentData(), 3740)
+        game.rebuild(**cfg.settings())
+        self.assertFalse(game.match.battle.archived)
+        self.assertTrue(game.advance.isEnabled())
+
     def test_all_trial_loadout_editors_round_trip_each_available_soul(self):
         ui = self.ui
         rows = ui.data(experimental=True)
-        self.assertEqual(len(rows), 120)
+        self.assertEqual(len(rows), 241)
         for uid in rows:
             editor = ui.Loadout(uid, None, experimental=True)
             try:
@@ -235,7 +316,8 @@ class TrialDesktop(unittest.TestCase):
         from pvp.trial import skill_detail, skill_note, soul_note
         ui = self.ui
         game = self.dialog(ui.Arena)
-        self.assertTrue(game.trial_banner.isHidden())
+        self.assertFalse(game.trial_banner.isHidden())
+        self.assertIn('241', game.windowTitle())
         game.rebuild(left=[3437], right=[4364], experimental=True, seed=2)
         self.assertFalse(game.trial_banner.isHidden())
         self.assertIn('试验', game.windowTitle())
@@ -341,6 +423,8 @@ class TrialDesktop(unittest.TestCase):
         view = game.findChild(Playback)
         self.assertIsNotNone(view)
         self.addCleanup(view.close)
+        self.assertEqual(view.source.currentData(), 'auto')
+        view.source.setCurrentIndex(view.source.findData('demo'))
         self.assertEqual(view.source.currentData(), 'demo')
         self.assertIn('规则 4', view.notice.text())
         self.assertIn('试验', view.notice.text())
@@ -469,7 +553,7 @@ class TrialDesktop(unittest.TestCase):
                 game.load()
                 warning.assert_called_once()
         self.assertIs(game.match, previous)
-        self.assertTrue(game.trial_banner.isHidden())
+        self.assertEqual(game.trial_banner.isHidden(), not previous.battle.experimental)
 
     def test_compact_layouts_preserve_controls(self):
         ui = self.ui
@@ -487,6 +571,10 @@ class TrialDesktop(unittest.TestCase):
         self.assertTrue(game.trial_banner.isVisible())
         self.assertGreaterEqual(game.events.height(), 52)
         self.assertTrue(all(q.isVisible() and q.width() >= 135 for team in cfg.rows for q in team))
+        for pair in cfg.gear:
+            for choice in pair.values():
+                self.assertTrue(choice.isVisible())
+                self.assertGreaterEqual(choice.width(), choice.fontMetrics().horizontalAdvance('星光铸就者')+25)
         self.assertTrue(all(n.isVisible() for n in editor.move_notes if n.text()))
         game.resize(1366, 768)
         self.app.processEvents()

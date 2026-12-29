@@ -58,7 +58,7 @@ def hit(b, c, eid, args):
         if not counter:
             return False
         if not inflict(b, u, v, status_name(args[1]), chance=args[0] / 100):
-            u.give('闪避攻击', args[2], args[3] / 100, later=v.acted)
+            u.give('闪避攻击', args[2], args[3] / 100, missed_window=v.acted)
         return True
     if eid == 1528:
         return bool(b.damage(u, v, args[0], '真实'))
@@ -69,7 +69,7 @@ def hit(b, c, eid, args):
     if eid == 1621 and b.chance(args[0] / 100):
         return bool(b.pp(v, -args[1] * (2 if u.hp == u.maxhp else 1)))
     if eid == 1980 and c.damage < args[0]:
-        u.give('弹控', args[1], later=v.acted)
+        u.give('弹控', args[1], missed_window=v.acted)
         return True
     if eid == 2371:
         # The caster is already acting. Self-sleep must cover its next action.

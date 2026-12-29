@@ -68,7 +68,7 @@ class MiddleClauses(unittest.TestCase):
         c.target.resist['百分比'] = 20
         self.assertTrue(hit(b, c, 593))
         event = b.ledger.report(b)['events'][-1]
-        self.assertEqual((event['kind'], event['raw'], event['loss']), ('百分比', 249, 199))
+        self.assertEqual((event['kind'], event['raw'], event['loss']), ('百分比', 249, 200))
         c.target.give('免百分比', 1)
         self.assertFalse(hit(b, c, 593))
 

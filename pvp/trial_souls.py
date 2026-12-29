@@ -3,7 +3,25 @@ from dataclasses import dataclass, replace
 
 from . import (soul_group_a, soul_group_a_special, soul_group_b, soul_group_c,
                soul_group_d, soul_group_d_special)
-from . import trial_owner_terms as owners
+from . import soul_observation
+from . import soul_ryze
+from . import soul_prophecy
+from . import soul_loki
+from . import soul_tide
+from . import soul_fracture
+from . import soul_fire
+from . import soul_orders
+from . import soul_watchers
+from . import soul_turns
+from . import soul_moons
+from . import soul_covenants
+from . import soul_scales
+from . import soul_wings
+from . import soul_plumes
+from . import soul_lanterns
+from . import soul_closing
+from . import soul_variants
+from . import ember, poluo, resonator, soul_arrivals, soul_wind, star_dial, soul_entries, trial_owner_terms as owners
 from .catalog import effectiveness
 from .soul_terms import _verified
 from .state import CURRENT_RULES
@@ -97,8 +115,8 @@ _V5 = {
     1727: Partial(4515, 2116, (1, 0), '攻击必暴，击败后升级北冥狂刃三回合，攻击后附加上次击败回合实际造成的攻击伤害为真伤。强击增加暴伤，无罔提高克制下限，威破响应主动切换',
                   '下场计时、同回合多个击败与切入异常持续时间待核'),
     1482: Partial(4258, 1845, (80, 300, 1, 1, 1, 1),
-                  '归零强袭按攻击伤害的 80% 追加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻。诡雷在对手用招回合末附 300 固伤，屏障按实际受击伤害减先制或在回合末减敌 PP 并回己 PP',
-                  _AFTER_PENDING+'诡雷与屏障的回合结束时点、降先制叠加待核'),
+                  '归零强袭按攻击伤害的 80% 分别附加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻',
+                  _AFTER_PENDING+'归零诡雷、归零屏障'),
     1849: Partial(4649, 2237, (3, 3, 3, 3),
                   '开局双攻取原值较高者，登场克制对手或用攻击后附星火之灼，物攻后回血、特攻后附加自身上限 1/3 的百分比伤害',
                   _AFTER_PENDING+'星火之灼双系消除和逐段判定待核'),
@@ -119,17 +137,113 @@ for _group in _GROUPS:
         _BY_SOUL[_soul] = _group
 
 
+_V6_HANDLERS = {2099: ember}
+_V6 = {
+    **_V5,
+    2099: Partial(4912, 2519, (1, 0),
+                  '每次在场首次使用攻击叠渐烬并吸取。对手首攻减伤，微弱时封下一属性。渐烬增伤、加先制，'
+                  '致死时消耗渐烬恢复，成功则净化、免攻并获得天烬海。天烬海维持烧伤、击败后消逝',
+                  '渐烬换下保留、解除时点条件的触发范围、禁疗扣层、天烬海最后一层与同回合阵亡顺序待核'),
+    1482: replace(_V5[1482],
+                  active='归零强袭按攻击伤害的 80% 追加百分比伤害和回血，低于 300 下回合封属、高于 300 封攻。'
+                         '诡雷在对手用招的回合末附 300 固伤，屏障按实受攻击伤害降先制或在回合末减敌 PP 并回己 PP',
+                  missing='139、140 按术语在回合结束时结算，另有战斗阶段结束的描述。多段汇总与降先制叠加待核'),
+    1579: replace(_V5[1579], missing='双盾反制顺序和双攻归零时点待核'),
+    2176: replace(_V5[2176], active=_V5[2176].active+'。鸣銮按持有者响应暴击，受致死伤害当回合减疗并增加百分比承伤',
+                  missing='致死与其他减疗叠加、完整暴击来源与分段、技能取消及延迟附伤待核'),
+    2008: Partial(4816, 2432, (1, 0),
+                  '配置赛博共振器使己方回合开始先制 +1。登场开启，双方技能无效，实际使用第五时关闭。'
+                  '在场回合开始叠沸涌，超过三回合扣 300 真实伤害，回合末补空招、反转、吸取并加双盾',
+                  '第五关闭与无效先后、多招缺 PP、每点吸取分段和双盾计量待实战核对'),
+    2153: Partial(4956, 2561, (1, 0),
+                  '开局获得起。谋死根据标记及异常判定致死，按起承转合兑现队伍免疫并减伤。'
+                  '回合初选最优系别或战阶末消回合并反馈异常。无人生还只调整终局存活数',
+                  '零威力命中、转移跨阵亡对象、同次致死多个标记、与黄金万象重叠待核'),
+    2038: replace(_V5[2038], active=_V5[2038].active+'。曝降低不高于 50% 的异常抗性，被击败时消逝且不触发遗愿',
+                  missing='主动切换、异句共享顺序、属性伤害分段、曝与其他抗性调整的顺序及同名效果叠加'),
+}
+
+
+_V7 = {
+    **_V6,
+    2009: replace(_V6[2009],
+                  active='按已核队友计算英雄之耀，开局增加当前体力、体力上限、双防与速度。登场附武诛，'
+                         '在场双方登场砥砺、亮节回气或赋予威怯，穿免攻、无视盾承伤，无武诛时忽略正双防。'
+                         '武诛施加与移除、层数与盾罩增伤、高低血线及降先制',
+                  missing='动态特性分类、后排常驻、亮节禁低概率异常、武诛等级投影和离场后效果待核'),
+}
+
+
+_V9 = {
+    **_V7,
+    1851: Partial(4333, 2245, (1, 0),
+                  '登场两回合低 PP 封命中效果，对手登场清气并获得两次必暴。回合初逆维矩阵分判攻击与属性，'
+                  '攻击及固定减伤或回合结束后恢复。命中后暴击清气、未暴击吸取',
+                  '清气能否选空槽、低 PP 取用前后、失效攻击与连续出手的结算待核'),
+    2173: Partial(4972, 2576, (1, 0), '登场交换当前体力，按换后高低尝试害怕或当回合封属',
+                  '超过上限时的处理、害怕时长及换血与其他登场效果的先后待核'),
+    2139: replace(_V7[2139],
+                  active=_V7[2139].active.replace('五项能力', '六项能力'),
+                  missing='补架时当前体力、其他免伤来源、阵列冷却及多段残血基数待核'),
+    2144: replace(_V7[2144],
+                  active='开局按双防之和的 15% 提升速度外的能力值。'+_V7[2144].active,
+                  missing=_V7[2144].missing.replace('双防换算', '双防换算取整')),
+}
+
+
+_V10 = {
+    **_V9,
+    1017: replace(_V9[1017], missing='重生血量和封属起算时点待核。苍茫树海由携带 29211 单独触发，联动技能的独立攻击待核'),
+    2046: replace(_V9[2046], active=_V9[2046].active+'。五色幕按各自登场条件生效',
+                  missing='同批入场新授白幕、免疫与黑幕失败判定、抗性叠加顺序待核'),
+}
+
+
+_V11_PROVIDERS = (
+    soul_variants,
+    soul_closing,
+    soul_lanterns,
+    soul_plumes,
+    soul_wings,
+    soul_scales,
+    soul_covenants,
+    soul_moons,
+    soul_turns,
+    soul_arrivals, soul_observation, soul_ryze, soul_prophecy, soul_loki,
+    soul_tide, soul_fracture, soul_fire, soul_orders, soul_watchers, soul_wind,
+)
+_V11_HOOKS = {sid: hooks for module in _V11_PROVIDERS for sid, hooks in module.HOOKS.items()}
+if len(_V11_HOOKS) != sum(len(module.HOOKS) for module in _V11_PROVIDERS):
+    raise ValueError('重复的规则 11 魂印实现')
+
+
+_V11 = {
+    **_V10,
+    1806: replace(_V10[1806], active=_V10[1806].active+'。按最低受克制系数消耗链接',
+                  missing='同系并列取样、未来奇点与指令待核'),
+    2097: replace(_V10[2097], active=_V10[2097].active+'。登场决斗解异常，按所选先制转用第五，主动离场或阵亡转落败，双方解除决斗',
+                  missing='落败中途上场计时、同时击败和多种替代出招的优先顺序、速度归零的最后一次保命待核'),
+    **{sid: replace(_V10[sid], active=_V10[sid].active + '。支援失效攻伤下限、首次异常双盾、击败回血和被击败消回合。首次免秒杀给两次免异常'
+                    + ('，暴击增伤支援' if sid == 1940 else ''),
+                    missing='支援叠加与无效补伤时序、吸收类免疫冲突、星命之愿可否翻倍待核')
+       for sid in (1901, 1940)},
+    1879: replace(_V10[1879], active='伤害计算合并双攻、特攻先制、物攻吸取。星启、星盘转动、下回合清次数与回返',
+                  missing='多种异常同时结束的转动刻数、回返末刻免攻终点和覆宙星回的伤害归类待核'),
+    **{sid: Partial(*row) for module in _V11_PROVIDERS for sid, row in module.MARKS.items()},
+}
+
+
 # Openers opt in explicitly. A group-wide dispatcher is not evidence that
 # every owner receives an opening event (the trace must distinguish the two).
-_OPENERS = frozenset((396, 849, 1805, 1806, 1849, 1930, 1972, 1973, 2009,
-                      2046, 2117, 2128, 2139, 2162))
+_OPENERS = frozenset((396, 849, 1805, 1806, 1849, 1930, 1972, 1973, 2008, 2009,
+                      2100, 2108, 976, 1809, 2006, 2110, 1547, 1954, 2120, 885, 2169, 2046, 2058, 2117, 2128, 2139, 2153, 2162))
 
 
 # Optional entry points on the original 19 trial marks. Do not call a
 # generic no-op on every use: the audit records a dispatch even on a miss.
 _ORIGINAL_PHASES = {
-    'initialize': (1849, 1930),
-    'turn_end': (1930,),
+    'initialize': (1849, 1930, 2008, 2153),
+    'turn_end': (1930, 2008),
     'incoming_damage': (1583, 1905),
     'extra_damage_bonus': (1810,),
     'boosts_cleared': (1690,),
@@ -159,24 +273,37 @@ def get_hook(b, u, phase, allow_dead=False):
     if b.rules_version < 5 or not u.trial_only or not b.experimental or (not u.hp and not allow_dead):
         return None
     if phase == 'initialize':
-        if (u.soul not in _OPENERS or b.phase != '开局' or b.turn != 1 or u.entries
+        extra = (b.rules_version >= 9 and u.soul == 2144) or (b.rules_version >= 13 and u.soul == 1914)
+        if ((u.soul not in _OPENERS and not extra)
+                or b.phase != '开局' or b.turn != 1 or u.entries
                 or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u):
             return None
     elif u is not b.front(u.side):
-        if ((phase, u.soul) not in (('team_after_turn', 1972), ('status_attempt', 2038),
-                                      ('team_entry', 849), ('after_heal', 1985))
+        if ((phase, u.soul) not in (('team_after_turn', 1972), ('team_after_turn', 1605), ('team_after_turn', 1920), ('status_attempt', 2038),
+                                      ('team_entry', 849), ('after_heal', 1985),
+                                      ('bench_attack_end', 1586), ('bench_attack_end', 2055))
                 or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u
                 or u.memory['消逝']):
             return None
-    group = _BY_SOUL.get(u.soul)
-    mark = _V5.get(u.soul)
+    group = _V6_HANDLERS.get(u.soul) if b.rules_version >= 6 else None
+    if group is None:
+        group = _BY_SOUL.get(u.soul)
+    mark = partial_for(b.rules_version).get(u.soul)
     if mark is None:
         return None
     if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
         return None
-    if group is None:
+    if b.rules_version >= 11 and u.soul == 1879:
+        hook = star_dial.HOOKS.get(phase)
+    elif b.rules_version >= 11 and u.soul in _V11_HOOKS:
+        hook = _V11_HOOKS[u.soul].get(phase)
+    elif b.rules_version >= 9 and u.soul in soul_entries.HOOKS:
+        hook = soul_entries.HOOKS[u.soul].get(phase)
+    elif group is None:
         hook = {'enter': original_enter, 'start': original_start, 'finish': original_finish}.get(phase)
-        if u.soul in _ORIGINAL_PHASES.get(phase, ()):
+        if (u.soul in _ORIGINAL_PHASES.get(phase, ())
+                or (b.rules_version >= 6 and u.soul == 1482
+                    and phase in ('used', 'opponent_use', 'on_attack', 'turn_end'))):
             hook = globals()['original_' + phase]
     elif group is soul_group_c and phase == 'use' and u.soul == 1898:
         hook = group.skill_use
@@ -207,7 +334,33 @@ def after_turn(b, u, v):
         hook(b, u, v)
 
 
+_V13 = {
+    **_V11,
+    1914: replace(_V11[1914],
+                  active=_V11[1914].active + '，冥龙之契为同队 4373 增加全属性并使攻击无视护盾',
+                  missing='附伤时点、命中封禁及无上回合记录时的判定待核'),
+    1948: replace(_V11[1948],
+                  active=_V11[1948].active + '，猎物按扣减量向下取整，结束时仅恢复上限',
+                  missing=_V11[1948].missing + '，非整除时的取整待实测'),
+    2117: replace(_V11[2117],
+                  active=_V11[2117].active + '，显式抗性槽对应的受异常反应、溢出成长和最优系别',
+                  missing='未提供抗性槽位时不推断槽序。面板扣减边界、对手当前体力调整与溢出成长待实测'),
+}
+
+
 def partial_for(rules_version):
+    if rules_version >= 13:
+        return _V13
+    if rules_version >= 11:
+        return _V11
+    if rules_version >= 10:
+        return _V10
+    if rules_version >= 9:
+        return _V9
+    if rules_version >= 7:
+        return _V7
+    if rules_version >= 6:
+        return _V6
     if rules_version >= 5:
         return _V5
     if rules_version >= 4:
@@ -237,7 +390,7 @@ def _original_args(b, u, *souls):
 def _record(b, u, label, **values):
     b.note(u, f'试验 · 魂印 {u.soul} 部分接入 · {label}')
     if b.ledger is not None:
-        mark = _V5[u.soul]
+        mark = partial_for(b.rules_version)[u.soul]
         b.ledger.rule(b, u, '试验·魂印·'+label, True, soul=u.soul, eid=mark.eid,
                       args=list(mark.expected), **values)
 
@@ -246,10 +399,18 @@ _STARS = {1848: ('星海之浸', '草'), 1849: ('星火之灼', '水')}
 
 
 def original_initialize(b, u, v):
-    if (b.rules_version < 5 or u.soul not in (1849, 1930) or b.phase != '开局'
+    if (b.rules_version < 5 or u.soul not in (1849, 1930, 2008, 2153) or b.phase != '开局'
             or u.entries or u not in b.teams[u.side] or not (mark := _mark(b, u))):
         return
     args = _verified(u.soul, mark.eid, mark.expected)
+    if u.soul == 2153:
+        b.party[u.side]['谋死进度'] = '起'
+        _record(b, u, '己方获得起')
+        return
+    if u.soul == 2008:
+        b.party[u.side][resonator.KEY] = False
+        _record(b, u, '配置赛博共振器')
+        return
     if u.soul == 1930:
         if '神羽' not in u.memory:
             u.memory['神羽'] = args[3]
@@ -499,6 +660,8 @@ def original_on_attack(b, u, v, c):
         return
     if u.soul == 1579:
         _forgive(b, u, args)
+    elif b.rules_version < 6:
+        return
     elif c.damage > args[1] and v.hp:
         v.give('归零屏障降先制', 1, args[5], later=True)
         _record(b, u, '归零屏障降低对手下回合先制', attack_damage=c.damage)
@@ -511,7 +674,7 @@ def original_opponent_use(b, u, v, c):
     if (c.user is not v or c.target is not u or not _same_stay(b, c)
             or not v.hp or not _valid_slot(b, c)):
         return
-    if _original_args(b, u, 1482):
+    if b.rules_version >= 6 and _original_args(b, u, 1482):
         if u.spend('归零诡雷'):
             u.temp['诡雷引爆'] = (u.entries, v.slot, v.entries)
         return
@@ -598,7 +761,7 @@ def original_used(b, c):
     if not _valid_slot(b, c) or not _same_stay(b, c):
         return
     if not c.move.attack:
-        if _original_args(b, u, 1482) and not getattr(c, '_trial_mine_armed', False):
+        if b.rules_version >= 6 and _original_args(b, u, 1482) and not getattr(c, '_trial_mine_armed', False):
             c._trial_mine_armed = True
             u.charges['归零诡雷'] = 1
             _record(b, u, '使用属性技能后布置归零诡雷')
@@ -750,6 +913,9 @@ def original_lethal_damage(b, u, v, kind, amount, c):
 
 
 def original_enter(b, u, v):
+    if _original_args(b, u, 2008):
+        resonator.activate(b, u)
+        return
     args = _original_args(b, u, 1014, 1932, 821, 1690, 1848, 1849)
     if not args:
         return
@@ -795,6 +961,12 @@ def _jetro_start(b, u, v, args):
 
 
 def original_start(b, u, v):
+    if _original_args(b, u, 2153):
+        poluo.begin(b, u, v)
+        return
+    if _original_args(b, u, 2008):
+        resonator.start(b, u)
+        return
     args = _original_args(b, u, 1583, 1905, 1810, 1999)
     if not args or not v.hp or v is not b.enemy(u):
         return
@@ -841,6 +1013,9 @@ def _canglan_finish(b, u, v, args):
 
 
 def original_finish(b, u, v):
+    if _original_args(b, u, 2153):
+        poluo.finish(b, u, v)
+        return
     args = _original_args(b, u, 881, 1014, 1932, 1579, 1583, 1905, 1690)
     if not args:
         return
@@ -878,9 +1053,12 @@ def original_extra_attack_reduction(b, u, v, c):
 
 
 def original_turn_end(b, u, v):
+    if _original_args(b, u, 2008):
+        resonator.turn_end(b, u, v)
+        return
     # Glossaries 139/140 say turn end, though the formatted soul text
     # places them at battle-phase end. A switch cannot redirect the trigger.
-    if (args := _original_args(b, u, 1482)) and v is b.enemy(u):
+    if b.rules_version >= 6 and (args := _original_args(b, u, 1482)) and v is b.enemy(u):
         def current():
             return u.entries, v.slot, v.entries
 
@@ -939,7 +1117,7 @@ def original_after_turn(b, u, v):
     if _mishuli_decay(u) < 3:
         gain = b.heal(u, 240, skill=False)
         _record(b, u, '递减在场先制与吸取比例并回血', recovered=gain)
-    if amount := u.value('米修莉属性回气'):
+    if amount := u.due_value('米修莉属性回气'):
         b.pp(u, amount)
         _record(b, u, '属性技能比较后恢复所有技能 PP', amount=amount)
 
@@ -1027,7 +1205,8 @@ def after_attack(b, c):
     u, v = c.user, c.target
     if not c.move.attack:
         return
-    if b.rules_version >= 5 and u.uid in (3577, 3739, 4258):
+    if ((b.rules_version >= 5 and u.uid in (3577, 3739))
+            or (b.rules_version >= 6 and u.soul == 1482)):
         args = _original_args(b, u, 881, 1017, 1482)
         if not args or not _valid_slot(b, c) or not _same_stay(b, c):
             return

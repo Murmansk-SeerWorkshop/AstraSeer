@@ -1,5 +1,6 @@
 """Rules-5 trial souls. EIDs with [1, 0] use the reviewed text for amounts."""
 from .catalog import same_type
+from .state import bind_faith, follows
 from .soul_group_d_team import party_members
 
 
@@ -51,6 +52,13 @@ def _opening_panel(b, u):
             u.base[key] += cost
         u.memory['极龙记录'] = u.maxhp
         _record(b, u, '消耗体力上限提升五项能力', amount=cost)
+    elif b.rules_version >= 9 and u.soul == 2144 and '双防提升' not in u.memory:
+        gain = (u.base['def'] + u.base['spd']) * 15 // 100
+        u.memory['双防提升'] = gain
+        for key in ('atk', 'spa', 'def', 'spd'):
+            u.base[key] += gain
+        b.adjust_hp_stat(u, gain, '镇世神岳')
+        _record(b, u, '双防提升速度外的能力值', amount=gain)
     elif u.soul == 2128 and '正邪' not in u.memory:
         u.memory['正邪'] = (u.base['atk'] > u.base['spa']) - (u.base['atk'] < u.base['spa'])
 
@@ -66,17 +74,55 @@ def _dragon(b, u, v):
         return
     amount = v.maxhp // 5
     # Do not invent a lower stat cap or reorder the other dragon's initialization.
-    if (not amount or min(v.base[k] for k in _STATS) <= amount
+    if (not amount or (b.rules_version < 13 and min(v.base[k] for k in _STATS) <= amount)
             or (v.soul == 2117 and not v.memory['极龙记录'])):
         b.note(u, '试验 · 魂印 2117 对手面板下限或初始化顺序待核，跳过对手调整')
         return
     b.limit_hp(v, v.maxhp + amount, src=u, reason='天堂极龙兽提升对手体力上限')
     for key in _STATS:
-        v.base[key] -= amount
+        v.base[key] = max(1, v.base[key]-amount)
+    if b.rules_version >= 13:
+        # Provisional S1-2 interpretation. Preserve the absolute wound, without
+        # triggering heal listeners, extra body revivals or heal modifiers.
+        b.set_hp(v, v.hp + amount, '增加体力', src=u, reason='天堂极龙兽提升对手体力上限')
+        u.memory['极龙成长'] += 1
     _record(b, u, '对手体力上限提高，其他能力等量下降', amount=amount)
 
 
+def dragon_status(b, u, status):
+    # Do not derive slot order from a dict or from the resistance magnitude.
+    index = u.resist_slots.get(status)
+    if not index or not u.hp:
+        return
+    u.memory['极龙成长'] += 1
+    if index == 1:
+        b.pp(u, 99)
+    else:
+        b.enemy(u).give('封属' if index == 2 else '封攻', 1, later=True)
+    _record(b, u, '极龙抗性槽响应', slot=index, status=status)
+
+
 def _dragon_heal(b, u, v):
+    if b.rules_version >= 13:
+        if not u.hp:
+            return
+        amount = u.maxhp * (1 + min(3, u.memory['极龙成长'])) // 4
+        u.charges['极龙择系'] = b.turn + 1
+
+        def convert(adjusted):
+            excess = adjusted - (u.maxhp - u.hp)
+            if excess <= 0:
+                return
+            u.charges.pop('极龙择系', None)
+            room = u.memory['极龙记录'] - u.charges['极龙临时上限']
+            if room > 0:
+                gain = min(excess, room)
+                u.charges['极龙临时上限'] += gain
+                b.limit_hp(u, u.maxhp + gain, src=u, reason='极龙溢出恢复转临时上限')
+                _record(b, u, '临时体力上限', amount=gain)
+
+        b._recover(u, amount, skill=False, before_credit=convert)
+        return
     from . import passives
 
     amount = u.maxhp // 4
@@ -109,12 +155,15 @@ def _faith(b, u):
     stance = u.memory['正邪']
     if stance:
         for member in (party_members(b, u.side) if stance > 0 else (u,)):
-            member.memory['信仰对象'] = u.uid
+            if b.rules_version >= 6:
+                bind_faith(member, u)
+            else:
+                member.memory['信仰对象'] = u.uid
         _record(b, u, '正气·己方信仰' if stance > 0 else '邪气·自身信仰')
 
 
 def _followers(b, u):
-    return [p for p in party_members(b, u.side) if p.memory['信仰对象'] == u.uid]
+    return [p for p in party_members(b, u.side) if follows(p, u)]
 
 
 def _faith_steps(b, u, *, lost):
@@ -132,7 +181,8 @@ def _spend_faith(b, u):
     amount = u.memory['法之意念']
     if not amount or not u.memory['正邪']:
         return
-    u.memory.pop('法之意念')
+    if not u.value('法念不减'):
+        u.memory.pop('法之意念')
     if u.memory['正邪'] < 0:
         u.charges['意念附伤'] += amount
     else:
@@ -363,12 +413,19 @@ def _oracle(b, u, v, c):
     off_type = not same_type(v.element, c.move.element)
     if not (forced or off_type) or not party.get('天机'):
         return
+    _respond(b, u, v, '洞天机响应' if forced else '天机响应')
+
+
+def _respond(b, u, v, label):
+    party = b.party[u.side]
+    if not party.get('天机'):
+        return
     party['天机'] -= 1
     v.give('天机禁攻伤', 1, removable=False)
     if party['天机']:
         party['天机'] -= 1
         b.inflict(u, v, '害怕', later=True)
-    _record(b, u, '洞天机响应' if forced else '天机响应', remaining=party['天机'])
+    _record(b, u, label, remaining=party['天机'])
 
 
 def _tortoise_guard(u, turns=2):
@@ -422,7 +479,11 @@ def _current_use(b, c, user, target):
 def use(b, u, v, c):
     if not _current_use(b, c, u, v):
         return
-    if u.soul == 2144:
+    if (b.rules_version >= 11 and u.soul == 2172 and u.value('变天机') and c.move.attack
+            and c.pp_slot in u.pp and u.skills[c.pp_slot].attack
+            and u.pp[c.pp_slot] == max(u.pp[m.id] for m in u.skills.values() if m.attack)):
+        _respond(b, u, v, '变天机响应')
+    elif u.soul == 2144:
         _tortoise_first(b, u, v, c)
     elif c.move.attack and u.soul == 2147:
         # 476. This snapshot must precede purges, misses and invalidations.

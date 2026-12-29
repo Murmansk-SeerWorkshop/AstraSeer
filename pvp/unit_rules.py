@@ -17,21 +17,26 @@ def body_roles(uid, slot):
 def spend_pp(u, mid, cost):
     if u.uid == 4661:
         return u.skills[mid].pp - u.pp[mid]
+    if u.rules_version >= 11 and u.value('保留首气') and u.pp[mid]:
+        return max(1, u.pp[mid]-cost)
     return max(0, u.pp[mid]-cost)
 
 
 def stat(u, key, ignore_boost, map_stage=None):
+    if (u.rules_version>=11 and key in ('atk','spa')
+            and (u.value('双攻归零') or u.value('诫罚双攻归零'))):
+        return 0
     if u.uid == 4510 and key in ('def', 'spd'):
         return min(u.stat(k, ignore_boost=ignore_boost, map_stage=map_stage) for k in ('atk', 'spa'))
-    n = u.base[key]
+    n = u.value('同步能力'+key) or u.base[key]
     if (key == 'atk' and u.lead == '钺') or (key == 'spe' and u.lead == '御'):
         n += 100
     stage = u.stage(key)
     if map_stage is not None:
         stage = map_stage(stage)
-    if ignore_boost or u.value('强化失效'):
+    if ignore_boost or u.value('强化失效') or (u.rules_version >= 11 and key == 'spe' and u.temp['星烁失速']):
         stage = min(0, stage)
-    return scaled(n, stage)
+    return scaled(n, stage) + (u.temp['法天借防'] if u.rules_version >= 11 and key == 'atk' else 0)
 
 
 def stage(u, key):

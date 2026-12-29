@@ -6,6 +6,8 @@ owns its activation, duration and consumption rules.
 """
 from . import (trial_extra_k_basics as basics, trial_extra_k_entry as entry,
                trial_extra_k_fields as fields, trial_extra_k_late as late)
+from .trial_bindings import resolve
+from . import soul_arrivals
 
 
 _GROUPS = (basics, entry, fields, late)
@@ -23,12 +25,12 @@ def compile_clause(sid: int, eid: int, args: tuple) -> str | tuple[str, ...] | N
     return group.PHASES.get(eid, 'hit')
 
 
-def _handler(b, u, sid, eid, args, phase):
+def _handler(b, u, sid, eid, args, phase, *, converted=False):
     if (b.rules_version < 5 or not u.trial_only or b.front(u.side) is not u
             or (not u.hp and phase != 'defeated')):
         return None
-    phases = compile_clause(sid, eid, args)
-    if phases is None or sid not in u.skills:
+    phases = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
+    if phases is None or (sid not in u.skills and not converted):
         return None
     if phases == phase or (isinstance(phases, tuple) and phase in phases):
         return getattr(_MODULE[eid], phase)
@@ -37,10 +39,11 @@ def _handler(b, u, sid, eid, args, phase):
 
 def _cast(b, c, eid, args, phase, *payload):
     u = c.user
-    run = _handler(b, u, c.id, eid, args, phase)
+    converted = eid == 897 and soul_arrivals.converted(b, c)
+    run = _handler(b, u, c.id, eid, args, phase, converted=converted)
     if (run is None or c.user_entry != u.entries or c.bonus
             or b.enemy(u) is not c.target or c.target_entry != c.target.entries
-            or c.move.attack != u.skills[c.id].attack
+            or (not converted and c.move.attack != u.skills[c.id].attack)
             or (phase != 'hit' and not c.move.attack)
             or ((c.invalid or c.missed) and (not c.bypass or phase == 'prepare'))
             or (c.hit_muted and not c.bypass)):

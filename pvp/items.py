@@ -85,6 +85,10 @@ def available(b, side):
 
 
 def _reversed(b, u):
+    if b.rules_version >= 11 and b.experimental:
+        from .soul_covenants import tea
+        if tea(b, u) or u.charges['失心迷阵']:
+            return True
     return b.rules_version >= 5 and b.experimental and bool(u.value('体力药剂反转'))
 
 
@@ -111,7 +115,11 @@ def use(b, u, command):
         b.cleanse(u)
     if item.stages:
         b.clear_stages(u, positive=False)
-    if item.hp and _reversed(b, u):
+    if item.hp and b.experimental and b.rules_version >= 11:
+        u.temp['体力药剂标称值'] += item.hp
+    if item.hp and b.rules_version >= 11 and u.value('体力药剂失效'):
+        b.note(u, '体力药剂回复无效')
+    elif item.hp and _reversed(b, u):
         # 28383 / 69. Provisional for mixed potions: only the printed HP
         # component becomes a direct debit. This is not an attack or a heal.
         before = u.hp

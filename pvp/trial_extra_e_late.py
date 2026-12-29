@@ -41,8 +41,7 @@ def hit(b, c, eid, args):
     if eid == 1604:
         return b.chance(args[0]/100) and bool(b.pp(u, args[1]))
     if eid == 1641 and u.up:
-        # Same requested amount for both effects as 1249. Snapshot low HP
-        # before the heal, as in the trial low-HP pulse 1065.
+        # 1641 is provisionally damage-based. Take the HP snapshot before healing.
         low = u.hp*args[1] < u.maxhp
         amount = c.damage*args[0]//100
         gained = b.heal(u, amount)

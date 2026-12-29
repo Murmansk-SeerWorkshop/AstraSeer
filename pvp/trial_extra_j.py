@@ -11,6 +11,7 @@ from .catalog import STAGES, effectiveness
 from .state import Cast
 from .terms import status_name
 from .trial_hooks import eligible
+from .trial_bindings import resolve
 
 
 CLAUSES = {
@@ -75,7 +76,7 @@ def compile_clause(sid, eid, args):
 
 
 def _active(b, u, sid, eid, args, phase):
-    plan = compile_clause(sid, eid, args)
+    plan = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return (eligible(b, u, phase) and sid in u.skills
             and (plan == phase or isinstance(plan, tuple) and phase in plan))
 
@@ -108,7 +109,7 @@ def prepare(b, c, eid, args):
         return True
     if eid == 810:
         power = c.power
-        c.power = max(0, power - args[0] * u.memory['怒霆狂劈命中'])
+        c.power = max(0, power - args[0] * u.memory['天叩命中' if c.id == 38272 else '怒霆狂劈命中'])
         return c.power != power
     if eid == 1242:
         chance, multiple, extra, improved = args
@@ -187,7 +188,7 @@ def _clear_protection(b, u, v, turns):
     covers = b.clear_cover(u) + b.clear_cover(v)
     if shields and shields == covers:
         v.give('禁换', turns, later=True)
-        v.give('封属', turns, later=v.acted)
+        v.give('封属', turns, missed_window=v.acted)
     return bool(shields or covers)
 
 
@@ -212,18 +213,18 @@ def hit(b, c, eid, args):
     elif eid == 127:
         if not b.chance(args[0] / 100):
             return False
-        u.give('受伤减半', args[1], c.id, later=v.acted)
+        u.give('受伤减半', args[1], c.id, missed_window=v.acted)
     elif eid == 576:
-        u.give('免小伤', *args, later=v.acted)
+        u.give('免小伤', *args, missed_window=v.acted)
     elif eid == 624:
         if not b.clear_stages(v):
             return False
-        u.give('抵减', *args, later=v.acted)
+        u.give('抵减', *args, missed_window=v.acted)
     elif eid == 802:
-        u.give('免控制类异常', args[0], later=v.acted)
+        u.give('免控制类异常', args[0], missed_window=v.acted)
     elif eid == 810:
         # A hit reduces subsequent casts, even when a shield took all damage.
-        u.memory['怒霆狂劈命中'] += 1
+        u.memory['天叩命中' if c.id == 38272 else '怒霆狂劈命中'] += 1
     elif eid == 811:
         # Same snapshot as 31896, before any further damage this turn.
         if not u.temp['造成攻击伤害']:
@@ -239,7 +240,7 @@ def hit(b, c, eid, args):
     elif eid == 1043:
         if not b.reverse_down(u):
             return False
-        u.give('转化', args[0], later=v.acted)
+        u.give('转化', args[0], missed_window=v.acted)
     elif eid == 1242:
         # Only a landed roll advances the retry. Repeated failures renew the
         # same next-use bonus instead of accumulating more percentage points.
@@ -253,7 +254,10 @@ def hit(b, c, eid, args):
     elif eid in (1265, 1287):
         if eid == 1287 and not b.steal(u, v):
             return False
-        # Both EIDs use the existing attack-only 50% charge.
+        if eid == 1287 and args[1] == 70:
+            u.charges['下次攻击七成'] = args[0]
+            return True
+        # Both original signatures use the existing attack-only 50% charge.
         u.charges['下次攻击减伤'] = max(u.charges['下次攻击减伤'], args[0])
     elif eid == 1469:
         # Same effect as 38391 in blade.py. Starts before the next clause
@@ -271,13 +275,13 @@ def hit(b, c, eid, args):
         # The two formatted conditions are siblings. Check boosts before
         # removal so success cannot accidentally also grant heal reduction.
         if not v.up:
-            v.give('受疗降低', *args[2:], later=v.acted)
+            v.give('受疗降低', *args[2:], missed_window=v.acted)
         elif b.clear_stages(v):
-            v.give('输出上限', *args[:2], later=v.acted)
+            v.give('输出上限', *args[:2], missed_window=v.acted)
         else:
             return False
     elif eid == 1984:
-        u.give(_REDUCTION, args[0], c.id, later=v.acted)
+        u.give(_REDUCTION, args[0], c.id, missed_window=v.acted)
     elif eid == 2459:
         return _exchange(b, u, v, *args)
     elif eid == 2492:

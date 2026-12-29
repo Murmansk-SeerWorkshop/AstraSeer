@@ -10,7 +10,7 @@ def members(b, side):
 
 def active(b, u, marks):
     row = marks.get(u.soul)
-    return (row is not None and b.rules_version == 5 and b.experimental and u.trial_only
+    return (row is not None and b.rules_version >= 5 and b.experimental and u.trial_only
             and u.hp > 0 and not u.memory['消逝'] and b.front(u.side) is u
             and (u.uid, u.soul_eid) == row[:2])
 

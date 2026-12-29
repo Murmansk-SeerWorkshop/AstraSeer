@@ -136,7 +136,7 @@ def hit(b, c):
             b.heal(u, u.maxhp)
         if removed:
             turns = params(38317, 736)[0] if sid == 38317 else params(32516, 736)[0]
-            v.give('封属', turns, later=v.acted)
+            v.give('封属', turns, missed_window=v.acted)
         if sid == 32516:
             count, threshold, extra = params(32516, 1382)
             give(u, count + (extra if c.damage > threshold else 0))
@@ -158,7 +158,7 @@ def hit(b, c):
         give(u, params(26359, 1384)[0])
     elif sid == 32518:
         if b.clear_stages(u, False):
-            u.give('免弱化', params(32518, 710)[0], later=v.acted)
+            u.give('免弱化', params(32518, 710)[0], missed_window=v.acted)
         b.pp(v, -99, b.rng.sample(list(v.pp), u.memory['自然祝福']))
         u.memory['自然祝福'] = 0
     elif sid == 29299:
@@ -178,7 +178,7 @@ def hit(b, c):
             b.inflict(u, v, status_name(params(38318, 1054)[0]))
         n = halve(u)
         if n:
-            v.give('封属' if b.legacy_replay else '属性命中失效', n, later=v.acted)
+            v.give('封属' if b.legacy_replay else '属性命中失效', n, missed_window=v.acted)
         if u.hp:
             percent, threshold = params(38318, 1909)
             u.temp['鸾歌'] = u.hp*100 > u.maxhp*threshold

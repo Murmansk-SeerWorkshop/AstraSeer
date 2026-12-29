@@ -72,7 +72,7 @@ class TrialHitBranches(unittest.TestCase):
                 self.assertEqual(v.stages['spe'], spe if immune else max(-6, spe-1))
                 self.assertEqual('麻痹' in v.status, status)
 
-    def test_1058_failed_control_delays_attack_lock_if_target_already_acted(self):
+    def test_1058_failed_control_extends_attack_lock_if_target_already_acted(self):
         b, c = fixture(28211)
         trial.hit(b, c)
         self.assertIn('臣服', c.target.status)
@@ -84,7 +84,7 @@ class TrialHitBranches(unittest.TestCase):
             v.give('免异常', 1)
             trial.hit(b, c)
             self.assertNotIn('臣服', v.status)
-            self.assertEqual(v.value('封攻'), int(not acted))
+            self.assertEqual(v.value('封攻'), 1)
             v.turn += int(acted) + 1
             self.assertEqual(v.value('封攻'), 1)
             v.turn += 1
@@ -252,9 +252,9 @@ class TrialClauses(unittest.TestCase):
         c.user.hp = 1199
         trial.hit(b, c)
         trial.used(b, c)
-        self.assertEqual((c.user.hp, c.target.hp), (1200, 800))
+        self.assertEqual((c.user.hp, c.target.hp), (1200, 1199))
         trial.used(b, c)
-        self.assertEqual((c.user.hp, c.target.hp), (1200, 500))
+        self.assertEqual((c.user.hp, c.target.hp), (1200, 899))
 
     def test_924_requires_a_landed_attack_during_the_next_turns(self):
         b, c = fixture(29502)
@@ -302,8 +302,9 @@ class TrialClauses(unittest.TestCase):
 
     def test_v1_replay_keeps_historical_coverage_and_inherent_effects(self):
         from pvp.catalog import data, DEFAULT
+        from pvp.terms import trial_table
         ids = {m['id'] for uid, row in data(experimental=True).items()
-               if uid not in DEFAULT for m in row['skills']}
+               if uid not in DEFAULT and str(uid) in trial_table(ranked_only=True)['pets'] for m in row['skills']}
         # Verified against the v2026.12.27-1620 ordinary effect table.
         self.assertEqual(sum(sum(trial.covered(s, rules_version=1)) for s in ids), 1748)
         self.assertTrue(trial.has(36998, 2086))
@@ -312,7 +313,8 @@ class TrialClauses(unittest.TestCase):
             self.assertTrue(trial.has(sid, eid, rules_version=1))
 
     def test_malformed_packed_stage_is_not_interpreted_as_two_rows(self):
-        self.assertEqual(trial.covered(20269), (True, True, True, True, False))
+        self.assertEqual(trial.covered(20269, rules_version=10), (True, True, True, True, False))
+        self.assertEqual(trial.covered(20269, rules_version=11), (True,)*5)
         b, c = fixture(20269)
         trial.hit(b, c)
         self.assertEqual(tuple(c.user.stages.values()), (1, 1, 1, 1, 0, 0))
@@ -364,7 +366,7 @@ class TrialClauses(unittest.TestCase):
         b, c = fixture(24586)
         c.target.acted = True
         trial.hit(b, c)
-        self.assertFalse(c.user.value('弹控'))
+        self.assertTrue(c.user.value('弹控'))
         self.assertEqual(c.user.effects['弹控'].stop, c.user.turn+5)
 
     def test_recovery_and_extra_damage_follow_distinct_clocks(self):
@@ -374,7 +376,10 @@ class TrialClauses(unittest.TestCase):
         trial.used(b, c)
         self.assertEqual((c.user.hp, c.target.hp), (1200, 400))
         trial.used(b, c)
-        self.assertEqual(c.target.hp, 0)
+        self.assertEqual(c.target.hp, 400)
+        c.user.hp -= 31
+        trial.used(b, c)
+        self.assertEqual(c.target.hp, 369)
         b, c = fixture(25502)
         c.user.hp = 400
         trial.hit(b, c)
@@ -515,7 +520,7 @@ class TrialFinishers(unittest.TestCase):
         trial.hit(b, c)
         self.assertFalse(c.user.attempts)
         self.assertNotIn('降先制', c.target.effects)
-        self.assertEqual(c.target.effects['封属'].start, c.target.turn+1)
+        self.assertEqual(c.target.effects['封属'].start, c.target.turn)
 
 
 class TrialConditionalHits(unittest.TestCase):
@@ -565,9 +570,9 @@ class TrialConditionalHits(unittest.TestCase):
         self.assertNotIn('瘫痪', c.target.status)
         self.assertFalse(c.target.charges['免异常'])
 
-    def test_1249_extra_damage_uses_calculated_recovery_even_when_capped(self):
+    def test_1249_extra_damage_uses_credited_recovery_before_resistance(self):
         for status, hp, gain, damage in ((False, 500, 150, 0), (True, 500, 150, 150),
-                                         (True, 1199, 1, 150), (True, 1200, 0, 150)):
+                                         (True, 1199, 1, 1), (True, 1200, 0, 0)):
             with self.subTest(status=status, hp=hp):
                 b, c = fixture(34593, damage=301)
                 c.user.hp = hp
@@ -576,6 +581,7 @@ class TrialConditionalHits(unittest.TestCase):
                 trial.hit(b, c)
                 self.assertEqual((c.user.hp, c.target.hp), (hp+gain, 1200-damage))
         b, c = fixture(34593, damage=300)
+        c.user.hp -= 150
         c.target.status['烧伤'] = 3
         c.target.resist['百分比'] = 50
         trial.hit(b, c)
@@ -620,12 +626,12 @@ class TrialConditionalHits(unittest.TestCase):
 
 
 class TrialDefense(unittest.TestCase):
-    def test_741_large_attack_immunity_starts_after_an_acted_target_and_is_strict(self):
+    def test_741_large_attack_immunity_extends_after_an_acted_target_and_is_strict(self):
         b, c = fixture(38417)
         u, v = c.user, c.target
         v.acted = True
         trial.hit(b, c)
-        self.assertEqual(b.damage(v, u, 401, '攻击'), 401)
+        self.assertEqual(b.damage(v, u, 401, '攻击'), 0)
         u.turn += 1
         self.assertEqual(b.damage(v, u, 401, '攻击'), 0)
         self.assertEqual(b.damage(v, u, 400, '攻击'), 400)
@@ -745,7 +751,7 @@ class TrialPhaseCandidates(unittest.TestCase):
         from pvp.terms import trial_table, trigger_tag
         rows = {1821: set(), 433: set(), 2302: set()}
         shared = set()
-        for key, pet in trial_table()['pets'].items():
+        for key, pet in trial_table(ranked_only=True)['pets'].items():
             uid = int(key)
             if uid in DEFAULT:
                 continue
@@ -1501,7 +1507,7 @@ class TrialInherentV4(unittest.TestCase):
         from pvp.trial import missing
 
         counts = {697: 0, 1767: 0, 1874: 0}
-        for key, pet in trial_table()['pets'].items():
+        for key, pet in trial_table(ranked_only=True)['pets'].items():
             uid = int(key)
             if uid in DEFAULT:
                 continue
@@ -1567,7 +1573,7 @@ class TrialTimedEffectsV5(unittest.TestCase):
         from pvp.terms import trial_table, trigger_tag
 
         counts = dict.fromkeys((60, 164, 582, 1044, 1154, 1709), 0)
-        for key, pet in trial_table()['pets'].items():
+        for key, pet in trial_table(ranked_only=True)['pets'].items():
             uid = int(key)
             if uid in DEFAULT:
                 continue
@@ -1737,7 +1743,7 @@ class TrialConditionalHitsV5(unittest.TestCase):
         from pvp.trial import missing
 
         counts = dict.fromkeys((405, 453, 485, 723, 906, 963, 1010, 1066, 1209, 1327, 1450), 0)
-        for key, pet in trial_table()['pets'].items():
+        for key, pet in trial_table(ranked_only=True)['pets'].items():
             uid = int(key)
             if uid in DEFAULT:
                 continue

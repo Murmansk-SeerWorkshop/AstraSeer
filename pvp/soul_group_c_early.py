@@ -1,7 +1,7 @@
 """Rule 5 trial callbacks for six species. The caller verifies owner, EID and args."""
 from .catalog import STAGES
 from .soul_terms import _verified
-from .state import ATTACHED, CONTROL
+from .state import attached_names, is_control
 from .soul_group_c_common import active, attack_bonus, current_cast, landed, members, recorder
 
 
@@ -52,6 +52,12 @@ def _fifth_pp(u):
 def _ghost(b, u, name):
     # 510–513. 魅 uses the existing damage guard interpretation.
     key = {'魑': '鬼祰·魑', '魅': '免攻击', '魍': '鬼祰·魍', '魉': '穿限'}[name]
+    if b.rules_version >= 11:
+        if not u.value('鬼祰持有'+name):
+            u.marks.pop('鬼祰原效'+name, None)
+            if old := u.effects.get(key):
+                u.marks['鬼祰原效'+name] = (old.start, old.stop, old.value, old.removable)
+        u.give('鬼祰持有'+name, 2, removable=False)
     _grant(u, key, 2)
     _record(b, u, '鬼祰·' + name)
 
@@ -90,7 +96,7 @@ def enter(b, u, v):
     elif u.soul == 2085 and v.hp:
         # Conversion does not run the inflict / reflection pipeline (310).
         if v.status:
-            b.convert_status(v, '诅咒', ATTACHED, turns=4)
+            b.convert_status(v, '诅咒', attached_names(b, effective=True), turns=4)
         elif _fifth_pp(u) == 4 and _fifth_pp(v) == 0:
             # 516 names four distinct ghosts. With no loss, ordering cannot
             # affect the result. Do not infer a PP value for a missing fifth.
@@ -162,7 +168,7 @@ def priority_bonus(b, u, mid):
 def blocks_status(b, u, v, status):
     """Pure pre-infliction query. A post-immunity notification cannot block status."""
     return (u.soul == 1678 and active(b, u, MARKS) and v is b.enemy(u)
-            and (status == '臣服' or (status in CONTROL and u.value('回合初永昌玺') >= 4)))
+            and (status == '臣服' or (is_control(b, status) and u.value('回合初永昌玺') >= 4)))
 
 
 def sure_hit(b, u, v, c):
@@ -185,7 +191,7 @@ def extra_damage_bonus(b, u, v, kind):
 
 def _carrier(b, u, v):
     # These global events may come from a standard-pool teammate in a trial.
-    return (b.rules_version == 5 and b.experimental and not b.done and u.hp
+    return (b.rules_version >= 5 and b.experimental and not b.done and u.hp
             and not u.memory['消逝'] and u is b.front(u.side) and v is b.enemy(u))
 
 
@@ -279,7 +285,7 @@ def _restore_dodge(u):
 
 def _front(b, u, v):
     # Death and departure may receive the last body at zero HP.
-    return (b.rules_version == 5 and b.experimental and u.trial_only and u.soul in MARKS
+    return (b.rules_version >= 5 and b.experimental and u.trial_only and u.soul in MARKS
             and (u.uid, u.soul_eid) == MARKS[u.soul][:2] and b.front(u.side) is u
             and v is b.enemy(u) and not u.memory['消逝'])
 
@@ -438,10 +444,11 @@ def opponent_used(b, u, c):
     if not current_cast(b, c):
         return
     if u.soul in (1588, 2080):
-        if (u.soul == 2080 and u.charges['群辉加护'] and c.missed and not c.invalid):
-            # Only guaranteed dodges have a known source. Later ordinary misses
-            # benefit from the existing count without incrementing it.
-            if guarded or getattr(c, '_light_dodge', False):
+        if (u.soul == 2080 and u.charges['群辉加护']
+                and (c.evaded or (c.missed and not c.invalid))):
+            # Earlier replays inferred only guaranteed dodges from the marker.
+            dodged = c.evaded if b.rules_version >= 6 else guarded or getattr(c, '_light_dodge', False)
+            if dodged:
                 u.charges['群辉闪避'] += 1
             if v.hp and (n := u.charges['群辉闪避']):
                 b.drain(u, v, MARKS[2080][2][1] * n, '固定', skill=False)
@@ -476,6 +483,8 @@ def finish(b, u, v):
                 b.change(u, -2 * stage, (key,))
     elif u.soul == 1678:
         delta = -1 if v.temp['使用技能'] else 1
+        if u.value('玺不耗'):
+            delta = max(0, delta)
         n = max(0, min(6, u.charges['永昌玺'] + delta))
         u.charges['永昌玺'] = n
         _record(b, u, f'永昌玺 {n} 方')
@@ -503,8 +512,8 @@ def after_turn(b, u, v):
             and not v.memory['消逝'] and not v.temp['不触发遗愿']):
         v.temp['不触发遗愿'] = 1
         _record(b, u, '诅咒目标无法触发被击败效果')
-    elif (u.soul == 1678 and u.value('君临天下')
-            and u.effects['君临天下'].stop == u.turn + 1):
+    elif (u.soul == 1678 and (crown := u.due_effect('君临天下'))
+            and crown.stop == u.turn + 1):
         b.pp(u, -99)
         b.set_hp(u, 1, '减少', reason='君临天下结束')
         _grant(u, '禁换', 1, later=True)

@@ -8,7 +8,7 @@ from . import soul_group_b_late as late, soul_group_b_middle as middle, soul_gro
 from .soul_group_b import MARKS as _MARKS
 from .soul_group_b_roster import members
 from .soul_terms import _verified
-from .state import CONTROL
+from .state import control_names
 
 
 def _live(b, u):
@@ -62,9 +62,10 @@ def blocks_status(b, u, status):
     # this turn can be stopped, even if a different ally is now in front.
     if any(p.hp and p.temp['双龙免异常'] and _owner(p, 2028) for p in members(b, u.side)):
         return True
-    if status in CONTROL:
+    controls = control_names(b)
+    if status in controls:
         p = _totem(b, u)
-        return bool(p and p.memory['贤之庇护'] and p.memory['图腾免控记录'] & (1 << CONTROL.index(status)))
+        return bool(p and p.memory['贤之庇护'] and p.memory['图腾免控记录'] & (1 << controls.index(status)))
     return False
 
 
@@ -118,6 +119,10 @@ def _oracle(b, side):
 
 def protects_bench(b, u):
     """1246. Check strict half HP before an attempted decrease."""
+    if b.rules_version >= 11 and b.experimental:
+        from .soul_moons import bench_guard
+        if bench_guard(b, u):
+            return True
     return bool(b.rules_version >= 5 and b.experimental and u is not b.front(u.side)
                 and not u.memory['消逝'] and 0 < 2*u.hp < u.maxhp and _oracle(b, u.side))
 
@@ -126,7 +131,8 @@ def blocks_bench_target(b, src, dst):
     """2098. Both teams' benched units are subject to the targeting restriction."""
     return (b.rules_version >= 5 and b.experimental and src is not b.front(src.side)
             and dst is b.front(dst.side)
-            and any(p.hp and _owner(p, 2098) for side in (0, 1) for p in members(b, side)))
+            and (b.party[dst.side].get('血月') or
+                 any(p.hp and _owner(p, 2098) for side in (0, 1) for p in members(b, side))))
 
 
 def _golden(b, u, v):
@@ -177,12 +183,20 @@ def _exile(b, u):
         return
     count = min(len(bench)-1, b.rng.randint(1, 3 if len(bench) >= 4 else 2))
     for slot in b.rng.sample([p.slot for p in bench], count):
-        b.teams[v.side][slot].temp['神秘结界'] = 1
+        p = b.teams[v.side][slot]
+        if b.rules_version >= 6:
+            # 399, 401. Start follows selection. Carry the chosen slots
+            # across reset_turn for exactly the next voluntary decision.
+            p.marks['放逐操作回合'] = b.turn + 1
+        else:
+            p.temp['神秘结界'] = 1
     b.note(u, f'试验 · 神秘结界放逐 {count} 只场下精灵')
 
 
 def can_switch_in(b, p):
     """Use only in the voluntary switch list, not Battle.choices."""
+    if b.rules_version >= 6 and b.experimental and p.marks.get('放逐操作回合') == b.turn:
+        return False
     return not (b.rules_version >= 5 and b.experimental and p.temp['神秘结界'])
 
 

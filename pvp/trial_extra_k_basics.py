@@ -66,11 +66,11 @@ def hit(b, c, eid, args):
         # The item phase precedes skill hits. The five affected turns start next turn.
         v.give('体力药剂反转', args[0], later=True)
     elif eid == 587:
-        u.give('被击败扣血', args[0], c.id, later=v.acted)
+        u.give('被击败扣血', args[0], c.id, missed_window=v.acted)
     elif eid == 1101:
         if not v.hp or not b.chance(args[0]/100):
             return False
-        b.ko(u, v)  # Glossary 354, including the usual survival checks.
+        b.ko(u, v, instant=True)  # Glossary 354, including the usual survival checks.
     elif eid == 1299:
         u.give('轮回之狱', 3, c.id, later=v.acted)
     elif eid == 1306:
@@ -78,7 +78,7 @@ def hit(b, c, eid, args):
     elif eid == 1381:
         if not b.purge(v):
             return False
-        u.give('弹控', args[0], later=v.acted)
+        u.give('弹控', args[0], missed_window=v.acted)
     elif eid == 1702:
         # Same EID as 37352. field_rules.transfer excludes expulsion and KO.
         u.marks['星祈'] = args[0]
@@ -112,11 +112,11 @@ def _armed(u, sid, key):
 
 
 def defeated(b, u, v, sid, eid, args):
-    if (eid != 587 or not _armed(u, sid, '被击败扣血') or u.hp or u.reserve
+    if (eid != 587 or sid not in u.skills or u.due_value('被击败扣血') != sid or u.hp or u.reserve
             or u.temp['主动退场'] or u.temp['不触发遗愿'] or u.memory['消逝']
             or u is not b.front(u.side) or v is not b.enemy(u)):
         return False
-    u.effects.pop('被击败扣血')
+    u.consume_due('被击败扣血')
     return _lose_hp(b, u, v, args[1])
 
 

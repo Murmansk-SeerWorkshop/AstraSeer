@@ -1,4 +1,5 @@
 """Exercise versioned battle events independently of the skill and soul catalogues."""
+from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
@@ -503,7 +504,8 @@ class SoulEvents(unittest.TestCase):
             b = Battle([3437], [panel(3056)], experimental=True, audit=True, seed=1)
             u, v = b.front(0), b.front(1)
             start = u.pp[sid]
-            v.temp['闪避'] = int(flag == 'missed')
+            if flag == 'missed':
+                u.skills[sid] = replace(u.skills[sid], accuracy=0)
             u.charges['技能无效'] = int(flag == 'invalid')
             with patch('pvp.move_rules.on_use', side_effect=lambda b, c: order.append(('move', c.id))), \
                     patch.object(trial_effects, 'on_use', create=True,

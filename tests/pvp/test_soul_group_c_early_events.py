@@ -176,7 +176,9 @@ class DragonAndFallEvents(unittest.TestCase):
             u, v = b.front(0), b.front(1)
             b.damage(v, u, 500, '真实')
             v.temp['闪避'] = 1
-            self.assertEqual(b.execute(u, 35911, True).missed, turn == 2)
+            c = b.execute(u, 35911, True)
+            self.assertFalse(c.missed)
+            self.assertEqual((c.evaded, c.invalid), (turn == 2, turn == 2))
             v.temp['闪避'] = 0
             self.assertEqual(b.execute(u, 35911, True).multiplier, 1 if turn == 1 else 2.3)
             b.end_phase()
@@ -294,6 +296,7 @@ class DragonAndFallEvents(unittest.TestCase):
         for foe in (4421, 2724):
             b = Battle([dict(uid=4468, moves=(36387, 28211, 28212, 36391))],
                        [dict(uid=foe, panel={'hp': 6000})], experimental=True, audit=True)
+            b.start()
             u = b.front(0)
             if foe == 2724:
                 u.charges['永昌玺'] = 6

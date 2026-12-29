@@ -49,6 +49,35 @@ def _preset(entries, advanced):
     return tuple(selected)
 
 
+def _expanded_rows():
+    names, _ = terms._names()
+    for key, p in terms.expansion()['pets'].items():
+        souls = [dict(id=sid, name='进阶魂印' if sid == p.get('advanced_soul') else '魂印',
+                      effect_id=terms.references()['souls'][str(sid)][0]) for sid in p['souls']]
+        skills = [dict(id=sid, name=names[sid]) for sid, *_ in p['moves']]
+        # These additions have no all-tier ranking in the pinned two-list chart.
+        ranks = {k: dict(appearance_rank=None, ban_rank=None, appearances=None, bans=None)
+                 for k in ('season', 'month')}
+        yield dict(id=int(key), name=p['name'], skills=skills, souls=souls, ranks=ranks,
+                   base_total=sum(p['stats']), total=sum(p.get('advanced', p['stats'])))
+
+
+@lru_cache(None)
+def _archived_bird():
+    """Rebuild the old four-slot profile from shared move data outside the active roster."""
+    ids = (10001, 20002, 10008, 10009, 20015, 10057, 10036, 20016, 10037, 10038, 10033, 20017, 10039)
+    names, _ = terms._names()
+    moves = [dict(id=s, index=i, name=names[s], role=None, fifth=False, advanced=False, special=False)
+             for i, s in enumerate(ids)]
+    row = dict(id=int(catalog._ArchivedId.BIRD), name='波克尔', element='飞行', souls=[], skills=moves,
+               stats=dict(zip(catalog.NAMES.values(), (120, 70, 50, 55, 100, 85))),
+               bonus=dict.fromkeys(catalog.NAMES.values(), 0),
+               trial_presets=((10008, 20017, 20016, 10039),) * 2)
+    panels = {**terms.combat()['skills'], **{k: v[1:] for k, v in terms.trial_table()['skills'].items()}}
+    catalog.apply_panels(row, panels)
+    return row
+
+
 @lru_cache(None)
 def roster():
     table = terms.trial_table()
@@ -56,7 +85,8 @@ def roster():
     standard = catalog.data()
     panels = {**terms.combat()['skills'], **{k: v[1:] for k, v in table['skills'].items()}}
     rows = {}
-    for row in json.loads((terms.ROOT / 'facts.json').read_text(encoding='utf8')):
+    chart = json.loads((terms.ROOT / 'facts.json').read_text(encoding='utf8'))
+    for row in (*chart, *_expanded_rows()):
         uid = row['id']
         if uid in standard:
             rows[uid] = standard[uid]
@@ -86,9 +116,14 @@ def roster():
             row['skills'].append(m)
         catalog.apply_panels(row, panels)
         row['trial_presets'] = tuple(_preset(row['skills'], advanced) for advanced in (False, True))
+        if uid == 3488:
+            # 黄泉妖偈 2545 + 幽冥鬼甲 -> 幽迹之秘 (545) -> 瑰·伏心命朽.
+            row['trial_presets'] = tuple(
+                (31388, 29402, 25415, 31390, 38463) if bar[-1] == 38463 else bar
+                for bar in row['trial_presets'])
         rows[uid] = row
-    if set(map(str, rows)) != set(table['pets']) or len(rows) != 120:
-        raise ValueError('试验池与双榜 120 的名单不一致')
+    if set(map(str, rows)) != set(table['pets']) or len(rows) != len(chart) + len(terms.expansion()['pets']):
+        raise ValueError('试验池与双榜及扩展名单不一致')
     return rows
 
 
@@ -101,7 +136,7 @@ def missing(uid, sid, *, rules_version=CURRENT_RULES):
     flags = trial_effects.covered(sid, rules_version=rules_version)
     skipped = [str(eid) for (eid, _), ok in zip(rows, flags, strict=True) if not ok]
     hidden = refs['hidden'].get(str(sid))
-    if hidden is not None and not trial_effects.hidden_covered(sid):
+    if hidden is not None and not trial_effects.hidden_covered(sid, rules_version=rules_version):
         skipped.append(f'隐藏{hidden}')
     return tuple(skipped)
 
@@ -123,7 +158,7 @@ def skill_detail(uid, sid, *, rules_version=CURRENT_RULES):
         if not ok:
             label = hints[i] if i < len(hints) and hints[i] else terms.tag_label(eid)
             lines.append(f'第 {i+1} 条 · {eid}  {label}')
-    if str(sid) in refs['hidden'] and not trial_effects.hidden_covered(sid):
+    if str(sid) in refs['hidden'] and not trial_effects.hidden_covered(sid, rules_version=rules_version):
         lines.append(f"隐藏效果 {refs['hidden'][str(sid)]}")
     return '\n'.join(lines)
 
@@ -131,7 +166,10 @@ def skill_detail(uid, sid, *, rules_version=CURRENT_RULES):
 def soul_note(uid, soul, *, rules_version=CURRENT_RULES):
     if uid in catalog.DEFAULT:
         return ''
+    if soul is None:
+        return '无魂印'
     mark = trial_souls.partial_for(rules_version).get(soul)
     if mark and uid == mark.owner:
-        return f'魂印 {soul} 部分接入，{mark.missing}未实现'
+        suffix = '' if rules_version >= 10 and mark.missing.endswith('待核') else '未实现'
+        return f'魂印 {soul} 部分接入，{mark.missing}{suffix}'
     return f'魂印 {soul} 未实现'

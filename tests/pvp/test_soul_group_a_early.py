@@ -358,10 +358,11 @@ class Rebirth(unittest.TestCase):
                 souls._set_energy(b, u, 0)
                 self.assertEqual(b.damage(v, u, 10, '固定'), 10)
 
-    def test_wings_revive_before_victory_check_and_allow_next_defeat(self):
+    def test_legacy_wings_revive_before_victory_check_and_allow_next_defeat(self):
         for sid, roll, revived in ((372, .5, False), (372, .499, True), (574, .999, True)):
             with self.subTest(mark=sid, roll=roll):
-                b = Battle([2724, dict(uid=2987, soul=sid)], [2987], experimental=True, audit=True)
+                b = Battle([2724, dict(uid=2987, soul=sid)], [2987], experimental=True,
+                           audit=True, rules_version=8)
                 ally, owner = b.teams[0]
                 mid = next(iter(ally.skills))
                 ally.pp[mid] = 1

@@ -49,15 +49,15 @@ def hit(b, c):
     if sid == 24833:
         b.pp(v, -1)
         b.pp(u, 1)
-        v.give('耗竭', 3, 2, later=v.acted)
+        v.give('耗竭', 3, 2, missed_window=v.acted)
     elif sid == 24834:
         u.give('圣甲气魄', *skill_args(24834, 60, 2))
-        u.give('免弱化', 4, later=v.acted)
+        u.give('免弱化', 4, missed_window=v.acted)
         u.give('穿限', 3, later=True)
     elif sid == 24835:
         b.change(u, 1, ('spa','spe','acc'))
         u.give('用招回复', 4, u.maxhp//3)
-        u.give('免异常', 4, later=v.acted)
+        u.give('免异常', 4, missed_window=v.acted)
     elif sid in (19473, 37510):
         party = b.party[u.side]
         cleared = b.purge(v)
@@ -74,14 +74,14 @@ def hit(b, c):
         b.sacrifice(u)
     elif sid == 19474:
         if b.clear_stages(v):
-            v.give('禁疗', 3, later=v.acted)
-        u.give('免大伤', 2, 300, later=v.acted)
+            v.give('禁疗', 3, missed_window=v.acted)
+        u.give('免大伤', 2, 300, missed_window=v.acted)
         u.give('增伤', 2, 1, later=True)
     elif sid == 24836:
         if v.down:
             b.pp(v, -99, [b.rng.choice(list(v.pp))])
         b.change(v, -1)
-        u.give('免异常', 5, later=v.acted)
+        u.give('免异常', 5, missed_window=v.acted)
         u.give('先制', 2, 2, later=True)
     elif sid == 19475:
         b.inflict(u, v, '麻痹', chance=.3)
@@ -92,7 +92,7 @@ def hit(b, c):
     elif sid == 24837:
         b.change(u, 1)
         u.give('摄魂', 4)
-        u.give('属惫', 4, .75, later=v.acted)
+        u.give('属惫', 4, .75, missed_window=v.acted)
     elif sid == 19476:
         b.damage(u, v, v.maxhp*min(4,1+u.uses[sid])//10, '百分比')
         v.give('降先制', 1, 1, later=True)
@@ -103,12 +103,12 @@ def hit(b, c):
         u.give('溃梦', _DREAM_TURNS, later=v.acted)
         u.give('增伤', *params(37509, 776), later=True)
     elif sid == 28808:
-        u.give('弹控', *params(28808, 191), later=v.acted)
-        u.give('免弱化', *params(28808, 47), later=v.acted)
+        u.give('弹控', *params(28808, 191), missed_window=v.acted)
+        u.give('免弱化', *params(28808, 47), missed_window=v.acted)
         if v.down:
             chance, status = params(28808, 449)
             b.inflict(u, v, status_name(status), chance=chance/100)
-        v.give('锁弱化', *params(28808, 1684), later=v.acted)
+        v.give('锁弱化', *params(28808, 1684), missed_window=v.acted)
         if b.chance(_DECAY_CHANCE/100):
             b.change(v, -1)
         u.give('心朽', _DECAY_TURNS)

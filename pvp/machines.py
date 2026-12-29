@@ -32,6 +32,8 @@ HITS = {
 def trait(b, u, key):
     if key not in u.traits or u.charges['算力限制']:
         return False
+    if b.rules_version>=11 and u.memory['英雄之诫']:
+        return TRAITS[key][u.traits[key]]>50
     return u.temp['算力乱流'] or b.chance(TRAITS[key][u.traits[key]]/100)
 
 
@@ -56,10 +58,16 @@ def start(b, u):
         u.memory['算力'] -= 50
         u.temp['算力乱流'] = 1
         b.note(u, f"算力乱流，剩余算力 {u.memory['算力']}")
-        if u.charges['算力限制'] and u.traits.keys() & v.traits.keys():
+        # 293–295. Only the three listed traits can resonate, including on
+        # an opposing reserve. A vanished member no longer belongs to the team.
+        candidates = b.members(v.side) if b.rules_version >= 8 else (v,)
+        if u.charges['算力限制'] and any(u.traits.keys() & p.traits.keys() for p in candidates):
             u.charges['算力限制'] = 0
             u.charges['共振体力'] = u.maxhp//10
-            u.maxhp += u.charges['共振体力']
+            if b.rules_version >= 8:
+                b.limit_hp(u, u.maxhp+u.charges['共振体力'], src=u, reason='算力共振')
+            else:
+                u.maxhp += u.charges['共振体力']
             b.set_hp(u, u.hp+u.charges['共振体力'], '增加体力', reason='算力共振')
             b.note(u, '算力共振，暂时提高体力上限')
 
@@ -71,7 +79,10 @@ def after_turn(b, u, v):
 
 def end(b, u, v):
     if u.uid == 4797:
-        flags = [b.chance(.2) for _ in range(5)]
+        # 294 also covers the five 20% rolls of 1987. The paid effect
+        # expires with this turn. Never promote unrelated skill chances.
+        guaranteed = b.rules_version >= 8 and u.temp['算力乱流']
+        flags = [True]*5 if guaranteed else [b.chance(.2) for _ in range(5)]
         if flags[0]:
             b.cleanse(u)
         if flags[1]:
@@ -92,7 +103,8 @@ def lethal(b, u):
         return
     # Direct calls to damage()/execute() from the text simulator run in 选招.
     if not b.legacy_replay and (u is not b.front(u.side) or
-            b.phase not in ('选招', '先手行动', '后手行动', '行动结束', '战斗阶段结束')):
+            b.phase not in ('选招', '先手行动', '后手行动', '行动开始', '使用技能时',
+                            '行动后', '行动结束', '战斗阶段结束')):
         return
     v = b.enemy(u)
     u.temp['已反击'] = 1
@@ -129,7 +141,7 @@ def hit(b, c):
         u.give('增伤', *params(19366, 776), later=True)
     elif sid == 24779:
         u.give('圣甲气魄', *params(24779, 60))
-        v.give('封属', *params(24779, 478), later=v.acted)
+        v.give('封属', *params(24779, 478), missed_window=v.acted)
         amount, = params(24779, 894)
         b.drain(u, v, amount*(2 if u.hp < v.hp else 1), '固定')
     elif sid == 19367:
@@ -137,7 +149,7 @@ def hit(b, c):
     elif sid == 19368:
         threshold, = params(19368, 456)
         if v.hp < threshold:
-            b.ko(u, v)
+            b.ko(u, v, instant=True)
     elif sid == 19369:
         if b.purge(v):
             b.change(u, *stage_change(params(19369, 901)))
@@ -152,9 +164,9 @@ def hit(b, c):
         b.convert_status(v, status_name(target), (status_name(source),))
         threshold, turns = params(38018, 2321)
         if c.damage < threshold:
-            v.give('封属', turns, later=v.acted)
+            v.give('封属', turns, missed_window=v.acted)
     elif sid == 29107:
-        u.give('弹控', *params(29107, 191), later=v.acted)
+        u.give('弹控', *params(29107, 191), missed_window=v.acted)
         cost, status, divisor, loss = params(29107, 2303)
         if u.hp == u.maxhp:
             b.set_hp(u, u.hp-u.maxhp//cost, '消耗')
@@ -163,7 +175,7 @@ def hit(b, c):
             b.drain(u, v, v.maxhp//divisor)
             b.pp(v, -loss)
         shield, cover = params(29107, 2245)
-        n = sum(p.out and not p.memory['消逝'] for p in b.teams[u.side])
+        n = b.fallen(u.side)
         u.shield += n*shield
         u.cover += n*cover
         u.give('先制', *params(29107, 843), later=True)

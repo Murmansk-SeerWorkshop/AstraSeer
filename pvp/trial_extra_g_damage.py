@@ -34,7 +34,7 @@ def before_damage(b, u, v, sid, eid, args, c):
     if (not b._current_attack(c, u, v) or c.id != sid or not c.allows(eid)
             or getattr(c, 'segment', 0) or not u.hp or not v.hp):
         return False
-    if eid == 2240 and b.cleanse(u):
+    if eid == 2240 and (b.cleanse(u) or getattr(c, 'executor', False)):
         # Glossary 324. The engine reuses the roll after removing burn.
         c.power = c.power * (100 + args[0]) // 100
         return True

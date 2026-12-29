@@ -488,6 +488,35 @@ class Desktop(unittest.TestCase):
         self.assertIn('2552', lookup.content.toPlainText())
         self.assertFalse(game.match.steps)
 
+    def test_formation_outfits_are_side_specific_and_reset_exactly_once(self):
+        from liveboard.text_arena import Formation, Arena
+        from pvp.equipment import SUITS, TITLES
+        game = Arena()
+        self.addCleanup(game.close)
+        game.rebuild(left=[dict(uid=4950, panel={'hp': 890})], right=[4422])
+        other = game.match.battle.front(1).maxhp
+        cfg = Formation(game.match.setup, game)
+        self.addCleanup(cfg.close)
+        self.assertNotIn('equipment', cfg.settings())
+        for side in (0, 1):
+            for k, ids in (('suit', SUITS), ('title', TITLES)):
+                choice = cfg.gear[side][k]
+                self.assertEqual({choice.itemData(j) for j in range(choice.count())}, {0, *ids})
+        for k, n in (('suit', 447), ('title', 494)):
+            choice = cfg.gear[0][k]
+            choice.setCurrentIndex(choice.findData(n))
+        settings = cfg.settings()
+        self.assertEqual(settings['equipment'], [dict(suit=447, title=494), dict(suit=0, title=0)])
+        game.rebuild(**settings)
+        game.restart()
+        self.assertEqual([game.match.battle.front(i).maxhp for i in (0, 1)], [990, other])
+        self.assertIn('晨曦之星', game.names[0].toolTip())
+        self.assertIn('星光之旅', game.names[0].toolTip())
+        again = Formation(game.match.setup, game)
+        self.addCleanup(again.close)
+        self.assertEqual(again.settings()['equipment'], settings['equipment'])
+        self.assertEqual(again.settings()['left'][0]['panel'], {'hp': 890})
+
     def test_custom_moves_advanced_stats_and_import_are_preserved(self):
         from liveboard.text_arena import Formation, Arena
         game = Arena()

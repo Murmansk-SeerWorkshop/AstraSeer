@@ -227,7 +227,7 @@ def used(b, c):
             if b.immune(v, '秒杀'):
                 _record(b, u, '百天浮世络·对手免疫瞬杀')
                 return
-            b.ko(u, v)
+            b.ko(u, v, instant=True)
             _record(b, u, '百天浮世络·瞬杀')
     elif u.soul == 2059 and u.charges['怀生菩怜态']:
         # 478 is a use effect, independent of the move's hit. Sort the

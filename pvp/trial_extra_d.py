@@ -9,6 +9,7 @@ from .peak_terms import stage_change
 from .terms import status_name
 from .trial_extra_a_common import inflict
 from .trial_hooks import eligible
+from .trial_bindings import resolve
 
 
 CLAUSES = {
@@ -84,7 +85,7 @@ def compile_clause(sid, eid, args):
 
 
 def _active(b, u, sid, eid, args, phase):
-    plan = compile_clause(sid, eid, args)
+    plan = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return (eligible(b, u, phase) and sid in u.skills
             and (phase == plan or isinstance(plan, tuple) and phase in plan))
 
@@ -175,7 +176,7 @@ def hit(b, c, eid, args):
         return bool(b.heal(u, args[0]))
     elif eid == 491:
         # Same timing as the standard 23771 in radiance.component.
-        v.give('输出降低', args[0], args[1] / 100, later=v.acted)
+        v.give('输出降低', args[0], args[1] / 100, missed_window=v.acted)
     elif eid == 544:
         return bool(b.cleanse(u, ('烧伤', '冻伤', '中毒')))
     elif eid == 577 and u.up:
@@ -186,11 +187,11 @@ def hit(b, c, eid, args):
     elif eid == 628 and v.down:
         return bool(b.heal(u, c.damage * args[0] // 100))
     elif eid == 710 and b.clear_stages(u, False):
-        u.give('免弱化', args[0], later=v.acted)
+        u.give('免弱化', args[0], missed_window=v.acted)
     elif eid == 751:
         return bool(b.damage(u, v, v.hp * args[0] // 100, '百分比'))
     elif eid == 765:
-        v.give('禁止强化', args[0], later=v.acted)
+        v.give('禁止强化', args[0], missed_window=v.acted)
     elif eid == 790:
         u.give('穿限', args[0], later=True)
     elif eid == 844 and not c.crit:

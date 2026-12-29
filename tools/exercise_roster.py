@@ -16,22 +16,42 @@ from .seerapi_snapshot import COMMANDS, TARGET, triggered_effects
 
 # Representative cases, including the four-slot pet, gated fifth, zero PP,
 # multiple souls, missing clauses and the non-conflicting copy of 混色.
-SMOKE = {(2724, 23975), (4500, 28328), (3711, 38319), (4358, 38358),
+SMOKE = {(2987, 19100), (3665, 32300), (2724, 23975), (4500, 28328), (3711, 38319), (4358, 38358),
          (4950, 38568), (3896, 26810), (4861, 38237), (4861, 29242)}
 FLAGS = ('entered', 'legal', 'executed', 'successful', 'invalid', 'blocked', 'prevented', 'all_skipped',
          'missed', 'hit_muted', 'bypass', 'replay_ok')
 
 
+def _souls(pet):
+    return [s['id'] for s in pet['souls']]
+
+
+VIEWS = ('all', 'ranked120', 'legacy165', 'december', 'added')
+
+
+def roster_ids(view):
+    pool = set(trial.roster())
+    if view == 'all':
+        return pool
+    if view == 'ranked120':
+        return set(map(int, terms.trial_table(ranked_only=True)['pets']))
+    if view == 'legacy165':
+        return pool - set(terms.expansion()['added'])
+    if view in ('december', 'added'):
+        return set(terms.expansion()[view])
+    raise ValueError(f'未知名单 {view}')
+
+
 def combinations(*, default_only=False):
     """Catalogue candidates, before checking the actual in-battle action list."""
-    return [(uid, soul['id'], move['id'])
+    return [(uid, soul, move['id'])
             for uid, p in sorted(trial.roster().items())
-            for soul in (p['souls'][-1:] if default_only else p['souls'])
+            for soul in (_souls(p)[-1:] if default_only else _souls(p))
             for move in sorted(p['skills'], key=lambda m: m['id'])]
 
 
 def _counts(cases):
-    return dict(pets=len({u for u, _, _ in cases}), souls=len({s for _, s, _ in cases}),
+    return dict(pets=len({u for u, _, _ in cases}), souls=len({s for _, s, _ in cases if s is not None}),
                 skills=len({m for _, _, m in cases}), pairs=len({(u, m) for u, _, m in cases}),
                 combinations=len(cases))
 
@@ -46,16 +66,33 @@ def _setup(uid, soul, sid, foe, version, seed):
     refs = terms.references()
     _require(not refs['skills'][str(foe)] and str(foe) not in refs['hidden'], '对手招式有额外效果')
     pet = trial.roster()[uid]
-    advanced = soul == pet['souls'][-1]['id']
+    advanced = soul is not None and soul == _souls(pet)[-1]
     moves = [m.id for m in catalog.loadout(uid, advanced=advanced, experimental=True)]
     if sid not in moves:
         moves[4 if catalog.skill(uid, sid, experimental=True).fifth else 0] = sid
     prep = []
+    right = [TARGET]
     if (uid, sid) == (4500, 28328):
         # 武心婵 must spend the three scales in battle, never edit the lock.
         moves = [28325, 28326, 28327, 36632, 28328]
-        prep = [28325, 28326]
-    setup = dict(left=[dict(uid=uid, soul=soul, moves=moves)], right=[TARGET],
+        prep = [(28325, foe), (28326, foe)]
+    if (uid, sid) == (4871, 38272) and version >= 11:
+        # Two attempts with 火花 trigger 510 knots and then the dragon form.
+        # Bring in the ordinary control on KO before the target command.
+        right = [dict(uid=4517, moves=[10007, 28340, 28339, 36667, 36668],
+                      panel={'hp': 1100, 'atk': 30, 'spa': 30, 'def': 25, 'spd': 25}), TARGET]
+        prep = [(29266, 10007), (29266, 10007), (38271, 10007)]
+    if uid == 4816 and sid != 38085 and version >= 11:
+        # An opening ordinary skill is invalidated by the active resonator.
+        # Spend the fifth normally, then observe the requested cast in isolation.
+        right = [{**TARGET, 'panel': {**TARGET['panel'], 'hp': 2600, 'spd': 650}}]
+        prep = [(38085, foe)]
+    if uid == 4911 and sid != 38419 and version >= 11:
+        # Consume the mandatory conversion first. Never credit the selected
+        # ordinary move when the game actually executed a different slot.
+        right = [{**TARGET, 'panel': {**TARGET['panel'], 'hp': 2600, 'spd': 650}}]
+        prep = [(38419, foe)]
+    setup = dict(left=[dict(uid=uid, soul=soul, moves=moves)], right=right,
                  seed=seed, experimental=True, rules_version=version)
     return setup, prep
 
@@ -132,6 +169,7 @@ def _observe(game, sid, foe, attempted, row):
     row.update(executed=bool(casts), prevented=not casts, initiative=trace['initiative'])
     if casts:
         cast, = casts
+        _require(cast.pp_slot == sid, '目标招式已被替换，不能计为执行')
         for key in ('invalid', 'blocked', 'missed', 'hit_muted', 'bypass'):
             row[key] = bool(getattr(cast, key))
         # Deliberately conservative. An invalid move can still trigger a
@@ -169,15 +207,22 @@ def probe(uid, soul, sid, foe, *, rules_version=CURRENT_RULES, seed=17):
         _require(row['entered'] and sid in owner.skills, '未按配置登场')
         _check(b, game.opening_trace)
         stage = 'unlock'
-        if prep:
-            _require(sid not in b.actions(0), '武心婵第五提前解封')
-        for move in prep:
-            _play(game, (move, foe), attempted)
+        if prep and uid not in (4816, 4911):
+            _require(sid not in b.actions(0), '第五技能提前解封')
+        for pair in prep:
+            _play(game, pair, attempted)
             row['steps'] += 1
         stage = 'target'
         _require(b.front(0) is owner, '目标回合对阵条件不符')
         row['legal'] = sid in b.actions(0)
-        if foe not in b.actions(1):
+        # 2190[1/2] modifies the carried soul; there is no action to reproduce.
+        if uid == 4657 and soul == 1859 and sid in (28764, 37429):
+            from pvp.soul_arrivals import passive
+            _require(passive(owner, sid) and not row['legal'] and owner.pp[sid] == 0
+                     and not b.free_pp(owner, sid), '日月轮携带条件或零 PP 错误')
+            row['unavailable'] = '日月轮仅供携带，不能主动出招'
+            row['carry_only'] = True
+        elif foe not in b.actions(1):
             # A legitimate opening drain (e.g. 1499) can wipe the *control*
             # move. Do not invent PP, substitute a different move or let a
             # missing template/other invalid command pass as a successful test.
@@ -206,15 +251,15 @@ def probe(uid, soul, sid, foe, *, rules_version=CURRENT_RULES, seed=17):
     return row
 
 
-def _teams(index, rng):
-    if index == 0:
+def _teams(control, rng, view):
+    if control:
         # One deterministic low-HP lead to exercise replacement without
         # changing any state after battle creation.
         return ([dict(uid=2724, moves=TARGET['moves'], panel={'hp': 1}), 4358, 3432, 4586, 4422, 3711],
                 [4950, 4766, 3896, 4861, 4500, 3437])
     pool = trial.roster()
-    return [[dict(uid=u, soul=rng.choice(pool[u]['souls'])['id'])
-             for u in rng.sample(sorted(pool), 6)] for _ in range(2)]
+    return [[dict(uid=u, soul=rng.choice(_souls(pool[u])))
+             for u in rng.sample(sorted(roster_ids(view)), 6)] for _ in range(2)]
 
 
 def _team_command(b, side, rng, first_case):
@@ -232,11 +277,12 @@ def _team_command(b, side, rng, first_case):
     return rng.choice([a for a in actions if type(a) is int] or actions)
 
 
-def team_game(index, *, seed=17, rules_version=CURRENT_RULES, steps=24, with_items=False):
+def team_game(index, *, seed=17, rules_version=CURRENT_RULES, steps=24, with_items=False, view='all'):
     """A separate deterministic selector never draws from the battle RNG."""
     seed += index
     rng = random.Random(seed)
-    left, right = _teams(index, rng)
+    control = index == 0 and view == 'all'
+    left, right = _teams(control, rng, view)
     setup = dict(left=left, right=right, seed=seed, experimental=True, rules_version=rules_version)
     if with_items:
         setup['inventory'] = items.practice_inventory()
@@ -251,7 +297,7 @@ def team_game(index, *, seed=17, rules_version=CURRENT_RULES, steps=24, with_ite
         _check(b, game.opening_trace)
         stage = 'step'
         while not b.done and row['steps'] < steps:
-            commands = [_team_command(b, s, rng, index == 0) for s in (0, 1)]
+            commands = [_team_command(b, s, rng, control) for s in (0, 1)]
             pending = b.pending
             entries = [[u.entries for u in team] for team in b.teams]
             before = [items.remaining(b, side) for side in (0, 1)]
@@ -314,6 +360,7 @@ def _totals(rows):
     counts.update({key: sum(r[key] for r in rows) for key in FLAGS})
     counts.update(unavailable=sum('unavailable' in r for r in rows),
                   opponent_drained=sum(bool(r.get('opponent_drained')) for r in rows),
+                  carry_only=sum(bool(r.get('carry_only')) for r in rows),
                   executed_replayed=sum(r['replay_ok'] and r['executed'] for r in rows),
                   successful_without_skips=sum(r['successful'] and not r['skipped'] for r in rows),
                   pairs_with_skips=len({(r['uid'], r['skill']) for r in rows if r['skipped']}),
@@ -326,7 +373,7 @@ def _summary(args, candidates, probes, teams):
     pool = trial.roster()
     partial = trial_souls.partial_for(args.rules_version)
     activated = {(r['uid'], r['soul'], r['skill']) for r in probes if r['executed']}
-    defaults = [r for r in probes if r['soul'] == pool[r['uid']]['souls'][-1]['id']]
+    defaults = [r for r in probes if r['soul'] == _souls(pool[r['uid']])[-1]]
     triggered = {(r['skill'], eid) for r in probes for eid in r['triggered']}
     status = Counter('standard' if uid in catalog.DEFAULT else
                      'partial' if s['id'] in partial and partial[s['id']].owner == uid else 'unimplemented'
@@ -342,7 +389,7 @@ def _summary(args, candidates, probes, teams):
     team_counts.update(cases=len(teams), failed=sum(r['failure'] is not None for r in teams),
                        items=dict(sum((r['items'] for r in teams), Counter())))
     failed = [r for r in probes + teams if r['failure']]
-    return dict(experimental=True, rules_version=args.rules_version, seed=args.seed,
+    return dict(experimental=True, rules_version=args.rules_version, seed=args.seed, roster=args.roster,
                 seerapi=trial.source_versions(), repeat=args.repeat, catalog=_counts(combinations()),
                 soul_status=dict(status), selected=_counts(candidates), probes=totals, teams=team_counts,
                 unavailable=[r for r in probes if 'unavailable' in r], failed=len(failed),
@@ -356,6 +403,7 @@ def _line(file, row):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='离线逐招演练与复算。仅限试验，不用于训练或正式评测。')
+    parser.add_argument('--roster', choices=VIEWS, default='all', help='限定逐招持有者和整队演练名单')
     parser.add_argument('--smoke', action='store_true', help='只演练代表性组合')
     parser.add_argument('--default-only', action='store_true', help='只用默认魂印，复现历史口径')
     parser.add_argument('--uid', type=int, help='只测某精灵')
@@ -379,9 +427,10 @@ def main(argv=None):
         parser.error('步数、重复次数应为正整数，局数不能为负')
     if args.teams_only or args.items:
         args.teams = args.teams or 1
+    eligible = roster_ids(args.roster)
     selected = [] if args.teams_only else [
         (u, s, m) for u, s, m in combinations(default_only=args.default_only)
-        if args.uid in (None, u) and args.soul in (None, s) and args.skill in (None, m)
+        if u in eligible and args.uid in (None, u) and args.soul in (None, s) and args.skill in (None, m)
         and (not args.smoke or (u, m) in SMOKE)]
     if not selected and not args.teams_only:
         parser.error('未找到对应精灵、魂印和招式，请检查筛选条件')
@@ -407,7 +456,7 @@ def main(argv=None):
                                           seed=args.seed), probes)
         for index in range(args.teams):
             collect(lambda: team_game(index, seed=args.seed, rules_version=args.rules_version,
-                                       steps=args.steps, with_items=args.items), teams)
+                                       steps=args.steps, with_items=args.items, view=args.roster), teams)
 
     report = _summary(args, selected, probes, teams)
     if args.json:

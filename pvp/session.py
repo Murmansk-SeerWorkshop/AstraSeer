@@ -2,10 +2,11 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-from .engine import Battle, CURRENT_RULES
-from .catalog import data, NAMES
+from .engine import Battle, CURRENT_RULES, trial_notice
+from .catalog import data, NAMES, _ArchivedId
 from .trace import capture, verify
 from .terms import source_versions, status_name
+from . import equipment as gear
 from . import items
 
 LEGACY = 'seer-pvp-offline/1'
@@ -48,13 +49,13 @@ def summary(u):
             parts.append(f'{key} {u.memory[key]}')
     parts += [f'{key}×{u.marks[key]}' for key in ('讨', '连诛') if u.marks.get(key)]
     parts += [f'{STATS[k]}{n:+d}' for k, n in u.stages.items() if n]
-    parts += [f'{k}({stop-u.turn})' for k, stop in u.status.items()]
+    parts += [f'{k}({u.remaining(stop)})' for k, stop in u.status.items()]
     for key, effect in u.effects.items():
         if key == '例外免异常' and effect.start <= u.turn < effect.stop:
             # 0 is the status ID of 麻痹, not an inactive immunity.
-            parts.append(f'免异常·{status_name(effect.value)}除外({effect.stop-u.turn})')
+            parts.append(f'免异常·{status_name(effect.value)}除外({u.remaining(effect.stop)})')
         elif u.value(key):
-            parts.append(f'{key}({effect.stop-u.turn})')
+            parts.append(f'{key}({u.remaining(effect.stop)})')
     parts += [f'{k} {n}%' if k == '下次忽略双防' else f'{k}×{n}'
               for k, n in u.charges.items() if n and k != '已破先制']
     return '  '.join(parts)
@@ -94,7 +95,9 @@ def describe(b, side, action):
     text = f'{name}  {kind}  先制{b.priority(side,action):+d}  PP {pp}'
     if b.experimental:
         from .trial import skill_note, soul_note
-        for note in (skill_note(u.uid, m.id, rules_version=b.rules_version),
+        from .trial_review import selected
+        candidate = selected(b,u,m.id)
+        for note in (('待核假设 '+candidate if candidate else skill_note(u.uid, m.id, rules_version=b.rules_version)),
                      soul_note(u.uid, u.soul, rules_version=b.rules_version)):
             if note:
                 text += f'  【{note}】'
@@ -144,16 +147,55 @@ def check_setup(setup, *, experimental):
         _check_nested(value)
 
 
+def _compare_old_reserve_trace(saved, actual):
+    # Early rule 13 recorded the retiring reserve's HP entirely in residual.
+    # Reproduce that representation only on the comparison copy. All values,
+    # including the old residual, still have to match the recomputed result.
+    trace = saved.get('trace')
+    if not isinstance(trace, dict) or not isinstance(trace.get('net'), list):
+        return
+    for prior, row in zip(trace['net'], actual['trace']['net']):
+        if 'retired_hp' in row and isinstance(prior, dict) and 'retired_hp' not in prior:
+            row['residual'] += row.pop('retired_hp')
+
+
+def _restore_retired(team):
+    # Convert only the member ID, never matching unrelated values such as PP or seeds.
+    def restore(row):
+        if type(row) is int and row == _ArchivedId.BIRD:
+            return _ArchivedId.BIRD
+        if isinstance(row, dict) and type(row.get('uid')) is int and row['uid'] == _ArchivedId.BIRD:
+            return dict(row, uid=_ArchivedId.BIRD)
+        return row
+    return [restore(row) for row in team]
+
+
+def _restore_lineups(setup):
+    for side in ('left', 'right'):
+        if isinstance(setup.get(side), (tuple, list)):
+            setup[side] = _restore_retired(setup[side])
+    if isinstance(setup.get('standby'), (list, tuple)):
+        setup['standby'] = [_restore_retired(team) if isinstance(team, (list, tuple)) else team
+                            for team in setup['standby']]
+
+
 class Match:
     def __init__(self, left=LEFT, right=RIGHT, seed=1, host=0, limit=50,
                  tie_break='random', turn_end_order='host', legacy_replay=False, *, experimental=False,
-                 rules_version=CURRENT_RULES, inventory=None):
+                 rules_version=CURRENT_RULES, inventory=None, standby=None, review_terms=None,
+                 equipment=None):
         if type(seed) is not int:
             raise ValueError('种子需要整数。')
         self.setup = deepcopy(dict(left=list(left), right=list(right), seed=seed, host=host, limit=limit,
                                    tie_break=tie_break, turn_end_order=turn_end_order))
         if legacy_replay:
             self.setup['legacy_replay'] = True
+        if review_terms is not None:
+            self.setup['review_terms'] = deepcopy(review_terms)
+        if standby is not None:
+            self.setup['standby'] = deepcopy(standby)
+        if equipment is not None:
+            self.setup['equipment'] = gear.normalize(equipment)
         if inventory is not None:
             self.setup['inventory'] = items.normalize(inventory)
         if experimental:
@@ -164,15 +206,29 @@ class Match:
         self.opening_trace = capture(self.battle)
         self.steps = []
 
-    def play(self, left, right):
+    def _playback_copy(self):
+        setup = self.setup.copy()
+        if self.battle.archived:
+            _restore_lineups(setup)
+        return Match(**setup)
+
+    def _finish_playback(self):
+        if self.battle.archived:
+            # A replay may be viewed and saved, never reused as a fresh lineup.
+            self.battle.replay_only = True
+            self.setup = canonical(self.setup)
+
+    def play(self, left, right, *, switch_first=None):
         b = self.battle
         commands = [left, right]
         actions = [describe(b, i, a) for i, a in enumerate(commands) if a in b.actions(i)]
         turn = b.turn
         decision = '补位' if b.pending else '出招'
-        events = b.step(*commands)
+        events = b.step(*commands, switch_first=switch_first)
         item = dict(turn=turn, decision=decision, commands=commands, actions=actions,
                     trace=capture(b), events=events, state=b.snapshot())
+        if switch_first is not None:
+            item['switch_first'] = switch_first
         self.steps.append(item)
         return events
 
@@ -213,8 +269,25 @@ class Match:
         # Select the original resolver before opening hooks and all random draws.
         # Never retry a failed verification under another rule version.
         setup.setdefault('rules_version', 1)
+        opening = data.get('opening')
+        size = None
+        if trial and isinstance(opening, list) and opening:
+            for n in (120, 165, 242):
+                if opening[0] == trial_notice(n):
+                    size = n
+                    break
+        if size in (165, 242):
+            _restore_lineups(setup)
         m = cls(**setup)
-        verify(data.get('opening'), m.battle.opening, '初始状态', 'opening')
+        if size in (120, 165):
+            from .terms import expansion
+            extra = expansion()
+            newer = set(map(int, extra['pets'])) if size == 120 else set(extra['added'])
+            if any(u.uid in newer for team in m.battle.teams for u in team):
+                raise ValueError(f'旧 {size} 只试验回放包含扩展精灵。')
+        if size is not None:
+            opening = [m.battle.opening[0], *opening[1:]]
+        verify(opening, m.battle.opening, '初始状态', 'opening')
         if not legacy:
             verify(canonical(data.get('opening_trace')), canonical(m.opening_trace), '开局', 'opening_trace')
         for i, step in enumerate(data['steps'], start=1):
@@ -222,15 +295,18 @@ class Match:
             if not isinstance(step, dict) or not isinstance(step.get('commands'), list) or len(step['commands']) != 2:
                 raise ValueError(f'{where} 缺少双方出招。')
             try:
-                m.play(*step['commands'])
+                m.play(*step['commands'], switch_first=step.get('switch_first'))
             except ValueError as exc:
                 raise ValueError(f'{where} commands 无法复算，{exc}') from exc
             actual = canonical(m.steps[-1])
             if legacy:
                 del actual['trace'], actual['decision']
+            elif (not trial or size == 242) and m.battle.rules_version == 13:
+                _compare_old_reserve_trace(step, actual)
             verify(canonical(step), actual, where)
         result = outcome(m.battle)
         if legacy and m.battle.done and m.battle.winner is None:
             result = '未分胜负'
         verify(data.get('result'), result, '回放结局', 'result')
+        m._finish_playback()
         return m

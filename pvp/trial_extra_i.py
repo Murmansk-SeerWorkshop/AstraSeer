@@ -7,6 +7,7 @@ from . import trial_extra_i_use as reactions
 from .catalog import STAGES
 from .terms import status_name
 from .trial_extra_i_common import acted, active, actual_cast, applied, arm, attack_charge, key
+from .trial_bindings import resolve
 
 
 _GROUPS = (damage, ko, purge, shield, reactions)
@@ -41,7 +42,7 @@ def compile_clause(sid, eid, args: tuple):
 
 
 def _eligible(b, u, v, sid, eid, args, phase):
-    phases = compile_clause(sid, eid, args)
+    phases = resolve(compile_clause, TAGS, b.rules_version, sid, eid, args)
     return (b.rules_version >= 5 and b.experimental and u.trial_only and sid in u.skills and u.hp > 0
             and b.front(u.side) is u and b.enemy(u) is v
             and (phases == phase or isinstance(phases, tuple) and phase in phases))
@@ -56,10 +57,10 @@ def hit(b, c, eid, args):
         return _HANDLERS[eid].hit(b, c, eid, args)
     if eid == 692:
         # Same critical-only HP deduction as 27922. The engine owns revival.
-        u.give('反暴', args[0], later=acted(v))
+        u.give('反暴', args[0], missed_window=acted(v))
     elif eid in (1011, 1023, 1784):
         if eid == 1023:
-            u.give('闪避攻击', args[0], args[1]/100, later=acted(v))
+            u.give('闪避攻击', args[0], args[1]/100, missed_window=acted(v))
         return arm(b, u, c.id, eid, args[0], later=acted(v))
     elif eid == 2050:
         u.charges[key(c.id, eid)] = args[0]
@@ -73,7 +74,7 @@ def hit(b, c, eid, args):
         if not v.up:
             u.give('攻击先制', args[1], args[2], later=True)
         elif b.steal(u, v):
-            v.give('封属', args[0], later=acted(v))
+            v.give('封属', args[0], missed_window=acted(v))
         else:
             return False
     elif eid == 2548:
@@ -95,7 +96,7 @@ def hit(b, c, eid, args):
         if b.purge(v):
             b.inflict(u, v, status_name(args[0]))
         elif v.value('锁回合'):
-            v.give('停动', args[1], later=acted(v))
+            v.give('停动', args[1], missed_window=acted(v))
         else:
             return False
     return True

@@ -67,8 +67,8 @@ class FieldTiming(TestCase):
         self.assertEqual((a['reason'], b['reason']), ('星火抑制', '转化为恢复'))
         self.assertTrue(a['conversion'] and b['conversion'])
         self.assertIsNone(a['tick'])
-        self.assertEqual(b['tick'], dict(raw=119, loss=77))
-        self.assertEqual((a['final'], b['final']), (957, 880))
+        self.assertEqual(b['tick'], dict(raw=119, loss=78))
+        self.assertEqual((a['final'], b['final']), (957, 879))
         self.assertNotEqual(b['foe'], self.rows[7]['after']['foe_pct'])
         self.assertEqual(self.study['rounding'], {
             'wave': dict(raw=319, resist=35, floor_final=207, subtract_floor=208),

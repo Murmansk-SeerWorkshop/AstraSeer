@@ -59,7 +59,7 @@ class SharedTerms(TestCase):
         v.acted = True
         run(b, u, v, '命中', effects[22962])
         self.assertEqual(u.hp, 1+u.maxhp//4)
-        self.assertEqual((u.effects['弹控'].start, u.effects['弹控'].stop), (2, 4))
+        self.assertEqual((u.effects['弹控'].start, u.effects['弹控'].stop), (1, 4))
         run(b, u, v, '命中', effects[10025])
         self.assertNotIn('冻伤', v.status)
 
@@ -1056,7 +1056,7 @@ class TrialPresetChainsV5(TestCase):
                   1012: 2, 1034: 1, 1114: 2, 1207: 2, 1219: 2, 1347: 2, 1414: 3,
                   1451: 2, 1490: 3, 1669: 3, 1688: 2, 1771: 2, 1799: 2, 2034: 2,
                   2093: 3, 2096: 1, 2098: 2, 2274: 1}
-        moves = {sid for key, pet in trial_table()['pets'].items() if int(key) not in DEFAULT
+        moves = {sid for key, pet in trial_table(ranked_only=True)['pets'].items() if int(key) not in DEFAULT
                  for sid, *_ in pet['moves']}
         seen = dict.fromkeys(counts, 0)
         for sid in sorted(moves):

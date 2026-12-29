@@ -1,7 +1,7 @@
 """蓓丽安特 (4643). The record and its released energy belong to the team."""
 from . import primitives as fx
 from .peak_terms import params
-from .state import CONTROL, ATTACHED
+from .state import CONTROL, attached_names
 from .terms import status_name
 
 WEAKNESS = ('烧伤', '冻伤', '中毒', '流血', '混乱', '易燃', '失明', '失神', '沉默')
@@ -33,7 +33,7 @@ def enter(b, u):
 
 def replace(b, dst, status):
     party = b.party[dst.side]
-    return (status not in ATTACHED and (status == party.get('星执')
+    return (status not in attached_names(b) and (status == party.get('星执')
             or (party.get('星执者', 0) and dst is b.front(dst.side))))
 
 
@@ -98,7 +98,7 @@ def hit(b, c):
         boost, lock = params(28723, 2169)
         b.change(u, boost*(2 if record in CONTROL else 1))
         if record and record not in CONTROL:
-            u.give('锁强化', lock, later=v.acted)
+            u.give('锁强化', lock, missed_window=v.acted)
         u.give('星河', *params(28723, 532))
         u.give('先制', *params(28723, 843), later=True)
         turns, percent = params(28723, 693)
@@ -116,7 +116,7 @@ def hit(b, c):
             if record in CONTROL:
                 b.drain(u, v, v.maxhp//divisor)
             else:
-                v.give('封属', block, later=v.acted)
+                v.give('封属', block, missed_window=v.acted)
         u.give('星幕', _SKY_TURNS)
     else:
         return False
@@ -128,8 +128,7 @@ def used(b, c):
         b.heal(u, u.maxhp//4)
     if u.value('星河'):
         amount = u.maxhp//u.value('星河')
-        b.heal(u, amount)
-        b.damage(u, v, amount, '百分比')
+        b.heal_with_damage(u, v, amount)
     if u.value('星幕') and b.chance(_SKY_CHANCE/100):
         for status in b.rng.sample(WEAKNESS, _SKY_COUNT):
             b.inflict(u, v, status)

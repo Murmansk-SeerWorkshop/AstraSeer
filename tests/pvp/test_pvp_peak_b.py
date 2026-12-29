@@ -237,7 +237,8 @@ class PeakB(unittest.TestCase):
         b.trigger('end', u, v)
         self.assertEqual(u.pp[37193], 6)
         b.resolve_hit(cast(u, v, 26131))
-        self.assertEqual(u.value('用招回复'), 400)
+        self.assertEqual(u.value('芳馨'), 3)
+        self.assertEqual(u.value('用招回复'), 0)
         self.assertEqual(u.effects['失强吸取'].stop, u.turn+3)
 
     def test_zero_pp_soul_keeps_forced_effects_and_uses_counter_threshold(self):

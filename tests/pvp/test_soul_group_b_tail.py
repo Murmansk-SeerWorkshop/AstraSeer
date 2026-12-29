@@ -377,6 +377,7 @@ class Executor(unittest.TestCase):
         self.assertFalse(soul._copyable(b, v))
         for rival in (4950, dict(uid=3896, soul=1165)):
             b = Battle([4258], [rival], experimental=True)
+            b.start()
             u, v = b.front(0), b.front(1)
             self.assertTrue(u.value('免暴伤'))
             self.assertFalse(u.value('免攻击') or u.value('免暴') or u.charges['抵暴'])

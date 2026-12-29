@@ -9,6 +9,8 @@ class SorensenGuard(unittest.TestCase):
     def duel(self, seed=1, legacy=False):
         b = Battle([4422], [dict(uid=3414, panel={'hp': 3000})], seed=seed,
                    audit=True, legacy_replay=legacy)
+        if not legacy:
+            b.start()
         return b, b.front(0), b.front(1)
 
     def test_landed_hit_still_purges_and_drains_on_either_initiative(self):
@@ -94,6 +96,7 @@ class SoulInputs(unittest.TestCase):
 
     def test_eid_inputs_show_up_when_the_bound_hook_runs(self):
         b = Battle([3788], [3414], seed=1, audit=True)
+        b.start()
         a, d = b.front(0), b.front(1)
         self.assertEqual(b.damage(d, a, 101, '攻击'), 41)
         self.assertEqual(b.damage(d, a, 101, '真实'), 101)
@@ -145,6 +148,7 @@ class OtherSoulInputs(unittest.TestCase):
 
     def test_original_sand_shield_and_priority_use_strict_hp_thresholds(self):
         b, u, v = self.duel(4354, 1578, 1000)
+        b.start()
         self.assertEqual(b.damage(v, u, 777, '攻击'), 500)
         b.trigger('battle_end', u, v)
         self.assertNotIn('先制', u.effects)

@@ -1,6 +1,7 @@
 """Cast identity and field-slot timers shared by trial groups C and I."""
 from dataclasses import replace
 
+from .oracle import draw as draw_statuses
 from .state import CONTROL
 
 
@@ -60,5 +61,5 @@ def random_pair(b, u, v, pool, count, *, later=True):
     """Draw before either attempt. Immunity never grants a replacement draw."""
     # Delay lost actions only. Periodic statuses have their own tick in deadline().
     results = [applied(b, u, v, name, later=later and (name in CONTROL or name == '臣服'))
-               for name in b.rng.sample(pool, count)]
+               for name in draw_statuses(b, u, pool, count)]
     return any(results)

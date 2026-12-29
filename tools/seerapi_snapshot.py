@@ -208,7 +208,8 @@ def inspect(root):
 
 def verify_bindings(root, tables):
     """Reject a changed upstream before exercising any locally bound mechanics."""
-    from pvp.terms import combat, references, trial_table
+    from pvp.terms import combat, expansion, references, trial_table
+    from . import import_seerapi_expansion
     refs = references()
     for key, expected in refs['skills'].items():
         skill = tables['skill'][key]
@@ -226,7 +227,8 @@ def verify_bindings(root, tables):
             raise ValueError(f'魂印 {key} 的 EID 或参数已变更')
     # The pinned combat exporter canonicalizes integral floats before signing.
     rebuilt = json.loads(import_seerapi_combat.render(import_seerapi_combat.build(root)))
-    if rebuilt != combat() or import_seerapi_trial.build(root) != trial_table():
+    if (rebuilt != combat() or import_seerapi_trial.build(root) != trial_table(ranked_only=True)
+            or import_seerapi_expansion.build(root) != expansion()):
         raise ValueError('重建的标准或试验表与已发布数据不同，请先复核')
     return dict(skills=len(refs['skills']), souls=len(refs['souls']), hidden=len(refs['hidden']),
                 excluded=sorted(map(int, refs['conflicts'])))

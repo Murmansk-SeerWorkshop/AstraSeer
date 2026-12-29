@@ -18,7 +18,10 @@ class SoulDispatch(unittest.TestCase):
                     self.assertNotIn(uid, DEFAULT)
                     self.assertNotIn(sid, trial_souls.partial_for(4))
                     self.assertIs(trial_souls._BY_SOUL[sid], group)
-                    self.assertEqual(trial_souls.PARTIAL[sid], trial_souls.Partial(*group.MARKS[sid]))
+                    self.assertEqual(trial_souls.partial_for(5)[sid], trial_souls.Partial(*group.MARKS[sid]))
+                    mark = trial_souls.PARTIAL[sid]
+                    self.assertEqual((mark.owner, mark.eid, mark.expected), (uid, eid, args))
+                    self.assertTrue(mark.active.strip() and mark.missing.strip())
                     self.assertIn(sid, {s['id'] for s in data(experimental=True)[uid]['souls']})
                     self.assertEqual([eid, list(args)], references()['souls'][str(sid)])
                     self.assertTrue(active.strip() and missing.strip())

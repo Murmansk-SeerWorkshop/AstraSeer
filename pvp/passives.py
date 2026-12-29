@@ -72,6 +72,9 @@ def star_aid(b, u):
         return False
     if party.get('隔绝', 0) >= b.turn and u.uid != 3291:
         return False
+    if b.rules_version >= 13 and not u.reserve:
+        # 2149. A paired ally in reserve still restricts the recipient.
+        return not b.enemy(u).reserve and not any(p.reserve for p in b.members(u.side))
     return bool(u.reserve) or not any(b.front(s).reserve for s in (0, 1))
 
 
@@ -83,9 +86,7 @@ def grants_immunity(b, u, kind):
     if kind in ('固定', '百分比') and (u.value('弹粉') or armor.active(b, u.side, '五行免粉')):
         return True
     if kind in ('固定', '百分比', '弱化', '异常'):
-        if b.party[u.side].get('辛之印记', 0) >= b.turn:
-            return True
-        if (u.uid == 3788 and 0 < u.memory['辛阵亡回合'] < b.turn and kind != '异常'):
+        if guardian.protected(b, u, kind):
             return True
     if u.uid == 3586 and kind == '异常':
         return True
@@ -98,6 +99,9 @@ def grants_immunity(b, u, kind):
 
 def absorb(b, u, kind):
     """Unlike grants_immunity, this may consume a scale and trigger a reaction."""
+    if b.rules_version >= 11 and u.soul == 875 and kind == '弱化':
+        from .soul_scales import absorb as royal_scale
+        return royal_scale(b, u, kind)
     return dragon.absorb(b, u, kind)
 
 
@@ -121,6 +125,8 @@ def status_protection(b, dst, status, blocked):
     if (status == '臣服' and dst.charges['拥君之盾']) or (status == '麻痹' and dst.charges['绝缘之罩']):
         blocked = True
     if not blocked and dst.memory.pop('重生免异常', 0):
+        if b.rules_version>=11 and dst.soul==2098 and dst.spend('白皑入口'):
+            dst.marks['白皑免疫']=status
         blocked = True
     if dst.uid == 3711 and b.chance(monica.layers(dst)*.25):
         blocked = True
@@ -128,7 +134,17 @@ def status_protection(b, dst, status, blocked):
 
 
 def status_resistance(b, dst, status):
-    return armor.resistance(b, dst, status)
+    if dst.suit == 476:
+        from .equipment import status_resistance as suit_resistance
+        value = suit_resistance(dst, status)
+    else:
+        value = armor.resistance(b, dst, status)
+    if b.rules_version >= 10 and b.experimental:
+        value = min(100, value + dst.charges['红幕抗性·'+status])
+    # 307. Evaluate the effective roll without rewriting the build.
+    if b.rules_version >= 6 and dst.memory['曝'] and value <= 50:
+        return max(0, value - 20)
+    return value
 
 
 def incoming_status(b, dst, status, turns):
@@ -142,7 +158,7 @@ def on_support(b, src, dst):
     if src.side == dst.side and armor.active(b, src.side, armor.WATER):
         return False
     if dst.marks.get('讨') and src.side == dst.side:
-        src.marks['连诛'] = src.marks.get('连诛', 0) + 1
+        src.marks['连诛'] = 1 if b.rules_version >= 13 else src.marks.get('连诛', 0) + 1
         b.note(src, '受到连诛')
     return True
 
@@ -250,6 +266,8 @@ def extra_resistance(dst):
 
 def damage_resistance(b, dst, kind):
     """2379 increases only the critical, fixed and percentage resistances."""
+    if b.rules_version >= 6 and kind in ('固定', '百分比') and guardian.protected(b, dst, kind):
+        return 100  # 75, 403. This is a resistance override as well as immunity.
     value = dst.resist[kind] + extra_resistance(dst)
     if b.rules_version >= 5 and b.experimental:
         value += dst.charges['后继伤害抗性']
@@ -264,6 +282,8 @@ def cover_broken(b, dst):
 def attack_reductions(b, dst, cast):
     """Return the ordinary and independent reduction rates, in that order."""
     ordinary = dst.value('减伤') + dst.temp['魔君减伤']
+    if b.rules_version >= 11 and dst.soul == 1859:
+        ordinary += dst.temp['霜浮之刃']
     if b.rules_version >= 5:
         ordinary += dst.value('古龙攻击减伤') + (.5 if dst.temp['心盾'] else 0)
     # Glossaries 87, 487 and 488 plus helper 177. Only 琼华之庇
@@ -294,7 +314,10 @@ def charged_reductions(b, src, dst, amount, cast):
     if dst.uid == 3788:
         guards = dst.spend('减半'), False
     else:
-        guards = dst.trial_only and dst.spend('下次攻击减伤'), dst.spend('减半')
+        if b.rules_version >= 11 and dst.trial_only and dst.spend('下次攻击七成'):
+            guards = 70, dst.spend('减半')
+        else:
+            guards = dst.trial_only and dst.spend('下次攻击减伤'), dst.spend('减半')
     if cast:
         cast.half_guards = guards
     return guards
@@ -330,8 +353,11 @@ def reduce_extra_damage(b, dst, kind, amount):
         percent += 50
     if b.experimental:
         percent += dst.value('固定百分比承伤降低')
-        if kind == '固定' and dst.value('后继攻击固定减伤'):
-            percent += 50
+        if kind == '固定':
+            if dst.value('后继攻击固定减伤'):
+                percent += 50
+            if dst.temp['逆维矩阵减伤']:
+                percent += 50
     if amount > 0 and dst.spend('粉减半'):
         percent += 50
     amount = amount*max(0, 100-percent)//100
@@ -390,5 +416,6 @@ def after_loss(b, src, dst, loss, kind, silent):
         b.heal(src, loss, skill=False)
     if src.lead == '御' and src.reserve and src is not dst:
         src.memory['钺蓄势'] += loss
-    if not silent and kind == '攻击' and dst.lead == '御' and dst.hp and src is not dst:
+    reflected_by_yu = kind == '攻击' or (b.rules_version >= 13 and kind == '属性')
+    if not silent and reflected_by_yu and dst.lead == '御' and dst.hp and src is not dst:
         b.damage(dst, src, loss, '真实', reason='御反伤')

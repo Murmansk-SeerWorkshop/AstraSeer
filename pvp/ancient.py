@@ -1,4 +1,5 @@
 """乔列尼德, with pre-order skill-type checks and the mark on the next entrant."""
+from .oracle import draw as draw_statuses
 from .state import CONTROL, RESTRICT
 from .soul_terms import _verified
 from .peak_terms import params
@@ -10,7 +11,7 @@ PRIORITY, DIVISOR, SHIELD, GUARDS, REDUCTION, PER_FALLEN, THRESHOLD, _ = _verifi
 
 def enter(b, u):
     live = sum(p.hp > 0 for p in b.teams[u.side])
-    dead = sum(p.out and not p.memory['消逝'] for p in b.teams[u.side])
+    dead = b.fallen(u.side)
     shield = min(600, SHIELD*live) if u.soul == 832 else 100*live
     u.shield += shield
     u.charges['古龙增伤'] = dead
@@ -102,7 +103,7 @@ def hit(b, c):
         base, step, cap = params(25892, 837)
         b.drain(u, v, min(cap, base+step*max(0, u.uses[sid]-1)), '固定')
     elif sid == 31568:
-        u.give('抵减', 2, 200, later=v.acted)
+        u.give('抵减', 2, 200, missed_window=v.acted)
     elif sid == 25893:
         b.change(u, params(25893, 885)[0] * (2 if u.hp > v.hp else 1))
         divisor, threshold = params(25893, 1290)
@@ -110,15 +111,19 @@ def hit(b, c):
         if u.hp*threshold < u.maxhp:
             b.damage(u, v, amount, '固定')
         b.heal(u, amount)
-        u.give('弹控', *params(25893, 191), later=v.acted)
+        u.give('弹控', *params(25893, 191), missed_window=v.acted)
     elif sid == 31569:
         if b.purge(v):
             b.change(u, *params(31569, 959))
         threshold, chance, count = params(31569, 1291)
         if c.damage > threshold:
             # The data gives the number of ailments but not their pool.
-            for _ in range(count):
-                b.inflict(u, v, b.rng.choice(CONTROL), chance=chance/100)
+            if b.rules_version >= 11 and b.party[u.side].get('堕灵神谕'):
+                for status in draw_statuses(b, u, CONTROL, count):
+                    b.inflict(u, v, status, chance=chance/100)
+            else:
+                for _ in range(count):
+                    b.inflict(u, v, b.rng.choice(CONTROL), chance=chance/100)
     elif sid == 29142:
         before = sum(u.stages.values())
         u.stages = v.stages.copy()
@@ -126,14 +131,18 @@ def hit(b, c):
             gain(b, u)
         else:
             intimidate(b, u, v, u.memory['逆命之威'])
-        u.give('弹控', params(29142, 191)[0], later=v.acted)
+        u.give('弹控', params(29142, 191)[0], missed_window=v.acted)
         if b.cleanse(u):
             v.give('禁换', params(29142, 2332)[0], later=True)
         divisor, threshold = params(29142, 1239)
         amount = u.maxhp//divisor
-        if u.hp*threshold < u.maxhp:
-            b.damage(u, v, amount, '百分比')
-        b.heal(u, amount)
+        low = u.hp*threshold < u.maxhp
+        if b.rules_version >= 12:
+            b.heal_with_damage(u, v, amount, attach=low)
+        else:
+            if low:
+                b.damage(u, v, amount, '百分比')
+            b.heal(u, amount)
         b.damage(u, v, params(29142, 2330)[0]*b.previous_fixed//100, '百分比')
     elif sid == 38075:
         if b.purge(v):
@@ -142,7 +151,7 @@ def hit(b, c):
         low, turns, _ = params(38075, 793)
         if c.damage > high:
             pool = [k for k in CONTROL if k not in RESTRICT]+['烧伤','冻伤','流血','中毒','寄生']
-            for key in b.rng.sample(pool, count):
+            for key in draw_statuses(b, u, pool, count):
                 b.inflict(u, v, key)
         elif c.damage < low:
             u.give('龙寤', turns, later=True)

@@ -1,4 +1,5 @@
 """武心婵. The three colored scales persist through a switch, white scales do not."""
+from .oracle import draw as draw_statuses
 from . import primitives as fx
 from .peak_terms import params
 from .state import CONTROL
@@ -54,6 +55,11 @@ def absorb(b, u, kind):
         b.note(u, '白色龙鳞免疫'+kind)
     else:
         index = SCALE[kind]
+        if b.rules_version >= 6:
+            # 212–214. A trigger is scoped to this round and this appearance.
+            u.temp['已触发'+COLORS[index]] = u.entries
+            b.note(u, COLORS[index]+'免疫'+kind)
+            return True
         u.memory[COLORS[index]] = 0
         b.note(u, COLORS[index]+'抵挡'+kind+'后消失')
         remove(b, b.enemy(u), index)
@@ -62,7 +68,7 @@ def absorb(b, u, kind):
 
 def random_status(b, u, v, n, controls=False, later=False):
     pool = CONTROL if controls else CONTROL+('中毒', '烧伤', '流血', '失明', '混乱', '冻伤', '束缚', '寄生')
-    for k in b.rng.sample(pool, n):
+    for k in draw_statuses(b, u, pool, n):
         b.inflict(u, v, k, later=later)
 
 
@@ -108,8 +114,17 @@ def end(b, u, v):
 
 
 def after_turn(b, u, v):
-    if not b.legacy_replay:
+    if not b.legacy_replay and b.rules_version < 6:
         unlock(b, u)
+
+
+def unbeaten(b, u):
+    for i, color in enumerate(COLORS):
+        if u.temp.pop('已触发'+color, None) == u.entries and u.memory[color]:
+            u.memory[color] = 0
+            b.note(u, color+'消失')
+            remove(b, b.enemy(u), i)
+    unlock(b, u)
 
 
 def unlock(b, u):
@@ -146,18 +161,18 @@ def hit(b, c):
         remove(b, v, index)
         if index == 0:
             (turns, reduction), (rounds, extra), fixed, percent = _RED[sid]
-            u.give('减伤', turns, reduction/100, later=v.acted)
-            u.give('减粉', rounds, extra/100, later=v.acted)
+            u.give('减伤', turns, reduction/100, missed_window=v.acted)
+            u.give('减粉', rounds, extra/100, missed_window=v.acted)
             scale = 2 if strong else 1
             b.damage(u, v, fixed*scale, '固定')
             b.damage(u, v, u.maxhp*percent*scale//100, '百分比')
         elif index == 1:
             turns, count = _YELLOW[sid]
-            u.give('免异常', turns, later=v.acted)
+            u.give('免异常', turns, missed_window=v.acted)
             random_status(b, u, v, count, controls=strong)
         else:
             turns, drop = _BLUE[sid]
-            u.give('免弱化', turns, later=v.acted)
+            u.give('免弱化', turns, missed_window=v.acted)
             b.change(v, -drop*(2 if strong else 1))
     elif sid == 28327:
         n = sum(u.memory[k] for k in COLORS)
@@ -180,9 +195,9 @@ def hit(b, c):
         if n:
             for key in COLORS:
                 u.memory[key] = 0
-            u.give('锁回合', n, later=v.acted)
-            u.give('锁强化', n, later=v.acted)
-            v.give('锁弱化', n, later=v.acted)
+            u.give('锁回合', n, missed_window=v.acted)
+            u.give('锁强化', n, missed_window=v.acted)
+            v.give('锁弱化', n, missed_window=v.acted)
         if u.value('白色龙鳞'):
             white(b, u, v, True)
         fx.run(b, u, v, '命中', _RESTORE)

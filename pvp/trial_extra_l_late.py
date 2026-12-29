@@ -156,6 +156,8 @@ def hit(b, c, eid, args) -> bool:
         drops = {key: -n for key, n in u.stages.items() if n < 0}
         if not drops:
             return b.purge(v)
+        if getattr(c, 'executor', False):
+            b.purge(v)
         # As in 1856, add the matching positive levels without removing drops.
         changed = False
         for key, n in drops.items():

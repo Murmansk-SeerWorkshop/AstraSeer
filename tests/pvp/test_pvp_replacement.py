@@ -101,14 +101,14 @@ class TrialBoundaries(unittest.TestCase):
         b.sacrifice(b.front(0))
         b.resolve_ko()
         self.assertEqual(self.exits, [(4861, 3586, '献祭', 0)])
-        enter = b.enter
+        enter = b._bind_entry
 
         def lethal(unit):
             enter(unit)
             if unit.uid == 2724:
                 b.ko(b.enemy(unit), unit)
 
-        with patch.object(b, 'enter', lethal):
+        with patch.object(b, '_bind_entry', lethal):
             b.step('switch:1', 'wait')
         self.assertEqual(self.exits[1:], [(2724, 3586, '阵亡', 0)])
         self.assertEqual((b.front(0).uid, self.ends), (3577, []))
@@ -441,15 +441,15 @@ class KnockoutEntryEffects(unittest.TestCase):
         saved = b.snapshot(), b.rng.getstate()
         child = fork(b, 7)
         child.step('wait', 'switch:1')
-        self.assertEqual((child.front(1).maxhp, child.front(1).hp), (1069, 673))
+        self.assertEqual((child.front(1).maxhp, child.front(1).hp), (1069, 672))
         self.assertEqual((b.snapshot(), b.rng.getstate()), saved)
         b.step('wait', 'switch:1')
-        self.assertEqual((b.front(1).maxhp, b.front(1).hp, u.hp), (1069, 673, 1100))
+        self.assertEqual((b.front(1).maxhp, b.front(1).hp, u.hp), (1069, 672, 1101))
         report = b.ledger.report(b)
         self.assertEqual([(e['kind'], e['net_loss']) for e in report['events']],
-                         [('体力上限', 402), ('体力上限', 535), ('百分比', 300), ('恢复', -300), ('固定', 96)])
+                         [('体力上限', 402), ('体力上限', 535), ('百分比', 301), ('恢复', -301), ('固定', 96)])
         drain = report['events'][2]
-        self.assertEqual((drain['raw'], drain['adjusted'], drain['cover']), (534, 400, 100))
+        self.assertEqual((drain['raw'], drain['adjusted'], drain['cover']), (534, 401, 100))
         self.assertFalse(any(e['residual'] for e in report['net']))
 
     def test_double_switch_840_belongs_to_the_new_front_and_only_drains_the_leader(self):
@@ -857,6 +857,7 @@ class Replacement(unittest.TestCase):
     def test_selected_move_immunity_ends_before_replacement_entry(self):
         # Soul 1825 grants immunity on this turn only. The selection is not repeated.
         b = Battle([3613], [dict(uid=4422, panel={'hp': 1}), 4930], seed=42)
+        b.front(0).hp -= 7  # Actual recovery supplies the lethal damage on the first hit.
         b.step(26131, 28090)
         self.assertEqual((b.turn, b.front(1).uid), (2, 4930))
         self.assertTrue(any('免疫沉默' in s for s in b.log))
@@ -877,7 +878,7 @@ class Replacement(unittest.TestCase):
         self.assertEqual(before, (b.snapshot(), b.rng.getstate(), b.log))
         self.assertEqual(len(m.steps), 1)
         m.play('wait', 'switch:2')
-        self.assertEqual((b.turn, b.index, b.front(1).stay), (2, [0, 2], 1))
+        self.assertEqual((b.turn, b.index, b.front(1).stay), (2, [0, 2], 0))
         self.assertIn(26056, b.actions(1))
         self.assertIn(38567, b.actions(0))
         self.assertEqual(b.front(0).pp[38567], 4)
@@ -896,6 +897,7 @@ class Replacement(unittest.TestCase):
 
     def test_death_on_entry_reopens_choice_without_starting_an_extra_turn(self):
         b = Battle([3524], [4510, dict(uid=3432, panel={'hp': 70}, soul=748), 4766, 3586])
+        b.start()
         b.front(1).memory['荒古之慑'] = 1
         b.front(1).hp = 0
         b.resolve_ko()
@@ -904,10 +906,13 @@ class Replacement(unittest.TestCase):
         self.assertTrue(b.teams[1][1].out)
         self.assertEqual(b.actions(1), ['switch:2', 'switch:3'])
         b.step('wait', 'switch:3')
-        self.assertEqual((b.turn, b.front(0).stay, b.front(1).uid), (2, 2, 3586))
+        self.assertEqual((b.turn, b.front(0).stay, b.front(1).uid), (2, 1, 3586))
+        b.start()
+        self.assertEqual((b.front(0).stay, b.front(1).stay), (2, 1))
 
     def test_start_phase_does_not_start_twice(self):
         b = Battle([3673, 3432, 4766], [3613])
+        b.start()
         b.front(0).hp = 10
         b.change(b.front(1), 1)
         b.front(1).give('失强吸取', 3)

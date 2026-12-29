@@ -61,7 +61,7 @@ def marked_attack(b, u, v, c):
     a recipient event in the engine, including when the recipient is standard.
     Glossaries 234, 235 and 466 refer to a hit, not a positive damage segment.
     """
-    if (b.rules_version != 5 or not b.experimental or b.done or not u.hp or not v.hp
+    if (b.rules_version < 5 or not b.experimental or b.done or not u.hp or not v.hp
             or u.memory['消逝'] or v.memory['消逝'] or not b._current_attack(c, v, u)
             or c.id not in v.skills or getattr(c, '_sigils_checked', False)):
         return

@@ -81,14 +81,14 @@ def sigil_hit(b, c, eid, args):
             effect = fx.drain_pp(2)
             result = effect.operation(b, u, v, *effect.args)
             return result.triggered if isinstance(result, fx.Outcome) else bool(result)
-        v.give('封属', 2, later=v.acted)
+        v.give('封属', 2, missed_window=v.acted)
         return True
     if eid == 2066:
         return _annihilate(b, u, v, args[0])
     if eid == 2067:
         turns, percent = args[:2]
-        u.give('闪避攻击', turns, percent/100, later=v.acted)
-        u.give('圣谕复苏', turns, c.id, later=v.acted)
+        u.give('闪避攻击', turns, percent/100, missed_window=v.acted)
+        u.give('圣谕复苏', turns, c.id, missed_window=v.acted)
         return True
     if eid == 2077:
         u.give('圣邪吸取', args[0], c.id, later=v.acted)
@@ -115,7 +115,7 @@ def sigil_use(b, u, v, args):
 
 def sigil_expire(b, u, args):
     # 2067. Parameter 20[40] renders the full PP pool, 21[1] full HP.
-    u.effects.pop('圣谕复苏')
+    u.consume_due('圣谕复苏')
     restored = b.pp(u, args[2])
     healed = b.heal(u, u.maxhp//args[3])
     return bool(restored or healed)

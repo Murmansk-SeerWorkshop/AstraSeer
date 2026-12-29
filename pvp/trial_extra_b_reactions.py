@@ -1,4 +1,5 @@
 """Rules-5 B reactions to landed attacks and actual attribute skill use."""
+from .oracle import draw as draw_statuses
 from .peak_terms import stage_change
 from .state import CONTROL
 from .trial_extra_a_common import clear_pp, inflict
@@ -33,7 +34,7 @@ def hit(b, c, eid, args):
         return clear_pp(b, v, count)
     if eid in _TIMERS:
         # Glossary 313. The opponent must still have an opportunity to act.
-        u.give(_TIMERS[eid], args[0], c.id, later=v.acted)
+        u.give(_TIMERS[eid], args[0], c.id, missed_window=v.acted)
         return True
     return False
 
@@ -73,7 +74,7 @@ def opponent_use(b, u, v, sid, eid, args, c):
         # Draw distinct kinds as for 786. The user's action has already
         # started, so use the control and periodic clocks of native 2060.
         applied = False
-        for status in b.rng.sample(_STATUS_POOL, args[1]):
+        for status in draw_statuses(b, u, _STATUS_POOL, args[1]):
             applied |= inflict(b, u, v, status, later=status in CONTROL)
         return applied
     return False

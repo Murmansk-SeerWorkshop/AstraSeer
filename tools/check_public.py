@@ -1,6 +1,7 @@
 """Check Git objects before a public commit, push or Windows release. Standard library only."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -14,6 +15,65 @@ DESTINATIONS = {
     'ssh://git@github.com/yozakur4/astraseer',
 }
 TAGS = re.compile(r'refs/tags/v\d{4}\.\d{2}\.\d{2}-\d{4}', re.ASCII)
+# Keep the reviewed offline referee separate from every other native project.
+SBS_LOCK = 'cpp/sbs/upstream.sha256'
+SBS_LOCK_HASH = '34bb7eec7c92e2d04c678375cd8d72857cd94359dcbdc67043b445d0a4a8e941'
+SBS = {'cpp/sbs/' + name for name in (
+    'Apache-2.0.txt',
+    'CMakeLists.txt',
+    'NOTICE.txt',
+    'README.md',
+    'catalog.py',
+    'upstream.sha256',
+    'engine/include/astra_gear.h',
+    'engine/include/astra_outfit_effects.h',
+    'engine/include/astra_priority.h',
+    'engine/include/fsm/battleContext.h',
+    'engine/resources/moves_lib/add06_4903.cpp',
+    'engine/resources/moves_lib/astra_catalog.cpp',
+    'engine/resources/moves_lib/damage_modifier.cpp',
+    'engine/resources/moves_lib/j41_second_preempt.cpp',
+    'engine/resources/moves_lib/j_hit_counter.cpp',
+    'engine/resources/moves_lib/pets_a.cpp',
+    'engine/resources/moves_lib/swarm176_skills.cpp',
+    'engine/resources/soul_lib/add02_dragon.cpp',
+    'engine/resources/soul_lib/add06_4258.cpp',
+    'engine/resources/soul_lib/add10_oscar.cpp',
+    'engine/resources/soul_lib/add13_dark.cpp',
+    'engine/resources/soul_lib/add20_rong.cpp',
+    'engine/resources/soul_lib/add20_xuan.h',
+    'engine/resources/soul_lib/astra_catalog.cpp',
+    'engine/resources/soul_lib/swarm173_souls.cpp',
+    'engine/resources/soul_lib/swarm174_marks.cpp',
+    'engine/resources/soul_lib/swarm175_souls.cpp',
+    'engine/resources/soul_lib/swarm184_marks.cpp',
+    'engine/resources/soul_lib/swarm66D.cpp',
+    'engine/resources/soul_lib/wuji_shengwu_4800.cpp',
+    'engine/resources/soul_lib/wuxin_chan_4500.cpp',
+    'engine/resources/suit_lib/shengmang_476.cpp',
+    'engine/resources/suit_lib/astra_outfits.cpp',
+    'engine/src/db/official_data_repository.cpp',
+    'engine/src/entities/pet_factory.cpp',
+    'engine/src/entities/skills.cpp',
+    'engine/src/fsm/battleContext.cpp',
+    'engine/src/fsm/battleFsm.cpp',
+    'engine/src/primitives/battle_primitives.cpp',
+    'prepare.py',
+    'referee.cpp',
+    'roster.hpp',
+    'runtime.hpp',
+    'session.hpp',
+    'tests/display.cpp',
+    'tests/learnset.inc',
+    'tests/mechanics.cpp',
+    'tests/menu.cpp',
+    'tests/protocol.py',
+    'tests/test_prepare.py',
+)}
+CPP_SENSITIVE = re.compile(
+    r'(?im)(?:^\s*#\s*include\s*[<"](?:torch|c10|tensorflow|onnxruntime|pybind11|'
+    r'openvino|onnx|tensorrt|safetensors)(?:[/.>_"]|$)|\b(?:torch|Ort|tensorflow|c10)\s*::'
+    r'|[a-z]:[\\/]Users[\\/]|(?:^|[\s"])/(?:Users|home)/)')
 TEXT = {'.py', '.md', '.js', '.cjs', '.html', '.css', '.svg', '.json', '.jsonl', '.csv',
         '.in', '.txt', '.m', '.cs', '.ps1', '.command', '.spec', '.yml', '.yaml', '.sh', '.toml'}
 SPECIAL = {'.gitattributes', '.gitignore', 'LICENSE', '.githooks/pre-commit', '.githooks/pre-push'}
@@ -77,13 +137,29 @@ def git_text(*args):
     return git(*args).decode('utf8').strip()
 
 
-def validate_name(path):
+def sbs_originals(tree):
+    # Only the pinned names from the staged/committed lock can extend SBS.
+    if SBS_LOCK not in tree:
+        return {}
+    oid = tree[SBS_LOCK]
+    if int(git('cat-file', '-s', oid)) > MAX_BYTES:
+        raise Blocked('引擎来源清单过大')
+    raw = git('cat-file', 'blob', oid)
+    if hashlib.sha256(raw).hexdigest() != SBS_LOCK_HASH:
+        raise Blocked('C++ 上游来源清单与审核版本不符')
+    return {'cpp/sbs/engine/' + name: digest for digest, name in
+            (line.split('  ', 1) for line in raw.decode('ascii').splitlines())}
+
+
+def validate_name(path, sbs=SBS):
     normalized = unicodedata.normalize('NFKC', path).casefold()
     if ('\\' in normalized or ':' in normalized or any(ord(c) < 32 or ord(c) == 127 for c in path)
             or any(part.endswith((' ', '.')) for part in normalized.split('/'))
             or (normalized not in PUBLIC_NAMES and PRIVATE.search(normalized))):
         raise Blocked('非公开路径或文件名异常 ' + repr(path))
-    if (path not in MEDIA and path not in SPECIAL and
+    if normalized.startswith('cpp/') and path not in sbs:
+        raise Blocked('未审核的 C++ 模块文件 ' + repr(path))
+    if (path not in MEDIA and path not in SPECIAL and path not in sbs and
             PurePosixPath(normalized).suffix not in TEXT):
         raise Blocked('未审核的文件类型 ' + repr(path))
 
@@ -95,6 +171,8 @@ def validate_text(path, raw):
         raise Blocked('禁止二进制或非 UTF-8 文件 ' + path) from None
     if '\0' in text or SECRETS.search(text):
         raise Blocked('疑似二进制、LFS 指针或凭据 ' + path)
+    if path.startswith('cpp/sbs/') and CPP_SENSITIVE.search(text):
+        raise Blocked('C++ 裁判包含非公开依赖或本机路径 ' + path)
     # Ignore rules intentionally spell the directories they exclude.
     if path != ".gitignore" and SENSITIVE.search(text):
         raise Blocked('疑似私有依赖、训练或模型数据 ' + path)
@@ -119,21 +197,31 @@ def entries(revision=None):
 
 
 def check_tree(tree, checked):
+    originals = sbs_originals(tree)
+    sbs = SBS | originals.keys()
     missing = REQUIRED - tree.keys()
+    if sbs.intersection(tree):
+        missing.update(sbs.difference(tree))
     if missing:
         raise Blocked('缺少许可或防误传文件 ' + ', '.join(sorted(missing)))
     todo = {}
     for path, oid in tree.items():
-        validate_name(path)
+        validate_name(path, sbs)
         if path in MEDIA:
             if MEDIA[path] != oid:
                 raise Blocked('未经复核的二进制内容 ' + path)
-        elif oid not in checked:
-            todo[oid] = path
+        else:
+            # Identical contents may appear under different validation rules.
+            scope = 'sbs' if path in sbs else 'ignore' if path == '.gitignore' else 'text'
+            # Keep the provenance check even when an identical blob is used elsewhere.
+            if path in originals:
+                scope = path
+            if (oid, scope) not in checked:
+                todo[oid, scope] = path
     if not todo:
         return
     # Read the index or commit blobs, never the possibly different worktree files.
-    ids = ('\n'.join(todo) + '\n').encode('ascii')
+    ids = ('\n'.join(oid for oid, _ in todo) + '\n').encode('ascii')
     sizes = git('cat-file', '--batch-check=%(objectsize)', data=ids).splitlines()
     if len(sizes) != len(todo):
         raise Blocked('Git 对象数量异常')
@@ -142,15 +230,19 @@ def check_tree(tree, checked):
             raise Blocked('超过公开文本大小上限，请先人工核对 ' + path)
     data = git('cat-file', '--batch', data=ids)
     pos = 0
-    for oid, path in todo.items():
+    for (oid, scope), path in todo.items():
         end = data.index(b'\n', pos)
         key, kind, length = data[pos:end].split()
         if key.decode() != oid or kind != b'blob':
             raise Blocked('Git 对象异常 ' + path)
         pos = end + 1
-        validate_text(path, data[pos:pos+int(length)])
+        raw = data[pos:pos+int(length)]
+        validate_text(path, raw)
+        if path in originals and hashlib.sha256(raw).hexdigest() != originals[path]:
+            if not raw.startswith(b'// Modified by AstraSeer '):
+                raise Blocked('改写上游文件须保留修改标记 ' + path)
         pos += int(length) + 1
-        checked.add(oid)
+        checked.add((oid, scope))
 
 
 def check_push(remote, url, updates):
