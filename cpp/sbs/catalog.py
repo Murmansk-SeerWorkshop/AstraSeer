@@ -1,4 +1,4 @@
-"""Export the public rule-12 roster for the offline C++ referee."""
+"""Export the public rule-13 roster for the offline C++ referee."""
 from __future__ import annotations
 
 import argparse
@@ -76,8 +76,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--seerapi", type=Path, help="export optional diagnostic inputs instead")
     args = parser.parse_args()
-    if state.CURRENT_RULES != 12 or len(catalog.data(experimental=True)) != 242:
-        raise SystemExit("expected rule 12 and the 242-species catalog")
+    if state.CURRENT_RULES != 13 or len(catalog.data(experimental=True)) != 242:
+        raise SystemExit("expected rule 13 and the 242-species catalog")
     if args.seerapi:
         data, expected = learnset(args.seerapi.resolve(strict=True)), LEARNSET
     else:

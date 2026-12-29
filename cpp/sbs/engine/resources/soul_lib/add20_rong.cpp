@@ -21,6 +21,13 @@ EffectResult setup(BattleContext* c,const SoulNodeArgs& a){
             if(side!=s||slot!=k||b->is_vanished(s,k))return false;
             auto& p=b->seerRobot[s].elfPets[k];
             if(!paired(p))return false;
+            // 2026-09-29. A new death after both action windows defeats the group.
+            if(b->currentState >= State::BATTLE_OLD_ROUND_END_1 &&
+               b->currentState < State::BATTLE_ROUND_COMPLETION) {
+                p.soulmark_storage[vacant]=1;
+                return false;
+            }
+            p.soulmark_storage.erase(typeLeft);
 
             const int earned=any_int_or(p.on_stage_storage[total])/300;
             // 只记录主位本轮被攻击红伤直接击倒。主动换位和消耗体力不走这条。
@@ -63,7 +70,8 @@ EffectResult setup(BattleContext* c,const SoulNodeArgs& a){
             if(p.soulMark.id!=2552 || axe(p))return;
 
 
-            if(e.target==s && e.actor==1-s && e.damage_kind==int(DamageKind::NORMAL)){
+            if(e.target==s && e.actor==1-s && (e.damage_kind==int(DamageKind::NORMAL) ||
+                                               e.damage_kind==int(DamageKind::ATTRIBUTE))){
                 if(e.lethal_damage && paired(p)){
                     const auto& hit=b->last_landed_hit[s][b->on_stage[s]];
                     if(hit.valid && hit.round==b->roundCount && hit.actor==e.actor &&
@@ -116,7 +124,24 @@ EffectResult attack(BattleContext* c,const SoulNodeArgs& a){
     int s=a.owner,t=1-s;
     auto& p=c->getPet(s);
     if(c->ws.skill_type_view[s]==int(SkillType::Attribute))return EffectResult::kOk;
-    apply_order(c,s);
+    // 2581. Only the attacker's two dual types split into individual
+    // types. Each result is compared against the defender's intact type.
+    if(get(p,typeLeft)>0) {
+        const int alt[2]={axe(p)?16:11,axe(p)?11:20};
+        const auto def=c->ws.view_elementalAttributes[t];
+        double best=0;
+        const auto include=[&](const int* pair) {
+            best=std::max<double>(best,g_core->restraint_multiplier(pair,def));
+            for(int j:{0,1}) {
+                if(pair[j]<=0)continue;
+                const int single[2]={pair[j],0};
+                best=std::max<double>(best,g_core->restraint_multiplier(single,def));
+            }
+        };
+        include(alt);
+        include(c->ws.skill_element_view[s]);
+        c->ws.restraint_view[s]=best;
+    }
     if(get(p,typeLeft)>0){
         p.soulmark_storage[typeLeft]=get(p,typeLeft)-1;
         // 2581 只改克制。初伤会读取 restraint_view；写威力会让未命中也打伤害，
@@ -166,8 +191,8 @@ EffectResult after(BattleContext* c,const SoulNodeArgs& a){
 }
 // AstraSeer / 407, 408, 2584. The mid-battle helper grants no opening
 // protection and has no selectable slot. This check runs after action end,
-// independently of the hit/attack filter used by 577. Keep the source's
-// rounding and recipient scope until separate field evidence is available.
+// independently of the hit/attack filter used by 577. Recipient restrictions
+// follow 2149. Odd-cap rounding still needs a field observation.
 EffectResult astra_reinforcement(BattleContext* ctx, const SoulNodeArgs& args) {
     const int side = args.owner;
     if (!active(ctx, side) || ctx->find_mark_in_roster(side, 903) >= 0)

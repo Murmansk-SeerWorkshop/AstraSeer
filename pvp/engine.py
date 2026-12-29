@@ -6,6 +6,7 @@ from .effects import Effects
 from .ledger import Ledger
 from .trace import TracedRandom
 from .settlement import count_survivors
+from . import equipment as gear
 from . import attack_rules, conditions, ember, entry_fields, field_rules, items, move_rules, passives, poluo, registry, resonator
 from . import relics, soul_fracture, soul_loki, soul_prophecy, trial_intervals, trial_reactions, trial_corona, trial_inscriptions, trial_glyphs, soul_moons, soul_covenants
 from . import knight, oracle, trial_effects, soul_group_c_late as support, soul_arrivals, star_dial, trial_actions, trial_passives as trial, soul_group_b_special as team_rules
@@ -22,7 +23,8 @@ class Battle(Effects):
 
     def __init__(self, left, right, seed=1, *, host=0, limit=50,
                  tie_break='random', turn_end_order='host', audit=False, legacy_replay=False,
-                 experimental=False, rules_version=CURRENT_RULES, inventory=None, standby=None, review_terms=None):
+                 experimental=False, rules_version=CURRENT_RULES, inventory=None, standby=None,
+                 review_terms=None, equipment=None):
         if type(experimental) is not bool or (experimental and legacy_replay):
             raise ValueError('试验模式开关须为布尔值且不可用于旧版回放。')
         if type(rules_version) is not int or not 1 <= rules_version <= CURRENT_RULES:
@@ -49,6 +51,9 @@ class Battle(Effects):
         self._started_turn = self._prepared_turn = 0
         self.log = []
         self.teams = []
+        if equipment is not None and self.rules_version < 13:
+            raise ValueError('整队装备需要规则 13 或更新版本。')
+        self.equipment = gear.normalize(equipment)
         self.party = [{}, {}]
         items.initialize(self, inventory)
         self.previous_fixed = self.this_fixed = 0
@@ -61,13 +66,17 @@ class Battle(Effects):
                     item = {'uid': item}
                 if not isinstance(item, dict) or 'uid' not in item:
                     raise ValueError('队伍成员需要图鉴编号。')
+                if 'resist_slots' in item and self.rules_version < 13:
+                    raise ValueError('指定抗性槽需要规则 13 或更新版本。')
+                if 'equipment' in item:
+                    raise ValueError('请统一在队伍上设置装备。')
                 if 'experimental' in item:
                     raise ValueError('请在对战设置中启用试验模式。')
                 if (experimental and self.rules_version < 11 and item['uid'] == 3488
                         and item.get('moves') is None and item.get('advanced') is not False):
                     # The old preset was implicit in replays saved before rule 11.
                     item = dict(item, moves=(31388, 29402, 25804, 31390, 38463))
-                unit = Unit(side=side, slot=i, experimental=experimental, **item)
+                unit = Unit(side=side, slot=i, experimental=experimental, equipment=self.equipment[side], **item)
                 unit.rules_version = self.rules_version
                 if any(v.uid == unit.uid for v in team):
                     raise ValueError('同队精灵不能重复。')
@@ -179,6 +188,7 @@ class Battle(Effects):
         u.rival = self.enemy(u)
         u.rival.rival = u
         u.entries += 1
+        u.entered_turn = u.turn
         if self.experimental and self.rules_version >= 5:
             trial.enter(self, u)
             if self.rules_version >= 11:
@@ -319,6 +329,10 @@ class Battle(Effects):
             if self.rules_version < 6 or not u.temp['已切换']:
                 u.stay += 1
                 u.field_turns += 1
+            if u.suit:
+                gear.start(self, u)
+                if not u.hp or u is not self.front(side):
+                    continue
             field_rules.before_start(self, u)
             if self.experimental and self.rules_version >= 5:
                 team_rules.team_start(self, u)
@@ -423,6 +437,8 @@ class Battle(Effects):
         old = self.front(side)
         if not entering and not replacement and self.rules_version >= 11 and old.hp and old.memory['诡符']:
             self.set_hp(old, max(1, old.hp-50*old.memory['诡符']), '直接扣除', reason='诡符')
+        if self.rules_version >= 13 and old.slot == 0:
+            self.party[side].pop('星皇之佑', None)
         transfer = field_rules.transfer(self, old, entering, replacement)
         self.trigger('leave', old)
         if not replacement and old.hp:
@@ -608,9 +624,18 @@ class Battle(Effects):
                           and self.effective_move(self.front(s), commands[s]).attack)]
             if len(forced) == 1:
                 return forced[0], 1-forced[0]
+            if self.rules_version >= 13 and len(forced) == 2:
+                # 1812 uses the distinct successor tier in the native resolver.
+                # Equal guaranteed-first effects stop here, before priority and speed.
+                tiers = [6 if self.front(s).charges['首招必先必中'] else 1 for s in skills]
+                if tiers[0] == tiers[1]:
+                    return self.order
+                first = int(tiers[1] > tiers[0])
+                return first, 1-first
         if priorities is None:
             priorities = self._priorities(commands)
-        a, b = ((priorities[s], self.front(s).stat('spe')) for s in (0, 1))
+        a, b = ((priorities[s], self.front(s).stat('spe') - self.front(1-s).temp['晨曦忽速'])
+                for s in (0, 1))
         if a == b:
             first = self.order[0] if self.tie_break == 'host' else self.rng.randrange(2)
         else:
@@ -655,6 +680,8 @@ class Battle(Effects):
         u, v, m = c.user, c.target, c.move
         if not m.attack:
             return
+        if self.rules_version >= 13 and u.memory['冥龙之契'] and not c.bonus:
+            c.ignore_shield = True
         if self.rules_version >= 5 and c.ignore_defense is None and self._current_attack(c, u, v):
             c.ignore_defense = u.charges.pop('下次忽略双防', 0)
         if self.experimental and self.rules_version >= 5 and not c.bonus and u.value('冰呪'):
@@ -664,6 +691,8 @@ class Battle(Effects):
             self.purge(v)
             c.crit = True
         offense, defense = ('spa', 'spd') if m.special else ('atk', 'def')
+        if not c.bonus and gear.entry_crit(self, u):
+            c.crit = True
         rate = attack_rules.crit_rate(c)
         if not c.checked_crit:
             c.crit = (c.crit or bool(u.value('必暴') or u.value('觉醒'))
@@ -693,6 +722,8 @@ class Battle(Effects):
                 power=power, attack=attack, defense=defense_stat, factor=c.factor, stab=stab,
                 coefficient=mul, roll=roll, base=raw)
         increase = attack_rules.damage_bonus(self, c, u.value('增伤') + u.temp['增伤'])
+        if u.suit:
+            increase += gear.damage_bonus(self, c) / 100
         # Preview the 2383 percentage for this roll. Guard or critical vetoes
         # still leave it available for a later attack.
         next_bonus = c.next_attack_bonus
@@ -950,6 +981,8 @@ class Battle(Effects):
             next_sure = True
         personal = bool(team_grants and m.attack and u.charges['个人下次必暴'])
         next_crit = personal or bool(team_grants and m.attack and self.party[u.side].get('下次命中必暴'))
+        if m.attack and gear.entry_crit(self, u):
+            next_crit = True
         if self.experimental and self.rules_version >= 11 and team_grants and m.attack:
             if u.spend('斥空必暴'):
                 next_crit = True
@@ -1077,6 +1110,8 @@ class Battle(Effects):
         if accuracy_stage < 0 and registry.trial_attack_has(c, 1750, rules_version=self.rules_version):
             accuracy_stage = 0
         accuracy = scaled(round(m.accuracy*100)+100*ice_sources, accuracy_stage) / 100
+        if u.suit == 476:
+            accuracy = (round(accuracy * 100) * 115 // 100) / 100
         if m.attack and '混乱' in u.status:
             accuracy *= .2
         if m.attack and '易燃' in u.status:
@@ -1237,6 +1272,8 @@ class Battle(Effects):
                 trial.landed(self, c)
             if u.value('吸血'):
                 self.heal(u, c.damage*u.value('吸血'))
+            if u.suit or v.suit:
+                self._at_action_boundary(c, gear.after_attack)
         if self.rules_version>=11 and getattr(c,'mirage',False) and not c.damage:
             self.inflict(u,v,'石化')
         move_rules.used(self, c)
@@ -1299,6 +1336,8 @@ class Battle(Effects):
                 self.trigger('end', u, self.enemy(u))
                 if self.rules_version >= 11 and u.value('后继恢复'):
                     self.heal(u, u.value('后继恢复'))
+                if u.suit:
+                    gear.end(self, u)
                 field_rules.turn_end(self, u)
                 registry.turn_end(self, u)
                 if self.experimental and self.rules_version >= 11:
@@ -1389,7 +1428,16 @@ class Battle(Effects):
                 elif not u.temp['不触发遗愿'] and not u.memory['消逝']:
                     self.trigger('fallen_at_end', u, self.enemy(u))
         self._phase('回合结束')
+        # 581. Do not discard a reserve owed to an earlier action death.
+        # A new lethal tick at or beyond this boundary defeats the group.
+        exposed = ()
+        if self.rules_version >= 13:
+            exposed = tuple(u for u in map(self.front, self.order) if u.reserve and u.hp)
         self.finish_conditions(with_hooks=True)
+        for u in exposed:
+            if not u.hp and u.reserve:
+                u.reserve = None
+                self.note(u, '回合末致死，主副位同时退场')
 
     def verdict(self, c):
         u, v = c.user, c.target
@@ -1460,6 +1508,9 @@ class Battle(Effects):
                 continue
             if u.reserve:
                 u.body, u.reserve = u.reserve, None
+                if self.rules_version >= 13:
+                    u.charges.pop('择系', None)
+                    u.marks.pop('择系', None)
                 u.effects.pop('登场先制', None)
                 u.effects.pop('固有免控', None)
                 self.note(u, f'副位接替，{u.lead}主位')
@@ -1654,6 +1705,8 @@ class Battle(Effects):
             self.front(s).acted = True
             cast = casts.get(s)
             if self.rules_version >= 6 and cast and cast.move.attack:
+                if cast.user.suit == 446:
+                    self._at_action_boundary(cast, gear.attack_end)
                 self._at_action_boundary(cast, move_rules.attack_end)
                 if self.rules_version >= 11 and self.experimental:
                     for ally in self.members(1-s):

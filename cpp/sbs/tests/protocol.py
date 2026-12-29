@@ -45,6 +45,20 @@ def check(exe):
     reject(b" " * 17000)
     reject(dict(CAST, switch_first=1))
     reject(dict(CAST, actions=[SKILL, dict(type="skill", slot=99)]))
+    # 3022 receives the team bonus before its 20% HP soul increase.
+    ordinary = [[12, 3056, 3414, 4676, 3022, 4677]] * 2
+    for bad in (None, [], [{}, {}, {}], [True, {}], [dict(suit=448), {}],
+                [dict(suit=447.0), {}], [dict(title=True), {}],
+                [dict(suit=2**32 + 447), {}], [dict(title=-1), {}],
+                [dict(titles=494), {}]):
+        reject(dict(START, equipment=bad))
+    ask(dict(START, teams=ordinary, equipment=[dict(suit=447, title=494), {}]),
+        lambda r: r["ok"] and [a-b for a, b in zip(*r["max_hp"])] == [100]*4 + [120, 100])
+    ask(dict(START, teams=ordinary, equipment=[{}, dict(suit=446, title=572)]),
+        lambda r: r["ok"] and [b-a for a, b in zip(*r["max_hp"])] == [155]*4 + [186, 155])
+    ask(dict(START, teams=ordinary),
+        lambda r: r["ok"] and r["max_hp"][0] == r["max_hp"][1])
+    ask(START)
     first = len(requests)
     ask(CAST, lambda r: r["ok"] and r["turn"] == 2 and [row[0] for row in r["pp"]] == [19, 6])
     ask(START)

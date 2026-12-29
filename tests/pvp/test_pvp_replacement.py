@@ -441,15 +441,15 @@ class KnockoutEntryEffects(unittest.TestCase):
         saved = b.snapshot(), b.rng.getstate()
         child = fork(b, 7)
         child.step('wait', 'switch:1')
-        self.assertEqual((child.front(1).maxhp, child.front(1).hp), (1069, 673))
+        self.assertEqual((child.front(1).maxhp, child.front(1).hp), (1069, 672))
         self.assertEqual((b.snapshot(), b.rng.getstate()), saved)
         b.step('wait', 'switch:1')
-        self.assertEqual((b.front(1).maxhp, b.front(1).hp, u.hp), (1069, 673, 1100))
+        self.assertEqual((b.front(1).maxhp, b.front(1).hp, u.hp), (1069, 672, 1101))
         report = b.ledger.report(b)
         self.assertEqual([(e['kind'], e['net_loss']) for e in report['events']],
-                         [('体力上限', 402), ('体力上限', 535), ('百分比', 300), ('恢复', -300), ('固定', 96)])
+                         [('体力上限', 402), ('体力上限', 535), ('百分比', 301), ('恢复', -301), ('固定', 96)])
         drain = report['events'][2]
-        self.assertEqual((drain['raw'], drain['adjusted'], drain['cover']), (534, 400, 100))
+        self.assertEqual((drain['raw'], drain['adjusted'], drain['cover']), (534, 401, 100))
         self.assertFalse(any(e['residual'] for e in report['net']))
 
     def test_double_switch_840_belongs_to_the_new_front_and_only_drains_the_leader(self):

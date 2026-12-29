@@ -1,4 +1,6 @@
 // Modified by AstraSeer for offline PvP. See cpp/sbs/NOTICE.txt.
+#include <astra_outfit_effects.h>
+#include <limits>
 #include <primitives/heal_scaling.h>
 
 #include "common.h"
@@ -91,7 +93,7 @@ R restore(C *c, A a) {
     const bool redemption = g_core->has_active_anomaly(c,s,static_cast<int>(AbnormalStatusId::StarRedemption))
         && !add11::active_layer(c,1-s,2511520);
     int effective = c->is_immune(s,ImmunityType::HEAL_BLOCK,c->currentState) ? 0 :
-                    scaled_heal_amount(amount, c->heal_mod_pct[s], redemption);
+                    scaled_heal_amount(amount, astra_outfits::healing_modifier(c, s), redemption);
     int excess = effective - (cap - p.hp);
     if (excess > 0) {
         int n = any_int_or(m[temp]), gain = std::min(excess, any_int_or(m[record]) - n);
@@ -106,7 +108,10 @@ R optimal(C *c, A a) {
     if (!onstage_has_soul_mark(c, resolve_owner_from_args(c, a), 2527)) return R::kOk;
     int s = resolve_owner_from_args(c, a), t = 1 - s;
     if (any_int_or(c->getPet(s).on_stage_storage[best], -1) != c->roundCount) return R::kOk;
-    double hi = 0, lo = 100;
+    auto& other = c->getPet(t).on_stage_storage;
+    if (c->getPet(t).soulMark.id == 2527 && other.contains(best)
+        && any_int_or(other.at(best), -1) == c->roundCount) return R::kOk;
+    double hi = 0, lo = std::numeric_limits<double>::infinity();
     // S3-2，官方 skill_types 52 只拆出圣灵、光及原双系。
     const int choices[][2]={{16,0},{12,0},{16,12}};
     for (const auto& e : choices) {
@@ -116,7 +121,7 @@ R optimal(C *c, A a) {
             lo = std::min<double>(lo, g_core->restraint_multiplier(c->getPet(t).skills[j].element, e));
     }
     c->ws.restraint_view[s] = hi;
-    if (lo < 100) c->ws.restraint_view[t] = lo;
+    if (lo < std::numeric_limits<double>::infinity()) c->ws.restraint_view[t] = lo;
     return R::kOk;
 }
 void astra_dragon_panel(C* c, int side, int slot) {

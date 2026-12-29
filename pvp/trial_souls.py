@@ -273,7 +273,8 @@ def get_hook(b, u, phase, allow_dead=False):
     if b.rules_version < 5 or not u.trial_only or not b.experimental or (not u.hp and not allow_dead):
         return None
     if phase == 'initialize':
-        if ((u.soul not in _OPENERS and not (b.rules_version >= 9 and u.soul == 2144))
+        extra = (b.rules_version >= 9 and u.soul == 2144) or (b.rules_version >= 13 and u.soul == 1914)
+        if ((u.soul not in _OPENERS and not extra)
                 or b.phase != '开局' or b.turn != 1 or u.entries
                 or not 0 <= u.slot < len(b.teams[u.side]) or b.teams[u.side][u.slot] is not u):
             return None
@@ -333,7 +334,23 @@ def after_turn(b, u, v):
         hook(b, u, v)
 
 
+_V13 = {
+    **_V11,
+    1914: replace(_V11[1914],
+                  active=_V11[1914].active + '，冥龙之契为同队 4373 增加全属性并使攻击无视护盾',
+                  missing='附伤时点、命中封禁及无上回合记录时的判定待核'),
+    1948: replace(_V11[1948],
+                  active=_V11[1948].active + '，猎物按扣减量向下取整，结束时仅恢复上限',
+                  missing=_V11[1948].missing + '，非整除时的取整待实测'),
+    2117: replace(_V11[2117],
+                  active=_V11[2117].active + '，显式抗性槽对应的受异常反应、溢出成长和最优系别',
+                  missing='未提供抗性槽位时不推断槽序。面板扣减边界、对手当前体力调整与溢出成长待实测'),
+}
+
+
 def partial_for(rules_version):
+    if rules_version >= 13:
+        return _V13
     if rules_version >= 11:
         return _V11
     if rules_version >= 10:

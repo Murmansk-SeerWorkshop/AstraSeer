@@ -177,7 +177,8 @@ def switched(b, u, transfer, entering, replacement):
 
 
 def finish_conditions(b, side):
-    if b.rules_version >= 6 and b.party[side].get('星皇之佑'):
+    if (b.rules_version >= 6 and b.party[side].get('星皇之佑')
+            and not (b.rules_version >= 13 and b.front(side).reserve)):
         b.party[side]['星皇之佑'] -= 1
     for p in b.teams[side]:
         if p.memory['蚩庸之锁'] and b.front(1-side).uid != 4676:

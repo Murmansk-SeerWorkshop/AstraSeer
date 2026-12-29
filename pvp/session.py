@@ -6,6 +6,7 @@ from .engine import Battle, CURRENT_RULES, TRIAL_NOTICE
 from .catalog import data, NAMES
 from .trace import capture, verify
 from .terms import source_versions, status_name
+from . import equipment as gear
 from . import items
 
 LEGACY = 'seer-pvp-offline/1'
@@ -149,7 +150,8 @@ def check_setup(setup, *, experimental):
 class Match:
     def __init__(self, left=LEFT, right=RIGHT, seed=1, host=0, limit=50,
                  tie_break='random', turn_end_order='host', legacy_replay=False, *, experimental=False,
-                 rules_version=CURRENT_RULES, inventory=None, standby=None, review_terms=None):
+                 rules_version=CURRENT_RULES, inventory=None, standby=None, review_terms=None,
+                 equipment=None):
         if type(seed) is not int:
             raise ValueError('种子需要整数。')
         self.setup = deepcopy(dict(left=list(left), right=list(right), seed=seed, host=host, limit=limit,
@@ -160,6 +162,8 @@ class Match:
             self.setup['review_terms'] = deepcopy(review_terms)
         if standby is not None:
             self.setup['standby'] = deepcopy(standby)
+        if equipment is not None:
+            self.setup['equipment'] = gear.normalize(equipment)
         if inventory is not None:
             self.setup['inventory'] = items.normalize(inventory)
         if experimental:

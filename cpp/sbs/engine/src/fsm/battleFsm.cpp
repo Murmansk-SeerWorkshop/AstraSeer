@@ -6,6 +6,7 @@
 #include <effects/add18_round_start.h>
 #include <fsm/battleFsm.h>
 #include <fsm/battleContext.h>
+#include <astra_outfit_effects.h>
 #include <astra_priority.h>
 #include <fsm/switch_rules.h>
 #include <fsm/state_snapshot.h>
@@ -2410,11 +2411,33 @@ void BattleFsm::handle_BattleFirstAttackDamage(BattleContext* battleContext) {
 }
 
 
+// Native SKILL_INVALID covers both a miss and a sealed move. Only a real
+// missed attack reaches these suit effects. Do not publish a generic hit.
+static void missed_attack_outfits(BattleContext* ctx, int side) {
+    using namespace astra_outfits;
+    if (ctx->ws.skill_type_view[side] == static_cast<int>(SkillType::Attribute)
+        || ctx->skill_use_seq[side] <= ctx->ws.skill_use_seq_round_start[side]) return;
+    auto& src = ctx->getPet(side);
+    if (!src.on_stage_storage.contains(missed)) return;
+    const int target = 1-side;
+    auto& dst = ctx->getPet(target);
+    if (dst.hp > 0 && wearing(ctx, target, 447))
+        heal_amount(ctx, target, 2*dst.hp < resolve_pet_max_hp(dst) ? 200 : 100);
+    if (src.hp <= 0 || dst.hp <= 0) return;
+    if (wearing(ctx, side, 447))
+        deal_pink_damage(ctx, target, 2*src.hp > resolve_pet_max_hp(src) ? 200 : 100, DamageKind::FIXED, side);
+    constexpr int quiet = 42903; // huangyu_429.cpp, earned on previous round
+    if (wearing(ctx, side, 429) && src.on_stage_storage.contains(quiet)
+        && std::any_cast<int>(src.on_stage_storage.at(quiet)) == ctx->roundCount)
+        deal_pink_damage(ctx, target, resolve_pet_max_hp(src)*15/100, DamageKind::PERCENT_VALUE, side);
+}
+
 static void emit_attack_resolved(BattleContext* ctx, int mover) {
-    if (ctx->ws.skill_exec_result[mover] == SkillExecResult::SKILL_INVALID
-        || ctx->ws.skill_type_view[mover] == static_cast<int>(SkillType::Attribute)) {
+    if (ctx->ws.skill_exec_result[mover] == SkillExecResult::SKILL_INVALID) {
+        missed_attack_outfits(ctx, mover);
         return;
     }
+    if (ctx->ws.skill_type_view[mover] == static_cast<int>(SkillType::Attribute)) return;
     ctx->event_center_.emit(BattleEvent{EventType::EVENT_ATTACK_RESOLVED, mover, 1 - mover});
     ctx->event_center_.drain(ctx, ctx->roundCount);
 }

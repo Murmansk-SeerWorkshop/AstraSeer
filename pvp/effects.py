@@ -2,6 +2,7 @@
 from .catalog import STAGES, NAMES, effectiveness, parts
 from .state import WEAK, bind_faith, is_control
 from .terms import status_name
+from . import equipment as gear
 from . import conditions, entry_fields, passives, poluo, registry, soul_arrivals, trial_passives as trial, soul_group_b_special as team_rules
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
@@ -428,6 +429,8 @@ class Effects:
                 if convert(self, dst, status):
                     status, resisted = '诅咒', False
             if blocked or resisted:
+                if resisted and dst.suit == 476:
+                    gear.resisted(self, dst)
                 self.note(dst, '免疫' + status)
                 if self.experimental:
                     team_rules.status_event(self, dst, status, immune=True)
@@ -453,6 +456,11 @@ class Effects:
                    and dst.charges['劫炎转化'] and dst is self.front(dst.side))
         if convert:
             status, turns = '烧伤', 2
+        # Transfers carry an existing deadline. Only an ordinary new status is capped.
+        if dst.suit == 476 and status == original and not convert:
+            from .state import attached_names
+            if status not in attached_names(self):
+                turns = min(turns, 2)
         stop = conditions.deadline(self, dst, status, turns, later)
         if dst.status.get(status, 0) >= stop:
             return False
@@ -470,6 +478,9 @@ class Effects:
         if first and self.rules_version >= 6 and status == '狂信' and not dst.memory['信仰对象']:
             bind_faith(dst, src)
         if first and self.experimental:
+            if self.rules_version >= 13 and dst.soul == 2117 and dst is self.front(dst.side):
+                from .soul_group_d_late import dragon_status
+                dragon_status(self, dst, status)
             team_rules.status_event(self, dst, status)
             if self.rules_version >= 11:
                 from .soul_group_c_late import status_support
@@ -577,9 +588,9 @@ class Effects:
             return gained + self.damage(u, v, amount, '百分比')
         return gained
 
-    def _recover(self, u, n, *, skill, lethal=False):
+    def _recover(self, u, n, *, skill, lethal=False, before_credit=None):
         event = self.ledger.begin(self, None, u, '恢复', n) if self.ledger is not None else None
-        gain = self._heal(u, n, skill, event, lethal=lethal)
+        gain = self._heal(u, n, skill, event, lethal=lethal, before_credit=before_credit)
         if event is not None:
             self.ledger.end(event, u, recovered=gain)
         # Credit the actual recovery even if its reaction drains HP again.
@@ -606,7 +617,7 @@ class Effects:
             return skill
         return self._acting == (u.side, u.slot, u.entries)
 
-    def _heal(self, u, n, skill, event=None, *, lethal=False):
+    def _heal(self, u, n, skill, event=None, *, lethal=False, before_credit=None):
         if not u.hp and not lethal:
             reason = '体力为零'
         elif self.ghost_prison(u):
@@ -657,6 +668,8 @@ class Effects:
         percent = u.value('受疗降低') if self.rules_version >= 5 else 0
         if self.experimental and self.rules_version >= 5:
             percent = max(percent, team_rules.heal_reduction(self, u))
+        if u.temp['天光减疗']:
+            percent = max(percent, u.temp['天光减疗'])
         if type(percent) is int and 0 < percent <= 100:
             # 761 belongs to the recipient. Overlap with a standard half-heal
             # marker provisionally uses the larger reduction just once.
@@ -664,6 +677,9 @@ class Effects:
         elif half:
             n *= .5
         n = passives.adjust_healing(self, u, n)
+        if before_credit is not None:
+            # The modifier chain and any one-use reductions have run exactly once.
+            before_credit(max(0, int(n)))
         before = u.hp
         if event:
             event['adjusted'] = max(0, int(n))
@@ -940,7 +956,13 @@ class Effects:
                     amount = amount*13//10
                 amount = self._outgoing_amount(src, amount, kind)
                 resist = passives.damage_resistance(self, dst, kind)
-                amount = amount * max(0, 100-resist) // 100
+                if self.rules_version >= 13:
+                    # PvP 2026-04-10. Only the prevented part is rounded down.
+                    amount -= amount * min(100, max(0, resist)) // 100
+                else:
+                    amount = amount * max(0, 100-resist) // 100
+                if dst.temp['影翼粉伤减免']:
+                    amount = amount * (100-dst.temp['影翼粉伤减免']) // 100
                 amount = passives.reduce_extra_damage(self, dst, kind, amount)
                 if self.rules_version >= 5 and dst.trial_only and amount > 0 and not silent:
                     reduced = self.trigger('before_extra_damage', dst, kind, amount)
@@ -962,6 +984,8 @@ class Effects:
                 ignore = cast.ignore_reduction if cast else 0
                 ceiling = .3 if src.temp['减伤上限'] else 1
                 ordinary, extra = passives.attack_reductions(self, dst, cast)
+                if dst.suit == 447:
+                    ordinary += .2 if dst.hp * 2 < dst.maxhp else .1
                 if self.rules_version >= 6 and dst.soul == 2153:
                     ordinary += poluo.reduction(self, dst)
                 if self.rules_version >= 6 and dst.temp['迎火减伤'] and not dst.turn_closed:

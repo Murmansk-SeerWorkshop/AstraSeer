@@ -460,7 +460,7 @@ class FinalWings(unittest.TestCase):
 class VersionedRules(unittest.TestCase):
     def test_new_matches_use_the_reviewed_resolver(self):
         m = Match([2724], [4468], experimental=True)
-        self.assertEqual(m.setup['rules_version'], 12)
+        self.assertEqual(m.setup['rules_version'], 13)
         self.assertTrue(m.battle.front(0).value('幻影留命'))
         self.assertTrue(m.battle.front(1).charges['永昌玺'])
 
@@ -1554,7 +1554,7 @@ class SkillAndDamageWindows(unittest.TestCase):
         b.damage(u, v, v.hp, '真实')
         self.assertEqual(v.hp, 1000)
         self.assertEqual(b.heal(v, 100), 60)
-        self.assertEqual(b.damage(u, v, 100, '百分比'), 130*85//100)  # 3586 resists 15%.
+        self.assertEqual(b.damage(u, v, 100, '百分比'), 130-130*15//100)  # 3586 resists 15%.
         self.assertEqual(b.damage(u, v, 100, '固定'), 85)
         v.close_turn()
         self.assertEqual(b.heal(v, 100), 100)

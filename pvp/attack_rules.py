@@ -50,6 +50,8 @@ def power_and_type(b, c):
     choosing = b.rules_version >= 6 and (u.temp['珀萝最优系别'] or v.temp['珀萝最优系别'])
     if b.rules_version >= 11 and (u.charges['厄难择系'] or v.charges['厄难择系']):
         choosing = True
+    if b.rules_version >= 13 and (u.charges['极龙择系'] == b.turn or v.charges['极龙择系'] == b.turn):
+        choosing = True
     if choosing:
         chosen = u.marks['择系'] if u.spend('择系') else None
         c.factor = poluo.factor(u, v, element, c.factor, chosen)
@@ -175,6 +177,8 @@ def stats(c, offense, defense, *, rules_version=CURRENT_RULES):
     # 1304 is timed. 886 is already fixed for this entire attack. If both
     # are present, provisionally use the stronger rate, never a sum.
     percent = (c.ignore_defense or 0) if rules_version >= 5 else 0
+    if u.suit == 387:
+        percent = max(percent, 15)
     if rules_version >= 4 and u.trial_only:
         timed = u.value('忽略双防')
         if type(timed) is int and 0 < timed <= 100:

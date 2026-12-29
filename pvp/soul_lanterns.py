@@ -138,7 +138,9 @@ def mark(b, u, v):
     v.memory['狩杀之的'] = 1
     if v is b.front(v.side):
         old = v.maxhp
-        b.limit_hp(v, max(1, old * 2 // 5), src=u, reason='狩杀之的')
+        # 286 specifies a 60% deduction. Track the actual rounded loss.
+        cap = old - old*60//100 if b.rules_version >= 13 else old*2//5
+        b.limit_hp(v, max(1, cap), src=u, reason='狩杀之的')
         v.memory['狩杀暂扣'] += old - v.maxhp
         v.shield += v.hp
         v.cover += v.hp

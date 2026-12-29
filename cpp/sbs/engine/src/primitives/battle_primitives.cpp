@@ -1,5 +1,6 @@
 // Modified by AstraSeer for offline PvP. See cpp/sbs/NOTICE.txt.
 // Modified by twangrbag for DeepSee R Training (2026).
+#include <astra_outfit_effects.h>
 #include <primitives/heal_scaling.h>
 #include <effects/next_anomaly_conversion.h>
 #include <effects/add11_anomaly.h>
@@ -164,9 +165,27 @@ static int resolve_anomaly_conversion(BattleContext* ctx, int target, int incomi
     return it != conv.end() ? it->second : incoming;
 }
 
+// 476 compares all six slots together, excluding damage resistances and
+// the separate complete-immunity roll. Ties do not produce a winner.
+static bool light_resists(const ResistanceSystem& r, int incoming) {
+    int best = 0, winner = -1;
+    for (int j = 0; j < kResistanceSlotCount; ++j) {
+        for (const auto& [id, points] : {r.getControlSlot(j), r.getUncontrolSlot(j)}) {
+            if (points > best) {
+                best = points;
+                winner = id;
+            } else if (points == best) {
+                winner = -1;
+            }
+        }
+    }
+    return best > 0 && winner == incoming;
+}
+
 // 没写回合数的异常随机持续 2~3 回合，各占一半；只在真正落地时抽。
-static int roll_anomaly_duration(BattleContext* ctx, int anomaly_id, int actor, int target) {
-    if (ctx->anomaly_duration_cap[target] == 2) return 2;   // 上限 2 时只有一种结果，不抽
+static int roll_anomaly_duration(BattleContext* ctx, int anomaly_id, int actor, int target,
+                                 bool converted = false) {
+    if (!converted && ctx->anomaly_duration_cap[target] == 2) return 2;   // 上限 2 时只有一种结果，不抽
     return ctx->choose_legacy_range(2, 3,
         engine_chance(EngineChanceRule::AnomalyDuration, anomaly_id, actor, target),
         ChanceSingleton::ConsumeDraw);
@@ -385,10 +404,11 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
     // 维护（挂曝/消逝时刷新），kernel 不认识任何具体印记。
     // 《异常状态》附属类“不在抗性…内”；参考 statuses.mjs 的 tab 3 不掷全免或单项抗性。
     // 仅跳过抗性判定，前面的免疫与后面的异常转化照旧。
-    int effective_resistance = 0;
+    const bool light = astra_outfits::wearing(ctx, target, 476);
+    int effective_resistance = light ? 100 : 0;
     if (channel == AnomalyChannel::Modern && reflect_depth == 0 && !attach_pierced
         && !is_subsidiary_abnormal_status(static_cast<AbnormalStatusId>(anomaly_id))
-        && pet.resistance.isResistantTo(
+        && (light ? light_resists(pet.resistance, anomaly_id) : pet.resistance.isResistantTo(
                anomaly_id,
                [&](int id, ResistanceSystem::Trial trial, int percent) {
                    effective_resistance = percent;
@@ -400,7 +420,7 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
                },
                ctx->on_stage[target] >= 0 && ctx->on_stage[target] < 6
                    ? ctx->anomaly_resist_low_penalty[target][ctx->on_stage[target]]
-                   : 0)) {
+                   : 0))) {
         const int resolved = resolve_anomaly_conversion(
             ctx, target, static_cast<int>(AbnormalStatusId::AbnormalImmunity));
         // 时点一览 §7③ → §10：自然扣减之后才产生的抵抗，下一轮仍有完整两回合。
@@ -415,6 +435,12 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
             ctx->event_center_.emit({EventType::EVENT_RESISTANCE_TRIGGERED, actor, target, effective_resistance});
         ctx->event_center_.emit(BattleEvent{EventType::EVENT_ANOMALY_RESISTED, actor, target,
                                             anomaly_id, static_cast<int>(ctx->currentState)});
+        if (light && pet.hp > 0) {
+            auto& count = pet.on_stage_storage.try_emplace(astra_outfits::resisted, 0).first->second;
+            const int rate = 30 - 5 * std::any_cast<int&>(count)++;
+            if (rate > 0)
+                heal_amount(ctx, target, pet.numericalBase[NumericalPropertyIndex::HP] * rate / 100);
+        }
         return ApplyAnomalyResult::RESISTED_BY_RESISTANCE;
     }
 
@@ -441,11 +467,11 @@ static ApplyAnomalyResult apply_anomaly_impl(BattleContext* ctx,
 
     // [6.5] 没写回合数的到这里才抽 2~3 回合：被免疫、反弹、抗性挡下的都不抽。
     if (duration_rounds <= 0) {
-        duration_rounds = roll_anomaly_duration(ctx, resolved, actor, target);
+        duration_rounds = roll_anomaly_duration(ctx, resolved, actor, target, converted);
     }
 
 
-    if (ctx->anomaly_duration_cap[target] > 0) {
+    if (!converted && ctx->anomaly_duration_cap[target] > 0) {
         duration_rounds = std::min(duration_rounds, ctx->anomaly_duration_cap[target]);
     }
 
@@ -1730,7 +1756,7 @@ static int heal_impl(BattleContext* ctx, int target, int heal_amount) {
     }
     const bool redemption = add11::anomaly_effect(ctx, target,
         static_cast<int>(AbnormalStatusId::StarRedemption));
-    int modifier = ctx->heal_mod_pct[target];
+    int modifier = astra_outfits::healing_modifier(ctx, target);
     if (heal_amount > 0 && pet.on_stage_storage.contains(-207101)) {
         auto& m = pet.on_stage_storage;
         modifier -= std::any_cast<int>(m.at(-207102));

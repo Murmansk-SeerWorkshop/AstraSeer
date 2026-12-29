@@ -544,6 +544,10 @@ class TrialDesktop(unittest.TestCase):
         self.assertTrue(game.trial_banner.isVisible())
         self.assertGreaterEqual(game.events.height(), 52)
         self.assertTrue(all(q.isVisible() and q.width() >= 135 for team in cfg.rows for q in team))
+        for pair in cfg.gear:
+            for choice in pair.values():
+                self.assertTrue(choice.isVisible())
+                self.assertGreaterEqual(choice.width(), choice.fontMetrics().horizontalAdvance('星光铸就者')+25)
         self.assertTrue(all(n.isVisible() for n in editor.move_notes if n.text()))
         game.resize(1366, 768)
         self.app.processEvents()

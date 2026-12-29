@@ -1,5 +1,6 @@
 // Modified by AstraSeer for offline PvP. See cpp/sbs/NOTICE.txt.
 // Modified by twangrbag for DeepSee R Training (2026).
+#include <astra_outfit_effects.h>
 #include <effects/add11_anomaly.h>
 #include <entities/skills.h>
 #include <numerical-calculation/calculation.h>   // checked_pct_mul（乘区溢出响亮报错）
@@ -1315,6 +1316,11 @@ std::pair<SkillExecResult, SkillResolutionFlags> Skills::execute(BattleContext* 
 
     // 执行期可用性判定（统一走 query_usage：miss + 封属性/封攻击/命中失效）
     const SkillUsageResult usage = query_usage(ctx, owner);
+    if (!ctx->active_suits[owner].empty() || !ctx->active_suits[1-owner].empty()) {
+        auto& field = ctx->getPet(owner).on_stage_storage;
+        if (usage == SkillUsageResult::MISS) field[astra_outfits::missed] = true;
+        else field.erase(astra_outfits::missed);
+    }
     if (usage == SkillUsageResult::MISS || usage == SkillUsageResult::SEALED) {
         const SkillResolutionFlags flags = resolution_flags_for(SkillExecResult::SKILL_INVALID);
         BattleEvent invalid{EventType::EVENT_SKILL_INVALID, owner, ctx->opponent(owner)};

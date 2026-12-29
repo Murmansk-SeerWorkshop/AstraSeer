@@ -74,17 +74,55 @@ def _dragon(b, u, v):
         return
     amount = v.maxhp // 5
     # Do not invent a lower stat cap or reorder the other dragon's initialization.
-    if (not amount or min(v.base[k] for k in _STATS) <= amount
+    if (not amount or (b.rules_version < 13 and min(v.base[k] for k in _STATS) <= amount)
             or (v.soul == 2117 and not v.memory['极龙记录'])):
         b.note(u, '试验 · 魂印 2117 对手面板下限或初始化顺序待核，跳过对手调整')
         return
     b.limit_hp(v, v.maxhp + amount, src=u, reason='天堂极龙兽提升对手体力上限')
     for key in _STATS:
-        v.base[key] -= amount
+        v.base[key] = max(1, v.base[key]-amount)
+    if b.rules_version >= 13:
+        # Provisional S1-2 interpretation. Preserve the absolute wound, without
+        # triggering heal listeners, extra body revivals or heal modifiers.
+        b.set_hp(v, v.hp + amount, '增加体力', src=u, reason='天堂极龙兽提升对手体力上限')
+        u.memory['极龙成长'] += 1
     _record(b, u, '对手体力上限提高，其他能力等量下降', amount=amount)
 
 
+def dragon_status(b, u, status):
+    # Do not derive slot order from a dict or from the resistance magnitude.
+    index = u.resist_slots.get(status)
+    if not index or not u.hp:
+        return
+    u.memory['极龙成长'] += 1
+    if index == 1:
+        b.pp(u, 99)
+    else:
+        b.enemy(u).give('封属' if index == 2 else '封攻', 1, later=True)
+    _record(b, u, '极龙抗性槽响应', slot=index, status=status)
+
+
 def _dragon_heal(b, u, v):
+    if b.rules_version >= 13:
+        if not u.hp:
+            return
+        amount = u.maxhp * (1 + min(3, u.memory['极龙成长'])) // 4
+        u.charges['极龙择系'] = b.turn + 1
+
+        def convert(adjusted):
+            excess = adjusted - (u.maxhp - u.hp)
+            if excess <= 0:
+                return
+            u.charges.pop('极龙择系', None)
+            room = u.memory['极龙记录'] - u.charges['极龙临时上限']
+            if room > 0:
+                gain = min(excess, room)
+                u.charges['极龙临时上限'] += gain
+                b.limit_hp(u, u.maxhp + gain, src=u, reason='极龙溢出恢复转临时上限')
+                _record(b, u, '临时体力上限', amount=gain)
+
+        b._recover(u, amount, skill=False, before_credit=convert)
+        return
     from . import passives
 
     amount = u.maxhp // 4

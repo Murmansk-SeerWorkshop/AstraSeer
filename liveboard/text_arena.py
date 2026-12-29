@@ -7,7 +7,7 @@ from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout,
                                QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QSpinBox)
-from pvp import items as supplies, session
+from pvp import equipment, items as supplies, session
 from pvp.catalog import data, loadout, NAMES, profile, skill
 from pvp.session import Match, LABELS, describe, outcome, summary
 from pvp.state import CURRENT_RULES, Unit
@@ -216,14 +216,38 @@ class Supplies(QDialog):
         return [{str(i): q.value() for i, q in bag.items() if q.value()} for bag in self.counts]
 
 
+SUIT_NAMES = {0: '无套装', 365: '银翼骑士', 387: '腐蚀者', 429: '皇御神临', 446: '天光云影',
+              447: '晨曦之星', 462: '影翼裁决', 476: '圣芒佑界'}
+TITLE_NAMES = {0: '无称号', 494: '星光之旅', 572: '岁业祓除', 300: '神话', 591: '星光铸就者',
+               236: '齐天小圣', 272: '吉光凤羽', 493: '洛林卡之星', 564: '敌月神'}
+
+
+def outfit_selector(side, title, names, bonuses, selected):
+    choice = QComboBox()
+    choice.setAccessibleName(f'{LABELS[side]}全队{title}')
+    for code, name in names.items():
+        choice.addItem(name, code)
+        if code:
+            flat = '  '.join(f'{NAMES[k]} +{n}' for k, n in zip(equipment.STATS, bonuses[code]) if n)
+            if code == 387:
+                flat = '双攻 +10%'
+            desc = f'{title} {code} · ' + (flat or '无固定面板加成')
+            choice.setItemData(choice.count()-1, desc, Qt.ItemDataRole.ToolTipRole)
+    choice.setCurrentIndex(choice.findData(selected))
+    choice.setToolTip(f'整队共用一个{title}。请填写未计套装和称号的面板。')
+    return choice
+
+
 class Formation(QDialog):
     def __init__(self, setup, parent):
         super().__init__(parent)
         self.setWindowTitle('新对战 · 阵容与配招')
-        self.resize(768, 512)
+        self.resize(800, 562)
+        self.gear = []
+        equipped = equipment.normalize(setup.get('equipment'))
         self.rows, self.edits = [], {}
         self.items, self.parked = {}, {}
-        box = layout(self, margin=14, spacing=9)
+        box = layout(self, margin=10, spacing=6)
         tools = layout(horizontal=True)
         box.addLayout(tools)
         tools.addWidget(label('对战模式', 14, bold=True))
@@ -247,7 +271,8 @@ class Formation(QDialog):
         for side, key in enumerate(('left', 'right')):
             board = panel()
             grid = QGridLayout(board)
-            grid.setSpacing(6)
+            grid.setHorizontalSpacing(6)
+            grid.setVerticalSpacing(4)
             grid.setColumnStretch(1, 1)
             line.addWidget(board, 1)
             grid.addWidget(label(LABELS[side], 16, (AQUA,ROSE)[side], True), 0, 0, 1, 3)
@@ -269,6 +294,17 @@ class Formation(QDialog):
                 grid.addWidget(label(str(i+1), color=DIM), i+1, 0)
                 grid.addWidget(q, i+1, 1)
                 grid.addWidget(edit, i+1, 2)
+            row = QHBoxLayout()
+            row.setSpacing(5)
+            grid.addLayout(row, 7, 0, 1, 3)
+            self.gear.append({})
+            for kind, title, names, bonuses in (
+                    ('suit', '套装', SUIT_NAMES, equipment.SUITS),
+                    ('title', '称号', TITLE_NAMES, equipment.TITLES)):
+                choice = outfit_selector(side, title, names, bonuses, equipped[side][kind])
+                self.gear[side][kind] = choice
+                row.addWidget(label(title, 13, DIM))
+                row.addWidget(choice, 1)
         config = QHBoxLayout()
         box.addLayout(config)
         self.seed = spinner(-2147483647, 2147483647, setup['seed'])
@@ -295,7 +331,11 @@ class Formation(QDialog):
             control.setToolTip('默认按客户端帮助 82 和术语 330，将房主视为被挑战方。可切换对照，选择随回放保存。')
             order.addWidget(label(title, color=DIM))
             order.addWidget(control, 1)
-        box.addLayout(controls(self, '开始新对战'))
+        actions = controls(self, '开始新对战')
+        note = label('套装与称号对全队生效。手填面板若已含加成，请保留「无套装」「无称号」。', 12, DIM)
+        note.setWordWrap(True)
+        actions.insertWidget(0, note, 3)
+        box.addLayout(actions)
         self.mode.currentIndexChanged.connect(self.change_pool)
         self.search.textChanged.connect(self.filter_choices)
         self.change_pool()
@@ -374,6 +414,9 @@ class Formation(QDialog):
         teams = [[self.items.get((s, i, q.currentData()), q.currentData())
                   for i, q in enumerate(slots) if q.currentData()] for s, slots in enumerate(self.rows)]
         extra = dict(inventory=deepcopy(self.inventory)) if any(self.inventory) else {}
+        selected = [{k: q.currentData() for k, q in pair.items()} for pair in self.gear]
+        if any(any(pair.values()) for pair in selected):
+            extra['equipment'] = selected
         return dict(left=teams[0], right=teams[1], seed=self.seed.value(), **extra,
                     tie_break=self.tie_break.currentData(), turn_end_order=self.turn_end_order.currentData(),
                     host=self.host.currentIndex(), limit=self.limit.value(), **self.options)
@@ -596,6 +639,7 @@ class Arena(QDialog):
         for side in (0, 1):
             u = b.front(side)
             self.names[side].setText(f'{LABELS[side]}    {u.name}     {u.hp} / {u.maxhp}')
+            self.names[side].setToolTip(f'全队套装 · {SUIT_NAMES[u.suit]}    称号 · {TITLE_NAMES[u.title]}')
             soul = soul_note(u.uid, u.soul, rules_version=b.rules_version) if experimental else ''
             self.soul_notes[side].setText(soul or f'魂印 {u.soul}')
             self.soul_notes[side].setStyleSheet(f'font-size:12px; color:{GOLD if soul else DIM};')

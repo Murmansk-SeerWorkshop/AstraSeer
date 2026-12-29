@@ -48,7 +48,10 @@ def rage(b, c):
     # Soul 622 independently permits one attempt when the skill is invalid.
     if not v.hp or not u.hp:
         return
-    if not c.invalid and (c.missed or sid not in CORE or not c.allows(CORE[sid])):
+    # A missed attack may still roll the extra action, without replaying
+    # its on-hit effects. Muting an on-hit clause remains a separate gate.
+    if not c.invalid and ((c.missed and b.rules_version < 13) or sid not in CORE
+                          or not c.allows(CORE[sid])):
         return
     if not b.chance(c.rage_chance):
         return

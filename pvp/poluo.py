@@ -68,6 +68,9 @@ def factor(u, v, element, ordinary, chosen=None):
     if u.rules_version >= 11:
         offense = offense or u.charges['厄难择系']
         defense = defense or v.charges['厄难择系']
+    if u.rules_version >= 13:
+        offense = offense or u.charges['极龙择系'] == u.turn
+        defense = defense or v.charges['极龙择系'] == v.turn
     if defense:
         if offense or chosen:
             return ordinary

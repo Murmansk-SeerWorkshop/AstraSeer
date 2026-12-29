@@ -4,6 +4,7 @@
 #include "session.hpp"
 #include <effects/spirit_lifecycle.h>
 #include <wuji_shengwu_runtime.h>
+#include <primitives/battle_primitives.h>
 #include <iostream>
 #include <functional>
 
@@ -23,6 +24,10 @@ Lineup party(int lead, int second) {
     return result;
 }
 
+Json outfits(int suit, int enemy = 0, int title = 0) {
+    return Json::array({Json{{"suit", suit}, {"title", title}}, Json{{"suit", enemy}}});
+}
+
 struct Trial {
     Teams teams;
     Callback callback;
@@ -35,15 +40,16 @@ struct Trial {
     bool pierced[2]{}, critical[2]{}, certain[2]{}, first[2]{}, guarded[2]{};
 
     using Arrange = std::function<void(ElfPet&)>;
-    static Teams setup(const Roster& pool, int lead, int enemy, int reserve, Arrange change, Arrange foe) {
+    static Teams setup(const Roster& pool, int lead, int enemy, int reserve, Arrange change, Arrange foe, const Json& gear) {
         auto initial = pool.build_teams({party(lead, reserve), party(enemy, 3056)});
         if (change) change(initial[0].elfPets[0]);
         if (foe) foe(initial[1].elfPets[0]);
+        if (!gear.is_null()) astra_gear::apply(initial, gear);
         return initial;
     }
     Trial(const Roster& pool, int lead, int enemy = 12, int reserve = 12, unsigned seed = 991,
-          Arrange change = {}, Arrange foe = {})
-        : teams(setup(pool, lead, enemy, reserve, change, foe)),
+          Arrange change = {}, Arrange foe = {}, const Json& gear = nullptr)
+        : teams(setup(pool, lead, enemy, reserve, change, foe, gear)),
           c(&callback, teams.data(), true, seed) {
         c.max_rounds = 50;
         c.effect_arg_fail_fast = true;
@@ -375,6 +381,241 @@ void xuan_panel(const Roster& pool) {
         require(f.hp(side) == 381 && f.max_hp(side) == expected,
                 "health exchange must see boosted turtle");
     }
+}
+
+void outfit_panels(const Roster& pool) {
+    Trial base(pool, 12);
+    const auto panel = base.pet().numericalBase;
+    struct Choice { int suit; std::array<int, 6> add; };
+    for (const auto& [id, delta] : std::array<Choice, 7>{{
+            {365, {}}, {387, {}}, {429, {0, 0, 55, 55, 55, 105}},
+            {446, {65, 65, 65, 65, 65, 65}}, {447, {0, 0, 0, 0, 60, 60}},
+            {462, {60, 60, 0, 0, 80, 0}}, {476, {80, 80, 80, 80, 80, 100}}
+        }}) {
+        Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(id, 0, 494));
+        const std::array<int, 6> title{30, 30, 30, 30, 25, 40};
+        require(b.c.active_suits[0] == std::vector<int>{id} && b.c.active_suits[1].empty(),
+                "full set activation " + std::to_string(id));
+        for (int i = 0; i < 6; ++i) {
+            const auto k = static_cast<Stat>(i);
+            int value = panel[k] + delta[i] + title[i];
+            if (id == 387 && i < 2) value = value*110/100;
+            require(b.pet().numericalBase[k] == value && b.pet().numericalProperties[k] == value
+                    && b.pet(1).numericalBase[k] == panel[k],
+                    "stat order or side leak " + std::to_string(id) + " #" + std::to_string(i));
+        }
+    }
+}
+
+void group_timing(const Roster& pool) {
+    for (State phase : {State::BATTLE_FIRST_MOVER_DEATH, State::BATTLE_SECOND_MOVER_DEATH,
+                         State::BATTLE_DEATH_TIMING}) {
+        Trial b(pool, 4950);
+        b.turn();
+        b.c.currentState = phase;
+        b.pet().hp = 0;
+        const bool late = phase == State::BATTLE_DEATH_TIMING;
+        const auto result = defeat_pet(&b.c, 0, 0, 1, late ? DefeatCause::EFFECT : DefeatCause::DAMAGE);
+        require((result == DefeatResult::INTERCEPTED) == !late && (b.hp() > 0) == !late,
+                "only action deaths can hand off the group lead");
+    }
+}
+
+void group_attribute(const Roster& pool) {
+    Trial b(pool, 12, 12, 4950);
+    b.turn(swap_to(1));
+    const int before = b.hp(1);
+    deal_damage(&b.c, 0, 50, DamageKind::ATTRIBUTE, 1);
+    b.c.event_center_.drain(&b.c, b.c.roundCount);
+    require(b.hp(1) == before - 50, "Yu reflects attribute damage");
+    deal_true_damage(&b.c, 0, 10, 1);
+    b.c.event_center_.drain(&b.c, b.c.roundCount);
+    require(b.hp(1) == before - 50, "Yu cannot reflect true damage");
+}
+
+void missed_dawn(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(447, 447));
+    b.large_target(1, 5000);
+    b.pet(1).hp = 2000;
+    b.pet().skills[0].must_hit = false;
+    b.pet().skills[0].accuracy = 1;
+    b.turn(0);
+    require(b.count(EventType::EVENT_SKILL_INVALID, 1) == 1, "fixture must miss");
+    require(b.count(EventType::EVENT_HEAL_RESTORED, 1, 200) == 1 &&
+            b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 200) == 1 && b.hp(1) == 2000,
+            "a missed attack still triggers both dawn effects exactly once");
+}
+
+void light_resistance(const Roster& pool) {
+    const auto build = [](ElfPet& pet) {
+        auto& r = pet.resistance;
+        r.setControlSlot(0, 0, 55);
+        r.setControlSlot(1, 8, 5);
+        r.setUncontrolSlot(0, 2, 18);
+        r.setCompleteImmunity(5);
+    };
+    Trial b(pool, 12, 12, 3056, 991, build, {}, outfits(476));
+    b.large_target(0, 1000);
+    b.pet().hp = 100;
+    b.turn();
+    require(b.pet().resistance.getControlSlot(0).second == 55, "476 must preserve configured slots");
+    for (int hp : {400, 650}) {
+        require(apply_anomaly(&b.c, 0, 0, 3, 1) == ApplyAnomalyResult::RESISTED_BY_RESISTANCE,
+                "unique primary control becomes 100");
+        require(b.hp() == hp, "476 must heal immediately, then decay by five percentage points");
+        b.c.event_center_.drain(&b.c, b.c.roundCount);
+        require(b.hp() == hp, "draining status events must not heal twice");
+    }
+    apply_anomaly(&b.c, 0, 8, 4, 1);
+    require(b.c.abnormal_status_end_round[0][8] == b.c.roundCount + 2,
+            "ordinary status cap for a non-winning slot");
+    Trial tie(pool, 12, 12, 3056, 991, [build](ElfPet& p) {
+        build(p);
+        p.resistance.setControlSlot(0, 0, 100);
+        p.resistance.setUncontrolSlot(0, 2, 100);
+        p.resistance.setCompleteImmunity(100);
+    }, {}, outfits(476));
+    tie.turn();
+    require(apply_anomaly(&tie.c, 0, 0, 3, 1) == ApplyAnomalyResult::SUCCESS,
+            "two maxima across control and weakening slots mean no winning slot");
+    require(tie.c.abnormal_status_end_round[0][0] == tie.c.roundCount + 2, "476 tied duration");
+}
+
+void royal_turns(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(429));
+    b.large_target(0, 1000);
+    b.large_target(1);
+    b.turn(0);
+    require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1) == 0, "no opening royal follow-up");
+    b.turn(0);
+    require(b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 150) == 1, "royal quiet round follow-up");
+}
+
+void corrosion_turns(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, [](ElfPet& p) {
+        p.resistance.setControlSlot(0, 0, 100);
+    }, outfits(387));
+    b.large_target(0);
+    b.large_target(1, 1200);
+    b.turn(pass, 0);
+    b.turn();
+    require(b.max_hp(1) == 1000, "387 failed paralysis on the next round takes one sixth");
+}
+
+void armor_rounding(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(462));
+    b.pet().hood_bank_.add(0, 300, 123, 0);
+    b.large_target(1);
+    b.turn(0);
+    b.turn(0);
+    require(b.boosts[0] == 80, "462 must count pre-existing cover on an unwounded entry");
+}
+
+void cloud_recovery(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(446));
+    b.large_target(0);
+    b.large_target(1);
+    b.pet(1).hp = 2000;
+    b.pet().numericalBase[Stat::SPEED] = 999;
+    b.pet().numericalProperties[Stat::SPEED] = 999;
+    b.c.event_center_.register_watcher(EventType::EVENT_SKILL_USED, 0, 0, 0, false,
+        [](BattleContext* c, const BattleEvent& e) {
+            if (e.actor == 1) heal_amount(c, 1, 400);
+        }, WatcherScope::TEAM);
+    b.turn(0, 0);
+    require(b.count(EventType::EVENT_HEAL_RESTORED, 1, 100) == 1 &&
+            b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1) == 0,
+            "446 suppresses later healing after a damaging critical");
+    b.turn(0, 0);
+    require(b.count(EventType::EVENT_HEAL_RESTORED, 1, 400) == 1 &&
+            b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1) == 1,
+            "446 non-critical adds one packet, healing restored next turn");
+}
+
+void royal_opening(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(429));
+    b.large_target(0, 1000);
+    b.pet().hp = 500;
+    b.large_target(1);
+    b.turn(pass, 0);
+    require(b.count(EventType::EVENT_HEAL_RESTORED, 0, 250) == 1 &&
+            b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 300) == 1, "429 retaliation and entry recovery");
+    b.turn(pass, 0);
+    require(b.count(EventType::EVENT_HEAL_RESTORED, 0) == 0, "429 entry recovery only once");
+}
+
+void pink_rounding(const Roster& pool) {
+    Trial b(pool, 12);
+    b.large_target(1);
+    b.c.ws.eff_fixed_resist_pct[1] = 35;
+    b.c.ws.eff_percent_resist_pct[1] = 35;
+    for (auto kind : {DamageKind::FIXED, DamageKind::PERCENT_VALUE}) {
+        const int before = b.hp(1);
+        deal_pink_damage(&b.c, 1, 101, kind, 0);
+        require(b.hp(1) == before - 66, "round only the prevented part of pink damage");
+    }
+}
+
+void silver_moves(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(365, 365));
+    b.large_target(0);
+    b.large_target(1);
+    b.turn(0, 0);
+    require(std::min(b.boosts[0], b.boosts[1]) == 30 && std::max(b.boosts[0], b.boosts[1]) == 60,
+            "silver adds 30 plus another 30 for the actual first mover");
+}
+
+void cloud_moves(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(446));
+    b.large_target(1);
+    b.turn(0);
+    require(b.critical[0] && !b.critical[1], "cloud opening critical only for wearer");
+    b.turn(0);
+    require(!b.critical[0], "cloud critical must expire");
+    b.turn(0, swap_to(1));
+    require(b.critical[0], "opponent entering triggers cloud critical");
+}
+
+void star_moves(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(447, 447));
+    b.large_target(1);
+    b.pet(1).hp = 2000;
+    b.turn(0);
+    require(b.boosts[0] == 20, "dawn above half");
+    require(b.count(EventType::EVENT_HEAL_RESTORED, 1, 200) == 1 &&
+            b.count(EventType::EVENT_TAKE_PINK_DAMAGE, 1, 200) == 1,
+            "dawn heals and deals fixed damage once each");
+}
+
+void wing_moves(const Roster& pool) {
+    Trial b(pool, 12, 12, 3056, 991, {}, {}, outfits(462));
+    b.large_target(0, 1000);
+    b.large_target(1);
+    b.pet().hp = 400;
+    b.turn(0);
+    require(b.boosts[0] == 40 && b.pet().hood_bank_.total() == 300, "wing survival");
+    b.turn(0);
+    require(b.boosts[0] == 80 && b.pet().hood_bank_.total() == 300, "wing bonus on later turn");
+}
+
+void reserve_drones(const Roster& pool) {
+    using I = NumericalPropertyIndex;
+    Trial bench(pool, 12, 12, 4258);
+    auto& p = bench.c.seerRobot[0].elfPets[1];
+    auto& initial = bench.teams[0].elfPets[1];
+    const int hp = initial.numericalBase[I::HP] + 40;
+    require(p.hp == hp && p.numericalBase[I::HP] == hp,
+            "4258 starts with five executors in reserve");
+    for (int i = 0; i < 5; ++i) {
+        auto key = static_cast<I>(i);
+        require(p.numericalBase[key] == initial.numericalBase[key] + 40 &&
+                p.numericalProperties[key] == initial.numericalProperties[key] + 40,
+                "4258 adds eight points per executor exactly once");
+    }
+    bench.turn(swap_to(1));
+    require(bench.max_hp() == hp, "4258 cannot add a second set on entry");
+    Trial lead(pool, 4258);
+    require(lead.max_hp() == hp, "4258 field and reserve use the same opening stats");
 }
 
 void protected_bench(const Roster& pool) {
@@ -2200,6 +2441,22 @@ int main(int argc, char** argv) {
         test("2436", glory);
         test("2527 opening", dragon_panel);
         test("2553 opening", xuan_panel);
+        test("team equipment", outfit_panels);
+        test("2552 handoff", group_timing);
+        test("2552 attribute", group_attribute);
+        test("447 miss", missed_dawn);
+        test("476 slots", light_resistance);
+        test("429 quiet", royal_turns);
+        test("387 trigger", corrosion_turns);
+        test("462 carried cover", armor_rounding);
+        test("446 recovery", cloud_recovery);
+        test("429 entry", royal_opening);
+        test("pink rounding", pink_rounding);
+        test("365 silver", silver_moves);
+        test("446 cloud", cloud_moves);
+        test("447 dawn", star_moves);
+        test("462 wings", wing_moves);
+        test("4258 opening", reserve_drones);
         test("2115 opening", protected_bench);
         test("1304", penetration);
         test("1767 + 1874", views);

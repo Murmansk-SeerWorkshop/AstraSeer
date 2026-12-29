@@ -1,14 +1,14 @@
 """Per-battle state. A group member owns its HP and PP, the field slot owns effects."""
 from collections import Counter
 from dataclasses import dataclass, field
-from . import unit_rules
+from . import equipment as gear, unit_rules
 from .catalog import DEFAULT, STAGES, loadout, profile, stats
 from .terms import trigger_tag
 from .peak_terms import SOULS
 
 # Shared by Battle and the trial effect compiler. File layout and roster
 # selection are independent of the rules used to resolve each action.
-CURRENT_RULES = 12
+CURRENT_RULES = 13
 
 CONTROL = ('麻痹', '疲惫', '害怕', '睡眠', '石化', '冰封', '感染', '神游', '空定', '焚烬', '诅咒', '瘫痪')
 ATTACHED = {'雷解', '星赐', '星哲', '星赎', '狂暴', '超频', '砥砺', '渐冻',
@@ -67,7 +67,8 @@ class Unit:
     rules_version = CURRENT_RULES
 
     def __init__(self, uid, side, slot, *, moves=None, panel=None, resist=None,
-                 soul=None, traits=None, advanced=None, experimental=False, **training):
+                 soul=None, traits=None, advanced=None, experimental=False, equipment=None,
+                 resist_slots=None, **training):
         if type(experimental) is not bool:
             raise ValueError('试验模式开关必须是布尔值。')
         row = profile(uid, experimental=experimental)
@@ -88,7 +89,8 @@ class Unit:
         self.skills = {s.id: s for s in loadout(uid, moves, advanced=self.advanced, experimental=experimental)}
         base = stats(uid, advanced=self.advanced, experimental=experimental, **training)
         self.iv = training.get("iv", 31)
-        self.base = unit_rules.base_panel(uid, base)
+        self.suit = equipment['suit'] if equipment else 0
+        self.title = equipment['title'] if equipment else 0
         self.rival = None
         if isinstance(traits, list):
             traits = dict.fromkeys(traits, 0)
@@ -97,13 +99,36 @@ class Unit:
                 type(v) is not int or not 0 <= v <= 5 for k, v in self.traits.items()):
             raise ValueError('可指定瞬杀、回神、顽强及 0 到 5 的特性星级。')
         if panel is not None:
-            if (not isinstance(panel, dict) or not panel.keys() <= self.base.keys()
+            if (not isinstance(panel, dict) or not panel.keys() <= base.keys()
                     or any(type(v) is not int or v <= 0 for v in panel.values())):
                 raise ValueError('面板数值必须是正整数，支持 hp、atk、def、spa、spd、spe。')
-            self.base.update(panel)
+        if self.suit or self.title:
+            raw = gear.panel({**base, **(panel or {})}, self.suit, self.title)
+            self.base = unit_rules.base_panel(uid, raw)
+        else:
+            # Preserve legacy fully resolved manual panels (including 4661).
+            self.base = unit_rules.base_panel(uid, base)
+            self.base.update(panel or {})
         self.resist = Counter(resist or {})
         if any(type(x) is not int or not 0 <= x <= 100 for x in self.resist.values()):
             raise ValueError('抗性为 0 到 100 的百分数。')
+        self.resist_slots = {}
+        if resist_slots is not None:
+            if not isinstance(resist_slots, (list, tuple)) or len(resist_slots) != 3:
+                raise ValueError('抗性槽需要三组已配置的异常名称。')
+            for pos, names in enumerate(resist_slots, 1):
+                if not isinstance(names, (tuple, list)) or len(names) > 2:
+                    raise ValueError('每个槽最多对应一种控制和一种弱化异常。')
+                seen = set()
+                for name in names:
+                    if (not isinstance(name, str) or name not in self.resist or not self.resist[name]
+                            or name in self.resist_slots or name in ('固定', '百分比', '暴击')
+                            or name not in (*CONTROL, '狂信') and name not in WEAK):
+                        raise ValueError('抗性槽需要不重复的已启用异常抗性。')
+                    if (name in WEAK) in seen:
+                        raise ValueError('同类异常不能共享一个抗性槽。')
+                    seen.add(name in WEAK)
+                    self.resist_slots[name] = pos
         self.speed_hp = 0
         if self.soul == 976 and (not panel or 'hp' not in panel):
             self.speed_hp = ((training.get('effort') or {}).get('spe', 0)//4
@@ -113,7 +138,7 @@ class Unit:
         self.body = self._body(lead)
         self.reserve = self._body(reserve) if reserve else None
         self.turn = 1
-        self.entries = self.field_turns = 0
+        self.entered_turn = self.entries = self.field_turns = 0
         self.memory = Counter()  # Numeric counters that survive switching.
         self.uses = Counter()
         self.marks = {}
@@ -129,6 +154,8 @@ class Unit:
             self.temp.pop('本回合护盾承伤', None)
             self.temp.pop('逆维矩阵减伤', None)
             self.temp.pop('逆维矩阵恢复', None)
+        if self.rules_version >= 13:
+            self.marks.pop('讨', None)  # 577 ends on leaving. 578 stays on its provider.
         for key in ('临时系别', '咒骸魂契', '后继技能先制', '后继攻击倍率', '上次入魅'):
             self.marks.pop(key, None)
         self.stages = dict.fromkeys(STAGES, 0)

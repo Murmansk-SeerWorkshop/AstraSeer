@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astra_gear.h>
 #include "roster.hpp"
 #include <cstdint>
 #include <limits>
@@ -213,10 +214,14 @@ public:
             return roster_.report();
         }
         if (request.at("op") == "reset") {
-            fields(request, {"op", "teams", "seed", "limit"});
+            if (request.contains("equipment"))
+                fields(request, {"op", "teams", "seed", "limit", "equipment"});
+            else
+                fields(request, {"op", "teams", "seed", "limit"});
             const auto seed = number(request.at("seed"), 0, UINT32_MAX);
             const auto limit = number(request.at("limit"), 1, 50);
-            const auto teams = roster_.build_teams(parse_teams(request.at("teams")));
+            auto teams = roster_.build_teams(parse_teams(request.at("teams")));
+            if (request.contains("equipment")) astra_gear::apply(teams, request.at("equipment"));
             auto fresh = std::make_unique<Match>(teams, seed, static_cast<int>(limit));
             auto view = fresh->snapshot();
             legal_ = view.at("legal");

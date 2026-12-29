@@ -136,7 +136,17 @@ def hope_reduction(b, u, kind):
 
 
 def initialize(b, u, v):
-    if u.soul == 1972:
+    if u.soul == 1914 and b.rules_version >= 13:
+        # Glossary 443. Both partners may still be in reserve.
+        for mate in b.members(u.side):
+            if mate.uid == 4373 and not mate.memory['冥龙之契']:
+                bonus = MARKS[u.soul][2][2]
+                mate.memory['冥龙之契'] = bonus
+                for key in ('atk', 'def', 'spa', 'spd', 'spe'):
+                    mate.base[key] += bonus
+                b.adjust_hp_stat(mate, bonus, '冥龙之契')
+                _note(b, u, f'冥龙之契 · 龙焉全能力 +{bonus}，攻击技能无视护盾')
+    elif u.soul == 1972:
         _seed_flower(b, u)
     elif u.soul == 1973 and not u.memory['咒怨已计数']:
         # A zero-star trait still counts. Only apply damage bonuses on entry.

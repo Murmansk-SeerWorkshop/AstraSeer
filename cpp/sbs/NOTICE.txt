@@ -7,8 +7,8 @@ revision 78049265b49cda9c0df2e118c035fb1fbd2f0e2b. Upstream engine code
 remains under Apache-2.0. See Apache-2.0.txt in this directory.
 
 Modified files under engine/ carry an AstraSeer notice. The changes cover
-turns, switch order, end-of-match, skill effects, soul effects, damage and
-recovery. AstraSeer's own contributions are subject to ../../LICENSE. The
+turns, switch order, end-of-match, skill effects, soul effects, damage,
+recovery, resistance, team suits and titles. AstraSeer's own contributions are subject to ../../LICENSE. The
 terms for third-party code, data and names are unaffected.
 
 The upstream notice below describes the upstream package. Its references

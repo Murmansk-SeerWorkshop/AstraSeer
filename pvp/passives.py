@@ -72,6 +72,9 @@ def star_aid(b, u):
         return False
     if party.get('隔绝', 0) >= b.turn and u.uid != 3291:
         return False
+    if b.rules_version >= 13 and not u.reserve:
+        # 2149. A paired ally in reserve still restricts the recipient.
+        return not b.enemy(u).reserve and not any(p.reserve for p in b.members(u.side))
     return bool(u.reserve) or not any(b.front(s).reserve for s in (0, 1))
 
 
@@ -131,7 +134,11 @@ def status_protection(b, dst, status, blocked):
 
 
 def status_resistance(b, dst, status):
-    value = armor.resistance(b, dst, status)
+    if dst.suit == 476:
+        from .equipment import status_resistance as suit_resistance
+        value = suit_resistance(dst, status)
+    else:
+        value = armor.resistance(b, dst, status)
     if b.rules_version >= 10 and b.experimental:
         value = min(100, value + dst.charges['红幕抗性·'+status])
     # 307. Evaluate the effective roll without rewriting the build.
@@ -151,7 +158,7 @@ def on_support(b, src, dst):
     if src.side == dst.side and armor.active(b, src.side, armor.WATER):
         return False
     if dst.marks.get('讨') and src.side == dst.side:
-        src.marks['连诛'] = src.marks.get('连诛', 0) + 1
+        src.marks['连诛'] = 1 if b.rules_version >= 13 else src.marks.get('连诛', 0) + 1
         b.note(src, '受到连诛')
     return True
 
@@ -409,5 +416,6 @@ def after_loss(b, src, dst, loss, kind, silent):
         b.heal(src, loss, skill=False)
     if src.lead == '御' and src.reserve and src is not dst:
         src.memory['钺蓄势'] += loss
-    if not silent and kind == '攻击' and dst.lead == '御' and dst.hp and src is not dst:
+    reflected_by_yu = kind == '攻击' or (b.rules_version >= 13 and kind == '属性')
+    if not silent and reflected_by_yu and dst.lead == '御' and dst.hp and src is not dst:
         b.damage(dst, src, loss, '真实', reason='御反伤')
