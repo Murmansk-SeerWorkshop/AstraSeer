@@ -249,6 +249,9 @@ def used(b, c):
         rong.after_attack(b, c)
     if u.hp:
         registry.move_hook(b, 'used', c)
+    elif b.pending_cast_valid(c):
+        # A pending defeat must not activate unrelated on-use effects.
+        registry.recover_before_defeat(b, c)
 
 
 def after_use(b, c):

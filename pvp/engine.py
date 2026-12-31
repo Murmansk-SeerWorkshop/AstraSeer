@@ -1,6 +1,6 @@
 """Isolated deterministic turn resolver for the roster-based text simulator."""
 import random
-from .catalog import _ArchivedId, base_damage, scaled
+from .catalog import _ArchivedId, base_damage, combo_damage, scaled
 from .state import Unit, Cast, CONTROL, CURRENT_RULES, follows
 from .effects import Effects
 from .ledger import Ledger
@@ -59,6 +59,7 @@ class Battle(Effects):
         self.pending = ()
         self._at_start = False
         self._acting = None
+        self._action_side = None  # Includes extra actions, unlike the unit-specific healing window.
         self._started_turn = self._prepared_turn = 0
         self.log = []
         self.teams = []
@@ -470,7 +471,13 @@ class Battle(Effects):
     def _leave(self, side, entering, replacement):
         old = self.front(side)
         if not entering and not replacement and self.rules_version >= 11 and old.hp and old.memory['诡符']:
-            self.set_hp(old, max(1, old.hp-50*old.memory['诡符']), '直接扣除', reason='诡符')
+            loss = min(old.hp - 1, 50 * old.memory['诡符'])
+            if self.rules_version >= 15:
+                # 229. This mark persists when its owner leaves the field.
+                owner = next((p for p in self.teams[1-side] if p.soul == 1747), self.enemy(old))
+                self.damage(owner, old, loss, '真实', reason='诡符')
+            else:
+                self.set_hp(old, old.hp - loss, '直接扣除', reason='诡符')
         if self.rules_version >= 13 and old.slot == 0:
             self.party[side].pop('星皇之佑', None)
         transfer = field_rules.transfer(self, old, entering, replacement)
@@ -479,6 +486,10 @@ class Battle(Effects):
             registry.leave(self, old, reason='驱逐' if entering else '主动')
         if self.rules_version >= 6:
             old.memory.pop('待驱逐场次', None)
+        if self.rules_version >= 15:
+            # A rescued ally may fall again before the next operation. Its
+            # replacement remains free to act, Shenliu retains the entry effect.
+            self.party[side].pop('神流驱逐', None)
         if self.rules_version >= 11 and self.experimental and old.value('多维一心'):
             self.party[side]['多维一心'] = (old.slot, old.value('多维一心'))
         old.reset_field()
@@ -744,22 +755,31 @@ class Battle(Effects):
             c.multiplier *= 1+u.value('暴击增伤')
         stab = attack_rules.power_and_type(self, c)
         mul = c.factor * (1.5 if stab else 1)
+        combined = self.rules_version >= 15 and c.hits > 1
+        resistance = None
         if c.crit:
             resistance = passives.damage_resistance(self, v, '暴击')
-            mul *= 2 * max(0, 100-resistance)/100
+            if not combined:
+                mul *= 2 * max(0, 100-resistance)/100
             if self.rules_version >= 11 and v.memory['诡符']:
-                mul *= 1 + .15*v.memory['诡符']
+                if combined:
+                    c.multiplier *= 1 + .15*v.memory['诡符']
+                else:
+                    mul *= 1 + .15*v.memory['诡符']
         power = c.power // 2 if '烧伤' in u.status else c.power
         attack, defense_stat = attack_rules.stats(c, offense, defense, rules_version=self.rules_version)
         # A legal custom panel of 1 can round down to 0 after a stage drop.
         c.applied_attack = attack
         defense_stat = max(1, defense_stat)
         roll = self.rng.randint(217, 255)
-        raw = base_damage(power, attack, defense_stat, mul, roll)
+        raw = (combo_damage(power, attack, defense_stat, mul, roll, c.hits, resistance)
+               if combined else base_damage(power, attack, defense_stat, mul, roll))
         if self.ledger is not None:
             c.__dict__.setdefault('_formula', {}).update(
                 power=power, attack=attack, defense=defense_stat, factor=c.factor, stab=stab,
                 coefficient=mul, roll=roll, base=raw)
+            if combined:
+                c._formula.update(hits=c.hits, crit_resist=resistance, per_hit=raw // c.hits)
         increase = attack_rules.damage_bonus(self, c, u.value('增伤') + u.temp['增伤'])
         if self.rules_version >= 14 and c.id == 38696 and not c.bonus:
             increase += shenliu.elements(u).count(2) * shenliu.ROWS[38696, 2648][0] / 100
@@ -826,12 +846,15 @@ class Battle(Effects):
                 if previous[1]:
                     c.before_multiplier = c.multiplier / previous[1]
                 power = c.power // 2 if '烧伤' in u.status else c.power
-                raw = base_damage(power, attack, defense_stat, mul, roll)
+                raw = (combo_damage(power, attack, defense_stat, mul, roll, c.hits, resistance)
+                       if combined else base_damage(power, attack, defense_stat, mul, roll))
                 c.raw = max(c.floor, u.value('最低伤害'), int(raw * c.multiplier))
                 if '沸涌' in v.status:
                     c.raw = max(c.raw, v.maxhp*(5 if c.crit else 3)//10)
                 if self.ledger is not None:
                     c._formula.update(power=power, base=raw, multiplier=c.multiplier)
+                    if combined:
+                        c._formula['per_hit'] = raw // c.hits
         if c.next_attack_bonus is None and next_bonus is not None:
             c.next_attack_bonus = next_bonus
             if next_bonus:
@@ -871,6 +894,41 @@ class Battle(Effects):
 
     def resolve_hit(self, c):
         return registry.hit(self, c)
+
+    def _legacy_combo_hits(self, c, inherited, next_crit):
+        """Preserve separate rolls, damage packets and RNG state for recordings through v14."""
+        u, v, m, first = c.user, c.target, c.move, c.first
+        for index in range(1, c.hits):
+            if c.invalid or c.interrupted or not u.hp or not v.hp:
+                break
+            segment = Cast(u, v, m, first, power=c.power, segment=index,
+                           original_id=c.original_id, prophecy=c.prophecy,
+                           crit=next_crit, damage_guard=c.damage_guard,
+                           multiplier=inherited*c.before_multiplier, ignore_defense=c.ignore_defense,
+                           ignore_positive_defense=c.ignore_positive_defense, reflect_guard=c.reflect_guard,
+                           immunity_guard=c.immunity_guard, half_guards=c.half_guards,
+                           next_attack_bonus=c.next_attack_bonus, ignored_shield=c.ignored_shield,
+                           ignore_shield=self.rules_version >= 5 and u.trial_only and c.ignore_shield,
+                           hit_multiplier=c.hit_multiplier,
+                           pierce=self.rules_version >= 3 and c.pierce,
+                           hit_muted=c.hit_muted, bypass=c.bypass)
+            if self.rules_version>=11 and self.experimental:
+                from .trial_hunts import continue_segments
+                continue_segments(c,segment)
+            self.strike(segment)
+            if u.trial_only:
+                registry.trial_event(self, u, 'segment_hit', segment, index)
+            c.damage_guard |= segment.damage_guard
+            c.ignored_positive_defense |= segment.ignored_positive_defense
+            c.reflect_guard |= segment.reflect_guard
+            c.immunity_guard |= segment.immunity_guard
+            c.half_guards = segment.half_guards
+            c.ignored_shield = segment.ignored_shield
+            c.raw += segment.raw
+            c.damage += segment.damage
+            c.crit |= segment.crit
+            if self.rules_version >= 3:
+                c.limited = c.damage < c.raw
 
     def execute(self, u, mid, first):
         if self.ledger is not None:
@@ -1227,37 +1285,16 @@ class Battle(Effects):
                 self.party[u.side].pop('下次命中必暴', None)
                 if personal:
                     c.personal_crit = u.spend('个人下次必暴')
-            for index in range(1, c.hits):
-                if c.invalid or c.interrupted or not u.hp or not v.hp:
-                    break
-                segment = Cast(u, v, m, first, power=c.power, segment=index,
-                               original_id=c.original_id, prophecy=c.prophecy,
-                               crit=next_crit, damage_guard=c.damage_guard,
-                               multiplier=inherited*c.before_multiplier, ignore_defense=c.ignore_defense,
-                               ignore_positive_defense=c.ignore_positive_defense, reflect_guard=c.reflect_guard,
-                               immunity_guard=c.immunity_guard, half_guards=c.half_guards,
-                               next_attack_bonus=c.next_attack_bonus, ignored_shield=c.ignored_shield,
-                               ignore_shield=self.rules_version >= 5 and u.trial_only and c.ignore_shield,
-                               hit_multiplier=c.hit_multiplier,
-                               pierce=self.rules_version >= 3 and c.pierce,
-                               hit_muted=c.hit_muted, bypass=c.bypass)
-                if self.rules_version>=11 and self.experimental:
-                    from .trial_hunts import continue_segments
-                    continue_segments(c,segment)
-                self.strike(segment)
-                if u.trial_only:
-                    registry.trial_event(self, u, 'segment_hit', segment, index)
-                c.damage_guard |= segment.damage_guard
-                c.ignored_positive_defense |= segment.ignored_positive_defense
-                c.reflect_guard |= segment.reflect_guard
-                c.immunity_guard |= segment.immunity_guard
-                c.half_guards = segment.half_guards
-                c.ignored_shield = segment.ignored_shield
-                c.raw += segment.raw
-                c.damage += segment.damage
-                c.crit |= segment.crit
-                if self.rules_version >= 3:
-                    c.limited = c.damage < c.raw
+            if self.rules_version >= 15 and c.hits > 1 and u.trial_only:
+                # Per-hit clauses (1172, 1454, 1141) keep their separate attempts.
+                # Do not allocate or resolve another red packet for those callbacks.
+                if any(sid == c.id for sid, _ in trial_effects.listeners(u, 'segment_hit', self.rules_version)):
+                    for index in range(1, c.hits):
+                        if not u.hp or not v.hp or not self._current_attack(c, u, v):
+                            break
+                        registry.trial_event(self, u, 'segment_hit', c, index)
+            if self.rules_version < 15 and c.hits > 1:
+                self._legacy_combo_hits(c, inherited, next_crit)
         elif m.attack and self.ledger is not None:
             self.ledger.blocked(self, c, '闪避' if c.evaded else '技能无效' if c.invalid else '未命中')
         if c.invalid or c.missed:
@@ -1332,6 +1369,19 @@ class Battle(Effects):
         if self.rules_version >= 10 and self.experimental:
             entry_fields.opponent_used(self, c)
         move_rules.after_use(self, c)
+        if c.xuan_pending_loss:
+            loss, c.xuan_pending_loss = c.xuan_pending_loss, 0
+            if u.hp and v.hp and self._current_attack(c, u, v):
+                trial.invoke(self, u, 'dealt_damage', '攻击', loss, c)
+
+    def in_action_window(self, u):
+        # An isolated primitive may be run with the source and use already
+        # supplied. A real turn must match the active side, including extras.
+        if self._action_side is not None:
+            return self._action_side == u.side
+        if self._acting is not None:
+            return self._acting[0] == u.side
+        return self.phase == '选招' and not u.acted
 
     def action_start(self, u, action):
         if self.rules_version >= 6:
@@ -1752,6 +1802,7 @@ class Battle(Effects):
         casts = {}
         interrupted = False
         for s in self.initiative:
+            self._action_side = s
             action = commands[s]
             u = self.front(s)
             self._phase('先手行动' if s == self.initiative[0] else '后手行动')
@@ -1785,6 +1836,7 @@ class Battle(Effects):
                 self._at_action_boundary(cast, move_rules.extra_action)
             if self.rules_version >= 11 and self.experimental:
                 star_dial.returning(self, self.front(s))
+            self._action_side = None
             if s == self.initiative[0] and any(not self.front(i).hp for i in self.order):
                 interrupted = True
                 self.log.append('先手行动后有精灵体力归零，战斗阶段中断。')

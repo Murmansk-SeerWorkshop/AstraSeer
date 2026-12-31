@@ -2241,6 +2241,46 @@ def _recurring(b, c, eid, a):
     return False
 
 
+def _zero_hp_drain(b, c, args):
+    # 1674 (2026-11-27). A target at zero before the KO gate still
+    # supplies the maximal-HP base. Do not hit that target a second time.
+    if not b.pending_cast_valid(c):
+        return 0
+    u, v = c.user, c.target
+    requested = v.maxhp // args[1]
+    if not v.hp:
+        return b._recover(u, requested, skill=True, lethal=True)
+    lost, unreceived = b.pink_result(u, v, requested)
+    if lost:
+        if b.pending_cast_valid(c):
+            b._recover(u, lost, skill=True, lethal=True)
+        return lost
+    return b.damage(u, v, args[2], '真实') if v.hp and unreceived else 0
+
+
+def recover_before_defeat(b, c):
+    """Only the two documented active windows can run after a lethal reaction."""
+    u, v = c.user, c.target
+    key = _PULSES[1674][0]
+    sid = u.value(key)
+    if sid and sid in u.skills:
+        for eid, args in _plan(sid, b.rules_version).pulses:
+            if eid == 1674:
+                _record(b, c, '试验·'+key, eid, args, _zero_hp_drain(b, c, args))
+                break
+    key = '随招回血低血附伤'
+    sid = u.value(key)
+    if sid and b.pending_cast_valid(c):
+        for source, hook in listeners(u, 'used', b.rules_version):
+            if source == sid and hook.eid == 927:
+                low = u.hp * hook.args[2] < u.maxhp
+                gained = b._recover(u, u.maxhp // hook.args[1], skill=True, lethal=True)
+                if gained and low:
+                    b.damage(u, v, gained, '百分比')
+                _record(b, c, '试验·'+key, 927, hook.args, gained)
+                break
+
+
 def used(b, c):
     """Recurring effects owned by trial kits. Shared markers remain in after_use."""
     u, v = c.user, c.target
@@ -2284,20 +2324,22 @@ def used(b, c):
             low = u.hp*args[2] < u.maxhp
             result = b.damage(u, v, v.maxhp//args[1], '百分比')
             b.heal(u, result*(2 if low else 1))
+        elif eid == 1674 and b.rules_version >= 15 and not (u.hp and v.hp):
+            result = _zero_hp_drain(b, c, args)
         elif eid in (1531, 1674, 1892):
             # "未受到" checks the result of this damage, including full cover.
             # Unlike 1647 it is not an immunity check. True damage never heals.
             if eid == 1531:
-                result = b.damage(u, v, args[1], '固定')
+                result, unreceived = b.pink_result(u, v, args[1], '固定')
                 fallback = args[1]
             elif eid == 1674:
-                result = b.drain(u, v, v.maxhp//args[1])
+                result, unreceived = b.pink_result(u, v, v.maxhp//args[1], drain=True)
                 fallback = args[2]
             else:
                 n = args[1]*(2 if u.hp*args[2] < u.maxhp else 1)
-                result = b.drain(u, v, n, '固定')
+                result, unreceived = b.pink_result(u, v, n, '固定', drain=True)
                 fallback = args[3]
-            if not result and u.hp and v.hp:
+            if unreceived and u.hp and v.hp:
                 result = b.damage(u, v, fallback, '真实')
         elif eid == 1695 and u.hp == u.maxhp:
             result = b.damage(u, v, u.maxhp//args[2], '百分比')

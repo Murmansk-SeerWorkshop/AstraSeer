@@ -128,6 +128,17 @@ def base_damage(power, attack, defense, multiplier, roll):
     return int((42*power*attack + 100*defense)*multiplier*roll/(50*defense*255))
 
 
+def combo_damage(power, attack, defense, multiplier, roll, hits, crit_resist=None):
+    """Ordinary one-turn combo. See MECHANICS_REFERENCES 137, 139 and 140."""
+    if power <= 0 or not multiplier:
+        return 0
+    typed = int((42*power*attack + 100*defense)*multiplier / (50*defense))
+    per_hit = typed * roll // 255
+    if crit_resist is not None:
+        per_hit = 2 * int(per_hit * max(0, 100-crit_resist) // 100)
+    return per_hit * hits
+
+
 @lru_cache(None)
 def data(*, experimental=False):
     if experimental:

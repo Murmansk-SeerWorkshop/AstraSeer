@@ -3,7 +3,7 @@
 #include <fsm/battleContext.h>
 
 // SeerAPI 609-620. Integer keys stay copyable across the core and plugin DLLs.
-// Per-carrier FIFO survives switching. Rites and miracles belong to the side.
+// Per-entry elements. Rites and miracles belong to the side.
 namespace shenliu {
 using I = NumericalPropertyIndex;
 enum Key {
@@ -69,12 +69,14 @@ inline void complete(BattleContext* c, int s, int k) {
     c->plugin_storage[group(s,k,true)] = 1;
 }
 inline void round_end(BattleContext* c, int s) {
-    for (auto& p : c->seerRobot[s].elfPets) {
-        if (!owner(p) || code(p)<100) continue;
-        const int k = kinds(code(p));
-        if (active(c,s,k)) {
-            assign(p,0);
-            complete(c,s,k);
+    if (c->on_stage[s] >= 0 && c->on_stage[s] < 6) {
+        auto& p = c->getPet(s);
+        if (owner(p) && p.hp > 0 && code(p) >= 100) {
+            const int k = kinds(code(p));
+            if (active(c,s,k)) {
+                assign(p,0);
+                complete(c,s,k);
+            }
         }
     }
     for (int k=1; k<=3; ++k) {

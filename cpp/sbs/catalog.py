@@ -93,8 +93,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--seerapi", type=Path, help="export optional diagnostic inputs instead")
     args = parser.parse_args()
-    if state.CURRENT_RULES not in (13, 14) or len(native_roster()) != 242:
-        raise SystemExit("expected Python rule 13 or 14 and the 242-species catalog")
+    if state.CURRENT_RULES not in (13, 14, 15) or len(native_roster()) != 242:
+        raise SystemExit("expected Python rule 13, 14 or 15 and the 242-species catalog")
     if args.seerapi:
         data, expected = learnset(args.seerapi.resolve(strict=True)), LEARNSET
     else:

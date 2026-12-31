@@ -16,6 +16,89 @@ def apply(b, u, v, mid, eid):
     return sl.hit(b, Cast(u, v, u.skills[mid], True), eid, sl.ROWS[mid, eid])
 
 
+class ShenliuDeparture(TestCase):
+    """On-stage bonuses and side-wide miracles have different lifetimes."""
+
+    def test_departure_removes_stats_but_keeps_team_rites(self):
+        b = Match([4982, 3056], [4982], seed=42, experimental=True).battle
+        u = b.front(0)
+        hp, attack = u.maxhp, u.base['atk']
+        sl.assign(b, u, (1, 3))
+        sl.complete(b, u, '偏光')
+        b.switch(0, 1)
+        self.assertEqual(sl.elements(u), ())
+        self.assertEqual((u.maxhp, u.hp, u.base['atk']), (hp, hp, attack))
+        self.assertTrue(sl.active(b, 0, '和谐'))
+        b.switch(0, 0)
+        self.assertEqual(sl.elements(u), ())
+        self.assertEqual(sl.miracles(b, 0), ['偏光'])
+
+    def test_knocked_out_owner_does_not_complete_rite(self):
+        b = Match([4982, 3056], [4982], seed=42, experimental=True).battle
+        u = b.front(0)
+        sl.assign(b, u, (2, 2, 2))
+        b.damage(b.front(1), u, 2000, '真实')
+        self.assertEqual(u.hp, 0)
+        sl.end_round(b, 0)
+        self.assertEqual(sl.miracles(b, 0), [])
+
+    def test_bench_rescue_is_a_targeted_effect(self):
+        for enemy in ((4000, 3056), (3056, 4000), (4930, 3056), (3056, 4930)):
+            with self.subTest(enemy=enemy):
+                b, u, v = battle((3056, 4982), enemy, version=15)
+                b.damage(v, u, 1800, '真实')
+                self.assertEqual(u.hp, 0)
+                self.assertNotIn('神流驱逐', b.party[0])
+                self.assertFalse(b.teams[0][1].memory['神流已救'])
+                self.assertEqual(bool(b.party[0].get('水之掩藏')), 4930 in enemy)
+
+    def test_own_armor_does_not_block_rescue_and_current_field_does_not_block_arrival(self):
+        b, u, v = battle((3056, 4982, 4930), (3056,), version=15)
+        b.damage(v, u, 1800, '真实')
+        self.assertEqual(u.hp, 1)
+        b.party[0]['水之掩藏'] = b.turn + 4
+        v.stages['atk'] = 2
+        b.turn += 1
+        b._next_operation()
+        self.assertEqual((b.front(0).uid, v.stages['atk']), (4982, 0))
+
+    def test_rescued_ally_ko_does_not_expel_the_replacement(self):
+        for version, expected in ((14, 4982), (15, 3156)):
+            with self.subTest(version=version):
+                b, u, v = battle((3056, 4982, 3156), version=version)
+                b.damage(v, u, 1800, '真实')
+                self.assertEqual((u.hp, b.party[0]['神流驱逐']), (1, 2))
+                b.damage(v, u, 1800, '真实')
+                b.resolve_ko()
+                self.assertEqual(b.pending, (0,))
+                b.step('switch:2', 38695)
+                self.assertEqual(b.front(0).uid, expected)
+                if version >= 15:
+                    self.assertNotIn('神流驱逐', b.party[0])
+                    self.assertTrue(b.committed(1))
+                    v.stages['atk'] = 2
+                    b.switch(0, 1)
+                    self.assertEqual((v.stages['atk'], len(sl.miracles(b, 0))), (0, 3))
+
+    def test_first_empty_arrival_does_not_waste_followup(self):
+        b = Match([3056, 4982, 3156], [4982], seed=42, experimental=True).battle
+        u, v = b.front(0), b.front(1)
+        b.damage(v, u, 1800, '真实')
+        b.turn += 1
+        b._next_operation()
+        p = b.front(0)
+        self.assertEqual((p.uid, p.memory['神流救援']), (4982, 1))
+        b.switch(0, 2)
+        v.stages['atk'] = 2
+        b.switch(0, 1)
+        self.assertEqual((p.memory['神流救援'], v.stages['atk']), (2, 0))
+        self.assertEqual(len(sl.miracles(b, 0)), 3)
+        b.switch(0, 2)
+        v.stages['atk'] = 2
+        b.switch(0, 1)
+        self.assertEqual(v.stages['atk'], 2)
+
+
 class Shenliu(TestCase):
     def test_versioned_coverage(self):
         mids = [m['id'] for m in trial.roster()[4982]['skills']]

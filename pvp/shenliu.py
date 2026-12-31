@@ -1,4 +1,4 @@
-"""神流 (4982, 2183/2584). SeerAPI 609–620, trial rules 14.
+"""神流 (4982, 2183/2584). SeerAPI 609–620, trial rules 14 and later.
 
 The party owns rituals and miracles. The element FIFO belongs to the carrier.
 See docs/shenliu.md for the deliberately provisional timing decisions.
@@ -74,6 +74,12 @@ def enter(b, u, v):
             u.give('免异常', 3)
 
 
+def leave(b, u, v, reason):
+    # Elements follow the current entry. Miracles and rescue credit have longer lifetimes.
+    if elements(u):
+        assign(b, u, ())
+
+
 def used(b, c):
     u = c.user
     if not owner(u):
@@ -118,7 +124,7 @@ def end_round(b, side):
         else:
             b.drain(u, v, v.maxhp * (2 if u.hp * threshold < u.maxhp else 1) // divisor)
     for p in b.members(side):
-        if not owner(p):
+        if not owner(p) or (b.rules_version >= 15 and (p is not u or not p.hp)):
             continue
         points = elements(p)
         if len(points) == 3 and active(b, side, r := RITES[len(set(points))-1]):
@@ -146,8 +152,13 @@ def survive(b, dst):
         return
     from .soul_group_b_special import blocks_bench_target
     for p in b.members(dst.side):
-        if (owner(p) and p.hp and not p.memory['神流已救']
-                and not blocks_bench_target(b, p, dst)):
+        if not owner(p) or not p.hp or p.memory['神流已救']:
+            continue
+        # The rescue targets an ally from the bench (552). The later entry
+        # effect has a different source and is deliberately not gated here.
+        allowed = (b.bench_target(p, dst) if b.rules_version >= 15
+                   else not blocks_bench_target(b, p, dst))
+        if allowed:
             _verified(2183, 2584, (1, 0))
             p.memory['神流已救'] = 1
             if b._recover(dst, 1, skill=False, lethal=True) and dst.hp:
@@ -236,3 +247,4 @@ def hit(b, c, eid, a):
 
 
 HOOKS = {'enter': enter, 'finish': finish, 'allow_zero_pp': allow_zero_pp}
+HOOKS_V15 = {**HOOKS, 'leave': leave}
