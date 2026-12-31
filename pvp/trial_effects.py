@@ -612,6 +612,8 @@ def _effect(sid, eid, a):
         return fx.clear().then(fx.give('输出上限', *a, start=fx.ON_ACTION, foe=True))
     if eid == 2158 and len(a) == 1:
         return fx.cleanse().then(fx.inflict(status_name(a[0])))
+    if (sid, eid, a) == (38708, 636, (1, 2)):
+        return fx.undebuff().then(fx.inflict(status_name(a[1])))
     if eid == 636 and len(a) == 2 and a[0] == 0:
         return fx.clear().then(fx.inflict(status_name(a[1])))
     if eid in (1297, 1399) and len(a) == 2 and a[1] > 0:
@@ -864,6 +866,10 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             continue
         eid, a = row[0], tuple(row[1])
         added = rules_version >= 11 and a == _ADDED_11.get(eid, {}).get(sid)
+        if rules_version >= 13 and (sid, eid, a) in (
+                (38695, 1138, (100, 5, 100, 15)), (38695, 1398, (100, 15, 100, 5)),
+                (38697, 1767, ())):
+            added = True
         # A verdict purge on 38625 would also undo its own 478, even before
         # the seal becomes active. Keep this interaction pending confirmation.
         if sid == 38625 and eid == 1962:
@@ -882,6 +888,12 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             tag = trigger_tag(eid)
         except KeyError:
             tag = None
+        if rules_version >= 13 and (sid, eid, a, tag) == (38697, 2649, (), 'iconInherent'):
+            flush()
+            inherent.add(eid)
+            invalid.append((eid, a))
+            flags[i] = True
+            continue
         if rules_version >= 11:
             # Glossary 544/545 and the twin blades are carried, never on-hit.
             if (tag == 'iconInherent' and ((sid, eid, a) in (
@@ -2147,6 +2159,8 @@ def hit(b, c):
 
 def _on_invalid(b, c, eid, args):
     u, v = c.user, c.target
+    if eid == 2649:
+        return bool(b.heal(u, u.maxhp))
     if eid == 1794:
         b.heal(u, u.maxhp//args[0])
         u.charges['减半'] = args[1]  # Only the reviewed 50% shape can use this charge.

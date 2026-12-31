@@ -39,7 +39,7 @@ class RosterExercise(TestCase):
         trial = data(experimental=True)
         all_cases = ex.combinations()
         defaults = ex.combinations(default_only=True)
-        self.assertEqual((len(all_cases), len(defaults)), (6061, 4741))
+        self.assertEqual((len(all_cases), len(defaults)), (6078, 4758))
         self.assertEqual(set(all_cases), {(uid, s, m['id']) for uid, p in trial.items()
                                          for s in ([m['id'] for m in p['souls']] or [None]) for m in p['skills']})
         self.assertEqual(set(defaults), {(uid, p['souls'][-1]['id'] if p['souls'] else None, m['id'])
@@ -47,7 +47,7 @@ class RosterExercise(TestCase):
         self.assertIn((4861, 2046, 38237), all_cases)
         self.assertNotIn((4861, 2046, 38236), all_cases)  # Conflicting source titles.
         self.assertEqual(ex.probe(4861, 2046, 38236, 10390)['failure']['stage'], 'setup')
-        self.assertEqual((len(data()), len(trial)), (24, 241))
+        self.assertEqual((len(data()), len(trial)), (24, 242))
         self.assertNotIn(2724, data())
 
     def test_unlock_uses_two_real_setup_steps_in_a_trial_replay(self):
@@ -65,6 +65,17 @@ class RosterExercise(TestCase):
                 self.assertIs(saved['setup']['experimental'], True)
                 self.assertEqual([s['commands'] for s in saved['steps']],
                                  [[28325, foe], [28326, foe], [28328, foe]])
+
+    def test_chaofeng_locks_before_the_last_replacement_and_executes_once(self):
+        for version in (12, 13):
+            for foe in ex.COMMANDS:
+                with self.subTest(version=version, foe=foe), patch.object(Match, 'replay', wraps=Match.replay) as replay:
+                    result = ex.probe(4871, 2058, 38272, foe, rules_version=version)
+                    self.assertIsNone(result['failure'])
+                    self.assertTrue(result['executed'] and result['replay_ok'])
+                    saved = replay.call_args.args[0]
+                    expected = [[38272, 'switch:1'], ['wait', foe]] if version == 13 else [[38272, foe]]
+                    self.assertEqual([step['commands'] for step in saved['steps'][3:]], expected)
 
     def test_zero_pp_fifth_depends_on_selected_soul(self):
         old = ex.probe(3711, 987, 38319, 10390)
@@ -188,7 +199,8 @@ class RosterExercise(TestCase):
         ranked = ex.roster_ids('ranked120')
         self.assertEqual([len(ids) for ids in (old, new, december, ranked)], [164, 77, 222, 120])
         self.assertEqual(december - old, new)
-        self.assertEqual(ex.roster_ids('all'), old | new)
+        self.assertEqual(ex.roster_ids('supplement'), {4982})
+        self.assertEqual(ex.roster_ids('all'), old | new | {4982})
         self.assertEqual(sum(u in ranked for u, _, _ in ex.combinations(default_only=True)), 2386)
         with redirect_stdout(StringIO()) as out, patch.object(Match, 'replay', wraps=Match.replay) as replay:
             code = ex.main(['--roster', 'added', '--uid', '4646', '--foe', '10390',
@@ -199,6 +211,12 @@ class RosterExercise(TestCase):
             for side in ('left', 'right'):
                 self.assertTrue(all(row['uid'] in new for row in call.args[0]['setup'][side]))
 
+    def test_supplement_teams_start_with_new_member_plus_five_distinct_allies(self):
+        import random
+        for team in ex._teams(False, random.Random(42), 'supplement'):
+            self.assertEqual(team[0], dict(uid=4982, soul=2183))
+            self.assertEqual(len({row['uid'] for row in team}), 6)
+
     def test_smoke_limits_battles_without_shrinking_catalog(self):
         with redirect_stdout(StringIO()) as out:
             code = ex.main(['--smoke', '--json'])
@@ -206,7 +224,7 @@ class RosterExercise(TestCase):
         result = json.loads(out.getvalue())
         counts, probes = result['catalog'], result['probes']
         self.assertEqual([counts[k] for k in ('pets', 'skills', 'souls', 'pairs', 'combinations')],
-                         [241, 3668, 301, 4741, 6061])
+                         [242, 3685, 302, 4758, 6078])
         self.assertGreater(probes['executed'], 0)
         self.assertEqual(probes['cases'], 2 * result['selected']['combinations'])
         self.assertLess(probes['cases'], 2 * counts['combinations'])

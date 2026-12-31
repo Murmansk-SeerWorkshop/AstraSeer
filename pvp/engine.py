@@ -17,7 +17,8 @@ def trial_notice(size):
     return f'{size} 精灵试验对战 · 未实现的词条跳过，不计入正式评测。'
 
 
-TRIAL_NOTICE = trial_notice(241)
+# The retired 242-entry roster included 波克尔. Its banner enables archive-only IDs.
+TRIAL_NOTICE = trial_notice(242) + '（含神流）'
 
 
 class Battle(Effects):

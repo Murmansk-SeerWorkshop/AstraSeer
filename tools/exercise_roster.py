@@ -26,7 +26,7 @@ def _souls(pet):
     return [s['id'] for s in pet['souls']]
 
 
-VIEWS = ('all', 'ranked120', 'legacy165', 'december', 'added')
+VIEWS = ('all', 'ranked120', 'legacy165', 'december', 'added', 'supplement')
 
 
 def roster_ids(view):
@@ -35,8 +35,11 @@ def roster_ids(view):
         return pool
     if view == 'ranked120':
         return set(map(int, terms.trial_table(ranked_only=True)['pets']))
+    recent = set(map(int, terms.supplement()['pets']))
+    if view == 'supplement':
+        return recent
     if view == 'legacy165':
-        return pool - set(terms.expansion()['added'])
+        return pool - set(terms.expansion()['added']) - recent
     if view in ('december', 'added'):
         return set(terms.expansion()[view])
     raise ValueError(f'未知名单 {view}')
@@ -160,7 +163,7 @@ def _observe(game, sid, foe, attempted, row):
 
     b.execute = observe
     try:
-        trace = _play(game, (sid, foe), attempted)
+        trace = _play(game, ('wait' if b.committed(0) else sid, foe), attempted)
     finally:
         del b.execute
     spent = [p for p in trace['pp'] if p['reason'] == '出招' and p['move'] == sid
@@ -215,6 +218,16 @@ def probe(uid, soul, sid, foe, *, rules_version=CURRENT_RULES, seed=17):
         stage = 'target'
         _require(b.front(0) is owner, '目标回合对阵条件不符')
         row['legal'] = sid in b.actions(0)
+        if (uid, sid) == (4871, 38272) and b.blind_replacement:
+            # The final setup attack KOs the lead. Lock the fifth before the
+            # forced switch, then observe the real cast on the wait command.
+            _require(row['legal'] and b.pending == (1,) and b.actions(1) == ['switch:1'],
+                     '嘲风解封后需要对手单方补位')
+            before = owner.pp[sid], owner.uses[sid]
+            _play(game, (sid, 'switch:1'), attempted)
+            row['steps'] += 1
+            _require(b.committed(0) and b.actions(0) == ['wait'] and b.front(1).uid == TARGET['uid']
+                     and before == (owner.pp[sid], owner.uses[sid]), '补位锁招或扣次时机错误')
         # 2190[1/2] modifies the carried soul; there is no action to reproduce.
         if uid == 4657 and soul == 1859 and sid in (28764, 37429):
             from pvp.soul_arrivals import passive
@@ -258,8 +271,14 @@ def _teams(control, rng, view):
         return ([dict(uid=2724, moves=TARGET['moves'], panel={'hp': 1}), 4358, 3432, 4586, 4422, 3711],
                 [4950, 4766, 3896, 4861, 4500, 3437])
     pool = trial.roster()
-    return [[dict(uid=u, soul=rng.choice(_souls(pool[u])))
-             for u in rng.sample(sorted(roster_ids(view)), 6)] for _ in range(2)]
+    selected = roster_ids(view)
+    def draw():
+        if len(selected) >= 6:
+            return rng.sample(sorted(selected), 6)
+        # With a single new species, put it first and fill distinct allies from the full roster.
+        return sorted(selected) + rng.sample(sorted(pool.keys() - selected), 6 - len(selected))
+
+    return [[dict(uid=u, soul=rng.choice(_souls(pool[u]))) for u in draw()] for _ in range(2)]
 
 
 def _team_command(b, side, rng, first_case):
