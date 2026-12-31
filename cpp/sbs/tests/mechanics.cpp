@@ -4,6 +4,7 @@
 #include "session.hpp"
 #include <effects/spirit_lifecycle.h>
 #include <nutao_runtime.h>
+#include <astra_shenliu.h>
 #include <wuji_shengwu_runtime.h>
 #include <primitives/battle_primitives.h>
 #include <iostream>
@@ -167,6 +168,109 @@ struct Trial {
 
 // SeerAPI soulmark 128, effect_icon 349. These tests use the actual
 // default moves and separately isolate repeated lethal hits and entry timing.
+void shenliu_elements(const Roster& pool) {
+    namespace sl = shenliu;
+    Trial b(pool,4982);
+    require(sl::active(&b.c,0,1) && sl::active(&b.c,0,3), "missing opening rites");
+    b.large_target();
+    b.turn(0);
+    require(sl::code(b.pet())==1, "first physical must give one water");
+    const int hp=b.max_hp();
+    b.turn(2);
+    require(sl::code(b.pet())==13 && b.hp()==hp+60 && b.max_hp()==hp+60, "grass panel");
+    b.turn(3);
+    require(sl::miracle(&b.c,0,3) && !sl::code(b.pet()) && b.max_hp()==hp, "harmony conversion");
+    Trial mix(pool,4982);
+    sl::assign(mix.pet(),112);
+    sl::round_end(&mix.c,0);
+    require(sl::miracle(&mix.c,0,2), "polarization");
+    sl::assign(mix.pet(),333);
+    sl::round_end(&mix.c,0);
+    require(sl::blocked(&mix.c) && sl::free_pp(&mix.c,0),"origin");
+    mix.pet().skills[0].pp=0;
+    require(mix.pet().skills[0].skill_usable(&mix.c,0),"origin zero PP");
+    sl::assign(mix.pet(),123);
+    sl::assign(mix.pet(),1232);
+    require(sl::code(mix.pet())==232,"FIFO");
+}
+void shenliu_rites(const Roster& pool) {
+    namespace sl = shenliu;
+    Trial b(pool,4982);
+    b.large_target(1,3000);
+    b.pet().hp=150;
+    b.turn(1);
+    require(b.hp(1)==1000,"2644 double drain");
+    require(b.hp()==b.max_hp(),"2644 recovery");
+    Trial fifth(pool,4982);
+    fifth.large_target();
+    sl::assign(fifth.pet(),1);
+    fifth.pet().hp=100;
+    fifth.turn(4);
+    require(sl::code(fifth.pet())==1 && fifth.hp()>100 && fifth.hp()<=250, "2650 / 2651");
+    Trial ko(pool,4982);
+    ko.pet(1).hp=1;
+    ko.turn(4);
+    require(sl::get(ko.pet().on_stage_storage,sl::tickets)==2,"2652 two rescues");
+    for (int n=1;n>=0;--n) {
+        deal_damage(&ko.c,0,2000,DamageKind::TRUE_DMG,1);
+        require(ko.hp()==1 && sl::get(ko.pet().on_stage_storage,sl::tickets)==n,"2652 debit");
+    }
+    sl::complete(&ko.c,0,3);
+    deal_damage(&ko.c,0,2000,DamageKind::TRUE_DMG,1);
+    require(ko.hp()==1 && !sl::any(&ko.c,0),"2584 spend one miracle");
+}
+void shenliu_boundaries(const Roster& pool) {
+    namespace sl = shenliu;
+    // Arrange the shield values just after the red hit. The attack itself
+    // would otherwise change the amounts before the 2640 comparison.
+    for (int cover : {100, 110}) {
+        Trial b(pool,4982);
+        b.large_target();
+        b.pet().hp=50;
+        b.c.event_center_.register_watcher(EventType::EVENT_ATTACK_RESOLVED,0,0,0,false,
+            [cover](BattleContext* c, const BattleEvent& e) {
+                if (e.actor!=0) return;
+                c->getPet(1).shield_bank_.add(0,100,777,0);
+                c->getPet(1).hood_bank_.add(0,cover,777,0);
+            }, WatcherScope::TEAM);
+        b.turn(0);
+        require(b.hp()==150+cover, "2640 sum");
+        const bool equal=cover==100;
+        require(b.pet(1).shield_bank_.total()==(equal ? 0 : 100)
+             && b.pet(1).hood_bank_.total()==(equal ? 0 : cover)
+             && b.count(EventType::EVENT_TAKE_PINK_DAMAGE,1,100)==int(equal), "2640 equality");
+    }
+    Trial guard(pool,4982);
+    guard.c.grant_immunity(1,ImmunityType::PERCENT_DAMAGE,coverage_all());
+    guard.turn(1);
+    require(guard.hp(1)==guard.max_hp(1) &&
+            sl::window(&guard.c,0,sl::dodge_until,sl::dodge_epoch), "2644 explicit immunity");
+    Trial zero(pool,4982);
+    zero.pet(1).hood_bank_.add(0,1000,777,0);
+    zero.turn(1);
+    require(zero.hp(1)==zero.max_hp(1) &&
+            !sl::window(&zero.c,0,sl::dodge_until,sl::dodge_epoch), "2644 absorbed");
+    Trial rescue(pool,neutral_id,neutral_id,4982);
+    rescue.c.ability_levels[1][0]=2;
+    deal_damage(&rescue.c,0,2000,DamageKind::TRUE_DMG,1);
+    rescue.turn();
+    require(rescue.pet().id==4982 && !rescue.c.ability_levels[1][0] &&
+            sl::miracle(&rescue.c,0,1) && sl::miracle(&rescue.c,0,2) && sl::miracle(&rescue.c,0,3),
+            "2584 clear on the forced entry itself");
+}
+void shenliu_bench(const Roster& pool) {
+    namespace sl = shenliu;
+    Trial b(pool,neutral_id,neutral_id,4982);
+    deal_damage(&b.c,0,2000,DamageKind::TRUE_DMG,1);
+    require(b.hp()==1 && b.c.forced_expel_pending[0]==3,"save ally");
+    b.turn();
+    require(b.pet().id==4982, "named rescuer");
+    Trial a(pool,4982,neutral_id,neutral_id,991,[](ElfPet& p){ p.skills[0]=Skills(29559); });
+    a.turn(0);
+    a.replace();
+    require(a.c.is_immune(0,ImmunityType::ANOMALY,State::BATTLE_FIRST_SKILL_EFFECT,0),"144 immunity");
+}
+
 void butterfly_first_two(const Roster& pool) {
     Trial b(pool, 3716, 2724, neutral_id, 1);
     b.turn(0, 3);
@@ -2793,6 +2897,10 @@ int main(int argc, char** argv) {
         test("2476 fifth gap", blade_fifth_gap);
         test("hidden 9", hidden_power);
         test("hidden 1 + 3", hidden_critical);
+        test("Shenliu elements", shenliu_elements);
+        test("Shenliu rites", shenliu_rites);
+        test("Shenliu bench", shenliu_bench);
+        test("Shenliu boundaries", shenliu_boundaries);
         return failed ? 1 : 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

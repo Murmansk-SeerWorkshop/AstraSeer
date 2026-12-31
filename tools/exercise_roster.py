@@ -319,6 +319,12 @@ def team_game(index, *, seed=17, rules_version=CURRENT_RULES, steps=24, with_ite
         while not b.done and row['steps'] < steps:
             commands = [_team_command(b, s, rng, control) for s in (0, 1)]
             pending = b.pending
+            # A blind switch is locked before the replacement is revealed.
+            # Its entry can make the switch illegal. Only that cancellation
+            # is allowed to skip entry. Legal switches must still be observed.
+            cancelled = {s for s, cmd in locked.items() if not pending
+                         and str(cmd).startswith('switch:') and b.committed(s)
+                         and cmd not in b._regular_actions(s)}
             entries = [[u.entries for u in team] for team in b.teams]
             before = [items.remaining(b, side) for side in (0, 1)]
             trace = _play(game, commands, attempted)
@@ -338,8 +344,13 @@ def team_game(index, *, seed=17, rules_version=CURRENT_RULES, steps=24, with_ite
                     locked.pop(side, None)
                 if str(command).startswith('switch:'):
                     slot = int(command[7:])
-                    _require(b.teams[side][slot].entries > entries[side][slot], '切换后未实际登场')
-                    row['replacements' if pending else 'switches'] += 1
+                    entered = b.teams[side][slot].entries > entries[side][slot]
+                    if side in cancelled:
+                        _require(not entered, '补位封锁的切换仍然执行')
+                        row['prevented'] += 1
+                    else:
+                        _require(entered, '切换后未实际登场')
+                        row['replacements' if pending else 'switches'] += 1
                 if type(command) is int:
                     used = any(p['target']['side'] == side and p['move'] == command and p['reason'] == '出招'
                                for p in trace['pp'])

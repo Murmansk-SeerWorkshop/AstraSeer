@@ -2,6 +2,7 @@
 // Modified by twangrbag for DeepSee R Training (2026).
 #include <utility>
 #include <effects/add11_anomaly.h>
+#include <astra_shenliu.h>
 #include "../../resources/moves_lib/swarm180_flower.cpp"
 #include <effects/add18_round_start.h>
 #include <fsm/battleFsm.h>
@@ -742,6 +743,7 @@ void apply_forced_expels(BattleContext* ctx) {
         if (ctx->forced_expel_pending[side] == 0) {
             continue;
         }
+        const int fixed = ctx->forced_expel_pending[side]-2;
         ctx->forced_expel_pending[side] = 0;   // 消费即清（守卫失败也清，无跨回合残留）
         const int victim_slot = ctx->on_stage[side];
         if (victim_slot < 0 || victim_slot >= 6) {
@@ -751,6 +753,12 @@ void apply_forced_expels(BattleContext* ctx) {
             continue;   // 守卫：对象体力为 0 → 无法被驱逐（死切流程已接管）
         }
         // 候选 = 存活 + 不在场 + 未被放逐锁
+        if (fixed>=0 && fixed<6) {
+            auto& ally=ctx->seerRobot[side].elfPets[fixed];
+            if (fixed!=victim_slot && shenliu::owner(ally) && ally.hp>0 && !ally.is_locked)
+                ctx->rewrite_round_choice(side, static_cast<int>(BattleFsm::ActionType::EXPEL), fixed);
+            continue;
+        }
         ChanceOption candidates[6];
         int candidate_count = 0;
         for (int slot = 0; slot < 6; ++slot) {
@@ -1144,6 +1152,8 @@ void apply_resolved_damage(BattleContext* ctx) {
     // 保持原写入时点，落血事件中的回调仍只能读到此前已完成的攻击。
     if (taken > 0) {
         ctx->ws.round_taken_attack_damage[target] += taken;
+        if (shenliu::owner(ctx->getPet(damage.attackerId)))
+            ctx->getPet(damage.attackerId).on_stage_storage[shenliu::last_red] = taken;
     }
 
     if (!BattleFsm::routine_logging_enabled(*ctx)) {
@@ -2451,6 +2461,7 @@ void BattleFsm::handle_BattleFirstAfterAction(BattleContext* battleContext) {
     battleContext->execute_registered_actions(first_mover_id, State::BATTLE_FIRST_AFTER_ACTION);
     // 通用特性·强攻/强念的**保底红伤**：这里是命中/被盔/Miss/白板四个分支唯一的公共收口
     //（伤害管线在 miss/被盔时整段不跑，故不能在管线里做——见 common_trait_effects.h）。
+    shenliu::after_action(battleContext, first_mover_id);
     trait_extra_damage_hook(battleContext, first_mover_id);
     battleContext->generateState();
 }
@@ -2605,6 +2616,7 @@ void BattleFsm::handle_BattleSecondAfterAction(BattleContext* battleContext) {
     battleContext->execute_registered_actions(second_mover_id, State::BATTLE_SECOND_AFTER_ACTION);
     // 通用特性·强攻/强念的**保底红伤**：这里是命中/被盔/Miss/白板四个分支唯一的公共收口
     //（伤害管线在 miss/被盔时整段不跑，故不能在管线里做——见 common_trait_effects.h）。
+    shenliu::after_action(battleContext, second_mover_id);
     trait_extra_damage_hook(battleContext, second_mover_id);
     battleContext->generateState();
 }
@@ -2669,6 +2681,7 @@ void BattleFsm::handle_BattleSecondMoverDeath(BattleContext* battleContext) {
 void BattleFsm::handle_BattleOldRoundEnd1(BattleContext* battleContext) {
     log("Battle: Old Round End 1.");
     battleContext->execute_registered_actions(-1, State::BATTLE_OLD_ROUND_END_1);
+    for (int s : {0,1}) shenliu::round_end(battleContext,s);
     battleContext->generateState();
 }
 

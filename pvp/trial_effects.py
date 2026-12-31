@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
+from . import shenliu
 from .oracle import draw as draw_statuses
 from . import primitives as fx, skill_terms as shared, trial_owner_terms as owners, trial_souls
 from . import ember, entry_fields, poluo, resonator, soul_arrivals, trial_bindings
@@ -809,6 +810,7 @@ class _Plan:
     opponent_use: tuple = ()
     damage: tuple = ()
     sure_hit: tuple = ()
+    victories: tuple = ()
 
 
 def _valid(eid, a, schema):
@@ -847,7 +849,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
         return _Plan(tuple(flags), frozenset(), (), (), ())
     rules5 = rules_version >= 5 and sid in _trial_moves()
     inherent, prep, hits, pulses, invalid = set(), [], [], [], []
-    verdicts, per_turn, priority, deferred = [], [], [], []
+    verdicts, per_turn, priority, deferred, victories = [], [], [], [], []
     receive, before, events = [], [], []
     opponent_use, damage, sure_hit = [], [], []
     on_purge = ()
@@ -888,6 +890,17 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
             tag = trigger_tag(eid)
         except KeyError:
             tag = None
+        if (rules_version >= 14 and a == shenliu.ROWS.get((sid, eid))
+                and tag == ('iconInherent' if eid == 2650 else 'iconHit')):
+            flush()
+            if eid == 2650:
+                inherent.add(eid)
+            elif eid == 2652:
+                victories.append(_Extra(eid, a, shenliu.victory))
+            else:
+                hits.append(_Extra(eid, a, shenliu.hit))
+            flags[i] = True
+            continue
         if rules_version >= 13 and (sid, eid, a, tag) == (38697, 2649, (), 'iconInherent'):
             flush()
             inherent.add(eid)
@@ -1104,7 +1117,7 @@ def _plan(sid, rules_version=CURRENT_RULES, *, native_only=False):
     return _Plan(tuple(flags), frozenset(inherent), tuple(prep), tuple(hits), tuple(pulses),
                  tuple(invalid), tuple(verdicts), tuple(per_turn), on_purge, tuple(priority),
                  tuple(deferred), tuple(receive), tuple((eid, a) for _, eid, a in before), tuple(events),
-                 tuple(opponent_use), tuple(damage), tuple(sure_hit))
+                 tuple(opponent_use), tuple(damage), tuple(sure_hit), tuple(victories))
 
 
 def listeners(u, phase, rules_version):
@@ -1743,6 +1756,10 @@ def _paint(b, u, target, color):
 def after_ko(b, c):
     """Grant a previous 2089's reward even when this KO's hit effects were muted."""
     u, v = c.user, c.target
+    if b.rules_version >= 14 and u.hp and u is b.front(u.side) and not c.interrupted:
+        for entry in _plan(c.id, b.rules_version).victories:
+            if c.allows(entry.eid):
+                entry.run(b, c, '试验·击败对手后')
     if (b.rules_version < 5 or not owners.poet(u) or not u.hp or b.front(u.side) is not u
             or c.bonus or (c.invalid or c.missed) and not c.bypass or c.user_entry != u.entries
             or v.hp or v.reserve or v.temp['主动退场'] or _source_hit(b, u, 37004, 2089) != ()

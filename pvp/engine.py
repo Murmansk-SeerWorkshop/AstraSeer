@@ -6,7 +6,7 @@ from .effects import Effects
 from .ledger import Ledger
 from .trace import TracedRandom
 from .settlement import count_survivors
-from . import equipment as gear
+from . import equipment as gear, shenliu
 from . import attack_rules, conditions, ember, entry_fields, field_rules, items, move_rules, passives, poluo, registry, resonator
 from . import relics, soul_fracture, soul_loki, soul_prophecy, trial_intervals, trial_reactions, trial_corona, trial_inscriptions, trial_glyphs, soul_moons, soul_covenants
 from . import knight, oracle, trial_effects, soul_group_c_late as support, soul_arrivals, star_dial, trial_actions, trial_passives as trial, soul_group_b_special as team_rules
@@ -214,6 +214,8 @@ class Battle(Effects):
         u.entered_turn = u.turn
         if self.experimental and self.rules_version >= 5:
             trial.enter(self, u)
+            if self.rules_version >= 14 and (n := self.party[u.side].pop('祈祷免异常', 0)):
+                u.give('免异常', n)
             if self.rules_version >= 11:
                 soul_arrivals.successor(self, u)
                 soul_covenants.arrival(self, u)
@@ -522,6 +524,11 @@ class Battle(Effects):
         swaps = []
         for side in self.point_order():
             u = self.front(side)
+            if self.rules_version >= 14 and (slot := self.party[side].pop('神流驱逐', 0)):
+                if u.hp and slot - 1 in self.choices(side):
+                    u.memory.pop('待驱逐场次', None)
+                    swaps.append((side, slot - 1))
+                    continue
             if u.memory.pop('待驱逐场次', None) != u.entries or not u.hp:
                 continue
             if valid := self.choices(side):
@@ -754,6 +761,8 @@ class Battle(Effects):
                 power=power, attack=attack, defense=defense_stat, factor=c.factor, stab=stab,
                 coefficient=mul, roll=roll, base=raw)
         increase = attack_rules.damage_bonus(self, c, u.value('增伤') + u.temp['增伤'])
+        if self.rules_version >= 14 and c.id == 38696 and not c.bonus:
+            increase += shenliu.elements(u).count(2) * shenliu.ROWS[38696, 2648][0] / 100
         if u.suit:
             increase += gear.damage_bonus(self, c) / 100
         # Preview the 2383 percentage for this roll. Guard or critical vetoes
@@ -982,6 +991,8 @@ class Battle(Effects):
             if m.attack and u.charges['清强额外提升']:
                 inherited *= 1 + u.charges.pop('清强额外提升')/100
         c = Cast(u, v, m, first, power=m.power, bypass=force, multiplier=inherited)
+        if self.rules_version >= 14 and u.uid == 4982:
+            shenliu.used(self, c)
         if self.rules_version >= 11 and self.experimental:
             c.fatal = soul_fracture.spend(self, u, mid)
         c.prophecy = prophecy
@@ -1268,6 +1279,8 @@ class Battle(Effects):
                 self.note(u, ('攻击' if m.attack else '属性') + '技能命中效果失效')
             else:
                 self.resolve_hit(c)
+                if self.rules_version >= 14 and u.uid == 4982:
+                    shenliu.landed(self, c)
                 if self.rules_version>=11 and c.pp_slot in (29484,36303):
                     from .trial_echo import landed
                     landed(self,c)
@@ -1378,6 +1391,8 @@ class Battle(Effects):
                     trial_corona.oscar(self,u)
             if with_hooks and self.rules_version >= 10 and self.experimental:
                 entry_fields.turn_end(self, u)
+                if self.rules_version >= 14:
+                    shenliu.end_round(self, side)
             if u.hp and self.rules_version >= 2:
                 conditions.turn_end(self, u)
         if with_hooks:

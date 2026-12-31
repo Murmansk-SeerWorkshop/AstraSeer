@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 
 from . import (soul_group_a, soul_group_a_special, soul_group_b, soul_group_c,
                soul_group_d, soul_group_d_special)
-from . import soul_observation
+from . import shenliu, soul_observation
 from . import soul_ryze
 from . import soul_prophecy
 from . import soul_loki
@@ -293,7 +293,9 @@ def get_hook(b, u, phase, allow_dead=False):
         return None
     if (u.uid, u.soul_eid) != (mark.owner, mark.eid):
         return None
-    if b.rules_version >= 11 and u.soul == 1879:
+    if b.rules_version >= 14 and u.soul == 2183:
+        hook = shenliu.HOOKS.get(phase)
+    elif b.rules_version >= 11 and u.soul == 1879:
         hook = star_dial.HOOKS.get(phase)
     elif b.rules_version >= 11 and u.soul in _V11_HOOKS:
         hook = _V11_HOOKS[u.soul].get(phase)
@@ -348,7 +350,16 @@ _V13 = {
 }
 
 
+_V14 = {
+    **_V13,
+    2183: Partial(4982, 2584, (1, 0), '神代元素、仪式与神迹、救援驱逐、先后手与未出招补偿',
+                  '新元素生效时点、保护叠加与多重续命顺序待核'),
+}
+
+
 def partial_for(rules_version):
+    if rules_version >= 14:
+        return _V14
     if rules_version >= 13:
         return _V13
     if rules_version >= 11:

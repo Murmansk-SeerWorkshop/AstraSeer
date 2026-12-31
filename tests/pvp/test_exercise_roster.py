@@ -111,6 +111,25 @@ class RosterExercise(TestCase):
         row = ex.probe(4275, 1499, 10004, 10008, seed=810)
         self.assertTrue(row['executed'] and row['legal'] and row['replay_ok'])
 
+    def test_blind_switch_cancelled_by_entrant(self):
+        # Case 17. A queued 禁换 takes effect by the time 教皇 enters.
+        teams = [[dict(uid=uid, soul=soul) for uid, soul in side] for side in (
+            [(4503, 1717), (4186, 2028), (4553, 1763), (3291, 622), (4898, 2084), (3740, 1932)],
+            [(4147, 1376), (3491, 1736), (4553, 1763), (4468, 1678), (4866, 2052), (3584, 885)],
+        )]
+        moves = [
+            'switch:3', 34699, 'switch:0', 'switch:4', 'item:300750', 'item:300751', 28300, 38251,
+            28300, 29255, 'switch:5', 38252, 'item:300701', 'wait', 'item:300749', 'switch:3',
+            'wait', 36386, 26428, 28211, 'item:300751', 'item:300701', 37807, 36391,
+            28972, 28212, 'switch:2', 28211, 28435, 'wait', 36847, 36392,
+            'switch:4', 'switch:5', 38374, 'wait',
+        ]
+        with patch.object(ex, '_teams', return_value=teams), patch.object(ex, '_team_command', side_effect=moves):
+            row = ex.team_game(17, seed=17, steps=18, with_items=True)
+        self.assertIsNone(row['failure'])
+        self.assertEqual((row['replacements'], row['switches']), (4, 3))
+        self.assertTrue(row['replay_ok'])
+
     def test_reversal_rule_and_inventory_debit_count_as_one_item(self):
         # Pin the moves, not an accidental sample from a particular roster size.
         teams = ([dict(uid=3724, soul=1756)], [dict(uid=4532, soul=1745)])

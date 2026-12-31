@@ -2,7 +2,7 @@
 from .catalog import STAGES, NAMES, effectiveness, parts
 from .state import WEAK, bind_faith, is_control
 from .terms import status_name
-from . import equipment as gear
+from . import equipment as gear, shenliu
 from . import conditions, entry_fields, passives, poluo, registry, soul_arrivals, trial_passives as trial, soul_group_b_special as team_rules
 
 STAGE_NAME = {**NAMES, 'acc': '命中'}
@@ -964,6 +964,8 @@ class Effects:
                 if dst.temp['影翼粉伤减免']:
                     amount = amount * (100-dst.temp['影翼粉伤减免']) // 100
                 amount = passives.reduce_extra_damage(self, dst, kind, amount)
+                if self.rules_version >= 14 and kind in ('固定', '百分比') and dst.value('神烬减伤'):
+                    amount = amount*2//3
                 if self.rules_version >= 5 and dst.trial_only and amount > 0 and not silent:
                     reduced = self.trigger('before_extra_damage', dst, kind, amount)
                     if reduced is not None:
@@ -984,6 +986,9 @@ class Effects:
                 ignore = cast.ignore_reduction if cast else 0
                 ceiling = .3 if src.temp['减伤上限'] else 1
                 ordinary, extra = passives.attack_reductions(self, dst, cast)
+                if self.rules_version >= 14 and self.experimental:
+                    ordinary += .5 if dst.value('神海减伤') else 0
+                    extra += shenliu.harmony(self, dst, cast)
                 if dst.suit == 447:
                     ordinary += .2 if dst.hp * 2 < dst.maxhp else .1
                 if self.rules_version >= 6 and dst.soul == 2153:
@@ -1175,6 +1180,11 @@ class Effects:
                 passives.survive_damage(self, dst)
                 if self.experimental and self.rules_version >= 5:
                     trial.after_survival(self, dst, kind, loss)
+                    if self.rules_version >= 14:
+                        if not dst.hp:
+                            shenliu.survive(self, dst)
+                        if kind == '攻击':
+                            shenliu.polarize(self, src, loss)
             elif not dst.hp:
                 dst.temp['不触发遗愿'] = 1
             if kind == '真实' and not silent and self.experimental and self.rules_version >= 10:

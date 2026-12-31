@@ -1,6 +1,7 @@
 // Modified by AstraSeer for offline PvP. See cpp/sbs/NOTICE.txt.
 // Modified by twangrbag for DeepSee R Training (2026).
 #include <astra_outfit_effects.h>
+#include <astra_shenliu.h>
 #include <primitives/heal_scaling.h>
 #include <effects/next_anomaly_conversion.h>
 #include <effects/add11_anomaly.h>
@@ -1156,6 +1157,48 @@ static void record_landed_hit(BattleContext* ctx, int target, int actor, int amo
 // 流程：PERCENT 换算 → 填 resolvedPink → 跑管线（增粉/抗性/特效免减/上限/护罩/检测）
 //       → 剩余 > 0 才扣体力 + 发事件。
 // ----------------------------------------------------------------
+// A lethal packet still credits the full damage. Recovery is attempted before
+// defeat notification and never for HP consumption, instant KO or bench damage.
+static void shenliu_after_loss(BattleContext* c, int s, int actor, int loss, DamageKind kind) {
+    namespace sl = shenliu;
+    if (loss<=0) return;
+    auto& p=c->getPet(s);
+    if (kind==DamageKind::NORMAL && actor==1-s && sl::miracle(c,actor,2)
+            && c->getPet(actor).hp>0)
+        heal_amount(c,actor,loss*(sl::owner(c->getPet(actor)) ? 45 : 15)/100);
+    if (p.hp>0) return;
+    if (sl::owner(p)) {
+        int n=sl::get(p.on_stage_storage,sl::tickets);
+        if (n>0) {
+            p.on_stage_storage[sl::tickets]=n-1;
+            heal_amount(c,s,1);
+            return;
+        }
+        int ids[3], count=0;
+        for (int k=1;k<=3;++k) if (sl::miracle(c,s,k)) ids[count++]=k;
+        if (!count) return;
+        const int i=c->choose_legacy_range(0,count-1,chance_site(ChanceSiteKind::SoulMark,2584,0,s,s),
+                                           ChanceSingleton::ConsumeDraw);
+        c->plugin_storage.erase(sl::group(s,ids[i],true));
+        heal_amount(c,s,1);
+        apply_anomaly(c,1-s,int(AbnormalStatusId::Sleep),1,s);
+    } else if (!sl::blocked(c)) {
+        for (int slot=0;slot<6;++slot) {
+            auto& ally=c->seerRobot[s].elfPets[slot];
+            auto& m=ally.soulmark_storage;
+            if (!sl::owner(ally) || ally.hp<=0 || m.contains(sl::rescued)) continue;
+            m[sl::rescued]=1;
+            heal_amount(c,s,1);
+            if (p.hp>0) {
+                m[sl::arrival]=1;
+                // 1 means random expulsion, 2..7 select the rescuer's slot.
+                c->forced_expel_pending[s]=slot+2;
+            }
+            return;
+        }
+    }
+}
+
 static int run_pink_damage(BattleContext* ctx, int target, int amount,
                             DamageKind kind, int actor) {
     ElfPet& pet = ctx->getPet(target);
@@ -1177,6 +1220,7 @@ static int run_pink_damage(BattleContext* ctx, int target, int amount,
     r = PinkDamageResolved{};
     r.target = target;
     r.actor = actor;
+    if (shenliu::window(ctx,target,shenliu::fire_until,shenliu::fire_epoch)) value=value*2/3;
     r.tier = (kind == DamageKind::FIXED) ? PinkDamageTier::FIXED : PinkDamageTier::PERCENT;
     r.raw = value;    // 粉转真按**原始量**转（不是被免减后的量）
     r.final = value;
@@ -1226,6 +1270,7 @@ static int run_pink_damage(BattleContext* ctx, int target, int amount,
     //    免得 watcher 靠 `ev.state` 反推这是不是粉伤时点。
     ctx->event_center_.emit(BattleEvent{EventType::EVENT_TAKE_PINK_DAMAGE, actor, target,
                                         actual_damage, static_cast<int>(ctx->currentState)});
+    shenliu_after_loss(ctx,target,actor,actual_damage,kind);
     emit_hp_exhausted(ctx, actor, target, kind);
     // 受到伤害事件（第三方"受到攻击伤害后/受高伤/受低伤"监听），amount = 实际扣血。
     // 带上 emit 当时的 FSM 时点：watcher 在 drain 时才跑，那时 currentState 已经推进，
@@ -1361,6 +1406,7 @@ int land_resolved_attack(BattleContext* ctx, int target, int amount, DamageKind 
     take_damage_ev.damage_kind = static_cast<int>(kind);
     take_damage_ev.lethal_damage = actual_damage > 0 && actual_damage == hp_before;
     ctx->event_center_.emit(take_damage_ev);
+    shenliu_after_loss(ctx,target,actor,actual_damage,kind);
     emit_hp_exhausted(ctx, actor, target, kind);
     return actual_damage;
 }

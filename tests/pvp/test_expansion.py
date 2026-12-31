@@ -21,11 +21,13 @@ class ExpandedSimulator(unittest.TestCase):
         unit = Unit(4982, 0, 0, experimental=True)
         self.assertEqual((unit.element, unit.maxhp, unit.soul, unit.soul_eid), ('远古超能', 501, 2183, 2584))
         self.assertEqual(terms.soul_args(2183, 2584, 2), (1, 0))
-        self.assertIn('未实现', trial.soul_note(4982, 2183))
+        self.assertIn('未实现', trial.soul_note(4982, 2183, rules_version=13))
+        self.assertIn('待核', trial.soul_note(4982, 2183))
         self.assertEqual(list(unit.skills), [38695, 29553, 29552, 38696, 38697])
         self.assertEqual(unit.skills[38697].name, '拉卡伊神话')
         self.assertTrue(unit.skills[38697].fifth)
-        self.assertIn('2651', trial.missing(4982, 38697))
+        self.assertIn('2651', trial.missing(4982, 38697, rules_version=13))
+        self.assertFalse(trial.missing(4982, 38697))
         pet = catalog.profile(4982, experimental=True)
         self.assertEqual((len(pet['skills']), sum(pet['stats'].values())), (17, 810))
 
@@ -34,7 +36,7 @@ class ExpandedSimulator(unittest.TestCase):
                                              (38697, False, 1, '感染'), (29553, True, 1, '中毒')):
             with self.subTest(mid=mid):
                 foe = dict(uid=4982, moves=[38704, 29553, 29552, 38696, 38697])
-                duel = Match([4982], [foe], experimental=True, seed=42)
+                duel = Match([4982], [foe], experimental=True, seed=42, rules_version=13)
                 u, v = (duel.battle.front(i) for i in (0, 1))
                 duel.play(29552, mid)
                 self.assertEqual(u.hp == u.maxhp, blocked)
@@ -54,7 +56,7 @@ class ExpandedSimulator(unittest.TestCase):
             self.assertIn(status, duel.battle.front(1).status)
         for mid in (29553, 38697):
             lead = dict(uid=4982, moves=[38695, 38707, 29552, 38696, 38697])
-            duel = Match([lead], [4982], experimental=True, seed=42)
+            duel = Match([lead], [4982], experimental=True, seed=42, rules_version=13)
             duel.play(38707, mid)
             u, v = (duel.battle.front(i) for i in (0, 1))
             if mid == 29553:

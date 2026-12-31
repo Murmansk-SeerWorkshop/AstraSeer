@@ -11,18 +11,16 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from pvp import catalog, state, terms
 
-CATALOG = "e843ab70ce556ebe3ff1b1f467c7a3d2a866944e90823adcca54c86869409b67"
-LEARNSET = "ba6d41bd69fa8f22155e4bf632271d828bc37389ab879a3a1a198324bc25ce90"
+CATALOG = "34333cf32c5a6470a42d0f8d4983a4be5a85805ad1da1654376ceabcd41a1c8f"
+LEARNSET = "c30729fbd6a433363b9f0a946865efa0f5a5813796c7d3b128f47ee0621716c7"
 
 
 def native_roster():
-    # The pinned SBS database predates the supplemental species and their effects.
-    # Never pass an unverified soul or a placeholder skill into the native referee.
     pool = catalog.data(experimental=True)
-    pending = set(map(int, terms.supplement()["pets"]))
-    if pending != {4982} or not pending <= pool.keys():
+    supplemental = set(map(int, terms.supplement()["pets"]))
+    if supplemental != {4982} or not supplemental <= pool.keys():
         raise ValueError("review supplemental species before changing the native roster")
-    return {uid: pet for uid, pet in pool.items() if uid not in pending}
+    return pool
 
 
 def defaults() -> bytes:
@@ -62,6 +60,15 @@ def records(root: Path, kind: str) -> dict[int, dict]:
 def learnset(root: Path) -> bytes:
     """Optional test inputs. This mapping never changes the referee's loadouts."""
     skills, marks = records(root, "skill"), records(root, "soulmark")
+    # The 4c7b35c4 checkout predates the new mark and all 17 skills.
+    # Use the pinned numeric SeerAPI rows. Diagnostic prose is optional.
+    extra = terms.supplement()
+    for sid, rows in extra["effects"].items():
+        skills[int(sid)] = {"skill_effect": [
+            {"effect": {"id": eid}, "args": args, "info": ""} for eid, args in rows
+        ]}
+    for icon, (eid, args) in extra["souls"].items():
+        marks[int(icon)] = {"effect": {"effect": {"id": eid}, "effect_args": args}, "desc": ""}
     result = []
     for uid, pet in sorted(native_roster().items()):
         moves, souls = [], []
@@ -86,8 +93,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--seerapi", type=Path, help="export optional diagnostic inputs instead")
     args = parser.parse_args()
-    if state.CURRENT_RULES not in (13, 14) or len(native_roster()) != 241:
-        raise SystemExit("expected Python rule 13 or 14 and the 241-species catalog")
+    if state.CURRENT_RULES not in (13, 14) or len(native_roster()) != 242:
+        raise SystemExit("expected Python rule 13 or 14 and the 242-species catalog")
     if args.seerapi:
         data, expected = learnset(args.seerapi.resolve(strict=True)), LEARNSET
     else:
@@ -98,4 +105,4 @@ if __name__ == "__main__":
         raise SystemExit("existing output differs, use a fresh build directory")
     if not args.output.exists():
         args.output.write_bytes(data)
-    print(f"241 native roster entries (4982 pending), SHA-256 {expected}")
+    print(f"242 native roster entries, SHA-256 {expected}")
