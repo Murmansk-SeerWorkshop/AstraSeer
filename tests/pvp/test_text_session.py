@@ -14,6 +14,40 @@ from pvp import text_session as text
 from pvp.trace import details
 
 
+class NativeReport(TestCase):
+    def test_extra_notification_is_not_a_second_hit(self):
+        from pvp.native_report import report
+
+        extra = dict(kind='extra', actor=0, target=1, amount=101, skill=-1)
+        hit = dict(extra, kind='damage', damage_kind=3)
+        red = dict(hit, damage_kind=0)
+        other = dict(hit, actor=1, target=0)
+        heal = dict(extra, kind='heal', target=0, amount=11)
+        for tier in (1, 2, 3):
+            pink = dict(hit, damage_kind=tier)
+            events = [extra, pink, extra, heal, other, red, pink, red]
+            tape = [dict(events=events, phase='先手方技能效果结算', hp=[500, 100])]
+            raw = deepcopy(tape)
+            labels, trace = report(tape, None, None)
+            self.assertEqual(labels, ['对方受到额外伤害 101', '对方受到额外伤害 101',
+                                      '我方恢复体力 11', '我方受到伤害 101',
+                                      '对方受到伤害 101', '对方受到伤害 101'])
+            self.assertEqual(labels, trace['native'][0]['lines'])
+            self.assertEqual(trace['native'][0]['events'], events)
+            self.assertEqual(tape, raw)
+
+    def test_extra_pair_cannot_consume_an_unrelated_hit(self):
+        from pvp.native_report import report
+
+        extra = dict(kind='extra', actor=0, target=1, amount=33, skill=-1)
+        hit = dict(extra, kind='damage', damage_kind=2)
+        tape = [dict(events=[extra, dict(hit, amount=30), dict(hit, actor=1)]),
+                dict(events=[hit, hit])]
+        labels, _ = report(tape, None, None)
+        self.assertEqual(labels, ['对方受到额外伤害 33', '对方受到伤害 30',
+                                  '对方受到伤害 33', '对方受到伤害 33', '对方受到伤害 33'])
+
+
 class Routing(TestCase):
     def test_old_archives_never_launch_an_external_judge(self):
         original = session.Match(limit=1)
@@ -163,6 +197,32 @@ class Native(TestCase):
             self.assertEqual(session.outcome(b), '未决（练习上限）')
             with self.assertRaises(ValueError):
                 m.play('wait', 'wait')
+
+    def test_pink_hit_has_one_line_and_two_verifiable_raw_events(self):
+        m = self.match(left=[4354], right=[2724], seed=309, experimental=True)
+        lines = m.play(35788, 17226)
+        self.assertEqual(lines.count('对方受到额外伤害 101'), 1)
+        self.assertNotIn('对方受到伤害 101', lines)
+        doc = deepcopy(m.record())
+        self.assertEqual(doc.pop('report_version'), 2)
+        step = doc['steps'][0]
+        sample = next(x for x in step['trace']['native'] if '对方受到额外伤害 101' in x['lines'])
+        self.assertEqual([x['kind'] for x in sample['events'][:2]], ['extra', 'damage'])
+        self.assertEqual(sample['hp'][1], 304)
+        # Reconstruct the old two-line report independently from the new writer.
+        for labels in (step['events'], sample['lines']):
+            n = labels.index('对方受到额外伤害 101')
+            labels.insert(n+1, '对方受到伤害 101')
+        saved = deepcopy(doc)
+        original = text.replay(doc, experimental=True)
+        self.addCleanup(original.close)
+        self.assertEqual(original.record(), m.record())
+        self.assertEqual(doc, saved)
+        sample['events'][1]['amount'] += 1
+        with self.assertRaises(ValueError):
+            text.replay(doc, experimental=True)
+        with self.assertRaises(ValueError):
+            text.replay(dict(m.record(), report_version=3), experimental=True)
 
     def test_hidden_commit_and_inventory(self):
         m = self.match(

@@ -61,6 +61,10 @@ def replay(data, *, experimental=False, engine='auto'):
         intro = match.record()
         for k in ('steps', 'result'):
             intro.pop(k)
+        legacy = 'report_version' not in data
+        if legacy:
+            intro.pop('report_version')
+            intro = report.legacy_entry(intro, opening=True)
         verify({k: v for k, v in data.items() if k not in ('steps', 'result')}, intro, 'C++ 版本或开局')
         for i, step in enumerate(data['steps'], 1):
             where = f'第 {match.battle.turn} 回合（第 {i} 步）'
@@ -71,7 +75,8 @@ def replay(data, *, experimental=False, engine='auto'):
             ):
                 raise ValueError(f'{where} 缺少双方指令。')
             match.play(*step['commands'], switch_first=step.get('switch_first'))
-            verify(step, match.steps[-1], where)
+            actual = match.steps[-1]
+            verify(step, report.legacy_entry(actual) if legacy else actual, where)
         verify(data.get('result'), session.outcome(match.battle), '回放结局')
         return match
     except Exception:
@@ -253,6 +258,7 @@ class NativeMatch:
         b = self.battle
         return dict(
             format=CPP_FORMAT,
+            report_version=2,
             revision=b.revision,
             experimental=b.experimental,
             setup=self.setup,

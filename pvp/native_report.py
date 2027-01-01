@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -152,10 +153,39 @@ def _event(e):
     return target + desc.get(kind, kind)
 
 
+def _labels(events):
+    # deal_pink_damage emits a typed notification and a general damage event
+    # for one HP loss. Keep both raw observations and only collapse that pair
+    # inside this sample. Equal consecutive hits are distinct.
+    pending = Counter()
+    for ev in events:
+        key = (ev['actor'], ev['target'], ev['amount'], ev.get('skill'))
+        if ev['kind'] == 'extra':
+            pending[key] += 1
+        elif ev['kind'] == 'damage' and ev.get('damage_kind') in (1, 2, 3) and pending[key]:
+            pending[key] -= 1
+            continue
+        yield _event(ev)
+
+
+def legacy_entry(entry, *, opening=False):
+    """Derive the first release's exact labels from the freshly resolved tape."""
+    events, trace = ('opening', 'opening_trace') if opening else ('events', 'trace')
+    current = entry[trace]['native']
+    phases = [dict(x, lines=[_event(ev) for ev in x['events']]) for x in current]
+    # Preserve the engine notice and any experimental warning, as well as
+    # lead changes and terminal results appended outside the event tape.
+    start = 1 + int(entry['experimental']) if opening else 0
+    end = start + sum(len(x['lines']) for x in current)
+    labels = [line for x in phases for line in x['lines']]
+    return {**entry, trace: dict(entry[trace], native=phases),
+            events: entry[events][:start] + labels + entry[events][end:]}
+
+
 def report(tape, before, after):
     lines, phases, net = [], [], []
     for sample in tape:
-        labels = [_event(ev) for ev in sample['events']]
+        labels = list(_labels(sample['events']))
         lines.extend(labels)
         phases.append(dict(sample, lines=labels))
     if before:
