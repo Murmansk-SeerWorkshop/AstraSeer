@@ -9,6 +9,7 @@ CORE_TESTS = (
     "tests.pvp.test_pvp_kits",
     "tests.pvp.test_pvp_shared",
     "tests.pvp.test_pvp_play",
+    "tests.pvp.test_text_session",
     "tests.pvp.test_pvp_field",
     "tests.pvp.test_shared_timing",
     "tests.pvp.test_vanishing",
