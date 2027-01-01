@@ -1293,15 +1293,19 @@ void glory(const Roster& pool) {
         b.turn();
         require(b.max_hp(hero) == 508, "2436 restored panel after mark expires");
     }
-    for (int ally : {3434, 3507, 3584, 3766, 3797, 3806, 3816, 3840, 3941, 4521, 4663, 4972, 4163}) {
+    // A teammate's soul mark no longer changes the fixed five-layer opening.
+    for (int ally : {3434, 3507, 3584, 3766, 3797, 3806, 3816, 3840, 3941, 4521, 4663, 4972,
+                     4163, 3406, 3532, 4001, 4657, 4716, 4938, 4946, 4982}) {
         Trial b(pool, 4800, neutral_id, ally);
-        // 4163 uses its current 70% version. Only the older mark gives 50%.
-        const int layers = ally == 4163 ? 5 : 3;
         const auto& p = b.pet();
-        require(std::any_cast<int>(p.soulmark_storage.at(kWujiYaoltKey)) == layers,
-                "2436 low-chance teammate " + std::to_string(ally));
-        require(p.hp == (layers == 5 ? 508 : 481) && b.max_hp() == p.hp,
+        require(std::any_cast<int>(p.soulmark_storage.at(kWujiYaoltKey)) == 5,
+                "2436 fixed layers with teammate " + std::to_string(ally));
+        require(p.hp == 508 && b.max_hp() == p.hp,
                 "2436 current and maximum HP " + std::to_string(ally));
+        require(p.numericalProperties[Stat::DEFENSE] == 323 &&
+                p.numericalProperties[Stat::SPECIAL_DEFENSE] == 323 &&
+                p.numericalProperties[Stat::SPEED] == 353,
+                "2436 defense and speed " + std::to_string(ally));
     }
     for (int slot : {0, 1}) {
         Trial b(pool, slot ? neutral_id : 4800, neutral_id, slot ? 4800 : neutral_id);
