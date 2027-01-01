@@ -78,7 +78,7 @@ def _resist(u):
     return result
 
 
-def _spec(entry, side, slot, experimental):
+def _spec(entry, side, slot, experimental, eye=0):
     cfg = dict(uid=entry) if type(entry) is int else entry
     if not isinstance(cfg, dict) or type(cfg.get('uid')) is not int or 'equipment' in cfg:
         raise ValueError('队员需要整数图鉴编号，套装和称号应配置在队伍上。')
@@ -94,6 +94,10 @@ def _spec(entry, side, slot, experimental):
         **{k: cfg[k] for k in PANEL_KEYS if k in cfg},
     )
     panel.update(cfg.get('panel') or {})
+    if eye:
+        # Fixed eye bonuses belong to the external panel. The native referee
+        # already handles suit and title; do not send those bonuses twice.
+        panel = equipment.panel(panel, 0, 0, eye)
     stats = [panel[k] for k in equipment.STATS]
     if max(stats) > 99999:
         raise ValueError('单项面板不得超过 99999。')
@@ -161,12 +165,14 @@ def prepare(settings):
     )
     for key, module in (('equipment', equipment), ('inventory', items)):
         if setup.get(key) is not None:
-            req[key] = setup[key] = module.normalize(setup[key])
+            setup[key] = module.normalize(setup[key])
+            req[key] = deepcopy(setup[key])
     for side, key in enumerate(('left', 'right')):
         team = setup[key]
         if not isinstance(team, (list, tuple)) or not 1 <= len(team) <= 6:
             raise ValueError('每方需要 1 至 6 只精灵。')
-        members = [_spec(entry, side, i, experimental) for i, entry in enumerate(team)]
+        eye = req['equipment'][side].pop('eye', 0) if 'equipment' in req else 0
+        members = [_spec(entry, side, i, experimental, eye) for i, entry in enumerate(team)]
         if len(set(m['id'] for m in members)) != len(team):
             raise ValueError('同队精灵不能重复。')
         req['teams'].append(members)

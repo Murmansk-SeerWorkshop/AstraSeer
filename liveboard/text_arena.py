@@ -19,6 +19,8 @@ QPlainTextEdit { background:#101823; color:#d3e3f0; border:1px solid #2a384a;
                  padding:10px; border-radius:9px; font-size:14px; }
 QComboBox { min-height:22px; }
 QLabel { background:transparent; }
+QPushButton#backpack { color:#61e6c8; border:1px solid #357369; background:#163737; padding:5px 9px; }
+QPushButton#backpack:hover { background:#20504c; }
 QLabel#trial { background:#302817; border:1px solid #634e24; border-radius:7px;
                padding:6px 10px; color:#ffd36e; font-weight:700; }
 QComboBox#pool { font-size:14px; font-weight:700; color:#edf2fa; }
@@ -116,7 +118,7 @@ class Loadout(QDialog):
             self.slots.append(select)
             title = '第五技能' if i == 4 else f'技能 {i+1}'
             self.move_notes.append(self.add_row(grid, i+1, title, select))
-        box.addWidget(label('实战面板   ·   留在 0 时按当前配置计算', 13, DIM))
+        box.addWidget(label('基础面板   ·   不含全队装备，0 表示按当前配置计算', 13, DIM))
         stats = QGridLayout()
         self.stats = {}
         for i, (key, text) in enumerate(NAMES.items()):
@@ -231,11 +233,70 @@ def outfit_selector(side, title, names, bonuses, selected):
             flat = '  '.join(f'{NAMES[k]} +{n}' for k, n in zip(equipment.STATS, bonuses[code]) if n)
             if code == 387:
                 flat = '双攻 +10%'
-            desc = f'{title} {code} · ' + (flat or '无固定面板加成')
+            desc = f'{name} · {title} {code} · ' + (flat or '无固定面板加成')
             choice.setItemData(choice.count()-1, desc, Qt.ItemDataRole.ToolTipRole)
     choice.setCurrentIndex(choice.findData(selected))
-    choice.setToolTip(f'整队共用一个{title}。请填写未计套装和称号的面板。')
+    choice.setMinimumContentsLength(2)
+    choice.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    choice.setToolTip(f'全队共用{title}。请填写未计套装、称号和目镜的面板。')
     return choice
+
+
+def backpack_button(parent):
+    from .bag_store import default_path
+    widget = button('我的背包', parent.edit_backpack, 'backpack')
+    widget.setToolTip('管理精灵的学习力、刻印和全队装备。仅保存在本机。\n' + str(default_path()))
+    return widget
+
+
+def edit_backpack(parent):
+    from .bag_editor import BagEditor
+    from .bag_store import Backpack
+
+    storage = Backpack()
+    try:
+        try:
+            doc = storage.read()
+        except ValueError as exc:
+            saved = storage.recovery()
+            if saved is None:
+                raise
+            choice = QMessageBox.question(
+                parent, '背包文件无法读取',
+                f'{exc}\n{storage.path}\n\n打开上次有效的备份吗？只有确认保存时才替换原文件，并另存损坏的原件。',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if choice != QMessageBox.StandardButton.Yes:
+                return None
+            doc = saved
+        editor = BagEditor(doc, parent)
+        try:
+            if not editor.exec():
+                return None
+            result, side = editor.document(), editor.apply_side
+            if side is not None and not result['team']:
+                raise ValueError('请先选择至少一只出战精灵。')
+            team = storage.save(result)
+            if side is not None:
+                return side, team, result['gear']
+            from PySide6.QtWidgets import QToolTip
+            trigger = parent.bag_button
+            QToolTip.showText(trigger.mapToGlobal(trigger.rect().bottomLeft()),
+                              f'已保存 {len(result["pets"])} 套方案 · 出战 {len(team)} 只', trigger)
+        finally:
+            editor.deleteLater()
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        QMessageBox.warning(parent, '背包未保存', f'{exc}\n{storage.path}')
+    return None
+
+
+def eye_choices():
+    from pvp.bag_catalog import eyes
+    rows = eyes()
+    names = {0: '无目镜', **{code: row['name'] for code, row in rows.items()}}
+    bonuses = {code: tuple(row['stats'].get(stat, 0) for stat in equipment.STATS)
+               for code, row in rows.items()}
+    return names, bonuses
 
 
 class Formation(QDialog):
@@ -275,7 +336,7 @@ class Formation(QDialog):
         self.hint.setWordWrap(True)
         box.addWidget(self.hint)
         line = QHBoxLayout()
-        box.addLayout(line)
+        box.addLayout(line, 1)
         for side, key in enumerate(('left', 'right')):
             board = panel()
             grid = QGridLayout(board)
@@ -304,15 +365,17 @@ class Formation(QDialog):
                 grid.addWidget(q, i+1, 1)
                 grid.addWidget(edit, i+1, 2)
             row = QHBoxLayout()
-            row.setSpacing(5)
+            row.setSpacing(3)
             grid.addLayout(row, 7, 0, 1, 3)
             self.gear.append({})
             for kind, title, names, bonuses in (
                     ('suit', '套装', SUIT_NAMES, equipment.SUITS),
-                    ('title', '称号', TITLE_NAMES, equipment.TITLES)):
-                choice = outfit_selector(side, title, names, bonuses, equipped[side][kind])
+                    ('title', '称号', TITLE_NAMES, equipment.TITLES),
+                    ('eye', '目镜', *eye_choices())):
+                choice = outfit_selector(side, title, names, bonuses, equipped[side].get(kind, 0))
                 self.gear[side][kind] = choice
-                row.addWidget(label(title, 13, DIM))
+                choice.setObjectName('compact')
+                row.addWidget(label(title, 12, DIM))
                 row.addWidget(choice, 1)
             unused = QLineEdit()
             unused.setAccessibleName(LABELS[side]+'待命名单')
@@ -350,13 +413,49 @@ class Formation(QDialog):
             order.addWidget(label(title, color=DIM))
             order.addWidget(control, 1)
         actions = controls(self, '开始新对战')
-        note = label('套装与称号对全队生效。手填面板若已含加成，请保留「无套装」「无称号」。', 12, DIM)
+        self.bag_button = backpack_button(self)
+        actions.insertWidget(0, self.bag_button)
+        note = label('全队共用装备。手填面板若已含加成，请卸下对应装备。', 12, DIM)
         note.setWordWrap(True)
-        actions.insertWidget(0, note, 3)
+        actions.insertWidget(1, note, 3)
         box.addLayout(actions)
         self.mode.currentIndexChanged.connect(self.change_pool)
         self.search.textChanged.connect(self.filter_choices)
         self.change_pool()
+
+    def edit_backpack(self):
+        selected = edit_backpack(self)
+        if selected:
+            self.apply_bag(*selected)
+
+    def apply_bag(self, side, team, gear):
+        """Replace one draft only. The current battle continues until the player confirms."""
+        ids = {row['uid'] for row in team}
+        if not ids <= self.pool.keys():
+            self.mode.setCurrentIndex(self.mode.findData(True))
+        self.search.clear()
+        for index, choice in enumerate(self.rows[side]):
+            self.parked.pop((side, index), None)
+            uid = None
+            if index < len(team):
+                uid = team[index]['uid']
+                self.items[side, index, uid] = deepcopy(team[index])
+            with QSignalBlocker(choice):
+                choice.setCurrentIndex(max(0, choice.findData(uid)))
+            self.edits[side, index].setEnabled(uid is not None)
+        for kind, choice in self.gear[side].items():
+            choice.setCurrentIndex(choice.findData(gear.get(kind, 0)))
+        standby = self.standby[side]
+        try:
+            pending = session.lineup(standby.text().replace('、', ','), experimental=True)
+        except ValueError:
+            pending = []  # Preserve unparsed text for correction in the form.
+        if ids.intersection(pending):
+            standby.setText('，'.join(str(uid) for uid in pending if uid not in ids))
+        self.update_hint()
+        self.hint.setText(f'已载入{LABELS[side]} {len(team)} 只精灵，第一只首发。'
+                          + ('当前为 242 只试验版。' if self.options else '当前为标准版。')
+                          + '确认阵容后再开始新对战。')
 
     def update_supplies(self):
         left, right = (sum(bag.values()) for bag in self.inventory)
@@ -439,7 +538,7 @@ class Formation(QDialog):
                                 for f in self.standby]
         selected = [{k: q.currentData() for k, q in pair.items()} for pair in self.gear]
         if any(any(pair.values()) for pair in selected):
-            extra['equipment'] = selected
+            extra['equipment'] = equipment.normalize(selected)
         return dict(left=teams[0], right=teams[1], seed=self.seed.value(), **extra,
                     tie_break=self.tie_break.currentData(), turn_end_order=self.turn_end_order.currentData(),
                     host=self.host.currentIndex(), limit=self.limit.value(), **self.options)
@@ -529,6 +628,8 @@ class Arena(QDialog):
         self.turn = label('', 15, GOLD, True)
         bar.addWidget(self.turn)
         bar.addStretch()
+        self.bag_button = backpack_button(self)
+        bar.addWidget(self.bag_button)
         bar.addWidget(button('实战对照', self.open_reference))
         bar.addWidget(button('阵容与配招', self.configure))
         bar.addWidget(button('打开回放', self.load))
@@ -612,8 +713,18 @@ class Arena(QDialog):
         controls_row.addWidget(self.advance)
         self.rebuild(experimental=True)
 
+    def edit_backpack(self):
+        selected = edit_backpack(self)
+        if selected:
+            self._review(selected)
+
     def configure(self):
+        self._review()
+
+    def _review(self, selected=None):
         dialog = Formation(self.match.setup, self)
+        if selected:
+            dialog.apply_bag(*selected)
         if dialog.exec():
             try:
                 self.rebuild(engine=dialog.current_engine(), **dialog.settings())
@@ -702,7 +813,10 @@ class Arena(QDialog):
         for side in (0, 1):
             u = b.front(side)
             self.names[side].setText(f'{LABELS[side]}    {u.name}     {u.hp} / {u.maxhp}')
-            self.names[side].setToolTip(f'全队套装 · {SUIT_NAMES[u.suit]}    称号 · {TITLE_NAMES[u.title]}')
+            eye = b.equipment[side].get('eye', 0)
+            optic = eye_choices()[0][eye] if eye else '无目镜'
+            self.names[side].setToolTip(f'全队套装 · {SUIT_NAMES[u.suit]}    称号 · {TITLE_NAMES[u.title]}'
+                                        f'    目镜 · {optic}')
             soul = soul_note(u.uid, u.soul, rules_version=b.rules_version) if experimental and not native else ''
             self.soul_notes[side].setText(soul or f'魂印 {u.soul}')
             self.soul_notes[side].setStyleSheet(f'font-size:12px; color:{GOLD if soul else DIM};')
